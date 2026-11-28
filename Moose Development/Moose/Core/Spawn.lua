@@ -3671,12 +3671,13 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
     else
       for UnitID = 1, #SpawnTemplate.units do
         local Callsign = SpawnTemplate.units[UnitID].callsign
+        UTILS.PrintTableToLog({Callsign},1)
         if Callsign and type( Callsign ) ~= "number" then
           SpawnTemplate.units[UnitID].callsign[1] = self.SpawnInitCallSignID 
           SpawnTemplate.units[UnitID].callsign[2] = self.SpawnInitCallSignMinor
           SpawnTemplate.units[UnitID].callsign[3] = self.SpawnInitCallSignMajor
           SpawnTemplate.units[UnitID].callsign["name"] = string.format("%s%d%d",self.SpawnInitCallSignName,self.SpawnInitCallSignMinor,self.SpawnInitCallSignMajor)
-          --UTILS.PrintTableToLog(SpawnTemplate.units[UnitID].callsign,1)
+          UTILS.PrintTableToLog(SpawnTemplate.units[UnitID].callsign,1)
         end
       end
     end
