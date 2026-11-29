@@ -533,7 +533,7 @@ function SPAWN:NewFromTemplate( SpawnTemplate, SpawnTemplatePrefix, SpawnAliasPr
      --return nil
   --end
   if SpawnTemplatePrefix == nil or SpawnTemplatePrefix == "" then
-    BASE:I( "ERROR: in function NewFromTemplate, required parameter SpawnTemplatePrefix is not set" )
+    BASE:E( "ERROR: in function NewFromTemplate, required parameter SpawnTemplatePrefix is not set" )
     return nil
   end
 
@@ -814,8 +814,9 @@ function SPAWN:InitSTN(Octal)
     self:E("WARNING - STN "..tostring(Octal).." is not valid!")
     return self
   end
-  if _DATABASE.STNS[num] ~= nil then
-    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for ".._DATABASE.STNS[Octal])
+  -- FIX: _DATABASE.STNS is keyed by octal, not by decimal num
+  if _DATABASE.STNS[tonumber(Octal)] ~= nil then
+    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.STNS[tonumber(Octal)]))
   end
   return self
 end
@@ -832,8 +833,9 @@ function SPAWN:InitSADL(Octal)
     self:E("WARNING - SADL "..tostring(Octal).." is not valid!")
     return self
   end
-  if _DATABASE.SADL[num] ~= nil then
-    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for ".._DATABASE.SADL[Octal])
+  -- FIX: _DATABASE.SADL is keyed by octal, not by decimal num
+  if _DATABASE.SADL[tonumber(Octal)] ~= nil then
+    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.SADL[tonumber(Octal)]))
   end
   return self
 end
@@ -1234,17 +1236,42 @@ end
 -- @param #SPAWN self
 -- @param #number ID ID of the callsign enumerator, e.g. CALLSIGN.Tanker.Texaco - - resulting in e.g. Texaco-2-1
 -- @param #string Name Name of this callsign as it cannot be determined from the ID because of the dependency on the task type of the plane, and the plane type. E.g. "Texaco"
--- @param #number Minor Minor number, i.e. the unit number within the group, e.g 2 - resulting in e.g. Texaco-2-1
--- @param #number Major Major number, i.e. the group number of this name, e.g. 1 - resulting in e.g. Texaco-2-1
+-- @param #number Minor Minor number, i.e. the unit number within the group (callsign[3]), e.g. 1 - resulting in e.g. Texaco-2-1
+-- @param #number Major Major number, i.e. the group/flight number of this name (callsign[2]), e.g. 2 - resulting in e.g. Texaco-2-1
 -- @return #SPAWN self
 function SPAWN:InitCallSign(ID,Name,Minor,Major)
   local Name = Name or "Enfield"
   self.SpawnInitCallSign = true
-  self.SpawnInitCallSignID = ID or 1 
+  self.SpawnInitCallSignID = ID or 1
   self.SpawnInitCallSignMinor = Minor or 1
-  self.SpawnInitCallSignMajor = Major or 1 
+  self.SpawnInitCallSignMajor = Major or 1
   self.SpawnInitCallSignName=string.lower(Name):gsub("^%l", string.upper)
+  -- FIX: Groups may already have been prepared by an earlier Init call (e.g. InitLimit calls _Prepare()).
+  -- Apply the callsign to those templates as well, so the call order does not matter.
+  for _, SpawnGroup in pairs( self.SpawnGroups or {} ) do
+    if SpawnGroup.SpawnTemplate and not SpawnGroup.Spawned then
+      self:_ApplyInitCallSign( SpawnGroup.SpawnTemplate )
+    end
+  end
   return self
+end
+
+--- [Internal] Apply the blue callsign set by InitCallSign to a group template.
+-- @param #SPAWN self
+-- @param #table SpawnTemplate The group template.
+function SPAWN:_ApplyInitCallSign( SpawnTemplate )
+  for UnitID = 1, #SpawnTemplate.units do
+    local Callsign = SpawnTemplate.units[UnitID].callsign
+    if Callsign and type( Callsign ) ~= "number" then
+      local name = string.format( "%s%d%d", self.SpawnInitCallSignName, self.SpawnInitCallSignMajor, self.SpawnInitCallSignMinor )
+      Callsign[1] = self.SpawnInitCallSignID
+      Callsign[2] = self.SpawnInitCallSignMajor -- flight number
+      Callsign[3] = self.SpawnInitCallSignMinor -- unit number
+      Callsign["name"] = name
+      Callsign[4] = name
+      self:T( { "InitCallSign applied", SpawnTemplate.name, Callsign } )
+    end
+  end
 end
 
 --- [RED AIR only!] This method sets a specific callsign for a spawned group. 
@@ -1254,7 +1281,8 @@ end
 function SPAWN:InitCallSignRed(ID)
   self.SpawnInitCallSign = true
   self.SpawnInitCallSignID = ID or 100
-  self.SpawnInitCallSignRED = true 
+  self.SpawnInitCallSignRED = true
+  return self -- FIX: was missing, broke method chaining
 end
 
 --- This method sets a spawn position for the group that is different from the location of the template.
@@ -3526,7 +3554,7 @@ function SPAWN:_GetTemplate( SpawnTemplatePrefix )
   -- SpawnTemplate.SpawnCategoryID = self:_GetGroupCategoryID( SpawnTemplatePrefix )
   -- SpawnTemplate.SpawnCountryID = self:_GetGroupCountryID( SpawnTemplatePrefix )
 
-  self:T3( { SpawnTemplate } )
+  self:T( { SpawnTemplate } )
   return SpawnTemplate
 end
 
@@ -3544,7 +3572,7 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
 
   local SpawnTemplate
   if self.TweakedTemplate ~= nil and self.TweakedTemplate == true then
-    BASE:I( "WARNING: You are using a tweaked template." )
+    self:T( "WARNING: You are using a tweaked template." ) -- was BASE:I on every spawn
     SpawnTemplate = self.SpawnTemplate
     if self.MooseNameing == true then
       SpawnTemplate.name = self:SpawnGroupName( SpawnIndex )
@@ -3649,9 +3677,10 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
       end
       for UnitID = 1, #SpawnTemplate.units do
         SpawnTemplate.units[UnitID].callsign[1] = callsignnr
-        SpawnTemplate.units[UnitID].callsign[2] = UnitID
-        SpawnTemplate.units[UnitID].callsign[3] = "1"
-        SpawnTemplate.units[UnitID].callsign["name"] = tostring(callsignname)..tostring(UnitID).."1"
+        -- FIX: [2] = flight number, [3] = unit number (were swapped)
+        SpawnTemplate.units[UnitID].callsign[2] = 1
+        SpawnTemplate.units[UnitID].callsign[3] = UnitID
+        SpawnTemplate.units[UnitID].callsign["name"] = tostring(callsignname).."1"..tostring(UnitID)
         -- UTILS.PrintTableToLog(SpawnTemplate.units[UnitID].callsign,1) 
       end         
     else
@@ -3662,38 +3691,30 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
     end
   end
   
-  if self.SpawnInitCallSign then
+  if self.SpawnInitCallSign == true then
     if self.SpawnInitCallSignRED == true then
       for UnitID = 1, #SpawnTemplate.units do
         SpawnTemplate.units[UnitID].callsign = self.SpawnInitCallSignID
         self.SpawnInitCallSignID = self.SpawnInitCallSignID + 1
       end
     else
-      for UnitID = 1, #SpawnTemplate.units do
-        local Callsign = SpawnTemplate.units[UnitID].callsign
-        UTILS.PrintTableToLog({Callsign},1)
-        if Callsign and type( Callsign ) ~= "number" then
-          SpawnTemplate.units[UnitID].callsign[1] = self.SpawnInitCallSignID 
-          SpawnTemplate.units[UnitID].callsign[2] = self.SpawnInitCallSignMinor
-          SpawnTemplate.units[UnitID].callsign[3] = self.SpawnInitCallSignMajor
-          SpawnTemplate.units[UnitID].callsign["name"] = string.format("%s%d%d",self.SpawnInitCallSignName,self.SpawnInitCallSignMinor,self.SpawnInitCallSignMajor)
-          UTILS.PrintTableToLog(SpawnTemplate.units[UnitID].callsign,1)
-        end
-      end
+      self:_ApplyInitCallSign( SpawnTemplate )
     end
   end
   
   for UnitID = 1, #SpawnTemplate.units do
     local Callsign = SpawnTemplate.units[UnitID].callsign
     if Callsign then
-      if type( Callsign ) ~= "number" and not self.SpawnInitCallSign then -- blue callsign
-        -- UTILS.PrintTableToLog(Callsign,1)
-        Callsign[2] = ((SpawnIndex - 1) % 10) + 1
-        local CallsignName = SpawnTemplate.units[UnitID].callsign["name"] -- #string
-        CallsignName = string.match(CallsignName,"^(%a+)") -- 2.8 - only the part w/o numbers
-        local CallsignLen = CallsignName:len()
-        SpawnTemplate.units[UnitID].callsign[2] = UnitID
-        SpawnTemplate.units[UnitID].callsign["name"] = CallsignName:sub( 1, CallsignLen ) .. SpawnTemplate.units[UnitID].callsign[2] .. SpawnTemplate.units[UnitID].callsign[3]
+      if type( Callsign ) ~= "number" and self.SpawnInitCallSign ~= true then -- blue callsign
+        -- FIX: previously callsign[2] (flight number) was first set from SpawnIndex and then
+        -- overwritten with UnitID, so single-unit groups always ended up as <Name>11.
+        -- Keep the flight number [2] from the ME template, set the unit number [3] per unit.
+        local CallsignName = string.match( Callsign["name"] or "", "^(%a+)" ) -- 2.8 - only the part w/o numbers
+        Callsign[2] = Callsign[2] or 1
+        Callsign[3] = UnitID
+        if CallsignName then
+          Callsign["name"] = CallsignName .. Callsign[2] .. Callsign[3]
+        end
       elseif type( Callsign ) == "number" and self.SpawnInitCallSignRED ~= true then
         SpawnTemplate.units[UnitID].callsign = Callsign + SpawnIndex
       end
@@ -3716,8 +3737,8 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
           -- 5 digit octal with leading 0
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16
-            local num = UTILS.OctalToDecimal(octal)
-            if _DATABASE.STNS[num] ~= nil or UnitID > 1 then -- STN taken or next unit
+            -- FIX: _DATABASE.STNS is keyed by octal, not by decimal
+            if _DATABASE.STNS[tonumber(octal)] ~= nil or UnitID > 1 then -- STN taken or next unit
               octal = _DATABASE:GetNextSTN(octal,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16 = string.format("%05d",octal)
@@ -3739,10 +3760,10 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
         else
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN
-            local num = UTILS.OctalToDecimal(octal)
-            self.SpawnInitSADL = num -- we arrived here seeing that self.SpawnInitSADL == nil, but now that we have a SADL (num), we also need to set it to self.SpawnInitSADL in case
-                                     -- we need to get the next SADL from _DATABASE, or else UTILS.OctalToDecimal() will fail in GetNextSADL
-            if  _DATABASE.SADL[num] ~= nil or UnitID > 1 then -- SADL taken or next unit
+            -- We arrived here with self.SpawnInitSADL == nil; set it so GetNextSADL has a start value.
+            -- FIX: store the octal value (as InitSADL does), not the decimal one, and look up by octal.
+            self.SpawnInitSADL = tonumber(octal)
+            if  _DATABASE.SADL[tonumber(octal)] ~= nil or UnitID > 1 then -- SADL taken or next unit
               octal = _DATABASE:GetNextSADL(self.SpawnInitSADL,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN = string.format("%04d",octal)
