@@ -191,55 +191,37 @@ function VECTOR:NewFromVec(Vec)
   return vector
 end
 
---- Create a new VECTOR class instance from polar coordinates (r, phi).
+--- Create a horizontal VECTOR from polar coordinates.
 -- @param #VECTOR self
--- @param #number r Distance.
--- @param #number phi Angle in Degrees. Note that 0° corresponds to North, 90° East etc.
--- @return #VECTOR self
+-- @param #number r Distance from the origin in meters.
+-- @param #number phi Heading in degrees. North is 0 (+x), east is 90 (+z).
+-- @return #VECTOR A new vector with zero altitude.
 function VECTOR:NewFromPolar(r, phi)
 
-  -- Convert deg to rad.
-  local Phi=math.rad(phi)
+  local heading=math.rad(phi)
+  local x=r*math.cos(heading)
+  local z=r*math.sin(heading)
 
-  -- Polar coordinates. What we want in DCS is:
-  -- North: Phi=0   ==> x= 1, y= 0
-  -- East : Phi=90  ==> x= 0, y= 1
-  -- South: Phi=180 ==> x=-1, y= 0
-  -- West : Phi=270 ==> x= 0, y=-1
-  
-  -- sin(0)=0 sin(90)=1, sin(180)=0, sin(270)=-1 ==> y
-  -- cos(0)=1 cos(90)=0, cos(180)=-1, cos(270)=0 ==> x
-  
-  local x=r*math.cos(phi)
-  local y=r*math.sin(phi)
-  
-  -- Create new vector. As z is nil, the 2D character is taken care of.
-  local v=VECTOR:New(x, y)
-   
-  return self
+  return VECTOR:New(x, 0, z)
 end
 
---- Create a new VECTOR class instance from spherical coordinates (r, theta, phi).
+--- Create a VECTOR from spherical coordinates in the DCS coordinate system.
 -- @param #VECTOR self
--- @param #number r Distance in meters with r>=0.
--- @param #number theta Polar angle in Degrees measured from a fixed polar axis or zenith direction. This angle is in [0°, 180°].
--- @param #number phi Azimuthal angle in Degrees. This angle is in [0°, 360°).
--- @return #VECTOR self
+-- @param #number r Non-negative distance from the origin in meters.
+-- @param #number theta Angle from the upward y-axis in degrees, from 0 to 180.
+-- @param #number phi Heading in degrees in [0, 360). North is 0 (+x), east is 90 (+z).
+-- @return #VECTOR A new vector at the requested position.
 function VECTOR:NewFromSpherical(r, theta, phi)
 
-  local sinPhi=math.sin(math.rad(phi))
-  local cosPhi=math.cos(math.rad(phi))
-  local sinTheta=math.sin(math.rad(theta))
-  local cosTheta=math.cos(math.rad(theta))
+  local polarAngle=math.rad(theta)
+  local heading=math.rad(phi)
 
-  --TODO: Check x,y,z convention for DCS.
-  local x=r*sinTheta*cosPhi
-  local y=r*sinTheta*sinPhi
-  local z=r*cosTheta
-  
-  local v=VECTOR:New(x, y, z)
-   
-  return self
+  local horizontalDistance=r*math.sin(polarAngle)
+  local x=horizontalDistance*math.cos(heading)
+  local y=r*math.cos(polarAngle)
+  local z=horizontalDistance*math.sin(heading)
+
+  return VECTOR:New(x, y, z)
 end
 
 --- Get the directional vector that points from a given vector `a` to another given vector `b`.
