@@ -265,39 +265,42 @@ end
 -- @param #number Latitude Latitude in decimal degrees.
 -- @param #number Longitude Longitude in decimal degrees.
 -- @param #number Altitude (Optional) Altitude in meters. Default is the land height at the 2D position.
--- @return #VECTOR self
+-- @return #VECTOR A new vector at the requested position.
 function VECTOR:NewFromLLDD(Latitude, Longitude, Altitude)
 
-  -- Returns a point from latitude and longitude in the vec3 format.
   local vec3=coord.LLtoLO(Latitude, Longitude)
+  local vector=VECTOR:NewFromVec(vec3)
 
-  -- Convert vec3 to coordinate object.
-  self=VECTOR:NewFromVec(vec3)
-  
-  -- Adjust height
-  if Altitude then
-    self.y=Altitude
-  end
-
-  return self
+  return vector:SetY(Altitude)
 end
 
---- Creates a new VECTOR instance from given latitude and longitude in degrees, minutes and seconds (DMS).
--- **Note** that latitude and longitude are passed as strings and the characters `°`, `'` and `"` are important.
+local function dmsToDecimalDegrees(value)
+  local sign, degrees, minutes, seconds, hemisphere=value:match(
+    [[^%s*([+-]?)(%d+)%s*°%s*(%d+)%s*'%s*(%d+%.?%d*)%s*"%s*([NSEW]?)%s*$]])
+  assert(degrees and (sign=="" or hemisphere==""), "Expected a DMS coordinate with an optional sign or hemisphere suffix.")
+
+  local angle=tonumber(degrees)+tonumber(minutes)/60+tonumber(seconds)/3600
+  if sign=="-" or hemisphere=="S" or hemisphere=="W" then
+    angle=-angle
+  end
+
+  return angle
+end
+
+--- Create a new VECTOR from latitude and longitude in degrees, minutes, and seconds (DMS).
+-- Use a leading sign or a trailing hemisphere letter for direction.
 -- @param #VECTOR self
--- @param #string Latitude Latitude in DMS as string, e.g. "`42° 24' 14.3"`".
--- @param #string Longitude Longitude in DMS as string, e.g. "`42° 24' 14.3"`".
+-- @param #string Latitude Latitude in DMS, for example `42° 24' 14.3"N`.
+-- @param #string Longitude Longitude in DMS, for example `30° 15' 00"E`.
 -- @param #number Altitude (Optional) Altitude in meters. Default is the land height at the coordinate.
--- @return #VECTOR
+-- @return #VECTOR A new vector at the requested position.
 function VECTOR:NewFromLLDMS(Latitude, Longitude, Altitude)
 
-  local lat=UTILS.LLDMSstringToDD(Latitude)
-  local lon=UTILS.LLDMSstringToDD(Longitude)
-  
-  self=VECTOR:NewFromLLDD(lat, lon, Altitude)
+  local latitude=dmsToDecimalDegrees(Latitude)
+  local longitude=dmsToDecimalDegrees(Longitude)
 
-  return self
-end  
+  return VECTOR:NewFromLLDD(latitude, longitude, Altitude)
+end
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- User Functions
