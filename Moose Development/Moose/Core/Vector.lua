@@ -1061,7 +1061,7 @@ function VECTOR:GetWindVector(WithTurbulence)
     wind=atmosphere.getWind(vec3)
   end
   
-  local vector=VECTOR:New(wind)
+  local vector=VECTOR:NewFromVec(wind)
 
   return vector
 end
