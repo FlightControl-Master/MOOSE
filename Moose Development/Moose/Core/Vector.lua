@@ -1054,19 +1054,25 @@ function VECTOR:GetTemperaturAndPressure()
   return t,p
 end
 
+local smokeEffectId=0
+
+local function nextSmokeEffectName(effect, vectorId)
+  smokeEffectId=smokeEffectId+1
+  return string.format("Vector-%s-%d-%d", effect, vectorId, smokeEffectId)
+end
+
 --- Creates a smoke at this vector.
 -- @param #VECTOR self
 -- @param #number Color (Optional) Color of the smoke: 0=Green, 1=Red, 2=White, 3=Orange, 4=Blue. Default 0.
 -- @param #number Duration (Optional) Duration of the smoke in seconds. Default nil.
--- @return #string Name of the smoke object. Can be used to stop it. 
+-- @return #string Unique name of this smoke effect. Pass it to StopSmoke to stop the effect.
 function VECTOR:Smoke(Color, Duration)
 
   local vec3=self:GetVec3()
   
   Color=Color or 0
 
-  -- Create a name for the smoke object
-  local name=string.format("Vector-Smoke-%d", self.uid)
+  local name=nextSmokeEffectName("Smoke", self.uid)
   
   -- Create smoke at this position
   trigger.action.smoke(vec3, Color, name)
@@ -1094,7 +1100,7 @@ end
 -- @param #number Preset (Optional) Preset of smoke. Default `BIGSMOKEPRESET.LargeSmokeAndFire`.
 -- @param #number Density (Optional) Density between [0,1]. Default 0.5.
 -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
--- @return #string Name of the smoke. Can be used to stop it. 
+-- @return #string Unique name of this smoke and fire effect. Pass it to StopSmoke to stop the effect.
 function VECTOR:SmokeAndFire(Preset, Density, Duration)
 
   Preset=Preset or BIGSMOKEPRESET.LargeSmokeAndFire
@@ -1102,8 +1108,7 @@ function VECTOR:SmokeAndFire(Preset, Density, Duration)
 
   local vec3=self:GetVec3()
   
-  -- Get a name of this smoke & fire object
-  local name=string.format("Vector-Fire-%d", self.uid)
+  local name=nextSmokeEffectName("Fire", self.uid)
 
   trigger.action.effectSmokeBig(vec3, Preset, Density, name)
   
