@@ -541,28 +541,18 @@ function VECTOR:GetMGRS()
   return mgrs
 end
 
---- Get the difference of the heading of this vector w.
--- 
--- **Example 1:**
--- This vector has a heading of 90° (pointing East) and the other vector has a heading of 225° (pointing South-West),
--- we would optain a delta of 225°-90°=135°.
--- 
--- **Example 2:**
--- This vector has a heading of 180 (pointing South) and the other vector has a heading of 90° (pointing East),
--- we would optain a delta of 90°-180°=-90°.
--- 
+--- Get the shortest signed heading change from this vector to another vector.
+-- Positive values turn clockwise. A half-turn returns -180 degrees.
 -- @param #VECTOR self
--- @param #VECTOR Vector Vector to which the heading is requested.
--- @return #number Heading from this vector to the other vector in degrees.
+-- @param #VECTOR Vector The vector giving the target heading.
+-- @return #number Heading change in degrees in the range [-180, 180).
 function VECTOR:GetHeadingDelta(Vector)
 
-  local h1=self:GetHeading(false)
-  
-  local h2=Vector:GetHeading(false)
+  local fromHeading=self:GetHeading(false)
+  local toHeading=Vector:GetHeading(false)
+  local delta=toHeading-fromHeading
 
-  local delta=h2-h1
-  
-  return delta
+  return (delta+180)%360-180
 end
 
 --- Return an intermediate VECTOR between this and another given vector.
