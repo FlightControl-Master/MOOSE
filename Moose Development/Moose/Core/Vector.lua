@@ -953,25 +953,25 @@ function VECTOR:GetPathOnRoad(Vec)
 end
 
 
---- Get profile of the land between the two passed points.
+--- Get the terrain profile from this vector to the destination.
 -- @param #VECTOR self
--- @param #VECTOR Vec3 The 3D destination vector. If a 2D vector is passed, `y` is set to the land height.
--- @return Core.Pathline#PATHLINE Pathline with points of the profile.
-function VECTOR:GetProfile(Vec3)
+-- @param DCS#Vec3 Destination The destination as a Vec3 or VECTOR. A DCS#Vec2 uses the terrain height.
+-- @return Core.Pathline#PATHLINE The profile as a pathline, or nil if no profile is available.
+function VECTOR:GetProfile(Destination)
 
-  local vec3=self:GetVec3()
-
-  -- Get profile
-  local vec3s=land.profile(vec3, Vec3)
-
-  local profile=nil
-  if vec3s then
-  
-    profile=PATHLINE:NewFromVec3Array("Profile", vec3s)
-  
+  local origin=self:GetVec3()
+  local target=Destination
+  if Destination.z==nil then
+    -- Place the horizontal Vec2 destination at its terrain height.
+    target={x=Destination.x, y=land.getHeight(Destination), z=Destination.y}
   end
 
-  return profile
+  local points=land.profile(origin, target)
+  if points then
+    return PATHLINE:NewFromVec3Array("Profile", points)
+  end
+
+  return nil
 end
 
 --- Returns an intercept point at which a ray drawn from the this vector in the passed normalized direction for a specified distance.
