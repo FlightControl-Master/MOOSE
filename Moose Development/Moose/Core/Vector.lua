@@ -898,7 +898,7 @@ function VECTOR:GetSurfaceTypeName()
   
   local s=land.getSurfaceType(vec2)
   
-  for name,id in land.SurfaceType() do
+  for name,id in pairs(land.SurfaceType) do
     if id==s then
       return name
     end
