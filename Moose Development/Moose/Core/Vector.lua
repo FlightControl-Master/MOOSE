@@ -713,22 +713,23 @@ function VECTOR:Dot(Vec)
   return dot
 end
 
---- Calculate the rotation or cross product of this VECTOR with another vector. This function works for DCS#Vec2, DCS#Vec3, VECTOR, COORDINATE objects.
+--- Calculate the cross product of this VECTOR with another vector.
 -- @param #VECTOR self
--- @param DCS#Vec3 Vec The other vector. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
--- @return #VECTOR The cross product vector.
+-- @param DCS#Vec3 Vec The right-hand operand. Also accepts a DCS#Vec2, VECTOR, or COORDINATE.
+-- @return #VECTOR The cross product as a new vector. Both operands are unchanged.
 function VECTOR:Rot(Vec)
 
-  -- TODO:
-  local dot=self.x*Vec.x
-  if Vec.z then
-    dot=dot+self.y*Vec.y+self.z*Vec.z
-  else
-    -- Vec is 2D ==> we take its y-component for z.
-    dot=dot+self.z*Vec.y
+  local vx, vy, vz=Vec.x, Vec.y, Vec.z
+  if vz==nil then
+    -- Map a DCS Vec2 to the x-z plane at zero altitude.
+    vy, vz=0, vy
   end
-   
-  return dot
+
+  local x=self.y*vz-self.z*vy
+  local y=self.z*vx-self.x*vz
+  local z=self.x*vy-self.y*vx
+
+  return VECTOR:New(x, y, z)
 end
 
 
