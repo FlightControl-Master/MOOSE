@@ -910,12 +910,12 @@ end
 --- Check if a given vector has line of sight with this vector.
 -- @param #VECTOR self
 -- @param #VECTOR Vec The other vector.
--- @return #number Surface Type
+-- @return #boolean True if there is line of sight between the vectors.
 function VECTOR:IsVisible(Vec)
 
   local vec1=self:GetVec3()
   
-  local vec2={x=Vec.x, Vec.y, Vec.z}
+  local vec2={x=Vec.x, y=Vec.y, z=Vec.z}
   
   local los=land.isVisible(vec1, vec2)
 
