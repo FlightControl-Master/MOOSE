@@ -385,7 +385,7 @@ end
 --- Get the directional vector that points from another VECTOR `a` to this VECTOR.
 -- @param #VECTOR self
 -- @param #VECTOR a Vector a. This can also be given as any table with x,y and z components (z optional).
--- @return #VECTOR Directional vector from self to a.
+-- @return #VECTOR Directional vector from `a` to this vector.
 function VECTOR:GetDirectionalVectorFrom(a)
   
   local x=self.x-a.x
@@ -456,7 +456,7 @@ end
 -- @return #number Heading from this vector to the other vector in degrees.
 function VECTOR:GetHeadingTo(Vector)
 
-  -- Get directional vector from given vector to this vector.
+  -- Get directional vector from this vector to the given vector.
   local a=self:GetDirectionalVectorTo(Vector)
   
   -- Get heading of directional vector.
@@ -556,9 +556,10 @@ end
 
 
 
---- Set length/norm/magnitude of this vector.
+--- Set length/norm/magnitude of this vector. A zero vector stays zero.
 -- @param #VECTOR self
 -- @param #number Length Desired length of vector.
+-- @return #VECTOR self
 function VECTOR:SetLength(Length)
 
   -- Normalize this vector to a length of 1.
@@ -758,9 +759,9 @@ end
 
 --- Rotate the VECTOR clockwise in the 2D (x,z) plane.
 -- @param #VECTOR self
--- @param #number Angle (Optional) Rotation angle in degrees). Default 0.
+-- @param #number Angle (Optional) Rotation angle in degrees. Default 0.
 -- @param #boolean Copy Create a copy of the VECTOR so the original stays unchanged.
--- @return #VECTOR The translated vector or a copy of it.
+-- @return #VECTOR The rotated vector or a rotated copy of it.
 function VECTOR:Rotate2D(Angle, Copy)
 
   -- Angle in rad.
