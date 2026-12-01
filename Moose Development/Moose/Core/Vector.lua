@@ -1025,17 +1025,26 @@ function VECTOR:GetWindVector(WithTurbulence)
   return vector
 end
 
---- Returns a temperature and pressure at this vector.
+--- Returns the temperature and pressure at this vector.
 -- @param #VECTOR self
--- @return #number Temperatur in Kelvin.
+-- @return #number Temperature in Kelvin.
 -- @return #number Pressure in Pascals.
-function VECTOR:GetTemperaturAndPressure()
+function VECTOR:GetTemperatureAndPressure()
 
   local vec3=self:GetVec3()
 
   local t,p=atmosphere.getTemperatureAndPressure(vec3)
 
   return t,p
+end
+
+--- Returns the temperature and pressure at this vector.
+-- Kept for compatibility. Use @{#VECTOR.GetTemperatureAndPressure} instead.
+-- @param #VECTOR self
+-- @return #number Temperature in Kelvin.
+-- @return #number Pressure in Pascals.
+function VECTOR:GetTemperaturAndPressure()
+  return self:GetTemperatureAndPressure()
 end
 
 local smokeEffectId=0
