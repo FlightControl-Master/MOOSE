@@ -428,8 +428,9 @@ do -- SET_BASE
     
     if not SetToAdd then return self end
     
-    for _,ObjectB in pairs(SetToAdd.Set) do
-      self:AddObject(ObjectB)
+    -- Use the names of the other set. Not every object has an ObjectName, e.g. zones.
+    for ObjectName,ObjectB in pairs(SetToAdd.Set) do
+      self:Add(ObjectName, ObjectB)
     end
 
     return self
@@ -444,13 +445,9 @@ do -- SET_BASE
 
     local union = SET_BASE:New()
 
-    for _, ObjectA in pairs(self.Set) do
-      union:AddObject(ObjectA)
-    end
-
-    for _, ObjectB in pairs(SetB.Set) do
-      union:AddObject(ObjectB)
-    end
+    -- Use the names of the sets. Not every object has an ObjectName, e.g. zones.
+    union:AddSet(self)
+    union:AddSet(SetB)
 
     return union
   end
@@ -463,11 +460,10 @@ do -- SET_BASE
 
     local intersection=SET_BASE:New()
 
-    local union=self:GetSetUnion(SetB)
-
-    for _,Object in pairs(union.Set) do
-      if self:IsIncludeObject(Object) and SetB:IsIncludeObject(Object) then
-        intersection:AddObject(Object)
+    -- Check the membership by name. The filters of the sets do not tell, which objects are in the sets.
+    for ObjectName,Object in pairs(self.Set) do
+      if SetB.Set[ObjectName] then
+        intersection:Add(ObjectName, Object)
       end
     end
 
@@ -480,26 +476,28 @@ do -- SET_BASE
   -- @return Core.Set#SET_BASE The set of objects that are in set *B* but **not** in this set *A*.
   function SET_BASE:GetSetComplement(SetB)
 
-    local complement = self:GetSetUnion(SetB)
-    local intersection = self:GetSetIntersection(SetB)
+    local complement = SET_BASE:New()
 
-    for _,Object in pairs(intersection.Set) do
-        complement:Remove(Object.ObjectName,true)
+    -- Objects of set B, which are not in this set A.
+    for ObjectName,Object in pairs(SetB.Set) do
+      if not self.Set[ObjectName] then
+        complement:Add(ObjectName, Object)
+      end
     end
 
     return complement
   end
 
-  --- Compare two sets.
+  --- Merge the objects of SetB, which pass the filters of SetA, into SetA.
   -- @param #SET_BASE self
-  -- @param Core.Set#SET_BASE SetA First set.
+  -- @param Core.Set#SET_BASE SetA First set. The objects are added to this set.
   -- @param Core.Set#SET_BASE SetB Set to be merged into first set.
-  -- @return Core.Set#SET_BASE The set of objects that are included in SetA and SetB.
+  -- @return Core.Set#SET_BASE SetA, which now also contains the objects of SetB passing the filters of SetA.
   function SET_BASE:CompareSets(SetA, SetB)
 
-    for _, ObjectB in pairs(SetB.Set) do
+    for ObjectName, ObjectB in pairs(SetB.Set) do
       if SetA:IsIncludeObject(ObjectB) then
-        SetA:Add(ObjectB)
+        SetA:Add(ObjectName, ObjectB)
       end
     end
 
