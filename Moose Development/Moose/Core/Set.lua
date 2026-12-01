@@ -257,8 +257,9 @@ do -- SET_BASE
   -- @param #boolean ReplaceDash If `true`, dashes are not used as regex.
   -- @return #boolean Returns `true`, if the pattern is contained in the name and false otherwise.
   function SET_BASE:_SearchPattern(Name, Pattern, NoRegex, ReplaceDash)
-    NoRegex=NoRegex or self.filterNoRegex
-    ReplaceDash=ReplaceDash or self.filterReplaceDash
+    -- Use nil checks, so that an explicit false is not overridden by the set defaults.
+    if NoRegex == nil then NoRegex = self.filterNoRegex end
+    if ReplaceDash == nil then ReplaceDash = self.filterReplaceDash end
     if ReplaceDash==true and NoRegex ~= true then
       -- Not sure why "-" is replaced by "%-" ?! - So we can still match group names with a dash in them
       -- reason is that the string is interpreted as a pattern and "-" is a special character then. For interpreting it as a string, fourth parameter needs to be set to true.
@@ -271,11 +272,12 @@ do -- SET_BASE
   ---Set Regex Options for FilterPrefix function.
   -- @param #SET_BASE self
   -- @param #boolean NoRegex If true, switch off Regex pattern matching for FilterPrefixes.
-  -- @param #boolean ReplaceDash If false, switch off dash "-" replacement in strings for FilterPrefixes.
+  -- @param #boolean ReplaceDash If false, switch off dash "-" replacement in strings for FilterPrefixes. Default `true`.
   -- @return #SET_BASE self
   function SET_BASE:FilterSetRegex(NoRegex,ReplaceDash)
     if NoRegex ~= nil then self.filterNoRegex = NoRegex end
-    self.filterReplaceDash = ReplaceDash or true
+    if ReplaceDash == nil then ReplaceDash = true end
+    self.filterReplaceDash = ReplaceDash
     return self
   end
 
@@ -539,6 +541,9 @@ do -- SET_BASE
     for _,_ind in pairs(self.Index) do
       tablemax = tablemax + 1
     end
+    if tablemax == 0 then
+      return nil
+    end
     --local tablemax = table.maxn(self.Index)
     local RandomItem = self.Set[self.Index[math.random(1,tablemax)]]
     --self:T3({ RandomItem })
@@ -554,6 +559,9 @@ do -- SET_BASE
     for _,_obj in pairs(self.Set) do
       tablemax = tablemax + 1
       sorted[tablemax] = _obj
+    end
+    if tablemax == 0 then
+      return nil
     end
     --local tablemax = table.maxn(self.Index)
     --local RandomItem = self.Set[self.Index[math.random(1,tablemax)]]
@@ -642,8 +650,9 @@ do -- SET_BASE
   -- @return #SET_BASE self
   function SET_BASE:FilterClear()
   
+    -- Remove the filters completely. An empty table would still count as an active filter that matches nothing.
     for key,value in pairs(self.Filter) do
-      self.Filter[key]={}
+      self.Filter[key]=nil
     end
 
     return self
@@ -804,6 +813,24 @@ do -- SET_BASE
 
   -- Iterators
 
+  --- [Internal] Calls a condition function with its arguments followed by the object.
+  -- @param #function Function The condition function.
+  -- @param #table FunctionArguments (Optional) Arguments passed to the function before the object.
+  -- @param Core.Base#BASE Object The object passed as last argument.
+  -- @return #boolean The result of the condition function.
+  local function _CallConditionFunction(Function, FunctionArguments, Object)
+    local Arguments = {}
+    local n = 0
+    if FunctionArguments then
+      n = FunctionArguments.n or #FunctionArguments
+      for i = 1, n do
+        Arguments[i] = FunctionArguments[i]
+      end
+    end
+    Arguments[n + 1] = Object
+    return Function(unpack(Arguments, 1, n + 1))
+  end
+
   --- Iterate the SET_BASE and derived classes and call an iterator function for the given SET_BASE, providing the Object for each element within the set and optional parameters.
   -- @param #SET_BASE self
   -- @param #function IteratorFunction The function that will be called.
@@ -824,7 +851,7 @@ do -- SET_BASE
         local Object = ObjectData
         --self:T3(Object)
         if Function then
-          if Function(unpack(FunctionArguments or {}), Object) == true then
+          if _CallConditionFunction(Function, FunctionArguments, Object) == true then
             IteratorFunction(Object, unpack(arg))
           end
         else
@@ -881,7 +908,7 @@ do -- SET_BASE
         local Object = ObjectData
         --self:T3(Object)
         if Function then
-          if Function(unpack(FunctionArguments), Object) == true then
+          if _CallConditionFunction(Function, FunctionArguments, Object) == true then
             IteratorFunction(Object, unpack(arg))
           end
         else
@@ -2705,10 +2732,10 @@ do -- SET_UNIT
 
     local AliveSet = SET_UNIT:New()
 
-    -- Clean the Set before returning with only the alive Groups.
-    for GroupName, GroupObject in pairs(self.Set) do       
-      if GroupObject and GroupObject:IsAlive() then      
-        AliveSet[GroupName] = GroupObject
+    -- Fill the new set with the alive units only.
+    for UnitName, UnitObject in pairs(self.Set) do
+      if UnitObject and UnitObject:IsAlive() then
+        AliveSet:Add(UnitName, UnitObject)
       end
     end
 
@@ -4385,14 +4412,24 @@ do -- SET_CLIENT
 
   --- Remove CLIENT(s) from SET_CLIENT.
   -- @param Core.Set#SET_CLIENT self
-  -- @param Wrapper.Client#CLIENT RemoveClientNames A single object or an array of CLIENT objects.
+  -- @param #table RemoveClientNames A single client name or CLIENT object, or an array of client names or CLIENT objects.
   -- @return self
   function SET_CLIENT:RemoveClientsByName(RemoveClientNames)
 
-    local RemoveClientNamesArray = (type(RemoveClientNames) == "table") and RemoveClientNames or { RemoveClientNames }
+    -- A single CLIENT object is a table as well, so check for a class instance first.
+    local RemoveClientNamesArray = RemoveClientNames
+    if type(RemoveClientNames) ~= "table" or RemoveClientNames.ClassName then
+      RemoveClientNamesArray = { RemoveClientNames }
+    end
 
-    for RemoveClientID, RemoveClientName in pairs(RemoveClientNamesArray) do
-      self:Remove(RemoveClientName.ClientName)
+    for RemoveClientID, RemoveClient in pairs(RemoveClientNamesArray) do
+      local RemoveClientName = RemoveClient
+      if type(RemoveClient) == "table" then
+        RemoveClientName = RemoveClient.ClientName
+      end
+      if RemoveClientName then
+        self:Remove(RemoveClientName)
+      end
     end
 
     return self
@@ -5961,9 +5998,9 @@ do -- SET_ZONE
 
   --- Get a random zone from the set.
   -- @param #SET_ZONE self
-  -- @param #number margin Number of tries to find a zone
+  -- @param #number margin (Optional) Number of tries to find a zone. Default 100.
   -- @return Core.Zone#ZONE_BASE The random Zone.
-  -- @return #nil if no zone in the collection.
+  -- @return #nil if no zone in the collection or no zone was selected within margin tries.
   function SET_ZONE:GetRandomZone(margin)
 
     local margin = margin or 100
@@ -5975,8 +6012,9 @@ do -- SET_ZONE
       -- Loop until a zone has been found.
       -- The :GetZoneMaybe() call will evaluate the probability for the zone to be selected.
       -- If the zone is not selected, then nil is returned by :GetZoneMaybe() and the loop continues!
+      -- Stop after margin tries, so that zones with a low or zero probability cannot block the loop.
       local counter = 0
-      while (not ZoneFound) or (counter < margin) do
+      while (not ZoneFound) and (counter < margin) do
         local ZoneRandom = math.random(1, #Index)
         ZoneFound = self.Set[Index[ZoneRandom]]:GetZoneMaybe()
         counter = counter + 1
@@ -6517,10 +6555,12 @@ do -- SET_ZONE_GOAL
 
   --- Get a random zone from the set.
   -- @param #SET_ZONE_GOAL self
+  -- @param #number margin (Optional) Number of tries to find a zone. Default 100.
   -- @return Core.Zone#ZONE_BASE The random Zone.
-  -- @return #nil if no zone in the collection.
-  function SET_ZONE_GOAL:GetRandomZone()
+  -- @return #nil if no zone in the collection or no zone was selected within margin tries.
+  function SET_ZONE_GOAL:GetRandomZone(margin)
 
+    local margin = margin or 100
     if self:Count() ~= 0 then
 
       local Index = self.Index
@@ -6529,9 +6569,12 @@ do -- SET_ZONE_GOAL
       -- Loop until a zone has been found.
       -- The :GetZoneMaybe() call will evaluate the probability for the zone to be selected.
       -- If the zone is not selected, then nil is returned by :GetZoneMaybe() and the loop continues!
-      while not ZoneFound do
+      -- Stop after margin tries, so that zones with a low or zero probability cannot block the loop.
+      local counter = 0
+      while (not ZoneFound) and (counter < margin) do
         local ZoneRandom = math.random(1, #Index)
         ZoneFound = self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+        counter = counter + 1
       end
 
       return ZoneFound
@@ -6844,9 +6887,12 @@ do -- SET_OPSZONE
 
   --- Get a random zone from the set.
   -- @param #SET_OPSZONE self
+  -- @param #number margin (Optional) Number of tries to find a zone. Default 100.
   -- @return Ops.OpsZone#OPSZONE The random Zone.
-  function SET_OPSZONE:GetRandomZone()
+  -- @return #nil if no zone in the collection or no zone was selected within margin tries.
+  function SET_OPSZONE:GetRandomZone(margin)
 
+    local margin = margin or 100
     if self:Count() ~= 0 then
 
       local Index = self.Index
@@ -6855,9 +6901,12 @@ do -- SET_OPSZONE
       -- Loop until a zone has been found.
       -- The :GetZoneMaybe() call will evaluate the probability for the zone to be selected.
       -- If the zone is not selected, then nil is returned by :GetZoneMaybe() and the loop continues!
-      while not ZoneFound do
+      -- Stop after margin tries, so that zones with a low or zero probability cannot block the loop.
+      local counter = 0
+      while (not ZoneFound) and (counter < margin) do
         local ZoneRandom = math.random(1, #Index)
         ZoneFound = self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+        counter = counter + 1
       end
 
       return ZoneFound
@@ -6925,9 +6974,8 @@ do -- SET_OPSZONE
   -- @return #SET_OPSZONE self
   function SET_OPSZONE:FilterClear()
   
-    local parent=self:GetParent(self, SET_OPSZONE) --#SET_BASE
-
-    parent:FilterClear()
+    -- Clear the filters of this set instance.
+    SET_BASE.FilterClear(self)
 
     return self
   end  
