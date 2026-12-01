@@ -8673,15 +8673,13 @@ do -- SET_DYNAMICCARGO
     return self
   end
   
-   --- Handles the remove event for dynamic cargo set.
+  --- Handles the remove event for dynamic cargo set.
   -- @param #SET_DYNAMICCARGO self
   -- @param Core.Event#EVENTDATA Event
   function SET_DYNAMICCARGO:_EventHandlerDCRemove(Event)
-    if Event.IniDCSUnitName then
-      local ObjectName, Object = self:FindInDatabase(Event)
-      if ObjectName then
-        self:Remove(ObjectName)
-      end
+    -- The removed cargo may no longer have a DCS object. The event always carries the cargo name.
+    if Event.IniDynamicCargoName then
+      self:Remove(Event.IniDynamicCargoName)
     end
     
     return self
@@ -8692,9 +8690,9 @@ do -- SET_DYNAMICCARGO
   -- @param #SET_DYNAMICCARGO self
   -- @param Core.Event#EVENTDATA Event
   -- @return #string The name of the DYNAMICCARGO
-  -- @return Wrapper.DynamicCargo#DYNAMICCARGO The DYNAMICCARGO object
+  -- @return Wrapper.DynamicCargo#DYNAMICCARGO The DYNAMICCARGO object or `nil` if it is not in the database.
   function SET_DYNAMICCARGO:FindInDatabase(Event)
-    return Event.IniDCSUnitName, self.Set[Event.IniDCSUnitName]
+    return Event.IniDynamicCargoName, self.Database[Event.IniDynamicCargoName]
   end
   
   --- Set filter timer interval for FilterZones if using active filtering with FilterStart().
@@ -8729,7 +8727,7 @@ do -- SET_DYNAMICCARGO
     self:ForEach(
       function(cargo)
         if cargo and cargo.Owner then
-          table.insert(owners, cargo.Owner, cargo.Owner)
+          owners[cargo.Owner] = cargo.Owner
         end
       end
   )  
@@ -8744,7 +8742,7 @@ do -- SET_DYNAMICCARGO
     self:ForEach(
       function(cargo)
         if cargo and cargo.warehouse then
-          table.insert(owners, cargo.StaticName, cargo.warehouse)
+          owners[cargo.StaticName] = cargo.warehouse
         end
       end
   )  
@@ -8761,7 +8759,7 @@ do -- SET_DYNAMICCARGO
         if cargo and cargo.Owner then
           local client = CLIENT:FindByPlayerName(cargo.Owner)
           if client then
-            table.insert(owners, cargo.Owner, client)
+            owners[cargo.Owner] = client
           end
         end
       end
