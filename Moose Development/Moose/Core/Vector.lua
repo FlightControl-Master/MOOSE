@@ -259,21 +259,8 @@ function VECTOR:NewFromLLDD(Latitude, Longitude, Altitude)
   return vector:SetY(Altitude)
 end
 
-local function dmsToDecimalDegrees(value)
-  local sign, degrees, minutes, seconds, hemisphere=value:match(
-    [[^%s*([+-]?)(%d+)%s*°%s*(%d+)%s*'%s*(%d+%.?%d*)%s*"%s*([NSEW]?)%s*$]])
-  assert(degrees and (sign=="" or hemisphere==""), "Expected a DMS coordinate with an optional sign or hemisphere suffix.")
-
-  local angle=tonumber(degrees)+tonumber(minutes)/60+tonumber(seconds)/3600
-  if sign=="-" or hemisphere=="S" or hemisphere=="W" then
-    angle=-angle
-  end
-
-  return angle
-end
-
 --- Create a new VECTOR from latitude and longitude in degrees, minutes, and seconds (DMS).
--- Use a leading sign or a trailing hemisphere letter for direction.
+-- Use a leading sign or a trailing hemisphere letter for direction. See @{Utilities.Utils#UTILS.LLDMSstringToDD} for the format.
 -- @param #VECTOR self
 -- @param #string Latitude Latitude in DMS, for example `42° 24' 14.3"N`.
 -- @param #string Longitude Longitude in DMS, for example `30° 15' 00"E`.
@@ -281,8 +268,8 @@ end
 -- @return #VECTOR A new vector at the requested position.
 function VECTOR:NewFromLLDMS(Latitude, Longitude, Altitude)
 
-  local latitude=dmsToDecimalDegrees(Latitude)
-  local longitude=dmsToDecimalDegrees(Longitude)
+  local latitude=UTILS.LLDMSstringToDD(Latitude)
+  local longitude=UTILS.LLDMSstringToDD(Longitude)
 
   return VECTOR:NewFromLLDD(latitude, longitude, Altitude)
 end
