@@ -446,7 +446,7 @@ do -- COORDINATE
 
     -- Adjust height
     if altitude==nil then
-      _coord.y=self:GetLandHeight()
+      _coord.y=_coord:GetLandHeight()
     else
       _coord.y=altitude
     end
