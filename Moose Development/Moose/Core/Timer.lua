@@ -21,7 +21,7 @@
 -- @field #number tid Timer ID returned by the DCS API function.
 -- @field #number uid Unique ID of the timer.
 -- @field #function func Timer function.
--- @field #table para Parameters passed to the timer function.
+-- @field #table para Parameters passed to the timer function, with their count in `n`.
 -- @field #number Tstart Relative start time in seconds.
 -- @field #number Tstop Relative stop time in seconds.
 -- @field #number dT Time interval between function calls in seconds.
@@ -134,8 +134,8 @@ function TIMER:New(Function, ...)
   -- Function to call.
   self.func=Function
   
-  -- Function arguments.
-  self.para=arg or {}
+  -- Function arguments, including trailing nil values.
+  self.para={ n=select("#", ...), ... }
   
   -- Number of function calls.
   self.ncalls=0
@@ -279,7 +279,7 @@ end
 function TIMER:_Function(time)
 
   -- Call function.
-  self.func(unpack(self.para))
+  self.func(unpack(self.para, 1, self.para.n))
   
   -- Increase number of calls.
   self.ncalls=self.ncalls+1
