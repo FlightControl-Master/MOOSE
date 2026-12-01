@@ -3861,6 +3861,20 @@ do -- SET_STATIC
     return self
   end
 
+  --- Stops the filtering.
+  -- @param #SET_STATIC self
+  -- @return #SET_STATIC self
+  function SET_STATIC:FilterStop()
+
+    if _DATABASE then
+      self:UnHandleEvent(EVENTS.Birth)
+      self:UnHandleEvent(EVENTS.Dead)
+      self:UnHandleEvent(EVENTS.UnitLost)
+    end
+
+    return self
+  end
+
   --- Iterate the SET_STATIC and count how many STATICSs are alive.
   -- @param #SET_STATIC self
   -- @return #number The number of UNITs alive.
@@ -4692,7 +4706,8 @@ do -- SET_CLIENT
       self:UnHandleEvent(EVENTS.Birth)
       self:UnHandleEvent(EVENTS.Dead)
       self:UnHandleEvent(EVENTS.Crash)
-      --self:UnHandleEvent(EVENTS.PlayerEnterUnit)
+      -- PlayerEnterUnit is only handled for CA slots, see HandleCASlots().
+      self:UnHandleEvent(EVENTS.PlayerEnterUnit)
       self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
       
       if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
@@ -4714,6 +4729,10 @@ do -- SET_CLIENT
       self:HandleEvent(EVENTS.Crash, self._EventOnDeadOrCrash)
       --self:HandleEvent(EVENTS.PlayerEnterUnit, self._EventPlayerEnterUnit)
       self:HandleEvent(EVENTS.PlayerLeaveUnit, self._EventPlayerLeaveUnit)
+      if self.HandleCASlotsEnabled then
+        -- Subscribe again after FilterStop(), if CA slots are handled.
+        self:HandleEvent(EVENTS.PlayerEnterUnit, self._EventPlayerEnterUnit)
+      end
       --self:SetEventPriority(1)
       if self.Filter.Zones then
         -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
@@ -4768,6 +4787,8 @@ do -- SET_CLIENT
   -- @param #SET_CLIENT self
   -- @return #SET_CLIENT self
   function SET_CLIENT:HandleCASlots()
+    -- Remember the CA slot handling, so that FilterStart() subscribes again after FilterStop().
+    self.HandleCASlotsEnabled = true
     self:HandleEvent(EVENTS.PlayerEnterUnit,self._EventPlayerEnterUnit)
     --self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventPlayerLeaveUnit) -- Already set in :FilterStart()
     self:FilterFunction(function(client) if client and client:IsAlive() and client:IsGround() then return true else return false end end)
@@ -5722,6 +5743,19 @@ do -- SET_AIRBASE
           self:RemoveAirbasesByName(ObjectName)
         end
       end
+    end
+
+    return self
+  end
+
+  --- Stops the filtering.
+  -- @param #SET_AIRBASE self
+  -- @return #SET_AIRBASE self
+  function SET_AIRBASE:FilterStop()
+
+    if _DATABASE then
+      self:UnHandleEvent(EVENTS.BaseCaptured)
+      self:UnHandleEvent(EVENTS.Dead)
     end
 
     return self
@@ -7691,6 +7725,22 @@ do -- SET_OPSGROUP
       self:HandleEvent(EVENTS.Crash, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.RemoveUnit, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
+    end
+
+    return self
+  end
+
+  --- Stops the filtering.
+  -- @param #SET_OPSGROUP self
+  -- @return #SET_OPSGROUP self
+  function SET_OPSGROUP:FilterStop()
+
+    if _DATABASE then
+      self:UnHandleEvent(EVENTS.Birth)
+      self:UnHandleEvent(EVENTS.Dead)
+      self:UnHandleEvent(EVENTS.Crash)
+      self:UnHandleEvent(EVENTS.RemoveUnit)
+      self:UnHandleEvent(EVENTS.UnitLost)
     end
 
     return self
