@@ -50,7 +50,12 @@
 --     local mytimer=TIMER:New(myfunction, a, b)
 --     
 -- The first parameter *func* is the function that is called followed by the necessary comma separated parameters that are passed to that function.
--- All parameters are passed, including `nil` values.
+-- All parameters are passed, including `nil` values. The function receives only these parameters, neither the timer nor the current time.
+-- Its return value is ignored. Unlike @{Core.Scheduler#SCHEDULER}, returning `false` does not stop the timer.
+--
+-- To call a method of an object, pass the method and the object as first parameter
+--
+--     self.timerStatus=TIMER:New(self._Status, self)
 -- 
 -- ## Starting the Timer
 -- 
@@ -60,9 +65,10 @@
 --     
 -- where
 -- 
--- * *Tstart* is the relative start time in seconds. In the example, the first function call happens after 5 sec.
+-- * *Tstart* is the delay in seconds until the first function call. In the example, the first function call happens after 5 sec.
 -- * *dT* is the time interval between function calls in seconds. Above, the function is called once per second.
--- * *Duration* is the duration in seconds after which the timer is stopped. This is relative to the start time. Here, the timer will run for 20 seconds.
+-- * *Duration* is the duration in seconds after which the timer is stopped. This is relative to the first function call.
+--   A call that falls exactly on the end is still made. In the example, the function is called at 5, 6, ..., 25 seconds, i.e. 21 times.
 --  
 -- Note that
 -- 
@@ -74,13 +80,22 @@
 -- 
 --     mytimer:Start(3)            -- Will call the function once after 3 seconds.
 --     mytimer:Start(nil, 0.5)     -- Will call right now and then every 0.5 sec until all eternity.
---     mytimer:Start(nil, 2.0, 20) -- Will call right now and then every 2.0 sec for 20 sec.
+--     mytimer:Start(nil, 2.0, 20) -- Will call right now and then every 2.0 sec for 20 sec, i.e. 11 times.
 --     mytimer:Start(1.0, nil, 10) -- Does not make sense as the function is only called once anyway.
 --
--- The interval *dT* is at least one millisecond.
+-- The interval *dT* is at least one millisecond. DCS calls scheduled functions at most once per millisecond of mission time, so smaller intervals are not possible.
 --
 -- Calling @{#TIMER.Start} on a running timer replaces the current run. The new run starts with its own duration and call counter.
 -- The timer can also be restarted from within its function.
+--
+-- The @{#TIMER.StartIf}(*Condition*, *Tstart*, *dT*, *Duration*) function starts the timer only if *Condition* is `true`, e.g. for debug output.
+--
+-- ## Changing the Interval
+--
+-- The interval can be changed with the @{#TIMER.SetTimeInterval}(*dT*) function, also while the timer is running.
+-- The new interval applies after the next function call.
+--
+--     mytimer:SetTimeInterval(5)
 --
 -- ## Stopping the Timer
 --
@@ -89,9 +104,20 @@
 --     mytimer:Stop()
 --
 -- If the optional parameter *Delay* is specified, the timer is stopped after *Delay* seconds. No function call happens after that time.
--- The timer can also be stopped from within its function.
 --
--- If the function raises an error, the error is written to the DCS log together with the timer id and the timer is stopped.
+-- The timer can also be stopped from within its function. The function needs access to the timer for that, e.g.
+--
+--     local mytimer
+--     mytimer=TIMER:New(function()
+--       if MyMissionIsDone() then
+--         mytimer:Stop()
+--       end
+--     end)
+--     mytimer:Start(1, 10)
+--
+-- The @{#TIMER.IsRunning}() function returns `true` while the timer is started and not stopped.
+--
+-- If the function raises an error, the error is written to the DCS log together with the timer id and a traceback, and the timer is stopped.
 --
 -- ## Limit Function Calls
 --
@@ -99,7 +125,7 @@
 -- 
 --     mytimer:SetMaxFunctionCalls(20)
 --
--- where *Nmax* is the number of calls after which the timer is stopped, here 20. The calls are counted per run.
+-- where *Nmax* is the number of calls after which the timer is stopped, here 20. The calls are counted per run. Passing `nil` removes the limit.
 -- 
 -- For example,
 -- 
@@ -135,8 +161,8 @@ TIMER.version="0.3.0"
 
 --- Create a new TIMER object.
 -- @param #TIMER self
--- @param #function Function The function to call.
--- @param ... Parameters passed to the function if any.
+-- @param #function Function The function to call. Its return value is ignored.
+-- @param ... Parameters passed to the function if any, including `nil` values.
 -- @return #TIMER self
 function TIMER:New(Function, ...)
 
@@ -174,7 +200,7 @@ end
 
 --- Start TIMER object. A running timer is stopped first, and the new run starts with a reset call counter and stop time.
 -- @param #TIMER self
--- @param #number Tstart Relative start time in seconds.
+-- @param #number Tstart (Optional) Delay in seconds until the first function call. Default and minimum is one millisecond.
 -- @param #number dT Interval between function calls in seconds, at least one millisecond. If not specified `nil`, the function is called only once.
 -- @param #number Duration Time in seconds for how long the timer is running. If not specified `nil`, the timer runs forever or until stopped manually by the `TIMER:Stop()` function.
 -- @return #TIMER self
@@ -231,8 +257,8 @@ end
 --- Start TIMER object if a condition is met. Useful for e.g. debugging.
 -- @param #TIMER self
 -- @param #boolean Condition Must be true for the TIMER to start
--- @param #number Tstart Relative start time in seconds.
--- @param #number dT Interval between function calls in seconds. If not specified `nil`, the function is called only once.
+-- @param #number Tstart (Optional) Delay in seconds until the first function call. Default and minimum is one millisecond.
+-- @param #number dT Interval between function calls in seconds, at least one millisecond. If not specified `nil`, the function is called only once.
 -- @param #number Duration Time in seconds for how long the timer is running. If not specified `nil`, the timer runs forever or until stopped manually by the `TIMER:Stop()` function.
 -- @return #TIMER self
 function TIMER:StartIf(Condition,Tstart, dT, Duration)
@@ -284,9 +310,9 @@ function TIMER:Stop(Delay)
   return self
 end
 
---- Set max number of function calls. When the function has been called this many times, the TIMER is stopped.
+--- Set max number of function calls. When the function has been called this many times in the current run, the TIMER is stopped.
 -- @param #TIMER self
--- @param #number Nmax Set number of max function calls.
+-- @param #number Nmax Max number of function calls per run. If `nil`, there is no limit.
 -- @return #TIMER self
 function TIMER:SetMaxFunctionCalls(Nmax)
   self.ncallsMax=Nmax
