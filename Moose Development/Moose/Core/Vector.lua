@@ -1215,25 +1215,27 @@ end
 -- @param #string MarkText Free format text that shows the marking clarification.
 -- @param #number Recipient (Optional) Recipient of the mark: -1=All (default), 0=Neutral, 1=Red, 2=Blue. Can also be a `GROUP` object.
 -- @param #boolean ReadOnly (Optional) Mark is readonly and cannot be removed by users. Default false.
--- @return #number Mark ID.
+-- @return #number Mark ID, or nil if the recipient is unknown.
 function VECTOR:Mark(MarkText, Recipient, ReadOnly)
 
   Recipient=Recipient or -1
 
   if type(Recipient)=="number" then
-  
+
+    local sides={[0]=coalition.side.NEUTRAL, [1]=coalition.side.RED, [2]=coalition.side.BLUE}
+    if Recipient~=-1 and sides[Recipient]==nil then
+      env.error(string.format("VECTOR.Mark: Unknown recipient %s. Expected -1, 0, 1, 2 or a GROUP.", tostring(Recipient)))
+      return nil
+    end
+
     local MarkID = UTILS.GetMarkID()
-  
+
     if Recipient==-1 then
       trigger.action.markToAll(MarkID, MarkText, self:GetVec3(), ReadOnly, "")
-    elseif Recipient==0 then
-      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), coalition.side.NEUTRAL, ReadOnly, "")
-    elseif Recipient==1 then
-      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), coalition.side.RED, ReadOnly, "")
-    elseif Recipient==2 then
-      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), coalition.side.BLUE, ReadOnly, "")
+    else
+      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), sides[Recipient], ReadOnly, "")
     end
-  
+
     return MarkID
       
   elseif type(Recipient)=="table" then
