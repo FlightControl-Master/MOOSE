@@ -26,6 +26,7 @@
 -- @field #number Tstart Mission time of the first function call in seconds.
 -- @field #number Tstop Mission time in seconds after which the function is not called any more. `nil` if there is no stop time.
 -- @field #number Tnext Mission time of the pending function call in seconds.
+-- @field #boolean stopPending If `true`, the pending call only ends the run at the stop time.
 -- @field #number dT Time interval between function calls in seconds.
 -- @field #number ncalls Counter of function calls in the current run.
 -- @field #number generation Number of the current run. Increased by every start.
@@ -69,6 +70,7 @@
 -- * *dT* is the time interval between function calls in seconds. Above, the function is called once per second.
 -- * *Duration* is the duration in seconds after which the timer is stopped. This is relative to the first function call.
 --   A call that falls exactly on the end is still made. In the example, the function is called at 5, 6, ..., 25 seconds, i.e. 21 times.
+--   The timer runs until the end of the duration, even if no function call is due until then.
 --  
 -- Note that
 -- 
@@ -104,6 +106,7 @@
 --     mytimer:Stop()
 --
 -- If the optional parameter *Delay* is specified, the timer is stopped after *Delay* seconds. No function call happens after that time.
+-- Until then, the timer keeps running, even if no function call is due before that time.
 --
 -- The timer can also be stopped from within its function. The function needs access to the timer for that, e.g.
 --
@@ -232,7 +235,10 @@ function TIMER:Start(Tstart, dT, Duration)
 
   -- Scheduled time of the pending call.
   self.Tnext=self.Tstart
-  
+
+  -- The pending call is a regular function call, not only the end of the run at the stop time.
+  self.stopPending=false
+
   -- Call DCS timer function. A native timer may survive a failed removal, so only the active run may enter.
   local function run(owner, time)
     if owner.generation~=generation or not owner.isrunning then
@@ -375,6 +381,17 @@ end
 -- @return #number Time when the function is called again or `nil` if the timer is stopped.
 function TIMER:_Function(time)
 
+  -- This call only ends the run at the stop time. A later delayed stop may have moved the stop time.
+  if self.stopPending then
+    if self.Tstop and time<self.Tstop-0.00001 then
+      self.Tnext=self.Tstop
+      return self.Tstop
+    end
+    self:T(self.lid..string.format("Stop time %.3f reached ==> Stopping timer after %d function calls", self.Tstop or time, self.ncalls))
+    self:Stop()
+    return nil
+  end
+
   -- A delayed stop may fall before this call, which was scheduled earlier. Use the actual call time.
   if self:_IsAfterStop(time) then
     self:T(self.lid..string.format("Stop time %.3f before call at %.3f ==> Stopping timer after %d function calls", self.Tstop, time, self.ncalls))
@@ -415,13 +432,20 @@ function TIMER:_Function(time)
     -- No next time.
     self:T(self.lid..string.format("No next time as dT=nil ==> Stopping timer after %d function calls", self.ncalls))
     stopme=true
-  elseif self:_IsAfterStop(Tnext) then
-    -- Stop time passed.
-    self:T(self.lid..string.format("Stop time passed %.3f > %.3f ==> Stopping timer after %d function calls", Tnext, self.Tstop, self.ncalls))
-    stopme=true
   elseif self.ncallsMax and self.ncalls>=self.ncallsMax then
     -- Number of max function calls reached.
     self:T(self.lid..string.format("Max function calls Nmax=%d reached ==> Stopping timer after %d function calls", self.ncallsMax, self.ncalls))
+    stopme=true
+  elseif self:_IsAfterStop(Tnext) then
+    if self.Tstop>time+0.00001 then
+      -- The next call is after the stop time. Keep running until the stop time and end the run there.
+      self:T(self.lid..string.format("Next call %.3f after stop time %.3f ==> Stopping timer at the stop time after %d function calls", Tnext, self.Tstop, self.ncalls))
+      self.stopPending=true
+      self.Tnext=self.Tstop
+      return self.Tstop
+    end
+    -- Stop time reached.
+    self:T(self.lid..string.format("Stop time passed %.3f > %.3f ==> Stopping timer after %d function calls", Tnext, self.Tstop, self.ncalls))
     stopme=true
   end
   
