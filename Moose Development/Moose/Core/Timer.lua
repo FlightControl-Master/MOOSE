@@ -26,6 +26,7 @@
 -- @field #number Tstop Relative stop time in seconds.
 -- @field #number dT Time interval between function calls in seconds.
 -- @field #number ncalls Counter of function calls in the current run.
+-- @field #number generation Number of the current run. Increased by every start.
 -- @field #number ncallsMax Max number of function calls. If reached, timer is stopped.
 -- @field #boolean isrunning If `true`, timer is running. Else it was not started yet or was stopped.
 -- @extends Core.Base#BASE
@@ -171,6 +172,10 @@ function TIMER:Start(Tstart, dT, Duration)
   -- Count the calls of this run only.
   self.ncalls=0
 
+  -- Identify this run. Native callbacks of earlier runs are ignored.
+  local generation=(self.generation or 0)+1
+  self.generation=generation
+
   -- Current time.
   local Tnow=timer.getTime()
 
@@ -183,8 +188,14 @@ function TIMER:Start(Tstart, dT, Duration)
   -- Stop time. Do not carry a previous duration or delayed stop into the new run.
   self.Tstop=Duration and self.Tstart+Duration or nil
   
-  -- Call DCS timer function.
-  self.tid=timer.scheduleFunction(self._Function, self, self.Tstart)
+  -- Call DCS timer function. A native timer may survive a failed removal, so only the active run may enter.
+  local function run(owner, time)
+    if owner.generation~=generation or not owner.isrunning then
+      return nil
+    end
+    return owner:_Function(time)
+  end
+  self.tid=timer.scheduleFunction(run, self, self.Tstart)
   
   -- Set log id.
   self.lid=string.format("TIMER UID=%d/%d | ", self.uid, self.tid)
@@ -286,7 +297,15 @@ end
 function TIMER:_Function(time)
 
   -- Call function.
+  -- The function may stop or restart this TIMER.
+  local generation=self.generation
+
   self.func(unpack(self.para, 1, self.para.n))
+
+  -- A stopped or replaced run must not continue or be rescheduled.
+  if self.generation~=generation or not self.isrunning then
+    return nil
+  end
   
   -- Increase number of calls.
   self.ncalls=self.ncalls+1
