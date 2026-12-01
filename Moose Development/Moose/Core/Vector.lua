@@ -875,17 +875,19 @@ end
 
 --- Check if a given vector has line of sight with this vector.
 -- @param #VECTOR self
--- @param #VECTOR Vec The other vector.
+-- @param #VECTOR Vec The other vector. Also accepts a DCS#Vec3 or COORDINATE. A DCS#Vec2 uses the terrain height.
 -- @return #boolean True if there is line of sight between the vectors.
 function VECTOR:IsVisible(Vec)
 
-  local vec1=self:GetVec3()
-  
-  local vec2={x=Vec.x, y=Vec.y, z=Vec.z}
-  
-  local los=land.isVisible(vec1, vec2)
+  local origin=self:GetVec3()
 
-  return los
+  local target={x=Vec.x, y=Vec.y, z=Vec.z}
+  if Vec.z==nil then
+    -- Place the horizontal Vec2 target at its terrain height.
+    target={x=Vec.x, y=land.getHeight(Vec), z=Vec.y}
+  end
+
+  return land.isVisible(origin, target)
 end
 
 --- Get a vector on the closest road.
