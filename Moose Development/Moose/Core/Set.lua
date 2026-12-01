@@ -357,16 +357,22 @@ do -- SET_BASE
   -- @param #SET_BASE self
   -- @param #string ObjectName The name of the object.
   -- @param Core.Base#BASE Object The object itself.
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @return #SET_BASE self
   function SET_BASE:Add(ObjectName, Object)
   
     -- Debug info.
     --self:T2({ ObjectName = ObjectName, Object = Object })
     
-    -- Error ahndling
+    -- Error handling
     if not ObjectName or ObjectName == "" then
       self:E("SET_BASE:Add - Invalid ObjectName handed")
       self:E({ObjectName=ObjectName, Object=Object})
+      return self
+    end
+
+    -- Without an object, the name would be in the index but not in the set, e.g. AddUnitsByName() with an unknown name.
+    if Object == nil then
+      self:E("SET_BASE:Add - No object found for name " .. tostring(ObjectName))
       return self
     end
     
@@ -390,19 +396,19 @@ do -- SET_BASE
   --- Adds a @{Core.Base#BASE} object in the @{Core.Set#SET_BASE}, using the Object Name as the index.
   -- @param #SET_BASE self
   -- @param Wrapper.Object#OBJECT Object
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @return #SET_BASE self
   function SET_BASE:AddObject(Object)
     --self:F2(Object.ObjectName)
 
     --self:T(Object.UnitName)
     --self:T(Object.ObjectName)
-    self:Add(Object.ObjectName, Object)
+    return self:Add(Object.ObjectName, Object)
 
   end
 
   --- Sort the set by name.
   -- @param #SET_BASE self
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @return #SET_BASE self
   function SET_BASE:SortByName()
   
     local function sort(a, b)
@@ -410,7 +416,8 @@ do -- SET_BASE
     end
   
     table.sort(self.Index)
-  
+
+    return self
   end
 
   --- Add a SET to this set.
@@ -1022,7 +1029,7 @@ do -- SET_BASE
   --- Decides whether an object is **not** in the SET
   -- @param #SET_BASE self
   -- @param #table Object
-  -- @return #SET_BASE self
+  -- @return #boolean `true` if object is not in set and `false` otherwise.
   function SET_BASE:IsNotInSet(Object)
     --self:F3(Object)
     return not self:IsInSet(Object)
@@ -1594,9 +1601,12 @@ do
     local Database = _DATABASE.GROUPS
     
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -2666,7 +2676,8 @@ do -- SET_UNIT
           local grp = unit:GetGroup()
           local gname = grp ~= nil and grp:GetName() or "none"
           for _,_fix in pairs(prefixes or {}) do
-            if string.find(gname,_fix) then
+            -- Use the same pattern matching as the other prefix filters, see FilterSetRegex().
+            if self:_SearchPattern(gname,_fix) then
               outcome = true
               break
             end
@@ -2750,9 +2761,12 @@ do -- SET_UNIT
     local Database = _DATABASE.UNITS
     
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -2937,7 +2951,7 @@ do -- SET_UNIT
   -- @param #SET_UNIT self
   -- @param #number FromThreatLevel The TreatLevel to start the evaluation **From** (this must be a value between 0 and 10).
   -- @param #number ToThreatLevel The TreatLevel to stop the evaluation **To** (this must be a value between 0 and 10).
-  -- @return #SET_UNIT self
+  -- @return #table Array of UNIT objects ordered by threat level. Empty if the set is empty.
   function SET_UNIT:GetSetPerThreatLevel(FromThreatLevel, ToThreatLevel)
     --self:F2(arg)
 
@@ -2971,6 +2985,7 @@ do -- SET_UNIT
       return OrderedPerThreatLevelSet
     end
 
+    return {}
   end
 
 
@@ -4586,7 +4601,8 @@ do -- SET_CLIENT
           local grp = unit:GetGroup()
           local gname = grp ~= nil and grp:GetName() or "none"
           for _,_fix in pairs(prefixes or {}) do
-            if string.find(gname,_fix) then
+            -- Use the same pattern matching as the other prefix filters, see FilterSetRegex().
+            if self:_SearchPattern(gname,_fix) then
               outcome = true
               break
             end
@@ -4675,9 +4691,12 @@ do -- SET_CLIENT
     local Database = _DATABASE.CLIENTS
     
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -6413,18 +6432,25 @@ do -- SET_ZONE
   -- @return #SET_ZONE self
   function SET_ZONE:_TriggerCheck(fromstart)
     --self:I("_TriggerCheck | FromStart = "..tostring(fromstart))
+
+    -- The in-zone state is kept per set and object name, so that triggers of other sets or zones with the same zone name do not interfere.
+    if fromstart or not self.TriggerInZone then
+      self.TriggerInZone = {}
+    end
+
     if fromstart then
       for _,_object in pairs(self.objectset) do
         local obj = _object -- Wrapper.Controllable#CONTROLLABLE
         if obj and obj:IsAlive() then
+          local TriggerInZone = {}
+          self.TriggerInZone[obj:GetName()] = TriggerInZone
           for _,_zone in pairs(self.Set) do
-            if not obj.TriggerInZone then obj.TriggerInZone = {} end
             if _zone:IsCoordinateInZone(obj:GetCoordinate()) then
-              obj.TriggerInZone[_zone.ZoneName] = true
+              TriggerInZone[_zone.ZoneName] = true
             else
-              obj.TriggerInZone[_zone.ZoneName] = false
+              TriggerInZone[_zone.ZoneName] = false
             end
-            --self:I("Object "..obj:GetName().." is in zone = "..tostring(obj.TriggerInZone[_zone.ZoneName]))
+            --self:I("Object "..obj:GetName().." is in zone = "..tostring(TriggerInZone[_zone.ZoneName]))
           end
         end
       end
@@ -6432,15 +6458,17 @@ do -- SET_ZONE
       for _,_object in pairs(self.objectset) do
         local obj = _object -- Wrapper.Controllable#CONTROLLABLE
         if obj and obj:IsAlive() then
+          local ObjectName = obj:GetName()
+          -- Check for pop-up objects
+          if not self.TriggerInZone[ObjectName] then
+            -- has not been tagged previously - wasn't in set!
+            self.TriggerInZone[ObjectName] = {}
+          end
+          local TriggerInZone = self.TriggerInZone[ObjectName]
           for _,_zone in pairs(self.Set) do
-            -- Check for pop-up objects
-            if not obj.TriggerInZone then
+            if not TriggerInZone[_zone.ZoneName] then
               -- has not been tagged previously - wasn't in set! 
-              obj.TriggerInZone = {}
-            end
-            if not obj.TriggerInZone[_zone.ZoneName] then
-              -- has not been tagged previously - wasn't in set! 
-              obj.TriggerInZone[_zone.ZoneName] = false 
+              TriggerInZone[_zone.ZoneName] = false
             end
             -- is obj in this zone?
             local inzone
@@ -6450,16 +6478,16 @@ do -- SET_ZONE
                 inzone = _zone:IsCoordinateInZone(obj:GetCoordinate())  -- original centroid test
             end
             --self:I("Object "..obj:GetName().." is in zone: "..tostring(inzone))
-            if inzone and not obj.TriggerInZone[_zone.ZoneName] then
+            if inzone and not TriggerInZone[_zone.ZoneName] then
               -- wasn't in zone before
               --self:I("Newly entered")
               self:__EnteredZone(0.5,obj,_zone)
-              obj.TriggerInZone[_zone.ZoneName] = true
-            elseif (not inzone) and obj.TriggerInZone[_zone.ZoneName] then
+              TriggerInZone[_zone.ZoneName] = true
+            elseif (not inzone) and TriggerInZone[_zone.ZoneName] then
               -- has left the zone
               --self:I("Newly left")
               self:__LeftZone(0.5,obj,_zone)
-              obj.TriggerInZone[_zone.ZoneName] = false
+              TriggerInZone[_zone.ZoneName] = false
             else
               --self:I("Not left or not entered, or something went wrong!")
             end
@@ -7393,13 +7421,20 @@ do -- SET_OPSGROUP
     return AliveSet.Set or {}
   end
   
-  --- Adds a @{Core.Base#BASE} object in the @{Core.Set#SET_BASE}, using a given ObjectName as the index.
-  -- @param #SET_BASE self
+  --- Adds a GROUP or OPSGROUP object in the @{Core.Set#SET_OPSGROUP}, using a given ObjectName as the index.
+  -- A GROUP is converted to an OPSGROUP.
+  -- @param #SET_OPSGROUP self
   -- @param #string ObjectName The name of the object.
-  -- @param Core.Base#BASE Object The object itself.
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @param Core.Base#BASE Object The GROUP or OPSGROUP object.
+  -- @return #SET_OPSGROUP self
   function SET_OPSGROUP:Add(ObjectName, Object)
     --self:T(({ ObjectName = ObjectName, Object = Object })
+
+    -- Without an object, e.g. AddGroupsByName() with an unknown name, there is nothing to add.
+    if Object == nil then
+      self:E("SET_OPSGROUP:Add - No object found for name " .. tostring(ObjectName))
+      return self
+    end
 
     -- Ensure that the existing element is removed from the Set before a new one is inserted to the Set
     if self.Set[ObjectName] then
@@ -7435,6 +7470,11 @@ do -- SET_OPSGROUP
     else
       env.error("ERROR: Object must be a GROUP or OPSGROUP!")
     end
+
+    -- No OPSGROUP could be created.
+    if object == nil then
+      return self
+    end
     
     -- Add object to set.
     self.Set[ObjectName]=object
@@ -7444,6 +7484,8 @@ do -- SET_OPSGROUP
 
     -- Trigger Added event.
     self:Added(ObjectName, object)
+
+    return self
   end
   
   --- Adds a @{Core.Base#BASE} object in the @{Core.Set#SET_BASE}, using the Object Name as the index.
@@ -8268,13 +8310,18 @@ do -- SET_SCENERY
   -- @return #SET_SCENERY self
   function SET_SCENERY:FilterOnce()
 
+    -- Collect the objects to remove first. Removing them while iterating over the same set with pairs() is undefined.
+    -- Objects passing the filters are already in the set, so they are not added again.
+    local RemoveNames = {}
     for ObjectName, Object in pairs(self:GetSet()) do
       --self:T((ObjectName)
-      if self:IsIncludeObject(Object) then
-        self:Add(ObjectName, Object)
-      else
-        self:Remove(ObjectName, true)
+      if not self:IsIncludeObject(Object) then
+        table.insert(RemoveNames, ObjectName)
       end
+    end
+
+    for _, ObjectName in ipairs(RemoveNames) do
+      self:Remove(ObjectName, true)
     end
 
     return self --FilteredSet
@@ -8314,11 +8361,14 @@ do -- SET_SCENERY
   -- of the last life value if life exceeds life0 ata any point.
   -- Thus we will get a smooth percentage decrease, if you use this e.g. as success criteria for a bombing task.
   -- @param #SET_SCENERY self
-  -- @return #number LifePoints
+  -- @return #number LifePoints, 0 if the set is empty or has no initial life points.
   function SET_SCENERY:GetRelativeLife()
     local life = self:GetLife()
     local life0 = self:GetLife0()
     --self:T(2(string.format("Set Lifepoints: %d life0 | %d life",life0,life))
+    if life0 <= 0 then
+      return 0
+    end
     local rlife = math.floor((life / life0) * 100)
     return rlife
   end
@@ -8744,9 +8794,12 @@ do -- SET_DYNAMICCARGO
   function SET_DYNAMICCARGO:_ContinousZoneFilter()   
     local Database = _DATABASE.DYNAMICCARGO  
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
