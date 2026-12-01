@@ -1570,9 +1570,10 @@ do
   -- Possible current countries are those known within DCS world.
   -- @param #SET_GROUP self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_GROUP self
-  function SET_GROUP:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_GROUP:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -1588,9 +1589,10 @@ do
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all groups that **contain** the string.
   -- @param #SET_GROUP self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the group name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_GROUP self
-  function SET_GROUP:FilterPrefixes(Prefixes)
-    if not self.Filter.GroupPrefixes then
+  function SET_GROUP:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.GroupPrefixes then
       self.Filter.GroupPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -2536,9 +2538,10 @@ do -- SET_UNIT
   -- Possible current categories are plane, helicopter, ground, ship.
   -- @param #SET_UNIT self
   -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_UNIT:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -2554,9 +2557,10 @@ do -- SET_UNIT
   -- Possible current types are those types known within DCS world.
   -- @param #SET_UNIT self
   -- @param #string Types Can take those type strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_UNIT:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -2572,9 +2576,10 @@ do -- SET_UNIT
   -- Possible current countries are those known within DCS world.
   -- @param #SET_UNIT self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_UNIT:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -2590,9 +2595,10 @@ do -- SET_UNIT
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all units that **contain** the string. 
   -- @param #SET_UNIT self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the unit name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterPrefixes(Prefixes)
-    if not self.Filter.UnitPrefixes then
+  function SET_UNIT:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.UnitPrefixes then
       self.Filter.UnitPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -2607,9 +2613,10 @@ do -- SET_UNIT
   --- Builds a set of units in zones.
   -- @param #SET_UNIT self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_UNIT:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -2704,10 +2711,13 @@ do -- SET_UNIT
   -- All the units having a radar of a given type will be included within the set.
   -- @param #SET_UNIT self
   -- @param #table RadarTypes The radar types.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterHasRadar(RadarTypes)
+  function SET_UNIT:FilterHasRadar(RadarTypes, Clear)
 
-    self.Filter.RadarTypes = self.Filter.RadarTypes or {}
+    if Clear or not self.Filter.RadarTypes then
+      self.Filter.RadarTypes = {}
+    end
     if type(RadarTypes) ~= "table" then
       RadarTypes = { RadarTypes }
     end
@@ -3760,9 +3770,10 @@ do -- SET_STATIC
    --- Builds a set of statics in zones.
   -- @param #SET_STATIC self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_STATIC:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -3785,9 +3796,10 @@ do -- SET_STATIC
   -- Possible current categories are plane, helicopter, ground, ship, structure.
   -- @param #SET_STATIC self
   -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship", "structure".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_STATIC:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -3803,9 +3815,10 @@ do -- SET_STATIC
   -- Possible current types are those types known within DCS world.
   -- @param #SET_STATIC self
   -- @param #string Types Can take those type strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_STATIC:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -3839,9 +3852,10 @@ do -- SET_STATIC
   -- Possible current countries are those known within DCS world.
   -- @param #SET_STATIC self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_STATIC:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -3857,9 +3871,10 @@ do -- SET_STATIC
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all statics that **contain** the string. 
   -- @param #SET_STATIC self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the static name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterPrefixes(Prefixes)
-    if not self.Filter.StaticPrefixes then
+  function SET_STATIC:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.StaticPrefixes then
       self.Filter.StaticPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -3975,14 +3990,37 @@ do -- SET_STATIC
       return not self:IsPartiallyInZone(Zone)
     end
 
-    --- Check if minimal one element of the SET_STATIC is in the Zone.
+    --- Iterate the SET_STATIC and call an iterator function for each STATIC in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+    -- For compatibility, a call without zone, i.e. with the iterator function as first argument, iterates over all statics like before and logs an error.
     -- @param #SET_STATIC self
-    -- @param #function IteratorFunction The function that will be called when there is an alive STATIC in the SET_STATIC. The function needs to accept a STATIC parameter.
+    -- @param Core.Zone#ZONE ZoneObject The Zone to be tested for.
+    -- @param #function IteratorFunction The function that will be called when there is a STATIC in the zone. The function needs to accept a STATIC parameter.
     -- @return #SET_STATIC self
-    function SET_STATIC:ForEachStaticInZone(IteratorFunction, ...)
+    function SET_STATIC:ForEachStaticInZone(ZoneObject, IteratorFunction, ...)
       --self:F2(arg)
 
-      self:ForEach(IteratorFunction, arg, self:GetSet())
+      -- Old call without zone: the first argument is the iterator function, the others are its arguments.
+      if type(ZoneObject) == "function" then
+        self:E("SET_STATIC:ForEachStaticInZone - No zone given, iterating over all statics. Use ForEachStaticInZone(ZoneObject, IteratorFunction, ...).")
+        local n = arg and arg.n or 0
+        local Arguments = { IteratorFunction }
+        for i = 1, n do
+          Arguments[i + 1] = arg[i]
+        end
+        self:ForEach(ZoneObject, Arguments, self:GetSet())
+        return self
+      end
+
+      self:ForEach(IteratorFunction, arg, self:GetSet(),
+        -- @param Core.Zone#ZONE_BASE ZoneObject
+        -- @param Wrapper.Static#STATIC StaticObject
+        function(ZoneObject, StaticObject)
+          if StaticObject:IsInZone(ZoneObject) then
+            return true
+          else
+            return false
+          end
+        end, { ZoneObject })
 
       return self
     end
@@ -4490,9 +4528,10 @@ do -- SET_CLIENT
   --- Builds a set of clients of certain callsigns.
   -- @param #SET_CLIENT self
   -- @param #string Callsigns Can be a single string e.g. "Ford", or a table of strings e.g. {"Uzi","Enfield","Chevy"}. Refers to the callsigns as they can be set in the mission editor.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterCallsigns(Callsigns)
-    if not self.Filter.Callsigns then
+  function SET_CLIENT:FilterCallsigns(Callsigns, Clear)
+    if Clear or not self.Filter.Callsigns then
       self.Filter.Callsigns = {}
     end
     if type(Callsigns) ~= "table" then
@@ -4507,9 +4546,10 @@ do -- SET_CLIENT
   --- Builds a set of clients of certain playernames.
   -- @param #SET_CLIENT self
   -- @param #string Playernames Can be a single string e.g. "Apple", or a table of strings e.g. {"Walter","Hermann","Gonzo"}. Useful if you have e.g. a common squadron prefix.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterPlayernames(Playernames)
-    if not self.Filter.Playernames then
+  function SET_CLIENT:FilterPlayernames(Playernames, Clear)
+    if Clear or not self.Filter.Playernames then
       self.Filter.Playernames = {}
     end
     if type(Playernames) ~= "table" then
@@ -4531,9 +4571,10 @@ do -- SET_CLIENT
   -- Possible current categories are plane, helicopter, ground, ship.
   -- @param #SET_CLIENT self
   -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_CLIENT:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -4549,9 +4590,10 @@ do -- SET_CLIENT
   -- Possible current types are those types known within DCS world.
   -- @param #SET_CLIENT self
   -- @param #string Types Can take those type strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_CLIENT:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -4567,9 +4609,10 @@ do -- SET_CLIENT
   -- Possible current countries are those known within DCS world.
   -- @param #SET_CLIENT self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_CLIENT:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -4585,9 +4628,10 @@ do -- SET_CLIENT
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all clients that **contain** the string. Pattern matching applies.
   -- @param #SET_CLIENT self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the unit/pilot name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterPrefixes(Prefixes)
-    if not self.Filter.ClientPrefixes then
+  function SET_CLIENT:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.ClientPrefixes then
       self.Filter.ClientPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -4675,9 +4719,10 @@ do -- SET_CLIENT
    --- Builds a set of clients in zones.
   -- @param #SET_CLIENT self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_CLIENT:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -5717,9 +5762,10 @@ do -- SET_AIRBASE
   -- Possible current categories are plane, helicopter, ground, ship.
   -- @param #SET_AIRBASE self
   -- @param #string Categories Can take the following values: "airdrome", "helipad", "ship".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_AIRBASE self
-  function SET_AIRBASE:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_AIRBASE:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -5734,9 +5780,10 @@ do -- SET_AIRBASE
   --- Builds a set of airbase objects in zones.
   -- @param #SET_AIRBASE self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_AIRBASE self
-  function SET_AIRBASE:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_AIRBASE:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -6104,9 +6151,10 @@ do -- SET_ZONE
   -- **ATTENTION!** Bad naming convention as this **does not** filter only **prefixes** but all zones that **contain** the string. 
   -- @param #SET_ZONE self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the zone name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_ZONE self
-  function SET_ZONE:FilterPrefixes(Prefixes)
-    if not self.Filter.Prefixes then
+  function SET_ZONE:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.Prefixes then
       self.Filter.Prefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -6670,9 +6718,10 @@ do -- SET_ZONE_GOAL
   -- **ATTENTION!** Bad naming convention as this **does not** filter only **prefixes** but all zones that **contain** the string. 
   -- @param #SET_ZONE_GOAL self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the zone name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_ZONE_GOAL self
-  function SET_ZONE_GOAL:FilterPrefixes(Prefixes)
-    if not self.Filter.Prefixes then
+  function SET_ZONE_GOAL:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.Prefixes then
       self.Filter.Prefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -7004,10 +7053,11 @@ do -- SET_OPSZONE
   -- **ATTENTION!** Bad naming convention as this **does not** filter only **prefixes** but all zones that **contain** the string. 
   -- @param #SET_OPSZONE self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the zone name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_OPSZONE self
-  function SET_OPSZONE:FilterPrefixes(Prefixes)
+  function SET_OPSZONE:FilterPrefixes(Prefixes, Clear)
   
-    if not self.Filter.Prefixes then
+    if Clear or not self.Filter.Prefixes then
       self.Filter.Prefixes = {}
     end
     
@@ -8134,9 +8184,10 @@ do -- SET_SCENERY
    --- Builds a set of scenery objects in zones.
   -- @param #SET_SCENERY self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_SCENERY self
-  function SET_SCENERY:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_SCENERY:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -8160,9 +8211,10 @@ do -- SET_SCENERY
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all scenery that **contain** the string. 
   -- @param #SET_SCENERY self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the scenery name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_SCENERY self
-  function SET_SCENERY:FilterPrefixes(Prefixes)
-    if not self.Filter.SceneryPrefixes then
+  function SET_SCENERY:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.SceneryPrefixes then
       self.Filter.SceneryPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -8178,9 +8230,10 @@ do -- SET_SCENERY
   --- Builds a set of SCENERYs that **contain** an exact match of the "ROLE" property.
   -- @param #SET_SCENERY self
   -- @param #string Role The string pattern(s) that needs to exactly match the scenery "ROLE" property from the ME quad-zone properties. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_SCENERY self
-  function SET_SCENERY:FilterRoles(Role)
-    if not self.Filter.SceneryRoles then
+  function SET_SCENERY:FilterRoles(Role, Clear)
+    if Clear or not self.Filter.SceneryRoles then
       self.Filter.SceneryRoles = {}
     end
     if type(Role) ~= "table" then
@@ -8601,9 +8654,10 @@ do -- SET_DYNAMICCARGO
   --- Builds a set of dynamic cargo of defined dynamic cargo type names.
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Types Can take those type name strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_DYNAMICCARGO:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -8637,9 +8691,10 @@ do -- SET_DYNAMICCARGO
   -- Possible current countries are those known within DCS world.
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_DYNAMICCARGO:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -8655,9 +8710,10 @@ do -- SET_DYNAMICCARGO
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all names that **contain** the string. LUA Regex applies.
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the dynamic cargo name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterPrefixes(Prefixes)
-    if not self.Filter.StaticPrefixes then
+  function SET_DYNAMICCARGO:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.StaticPrefixes then
       self.Filter.StaticPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -8673,9 +8729,10 @@ do -- SET_DYNAMICCARGO
   -- **Attention!** LUA Regex applies!
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Patterns The string pattern(s) that need to be contained in the dynamic cargo name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterNamePattern(Patterns)
-    return self:FilterPrefixes(Patterns)
+  function SET_DYNAMICCARGO:FilterNamePattern(Patterns, Clear)
+    return self:FilterPrefixes(Patterns, Clear)
   end
    
   --- Builds a set of DYNAMICCARGOs that are in state DYNAMICCARGO.State.LOADED (i.e. is on board of a Chinook).
@@ -8746,9 +8803,10 @@ do -- SET_DYNAMICCARGO
   --- Builds a set of dynamic cargo in zones.
   -- @param #SET_DYNAMICCARGO self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_DYNAMICCARGO:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
