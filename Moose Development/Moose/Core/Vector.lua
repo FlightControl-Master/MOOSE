@@ -426,25 +426,16 @@ end
 -- * 270° = West.
 -- 
 -- @param #VECTOR self
--- @param #boolean To360 If `true` or `nil`, adjust heading to [0,360) range. If `false`, headings not in this range can occur.
+-- @param #boolean To360 If `true` or `nil`, adjust heading to [0,360) range. If `false`, the heading is in (-180,180].
 -- @return #number Heading in degrees.
 function VECTOR:GetHeading(To360)
 
-  -- Get heading.
-  local heading=math.atan2(self.z, self.x)
-  
-  -- Convert to degrees.
-  heading=math.deg(heading)
-  
-  
+  -- Heading in degrees in (-180,180].
+  local heading=math.deg(math.atan2(self.z, self.x))
+
   if To360==nil or To360==true then
     -- Adjust heading so it is in [0,360).
     heading=UTILS.AdjustHeading360(heading)
-  else
-    -- Just make sure 360 is returned a 0.
-    if heading==360.0 then
-      heading=0.0
-    end  
   end
 
   return heading
@@ -800,12 +791,8 @@ function VECTOR:ToStringMGRS(Settings)
 
   -- Get Accuracy.
   local MGRS_Accuracy = Settings and Settings.MGRS_Accuracy or _SETTINGS.MGRS_Accuracy
-  
-  local lat, lon = coord.LOtoLL( self:GetVec3() )
-  
-  local MGRS = coord.LLtoMGRS( lat, lon )
-  
-  local text="MGRS " .. UTILS.tostringMGRS( MGRS, MGRS_Accuracy )
+
+  local text="MGRS " .. UTILS.tostringMGRS( self:GetMGRS(), MGRS_Accuracy )
   
   return text
 end
