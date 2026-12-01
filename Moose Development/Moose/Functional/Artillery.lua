@@ -4383,13 +4383,12 @@ function ARTY:_Markertext(text)
       if _lat and _lon then
 
         -- Convert DMS string to DD numbers format.
-        local _latitude, _longitude=self:_LLDMS2DD(_lat, _lon)
+        local _latitude=UTILS.LLDMSstringToDD(_lat)
+        local _longitude=UTILS.LLDMSstringToDD(_lon)
         self:T2(self.lid..string.format("Key LLDMS: lat=%.3f, long=%.3f  format=DD", _latitude,_longitude))
 
         -- Convert LL to coordinate object.
-        if _latitude and _longitude then
-          assignment.coord=COORDINATE:NewFromLLDD(_latitude,_longitude)
-        end
+        assignment.coord=COORDINATE:NewFromLLDD(_latitude,_longitude)
 
       end
     end
@@ -5202,66 +5201,6 @@ function ARTY:_MoveInfo(move)
   self:F3(move)
   local _clock=self:_SecondsToClock(move.time)
   return string.format("%s: time=%s, speed=%d, onroad=%s, cancel=%s", move.name, _clock, move.speed, tostring(move.onroad), tostring(move.cancel))
-end
-
---- Convert Latitude and Lontigude from DMS to DD.
--- @param #ARTY self
--- @param #string l1 Latitude or longitude as string in the format DD:MM:SS N/S/W/E
--- @param #string l2 Latitude or longitude as string in the format DD:MM:SS N/S/W/E
--- @return #number Latitude in decimal degree format.
--- @return #number Longitude in decimal degree format.
-function ARTY:_LLDMS2DD(l1,l2)
-  self:F2(l1,l2)
-
-  -- Make an array of lat and long.
-  local _latlong={l1,l2}
-
-  local _latitude=nil
-  local _longitude=nil
-
-  for _,ll in pairs(_latlong) do
-
-    -- Format is expected as "DD:MM:SS" or "D:M:S".
-    local _format = "%d+:%d+:%d+"
-    local _ldms=ll:match(_format)
-
-    if _ldms then
-
-      -- Split DMS to degrees, minutes and seconds.
-      local _dms=self:_split(_ldms, ":")
-      local _deg=tonumber(_dms[1])
-      local _min=tonumber(_dms[2])
-      local _sec=tonumber(_dms[3])
-
-      -- Convert DMS to DD.
-      local function DMS2DD(d,m,s)
-       return d+m/60+s/3600
-      end
-
-      -- Detect with hemisphere is meant.
-      if ll:match("N") then
-        _latitude=DMS2DD(_deg,_min,_sec)
-      elseif ll:match("S") then
-        _latitude=-DMS2DD(_deg,_min,_sec)
-      elseif ll:match("W") then
-        _longitude=-DMS2DD(_deg,_min,_sec)
-      elseif ll:match("E") then
-        _longitude=DMS2DD(_deg,_min,_sec)
-      end
-
-      -- Debug text.
-      local text=string.format("DMS %02d Deg %02d min %02d sec",_deg,_min,_sec)
-      self:T2(self.lid..text)
-
-    end
-  end
-
-  -- Debug text.
-  local text=string.format("\nLatitude  %s", tostring(_latitude))
-  text=text..string.format("\nLongitude %s", tostring(_longitude))
-  self:T2(self.lid..text)
-
-  return _latitude,_longitude
 end
 
 --- Convert time in seconds to hours, minutes and seconds.
