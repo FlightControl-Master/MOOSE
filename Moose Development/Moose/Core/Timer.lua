@@ -30,6 +30,7 @@
 -- @field #number dT Time interval between function calls in seconds.
 -- @field #number ncalls Counter of function calls in the current run.
 -- @field #number generation Number of the current run. Increased by every start.
+-- @field #number nativeToken Number of the current native timer. Increased by every scheduling, so older native timers are ignored.
 -- @field #number ncallsMax Max number of function calls. If reached, timer is stopped.
 -- @field #boolean isrunning If `true`, timer is running. Else it was not started yet or was stopped.
 -- @extends Core.Base#BASE
@@ -217,9 +218,8 @@ function TIMER:Start(Tstart, dT, Duration)
   -- Count the calls of this run only.
   self.ncalls=0
 
-  -- Identify this run. Native callbacks of earlier runs are ignored.
-  local generation=(self.generation or 0)+1
-  self.generation=generation
+  -- Identify this run. A restart from within the function is detected by it.
+  self.generation=(self.generation or 0)+1
 
   -- Current time.
   local Tnow=timer.getTime()
@@ -239,18 +239,9 @@ function TIMER:Start(Tstart, dT, Duration)
   -- The pending call is a regular function call, not only the end of the run at the stop time.
   self.stopPending=false
 
-  -- Call DCS timer function. A native timer may survive a failed removal, so only the active run may enter.
-  local function run(owner, time)
-    if owner.generation~=generation or not owner.isrunning then
-      return nil
-    end
-    return owner:_Function(time)
-  end
-  self.tid=timer.scheduleFunction(run, self, self.Tstart)
-  
-  -- Set log id.
-  self.lid=string.format("TIMER UID=%d/%d | ", self.uid, self.tid)
-  
+  -- Call DCS timer function. This also sets the log id.
+  self:_Schedule(self.Tstart)
+
   -- Is now running.
   self.isrunning=true
   
@@ -282,21 +273,19 @@ function TIMER:Stop(Delay)
 
   if Delay and Delay>0 then
 
-    local Tstop=timer.getTime()+Delay
-    self.Tstop=Tstop
+    self.Tstop=timer.getTime()+Delay
 
-    -- If the pending call is after the stop time, end the run at the stop time instead of waiting for that call.
-    -- A restart or a later delayed stop makes this obsolete.
-    if self.isrunning and self.Tnext and self:_IsAfterStop(self.Tnext) then
-      local generation=self.generation
-      local function stop(owner)
-        if owner.generation==generation and owner.isrunning and owner.Tstop==Tstop then
-          owner:T(owner.lid..string.format("Delayed stop at %.3f before scheduled call at %.3f", Tstop, owner.Tnext))
-          owner:Stop()
-        end
-        return nil
+    -- The run keeps one native timer. It is due at the next regular call or, if that call is after the stop time, at the stop time.
+    if self.isrunning and self.tid then
+      if self:_IsAfterStop(self.Tnext) then
+        self:T(self.lid..string.format("Delayed stop at %.3f before next call at %.3f", self.Tstop, self.Tnext))
+        self.stopPending=true
+        self:_Reschedule(self.Tstop)
+      elseif self.stopPending then
+        self:T(self.lid..string.format("Delayed stop moved to %.3f after next call at %.3f", self.Tstop, self.Tnext))
+        self.stopPending=false
+        self:_Reschedule(self.Tnext)
       end
-      timer.scheduleFunction(stop, self, Tstop)
     end
 
   else
@@ -366,6 +355,31 @@ function TIMER._ErrorHandler(message)
   return tostring(message)
 end
 
+--- Schedule the native timer of this TIMER and set the log id.
+-- A native timer may survive a failed removal, so only the most recently scheduled native timer may enter.
+-- @param #TIMER self
+-- @param #number time Mission time in seconds.
+function TIMER:_Schedule(time)
+  local token=(self.nativeToken or 0)+1
+  self.nativeToken=token
+  local function run(owner, t)
+    if owner.nativeToken~=token or not owner.isrunning then
+      return nil
+    end
+    return owner:_Function(t)
+  end
+  self.tid=timer.scheduleFunction(run, self, time)
+  self.lid=string.format("TIMER UID=%d/%d | ", self.uid, self.tid)
+end
+
+--- Move the native timer of the running run to a new time.
+-- @param #TIMER self
+-- @param #number time Mission time in seconds.
+function TIMER:_Reschedule(time)
+  pcall(timer.removeFunction, self.tid)
+  self:_Schedule(time)
+end
+
 --- Check if a time is after the stop time. A tolerance of 10 microseconds absorbs floating point errors of sums like 1+10*0.1.
 -- It is far below the one millisecond resolution of the DCS scheduler, so a call that DCS rounds up past the stop time is rejected.
 -- @param #TIMER self
@@ -381,12 +395,8 @@ end
 -- @return #number Time when the function is called again or `nil` if the timer is stopped.
 function TIMER:_Function(time)
 
-  -- This call only ends the run at the stop time. A later delayed stop may have moved the stop time.
+  -- This call only ends the run at the stop time.
   if self.stopPending then
-    if self.Tstop and time<self.Tstop-0.00001 then
-      self.Tnext=self.Tstop
-      return self.Tstop
-    end
     self:T(self.lid..string.format("Stop time %.3f reached ==> Stopping timer after %d function calls", self.Tstop or time, self.ncalls))
     self:Stop()
     return nil
@@ -441,7 +451,7 @@ function TIMER:_Function(time)
       -- The next call is after the stop time. Keep running until the stop time and end the run there.
       self:T(self.lid..string.format("Next call %.3f after stop time %.3f ==> Stopping timer at the stop time after %d function calls", Tnext, self.Tstop, self.ncalls))
       self.stopPending=true
-      self.Tnext=self.Tstop
+      self.Tnext=Tnext
       return self.Tstop
     end
     -- Stop time reached.
