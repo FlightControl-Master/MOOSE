@@ -4378,7 +4378,7 @@ function ARTY:_Markertext(text)
       local _flon = "%d+:%d+:%d+%s*[W,E]"
       local _lat=keyphrase:match(_flat)
       local _lon=keyphrase:match(_flon)
-      self:T2(self.lid..string.format("Key LLDMS: lat=%s, long=%s  format=DMS", _lat,_lon))
+      self:T2(self.lid..string.format("Key LLDMS: lat=%s, long=%s  format=DMS", tostring(_lat), tostring(_lon)))
 
       if _lat and _lon then
 
