@@ -22,6 +22,7 @@
 -- @field #number uid Unique ID of the timer.
 -- @field #function func Timer function.
 -- @field #table para Parameters passed to the timer function, with their count in `n`.
+-- @field #function call Calls the timer function with its parameters.
 -- @field #number Tstart Relative start time in seconds.
 -- @field #number Tstop Relative stop time in seconds.
 -- @field #number Tnext Scheduled time of the pending function call.
@@ -138,6 +139,11 @@ function TIMER:New(Function, ...)
   
   -- Function arguments, including trailing nil values.
   self.para={ n=select("#", ...), ... }
+
+  -- Protected call of the function with its arguments. Created once to avoid a closure per call.
+  self.call=function()
+    return self.func(unpack(self.para, 1, self.para.n))
+  end
   
   -- Number of function calls.
   self.ncalls=0
@@ -294,6 +300,16 @@ function TIMER:IsRunning()
   return self.isrunning
 end
 
+--- Error handler for the timer function. Adds a traceback if the debug library is available.
+-- @param #string message Error message.
+-- @return #string Error message with traceback.
+function TIMER._ErrorHandler(message)
+  if BASE.Debug and BASE.Debug.traceback then
+    return BASE.Debug.traceback(tostring(message), 2)
+  end
+  return tostring(message)
+end
+
 --- Call timer function.
 -- @param #TIMER self
 -- @param #number time DCS model time in seconds.
@@ -307,11 +323,19 @@ function TIMER:_Function(time)
     return nil
   end
 
-  -- Call function.
-  -- The function may stop or restart this TIMER.
+  -- Call function. It may stop or restart this TIMER.
   local generation=self.generation
 
-  self.func(unpack(self.para, 1, self.para.n))
+  local ok, message=xpcall(self.call, TIMER._ErrorHandler)
+
+  -- DCS does not reschedule a function that raised an error. Log it and stop the run cleanly.
+  if not ok then
+    env.error(self.lid..string.format("ERROR in timer function after %d calls: %s", self.ncalls, tostring(message)))
+    if self.generation==generation and self.isrunning then
+      self:Stop()
+    end
+    return nil
+  end
 
   -- A stopped or replaced run must not continue or be rescheduled.
   if self.generation~=generation or not self.isrunning then
