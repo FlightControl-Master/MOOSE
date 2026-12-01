@@ -927,14 +927,17 @@ end
 
 --- Get the path on road from this vector to a given other vector.
 -- @param #VECTOR self
--- @param #VECTOR Vec The destination vector.
--- @return Core.Pathline#PATHLINE Pathline with points on road.
+-- @param #VECTOR Vec The destination vector. Also accepts a DCS#Vec2, DCS#Vec3 or COORDINATE.
+-- @return Core.Pathline#PATHLINE Pathline with points on road, or nil if no path is found.
 function VECTOR:GetPathOnRoad(Vec)
 
   local vec1=self:GetVec2()
-  local vec2=Vec:GetVec2()
-  
-  local vec2points=land.findPathOnRoads("roads", vec1.x , vec1.y, vec2.x, vec2.y)
+
+  -- The east coordinate is z in 3D and y in 2D.
+  local destinationX=Vec.x
+  local destinationY=Vec.z or Vec.y
+
+  local vec2points=land.findPathOnRoads("roads", vec1.x, vec1.y, destinationX, destinationY)
   
   local path=nil  
   if vec2points then    
