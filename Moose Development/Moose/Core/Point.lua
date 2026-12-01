@@ -1410,12 +1410,12 @@ do -- COORDINATE
     return self
   end
 
-  --- Add to the current land height an altitude.
+  --- Set the altitude to the terrain elevation plus an offset.
   -- @param #COORDINATE self
-  -- @param #number Altitude The Altitude to add. If nothing (nil) is given, then the current land altitude is set.
+  -- @param #number Altitude (Optional) Offset above ground in meters. Default 0, which sets the land height.
   -- @return #COORDINATE
   function COORDINATE:AddAlt( Altitude )
-    self.y = land.getHeight( { x = self.x, y = self.z } ) + Altitude or 0
+    self.y = land.getHeight( { x = self.x, y = self.z } ) + ( Altitude or 0 )
     return self
   end
 
