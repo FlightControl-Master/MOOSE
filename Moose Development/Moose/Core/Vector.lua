@@ -555,28 +555,18 @@ function VECTOR:GetHeadingDelta(Vector)
   return (delta+180)%360-180
 end
 
---- Return an intermediate VECTOR between this and another given vector.
+--- Interpolate from this vector to the destination.
+-- With a Vec2 destination, the result uses this vector's altitude.
 -- @param #VECTOR self
--- @param #VECTOR Vector The destination vector.
--- @param #number Fraction (Optional) The fraction (0,1) where the new vector is created. Default 0.5, *i.e.* in the middle.
--- @return #VECTOR Vector between this and the other vector.
+-- @param #VECTOR Vector The destination vector. Also accepts a DCS#Vec2 or DCS#Vec3.
+-- @param #number Fraction (Optional) Fraction along the segment from 0 to 1. Defaults to 0.5.
+-- @return #VECTOR A new vector at the interpolated position.
 function VECTOR:GetIntermediateVector(Vector, Fraction)
 
-  local f=Fraction or 0.5
+  local fraction=Fraction or 0.5
+  local offset=self:GetDirectionalVectorTo(Vector)*fraction
 
-  -- Get the directional vector to the given Vector.
-  local vec=self:GetDirectionalVectorTo(Vector)
-  
-  -- Get the length of the vector.
-  local length=vec:GetLength()
-  
-  -- Set/scale the length.
-  vec:SetLength(f*length)
- 
-  -- Get to the desired position.
-  vec=self+vec
-  
-  return vec
+  return self+offset
 end
 
 
