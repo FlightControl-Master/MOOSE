@@ -1594,7 +1594,8 @@ do
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.PlayerLeaveUnit, self._EventOnDeadOrCrash)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -1625,6 +1626,7 @@ do
       self:UnHandleEvent(EVENTS.Crash)
       self:UnHandleEvent(EVENTS.RemoveUnit)
       self:UnHandleEvent(EVENTS.UnitLost)
+      self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
       
       if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
@@ -2721,6 +2723,7 @@ do -- SET_UNIT
       self:UnHandleEvent(EVENTS.Dead)
       self:UnHandleEvent(EVENTS.Crash)
       self:UnHandleEvent(EVENTS.RemoveUnit)
+      self:UnHandleEvent(EVENTS.UnitLost)
       
       if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
@@ -2743,7 +2746,8 @@ do -- SET_UNIT
       self:HandleEvent(EVENTS.RemoveUnit, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -4705,7 +4709,8 @@ do -- SET_CLIENT
       self:HandleEvent(EVENTS.PlayerLeaveUnit, self._EventPlayerLeaveUnit)
       --self:SetEventPriority(1)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -8670,7 +8675,8 @@ do -- SET_DYNAMICCARGO
       self:HandleEvent(EVENTS.NewDynamicCargo, self._EventHandlerDCAdd)
       self:HandleEvent(EVENTS.DynamicCargoRemoved, self._EventHandlerDCRemove)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
