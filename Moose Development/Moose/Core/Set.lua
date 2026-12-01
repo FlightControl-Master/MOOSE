@@ -436,14 +436,25 @@ do -- SET_BASE
     return self
   end
 
+  --- [Internal] Creates a new empty set of the same class as this set, e.g. a SET_GROUP for a SET_GROUP.
+  -- If the class is not available as global class table, a SET_BASE is created.
+  -- @param #SET_BASE self
+  -- @return #SET_BASE The new empty set.
+  function SET_BASE:_NewSetOfSameClass()
+    local SetClass = _G[self.ClassName]
+    if type(SetClass) == "table" and type(SetClass.New) == "function" then
+      return SetClass:New()
+    end
+    return SET_BASE:New()
+  end
 
   --- Get the *union* of two sets.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set *B*.
-  -- @return Core.Set#SET_BASE The union set, i.e. contains objects that are in set *A* **or** in set *B*.
+  -- @return Core.Set#SET_BASE The union set of the same class as this set *A*, i.e. contains objects that are in set *A* **or** in set *B*.
   function SET_BASE:GetSetUnion(SetB)
 
-    local union = SET_BASE:New()
+    local union = self:_NewSetOfSameClass()
 
     -- Use the names of the sets. Not every object has an ObjectName, e.g. zones.
     union:AddSet(self)
@@ -455,10 +466,10 @@ do -- SET_BASE
   --- Get the *intersection* of this set, called *A*, and another set.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set other set, called *B*.
-  -- @return Core.Set#SET_BASE A set of objects that is included in set *A* **and** in set *B*.
+  -- @return Core.Set#SET_BASE A set of the same class as this set *A* with the objects that are included in set *A* **and** in set *B*.
   function SET_BASE:GetSetIntersection(SetB)
 
-    local intersection=SET_BASE:New()
+    local intersection=self:_NewSetOfSameClass()
 
     -- Check the membership by name. The filters of the sets do not tell, which objects are in the sets.
     for ObjectName,Object in pairs(self.Set) do
@@ -473,10 +484,10 @@ do -- SET_BASE
   --- Get the *complement* of two sets.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set other set, called *B*.
-  -- @return Core.Set#SET_BASE The set of objects that are in set *B* but **not** in this set *A*.
+  -- @return Core.Set#SET_BASE A set of the same class as this set *A* with the objects that are in set *B* but **not** in this set *A*.
   function SET_BASE:GetSetComplement(SetB)
 
-    local complement = SET_BASE:New()
+    local complement = self:_NewSetOfSameClass()
 
     -- Objects of set B, which are not in this set A.
     for ObjectName,Object in pairs(SetB.Set) do
