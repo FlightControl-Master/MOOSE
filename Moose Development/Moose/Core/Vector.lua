@@ -954,16 +954,19 @@ function VECTOR:GetProfile(Destination)
   return nil
 end
 
---- Returns an intercept point at which a ray drawn from the this vector in the passed normalized direction for a specified distance.
+--- Returns the point where a ray from this vector in the given direction intercepts the terrain within a specified distance.
 -- @param #VECTOR self
--- @param DCS#Vec3 DirectionVector Directional vector.
+-- @param DCS#Vec3 DirectionVector Directional vector of any length. It is normalized before it is passed to DCS and stays unchanged.
 -- @param #number Distance (Optional) Distance in meters. Default 1000 m.
 -- @return #VECTOR Intercept vector. Can be `nil` if no intercept point is found.
 function VECTOR:GetInterceptPoint(DirectionVector, Distance)
 
   local vec3=self:GetVec3()
 
-  local ip3=land.getIP(vec3, DirectionVector, Distance or 1000) --DCS#Vec3
+  -- DCS expects a normalized direction.
+  local direction=VECTOR:NewFromVec(DirectionVector):Normalize():GetVec3()
+
+  local ip3=land.getIP(vec3, direction, Distance or 1000) --DCS#Vec3
   
   local ipvector=nil
   
