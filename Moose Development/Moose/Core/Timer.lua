@@ -382,14 +382,16 @@ function TIMER:_Function(time)
     return nil
   end
 
-  -- Call function. It may stop or restart this TIMER.
+  -- Call function. It may stop or restart this TIMER, so keep the log data of this run.
   local generation=self.generation
+  local lid=self.lid
+  local ncalls=self.ncalls
 
   local ok, message=xpcall(self.call, TIMER._ErrorHandler)
 
-  -- DCS does not reschedule a function that raised an error. Log it and stop the run cleanly.
+  -- Log the error for the run that failed and stop that run. A run started by the function keeps running.
   if not ok then
-    env.error(self.lid..string.format("ERROR in timer function after %d calls: %s", self.ncalls, tostring(message)))
+    env.error(lid..string.format("ERROR in timer function after %d completed calls: %s", ncalls, tostring(message)))
     if self.generation==generation and self.isrunning then
       self:Stop()
     end
