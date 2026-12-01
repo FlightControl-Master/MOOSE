@@ -281,7 +281,7 @@ function TIMER:Stop(Delay)
 
     -- If the pending call is after the stop time, end the run at the stop time instead of waiting for that call.
     -- A restart or a later delayed stop makes this obsolete.
-    if self.isrunning and self.Tnext and self.Tnext>Tstop then
+    if self.isrunning and self.Tnext and self:_IsAfterStop(self.Tnext) then
       local generation=self.generation
       local function stop(owner)
         if owner.generation==generation and owner.isrunning and owner.Tstop==Tstop then
@@ -360,15 +360,24 @@ function TIMER._ErrorHandler(message)
   return tostring(message)
 end
 
+--- Check if a time is after the stop time. A tolerance of half a millisecond absorbs floating point sums like 1+10*0.1
+-- and is below the one millisecond resolution of the DCS scheduler.
+-- @param #TIMER self
+-- @param #number time Mission time in seconds.
+-- @return #boolean If `true`, there is a stop time and the time is after it.
+function TIMER:_IsAfterStop(time)
+  return self.Tstop~=nil and time>self.Tstop+0.0005
+end
+
 --- Call timer function.
 -- @param #TIMER self
--- @param #number time DCS model time in seconds.
+-- @param #number time DCS model time in seconds. DCS rounds scheduled times up to the next millisecond.
 -- @return #number Time when the function is called again or `nil` if the timer is stopped.
 function TIMER:_Function(time)
 
-  -- A delayed stop may fall before this call, which was scheduled earlier.
-  if self.Tstop and self.Tnext>self.Tstop then
-    self:T(self.lid..string.format("Stop time %.3f before scheduled call at %.3f ==> Stopping timer after %d function calls", self.Tstop, self.Tnext, self.ncalls))
+  -- A delayed stop may fall before this call, which was scheduled earlier. Use the actual call time.
+  if self:_IsAfterStop(time) then
+    self:T(self.lid..string.format("Stop time %.3f before call at %.3f ==> Stopping timer after %d function calls", self.Tstop, time, self.ncalls))
     self:Stop()
     return nil
   end
@@ -404,7 +413,7 @@ function TIMER:_Function(time)
     -- No next time.
     self:T(self.lid..string.format("No next time as dT=nil ==> Stopping timer after %d function calls", self.ncalls))
     stopme=true
-  elseif self.Tstop and Tnext>self.Tstop then
+  elseif self:_IsAfterStop(Tnext) then
     -- Stop time passed.
     self:T(self.lid..string.format("Stop time passed %.3f > %.3f ==> Stopping timer after %d function calls", Tnext, self.Tstop, self.ncalls))
     stopme=true
