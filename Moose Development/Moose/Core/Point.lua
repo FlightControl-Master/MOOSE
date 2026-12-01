@@ -1393,11 +1393,12 @@ do -- COORDINATE
     return self
   end
 
-  --- Return the altitude (height) of the land at the COORDINATE.
+  --- Return the stored altitude of the COORDINATE above sea level.
+  -- Use @{#COORDINATE.GetLandHeight}() for the terrain elevation.
   -- @param #COORDINATE self
-  -- @return #number The land altitude.
+  -- @return #number Stored altitude in meters, including zero or negative values.
   function COORDINATE:GetAlt()
-    return self.y ~= 0 or land.getHeight( { x = self.x, y = self.z } )
+    return self.y
   end
 
   --- Set the altitude of the COORDINATE.
