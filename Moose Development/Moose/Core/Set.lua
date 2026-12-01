@@ -1019,23 +1019,55 @@ do -- SET_BASE
   -- @param #SET_BASE self
   -- @param Core.Zone#ZONE Zone The zone.
   -- @param #boolean Any If `true`, at least one object has to be inside the zone. If `false` or `nil`, all objects need to be in the zone.
-  -- @return #boolean Retruns `true` if objects are in the zone and `false` otherwise.
+  -- @return #boolean Returns `true` if objects are in the zone and `false` otherwise. An empty set returns `false` with `Any` and `true` without.
   function SET_BASE:IsInZone(Zone, Any)
   
     for ObjectName, Object in pairs(self.Set) do
       local object=Object --Wrapper.Positionable#POSITIONABLE
       local inzone=object:IsInZone(Zone)
-      if inzone and Any then
-        -- We want at least one and this one is
+      if Any and inzone then
+        -- We want at least one and this one is.
         return true
-      elseif not inzone then
-        -- We want all but at least one is not
+      elseif not Any and not inzone then
+        -- We want all but this one is not.
         return false
       end
     end    
   
-    return true
+    -- With Any, no object is inside. Without Any, no object is outside.
+    return not Any
   end  
+
+  --- [Internal] Get the center of the bounding box of the objects in the set.
+  -- @param #SET_BASE self
+  -- @param #boolean AliveOnly If `true`, only alive objects are used. Otherwise all objects with a position are used.
+  -- @return DCS#Vec3 Center of the bounding box or `nil` if no object has a position.
+  function SET_BASE:_GetBoundingBoxCenterVec3(AliveOnly)
+
+    local min, max = nil, nil
+
+    for ObjectName, Object in pairs(self.Set) do
+      local vec3 = nil --DCS#Vec3
+      if not AliveOnly or Object:IsAlive() then
+        vec3 = Object:GetVec3()
+      end
+      if vec3 then
+        if min then
+          min = { x = math.min(min.x, vec3.x), y = math.min(min.y, vec3.y), z = math.min(min.z, vec3.z) }
+          max = { x = math.max(max.x, vec3.x), y = math.max(max.y, vec3.y), z = math.max(max.z, vec3.z) }
+        else
+          min = { x = vec3.x, y = vec3.y, z = vec3.z }
+          max = { x = vec3.x, y = vec3.y, z = vec3.z }
+        end
+      end
+    end
+
+    if min then
+      return { x = (min.x + max.x) / 2, y = (min.y + max.y) / 2, z = (min.z + max.z) / 2 }
+    end
+
+    return nil
+  end
 
   --- Flushes the current SET_BASE contents in the log ... (for debugging reasons).
   -- @param #SET_BASE self
@@ -3146,23 +3178,20 @@ do -- SET_UNIT
     return Coordinate
   end
 
-  --- Get the maximum velocity of the SET_UNIT.
+  --- Get the maximum velocity of the alive units in the SET_UNIT.
   -- @param #SET_UNIT self
-  -- @return #number The speed in mps in case of moving units.
+  -- @return #number The speed in mps. Zero if no unit is alive or moving.
   function SET_UNIT:GetVelocity()
-
-    local Coordinate = self:GetFirst():GetCoordinate()
 
     local MaxVelocity = 0
 
     for UnitName, UnitData in pairs(self:GetSet()) do
 
       local Unit = UnitData -- Wrapper.Unit#UNIT
-      local Coordinate = Unit:GetCoordinate()
 
-      local Velocity = Coordinate:GetVelocity()
-      if Velocity ~= 0 then
-        MaxVelocity = (MaxVelocity < Velocity) and Velocity or MaxVelocity
+      if Unit:IsAlive() then
+        local Velocity = Unit:GetVelocityMPS()
+        MaxVelocity = math.max(MaxVelocity, Velocity)
       end
     end
 
@@ -3171,22 +3200,19 @@ do -- SET_UNIT
 
   end
 
-  --- Get the average heading of the SET_UNIT.
+  --- Get the common heading of the moving alive units in the SET_UNIT.
   -- @param #SET_UNIT self
-  -- @return #number Heading Heading in degrees and speed in mps in case of moving units.
+  -- @return #number Heading in degrees of the first moving unit, or `nil` if no unit is moving or the headings of the moving units differ by more than 5 degrees.
   function SET_UNIT:GetHeading()
 
     local HeadingSet = nil
-    local MovingCount = 0
 
     for UnitName, UnitData in pairs(self:GetSet()) do
 
       local Unit = UnitData -- Wrapper.Unit#UNIT
-      local Coordinate = Unit:GetCoordinate()
 
-      local Velocity = Coordinate:GetVelocity()
-      if Velocity ~= 0 then
-        local Heading = Coordinate:GetHeading()
+      if Unit:IsAlive() and Unit:GetVelocityMPS() ~= 0 then
+        local Heading = Unit:GetHeading()
         if HeadingSet == nil then
           HeadingSet = Heading
         else
@@ -3859,50 +3885,28 @@ do -- SET_STATIC
 
   do -- Is Zone methods
 
-    --- Check if minimal one element of the SET_STATIC is in the Zone.
+    --- Check if at least one alive element of the SET_STATIC is in the Zone.
     -- @param #SET_STATIC self
     -- @param Core.Zone#ZONE Zone The Zone to be tested for.
-    -- @return #boolean
+    -- @return #boolean `true` if at least one alive static is in the zone.
     function SET_STATIC:IsPartiallyInZone(Zone)
 
-      local IsPartiallyInZone = false
-
-      local function EvaluateZone(ZoneStatic)
-
-        local ZoneStaticName = ZoneStatic:GetName()
-        if self:FindStatic(ZoneStaticName) then
-          IsPartiallyInZone = true
-          return false
+      -- POSITIONABLE:IsInZone() works for all zone types and is false for a dead static.
+      for StaticName, Static in pairs(self.Set) do
+        if Static:IsInZone(Zone) then
+          return true
         end
-
-        return true
       end
 
-      return IsPartiallyInZone
+      return false
     end
 
-    --- Check if no element of the SET_STATIC is in the Zone.
+    --- Check if no alive element of the SET_STATIC is in the Zone.
     -- @param #SET_STATIC self
     -- @param Core.Zone#ZONE Zone The Zone to be tested for.
-    -- @return #boolean
+    -- @return #boolean `true` if no alive static is in the zone.
     function SET_STATIC:IsNotInZone(Zone)
-
-      local IsNotInZone = true
-
-      local function EvaluateZone(ZoneStatic)
-
-        local ZoneStaticName = ZoneStatic:GetName()
-        if self:FindStatic(ZoneStaticName) then
-          IsNotInZone = false
-          return false
-        end
-
-        return true
-      end
-
-      Zone:Search(EvaluateZone)
-
-      return IsNotInZone
+      return not self:IsPartiallyInZone(Zone)
     end
 
     --- Check if minimal one element of the SET_STATIC is in the Zone.
@@ -4023,53 +4027,19 @@ do -- SET_STATIC
 
   --- Get the center coordinate of the SET_STATIC.
   -- @param #SET_STATIC self
-  -- @return Core.Point#COORDINATE The center coordinate of all the units in the set, including heading in degrees and speed in mps in case of moving units.
+  -- @return Core.Point#COORDINATE The center of the bounding box of all alive statics with velocity 0, or `nil` if no static is alive.
   function SET_STATIC:GetCoordinate()
 
-    local Coordinate = self:GetFirst():GetCoordinate()
+    -- A dead static has no position.
+    local Vec3 = self:_GetBoundingBoxCenterVec3(true)
 
-    local x1 = Coordinate.x
-    local x2 = Coordinate.x
-    local y1 = Coordinate.y
-    local y2 = Coordinate.y
-    local z1 = Coordinate.z
-    local z2 = Coordinate.z
-    local MaxVelocity = 0
-    local AvgHeading = nil
-    local MovingCount = 0
-
-    for StaticName, StaticData in pairs(self:GetSet()) do
-
-      local Static = StaticData -- Wrapper.Static#STATIC
-      local Coordinate = Static:GetCoordinate()
-
-      x1 = (Coordinate.x < x1) and Coordinate.x or x1
-      x2 = (Coordinate.x > x2) and Coordinate.x or x2
-      y1 = (Coordinate.y < y1) and Coordinate.y or y1
-      y2 = (Coordinate.y > y2) and Coordinate.y or y2
-      z1 = (Coordinate.y < z1) and Coordinate.z or z1
-      z2 = (Coordinate.y > z2) and Coordinate.z or z2
-
-      local Velocity = Coordinate:GetVelocity()
-      if Velocity ~= 0 then
-        MaxVelocity = (MaxVelocity < Velocity) and Velocity or MaxVelocity
-        local Heading = Coordinate:GetHeading()
-        AvgHeading = AvgHeading and (AvgHeading + Heading) or Heading
-        MovingCount = MovingCount + 1
-      end
+    if Vec3 then
+      local Coordinate = COORDINATE:NewFromVec3(Vec3)
+      Coordinate:SetVelocity(0)
+      return Coordinate
     end
 
-    AvgHeading = AvgHeading and (AvgHeading / MovingCount)
-
-    Coordinate.x = (x2 - x1) / 2 + x1
-    Coordinate.y = (y2 - y1) / 2 + y1
-    Coordinate.z = (z2 - z1) / 2 + z1
-    Coordinate:SetHeading(AvgHeading)
-    Coordinate:SetVelocity(MaxVelocity)
-
-    --self:F({ Coordinate = Coordinate })
-    return Coordinate
-
+    return nil
   end
 
   --- Get the maximum velocity of the SET_STATIC.
@@ -8122,48 +8092,17 @@ do -- SET_SCENERY
 
   --- Get the center coordinate of the SET_SCENERY.
   -- @param #SET_SCENERY self
-  -- @return Core.Point#COORDINATE The center coordinate of all the objects in the set.
+  -- @return Core.Point#COORDINATE A new coordinate at the center of the bounding box of all objects in the set, or `nil` if the set is empty.
   function SET_SCENERY:GetCoordinate()
-    --[[
-    local Coordinate = COORDINATE:New({0,0,0})
 
-    local Item = self:GetRandomSurely()
-    
-    if Item then
-      Coordinate:GetCoordinate()
-    end
-    --]]
-    
-    local Coordinate = self:GetFirst():GetCoordinate()
-    
-    local x1 = Coordinate.x
-    local x2 = Coordinate.x
-    local y1 = Coordinate.y
-    local y2 = Coordinate.y
-    local z1 = Coordinate.z
-    local z2 = Coordinate.z
+    -- Use the positions of all objects. Some scenery objects always have 0 life points and a destroyed object keeps its position.
+    local Vec3 = self:_GetBoundingBoxCenterVec3(false)
 
-    for SceneryName, SceneryData in pairs(self:GetSet()) do
-
-      local Scenery = SceneryData -- Wrapper.Scenery#SCENERY
-      local Coordinate = Scenery:GetCoordinate()
-
-      x1 = (Coordinate.x < x1) and Coordinate.x or x1
-      x2 = (Coordinate.x > x2) and Coordinate.x or x2
-      y1 = (Coordinate.y < y1) and Coordinate.y or y1
-      y2 = (Coordinate.y > y2) and Coordinate.y or y2
-      z1 = (Coordinate.y < z1) and Coordinate.z or z1
-      z2 = (Coordinate.y > z2) and Coordinate.z or z2
-
+    if Vec3 then
+      return COORDINATE:NewFromVec3(Vec3)
     end
 
-    Coordinate.x = (x2 - x1) / 2 + x1
-    Coordinate.y = (y2 - y1) / 2 + y1
-    Coordinate.z = (z2 - z1) / 2 + z1
-
-    --self:F({ Coordinate = Coordinate })
-    return Coordinate
-
+    return nil
   end
 
   --- [Internal] Determine if an object is to be included in the SET
@@ -8179,9 +8118,9 @@ do -- SET_SCENERY
       local MSceneryName = MScenery:GetName()
       
       -- Filter Prefixes
-      if self.Filter.Prefixes then
+      if self.Filter.SceneryPrefixes then
         local MSceneryPrefix = false
-        for ZonePrefixId, ZonePrefix in pairs(self.Filter.Prefixes) do
+        for ZonePrefixId, ZonePrefix in pairs(self.Filter.SceneryPrefixes) do
           if self:_SearchPattern(MSceneryName, ZonePrefix, self.filterNoRegex, self.filterReplaceDash) then
             MSceneryPrefix = true
           end
