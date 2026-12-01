@@ -3638,7 +3638,8 @@ do -- SET_STATIC
       Categories = {
         plane = Unit.Category.AIRPLANE,
         helicopter = Unit.Category.HELICOPTER,
-        ground = Unit.Category.GROUND_STATIC,
+        -- DCS returns the unit categories in the static description. Ground statics have GROUND_UNIT.
+        ground = Unit.Category.GROUND_UNIT,
         ship = Unit.Category.SHIP,
         structure = Unit.Category.STRUCTURE,
       },
@@ -3769,10 +3770,10 @@ do -- SET_STATIC
     return self
   end
 
-  --- Builds a set of units out of categories.
-  -- Possible current categories are plane, helicopter, ground, ship.
+  --- Builds a set of statics out of categories.
+  -- Possible current categories are plane, helicopter, ground, ship, structure.
   -- @param #SET_STATIC self
-  -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship".
+  -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship", "structure".
   -- @return #SET_STATIC self
   function SET_STATIC:FilterCategories(Categories)
     if not self.Filter.Categories then
@@ -4180,9 +4181,12 @@ do -- SET_STATIC
 
     if self.Filter.Categories then
       local MStaticCategory = false
+      -- Some database statics have no DCS object and no description, e.g. the M1 barrage balloon. They match no category.
+      local MStaticDesc = MStatic:GetDesc()
+      local MStaticDescCategory = MStaticDesc and MStaticDesc.category
       for CategoryID, CategoryName in pairs(self.Filter.Categories) do
-        --self:T(3({ "Category:", MStatic:GetDesc().category, self.FilterMeta.Categories[CategoryName], CategoryName })
-        if self.FilterMeta.Categories[CategoryName] and self.FilterMeta.Categories[CategoryName] == MStatic:GetDesc().category then
+        --self:T(3({ "Category:", MStaticDescCategory, self.FilterMeta.Categories[CategoryName], CategoryName })
+        if MStaticDescCategory ~= nil and self.FilterMeta.Categories[CategoryName] == MStaticDescCategory then
           MStaticCategory = true
         end
       end
