@@ -2,22 +2,22 @@
 --
 -- **Main Features:**
 --
---    * Easy vector algebra function
---    * Redefinition of `+`, `-`, `*`, `/`, `%` operators to be compatible with vectors
---    * Interface to DCS API functions
---    * Reduced confusion of DCS coordinate system
---    * Better performance than related classes (COORDINATE, POINT_VEC)
--- 
+--    * Create vectors from components, DCS vectors, polar and spherical coordinates, or latitude and longitude
+--    * Vector algebra with the `+`, `-`, `*`, `/`, unary `-` and `==` operators
+--    * Interface to DCS API functions for land, atmosphere, effects and F10 map markings
+--    * Hides the differences between the DCS 2D and 3D coordinate conventions
+--    * Lightweight compared to COORDINATE
+--
 -- ===
 --
 -- ## Example Missions:
 --
 -- Demo missions can be found on [github](https://github.com/FlightControl-Master/MOOSE_MISSIONS/tree/develop/Core%20-%20Vector).
--- 
+--
 -- ===
 --
 -- ### Author: **funkyfranky**
--- 
+--
 -- ===
 -- @module Core.Vector
 -- @image CORE_Vector.png
@@ -27,8 +27,9 @@
 -- @type VECTOR
 -- @field #string ClassName Name of the class.
 -- @field #number verbose Verbosity of output.
+-- @field #number uid Unique ID of this vector instance. Used, for example, for the names of smoke effects.
 -- @field #number x Component pointing North if > 0 and South if < 0.
--- @field #number y Component pointing up if >0 and down if < 0. This describes the altitude above main sea level.
+-- @field #number y Component pointing up if > 0 and down if < 0. This describes the altitude above mean sea level.
 -- @field #number z Component pointing East if > 0 and West if < 0.
 
 --- *Mathematics knows no races or geographic boundaries; for mathematics, the cultural world is one country.* --David Hilbert
@@ -37,93 +38,142 @@
 --
 -- # The VECTOR Concept
 --
--- The VECTOR class has a great concept!
--- 
--- https://github.com/automattf/vector.lua/blob/master/vector.lua
--- 
+-- A VECTOR is a 3D vector in the DCS coordinate system. It can describe a position, for example of a unit, or a direction or velocity,
+-- for example the wind. VECTOR instances are plain Lua tables with `x`, `y` and `z` fields and a metatable, which makes them cheap to create
+-- and lets you combine them with the usual arithmetic operators.
+--
 -- # The DCS Coordinate System
--- 
--- DCS has a rather unconventional way to define the coordinate system. The definition even depends whether you work with a 2D vector or a 3D vector.
--- The good think is, that you usually do not need to worry about this unless you directly call the DCS API functions. Plus, this class tries to
--- hide the differences between 2D and 3D conventions as good as possible with internal if-cases.
--- 
--- Still, it is important to unterstand the differences. So let us explain:
--- 
--- Usually, we draw a coordinate system in 2D and label the horizonal axis (pointing right) as the x-axis. The vertical axis (poining up on a piece of paper)
--- 
--- ## 3D
--- 
--- The x-axis points North. The z-axis points East. The y-axis points upwards and defines the altitue with respect to the mean sea level.
--- 
--- ## 2D
--- 
--- The x-axis points North (just like in the 3D) case. The y-axis points East.
--- 
+--
+-- DCS uses different conventions for 2D and 3D vectors. You only need to care about this when you call DCS API functions directly or pass
+-- plain DCS tables to VECTOR methods. A VECTOR itself is always 3D.
+--
+-- ## 3D (DCS#Vec3)
+--
+-- The x-axis points North. The z-axis points East. The y-axis points up and gives the altitude above mean sea level.
+--
+-- ## 2D (DCS#Vec2)
+--
+-- The x-axis points North, as in 3D. The y-axis points East, so it corresponds to the z-axis in 3D. There is no altitude.
+--
+-- Most methods accept a DCS#Vec2, a DCS#Vec3, a COORDINATE or a VECTOR as argument and detect a 2D table by its missing `z` field.
+-- When a DCS#Vec2 is converted to a VECTOR, its altitude is 0. Methods that need a 3D point for DCS, such as @{#VECTOR.IsVisible} or
+-- @{#VECTOR.GetProfile}, use the land height for a DCS#Vec2. @{#VECTOR.GetVec2} and @{#VECTOR.GetVec3} convert back to plain DCS tables.
+--
 -- # Constructors
--- 
--- There are different ways to create a new instance of a VECTOR. All methods start with `New`.
--- 
+--
+-- All constructors start with `New` and return a new instance.
+--
 -- ## From Components
--- 
+--
+-- @{#VECTOR.New} takes the components directly. With three arguments, they are `x` (North), `y` (altitude) and `z` (East).
+-- With two arguments, the second one is the East component and the altitude is 0.
+--
+--     local a=VECTOR:New(1000, 500, 2000)  -- 1000 m North, 2000 m East, 500 m altitude.
+--     local b=VECTOR:New(1000, 2000)       -- Same horizontal position at altitude 0.
+--
 -- ## From 2D or 3D Vectors
--- 
+--
+-- @{#VECTOR.NewFromVec} copies the position of a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR.
+-- @{#VECTOR.NewDirectionalVector} returns the vector pointing from one given position to another.
+--
+--     local v=VECTOR:NewFromVec(trigger.misc.getZone("Target").point)
+--
 -- ## From Polar Coordinates
--- 
+--
+-- @{#VECTOR.NewFromPolar} creates a horizontal vector from a distance and a heading in degrees (0 = North, 90 = East).
+--
+--     local east=VECTOR:NewFromPolar(1000, 90)  -- x=0, y=0, z=1000
+--
 -- ## From Spherical Coordinates
--- 
--- 
+--
+-- @{#VECTOR.NewFromSpherical} takes a distance, the angle from the upward y-axis and a heading, all angles in degrees.
+--
+--     local north=VECTOR:NewFromSpherical(1000, 90, 0)  -- Horizontal, x=1000, y=0, z=0
+--     local up=VECTOR:NewFromSpherical(1000, 0, 0)      -- Straight up, y=1000
+--
+-- ## From Latitude and Longitude
+--
+-- @{#VECTOR.NewFromLLDD} takes decimal degrees, @{#VECTOR.NewFromLLDMS} takes DMS strings. Without an altitude, both use the land height.
+--
+--     local v1=VECTOR:NewFromLLDD(41.93, 41.86)
+--     local v2=VECTOR:NewFromLLDMS([[41° 55' 48"N]], [[41° 51' 36"E]], 1000)
+--
 -- # Operators
--- 
--- ## Addition [MATH] `+`
--- 
--- ## Subtraction [MATH] `-`
--- 
--- ## Multiplication [MATH] `*`
--- 
--- ## Devision [MATH] `/`
--- 
--- ## Modulo [MATH] `%`
--- 
--- 
+--
+-- All operators return a new VECTOR and leave their operands unchanged. `+` and `-` only accept two VECTOR instances. To add or subtract
+-- a plain DCS#Vec2, DCS#Vec3 or COORDINATE, use @{#VECTOR.AddVec} or @{#VECTOR.SubVec}, which change the vector in place.
+--
+-- ## Addition and Subtraction `+`, `-`
+--
+--     local c=a+b  -- c.x=a.x+b.x, c.y=a.y+b.y, c.z=a.z+b.z
+--     local d=a-b  -- Directional vector from b to a.
+--
+-- ## Multiplication `*`
+--
+-- A vector times a number scales the vector. Two vectors are multiplied **component by component**. This is neither the dot product
+-- (@{#VECTOR.Dot}) nor the cross product (@{#VECTOR.Rot}).
+--
+--     local c=2*a   -- or a*2
+--     local d=a*b   -- d.x=a.x*b.x, d.y=a.y*b.y, d.z=a.z*b.z
+--
+-- ## Division `/`
+--
+-- A vector divided by a number scales the vector. Two vectors are divided component by component.
+--
+--     local c=a/2
+--
+-- ## Negation and Comparison `-`, `==`
+--
+-- Unary `-` reverses the direction. `==` is `true` if all components are exactly equal. For computed positions, compare the distance
+-- from @{#VECTOR.GetDistance} with a tolerance instead.
+--
+-- # Vector Algebra and Geometry
+--
+-- * Length and direction: @{#VECTOR.GetLength}, @{#VECTOR.SetLength}, @{#VECTOR.Normalize}, @{#VECTOR.GetHeading}
+-- * Relations to another vector: @{#VECTOR.GetDistance}, @{#VECTOR.GetDirectionalVectorTo}, @{#VECTOR.GetDirectionalVectorFrom},
+--   @{#VECTOR.GetHeadingTo}, @{#VECTOR.GetHeadingFrom}, @{#VECTOR.GetHeadingDelta}, @{#VECTOR.GetIntermediateVector}
+-- * Products: @{#VECTOR.Dot}, @{#VECTOR.Rot}
+-- * Changing the vector: @{#VECTOR.SetX}, @{#VECTOR.SetY}, @{#VECTOR.SetZ}, @{#VECTOR.AddVec}, @{#VECTOR.SubVec}, @{#VECTOR.Replace},
+--   @{#VECTOR.Translate}, @{#VECTOR.Rotate2D}, @{#VECTOR.Copy}
+--
+-- Methods that change the vector return `self`, so calls can be chained:
+--
+--     local v=VECTOR:NewFromVec(zone.point):SetY():Translate(500, 45)
+--
 -- # DCS API Interface
--- 
--- This class offers easy and convenient ways to access all vector related DCS API functions.
--- 
+--
 -- ## Land and Surface
--- 
+--
+-- @{#VECTOR.GetSurfaceHeight}, @{#VECTOR.GetSurfaceHeightAndDepth}, @{#VECTOR.GetSurfaceType}, @{#VECTOR.GetSurfaceTypeName},
+-- @{#VECTOR.IsVisible}, @{#VECTOR.GetProfile}, @{#VECTOR.GetInterceptPoint}, @{#VECTOR.GetClosestRoad}, @{#VECTOR.GetClosestRailroad},
+-- @{#VECTOR.GetPathOnRoad}
+--
 -- ## Atmosphere
--- 
+--
+-- @{#VECTOR.GetWindVector}, @{#VECTOR.GetTemperatureAndPressure}
+--
 -- ## Effects and Actions
--- 
+--
+-- @{#VECTOR.Smoke}, @{#VECTOR.SmokeAndFire}, @{#VECTOR.StopSmoke}, @{#VECTOR.IlluminationBomb}, @{#VECTOR.Explosion}, @{#VECTOR.Flare}
+--
 -- ## Map Markings
--- 
+--
+-- @{#VECTOR.Mark}, @{#VECTOR.ArrowTo}
+--
 -- ## Coordinates
--- 
--- # Inferface to other MOOSE Classes
--- 
--- Of course, this class is interfaced with other MOOSE classes in the sense that you can obtain and work with VECTOR instances from MOOSE objects, from which a position or direction
--- vector can be derived.
--- 
--- ## GROUP
--- 
--- ## UNIT
--- 
--- ## STATIC
--- 
--- ## SCENERY
--- 
--- ## ZONE
--- 
--- # Examples
--- 
--- A new `VECTOR` object can be created with the @{#VECTOR.New} function.
--- Here we create two vectors, a and b, and add them to create a new vector c. 
--- 
---     local a=VECTOR:New(1, 0)
---     local b=VECTOR:New(0, 1)
---     local c=a+b
---     
--- This is how it works.
+--
+-- @{#VECTOR.GetLatitudeLongitude}, @{#VECTOR.GetMGRS}, @{#VECTOR.ToStringMGRS}, @{#VECTOR.GetCoordinate}
+--
+-- # Interface to other MOOSE Classes
+--
+-- Several MOOSE classes provide their position or direction as VECTOR:
+--
+-- * @{Wrapper.Positionable#POSITIONABLE.GetVector}: Position of a UNIT, STATIC or other positionable object.
+-- * @{Wrapper.Positionable#POSITIONABLE.GetVelocityVector}: Velocity in m/s.
+-- * @{Wrapper.Positionable#POSITIONABLE.GetOrientationVectors}: Orientation as three unit vectors.
+-- * SCENERY objects store their position in the field `Vector`.
+--
+-- For other objects, such as zones or groups, create the vector from their DCS#Vec2 or DCS#Vec3 with @{#VECTOR.NewFromVec}.
 --
 -- @field #VECTOR
 VECTOR = {
@@ -147,8 +197,6 @@ VECTOR.__index = VECTOR
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 -- TODO: 3D rotation
--- DONE: Markers
--- TODO: Documentation
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Constructor
