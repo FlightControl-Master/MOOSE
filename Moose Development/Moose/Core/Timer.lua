@@ -360,13 +360,13 @@ function TIMER._ErrorHandler(message)
   return tostring(message)
 end
 
---- Check if a time is after the stop time. A tolerance of half a millisecond absorbs floating point sums like 1+10*0.1
--- and is below the one millisecond resolution of the DCS scheduler.
+--- Check if a time is after the stop time. A tolerance of 10 microseconds absorbs floating point errors of sums like 1+10*0.1.
+-- It is far below the one millisecond resolution of the DCS scheduler, so a call that DCS rounds up past the stop time is rejected.
 -- @param #TIMER self
 -- @param #number time Mission time in seconds.
 -- @return #boolean If `true`, there is a stop time and the time is after it.
 function TIMER:_IsAfterStop(time)
-  return self.Tstop~=nil and time>self.Tstop+0.0005
+  return self.Tstop~=nil and time>self.Tstop+0.00001
 end
 
 --- Call timer function.
