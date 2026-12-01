@@ -2,22 +2,22 @@
 --
 -- **Main Features:**
 --
---    * Easy vector algebra function
---    * Redefinition of `+`, `-`, `*`, `/`, `%` operators to be compatible with vectors
---    * Interface to DCS API functions
---    * Reduced confusion of DCS coordinate system
---    * Better performance than related classes (COORDINATE, POINT_VEC)
--- 
+--    * Create vectors from components, DCS vectors, polar and spherical coordinates, or latitude and longitude
+--    * Vector algebra with the `+`, `-`, `*`, `/`, unary `-` and `==` operators
+--    * Interface to DCS API functions for land, atmosphere, effects and F10 map markings
+--    * Hides the differences between the DCS 2D and 3D coordinate conventions
+--    * Lightweight compared to COORDINATE
+--
 -- ===
 --
 -- ## Example Missions:
 --
 -- Demo missions can be found on [github](https://github.com/FlightControl-Master/MOOSE_MISSIONS/tree/develop/Core%20-%20Vector).
--- 
+--
 -- ===
 --
 -- ### Author: **funkyfranky**
--- 
+--
 -- ===
 -- @module Core.Vector
 -- @image CORE_Vector.png
@@ -27,8 +27,9 @@
 -- @type VECTOR
 -- @field #string ClassName Name of the class.
 -- @field #number verbose Verbosity of output.
+-- @field #number uid Unique ID of this vector instance. Used, for example, for the names of smoke effects.
 -- @field #number x Component pointing North if > 0 and South if < 0.
--- @field #number y Component pointing up if >0 and down if < 0. This describes the altitude above main sea level.
+-- @field #number y Component pointing up if > 0 and down if < 0. This describes the altitude above mean sea level.
 -- @field #number z Component pointing East if > 0 and West if < 0.
 
 --- *Mathematics knows no races or geographic boundaries; for mathematics, the cultural world is one country.* --David Hilbert
@@ -37,93 +38,142 @@
 --
 -- # The VECTOR Concept
 --
--- The VECTOR class has a great concept!
--- 
--- https://github.com/automattf/vector.lua/blob/master/vector.lua
--- 
+-- A VECTOR is a 3D vector in the DCS coordinate system. It can describe a position, for example of a unit, or a direction or velocity,
+-- for example the wind. VECTOR instances are plain Lua tables with `x`, `y` and `z` fields and a metatable, which makes them cheap to create
+-- and lets you combine them with the usual arithmetic operators.
+--
 -- # The DCS Coordinate System
--- 
--- DCS has a rather unconventional way to define the coordinate system. The definition even depends whether you work with a 2D vector or a 3D vector.
--- The good think is, that you usually do not need to worry about this unless you directly call the DCS API functions. Plus, this class tries to
--- hide the differences between 2D and 3D conventions as good as possible with internal if-cases.
--- 
--- Still, it is important to unterstand the differences. So let us explain:
--- 
--- Usually, we draw a coordinate system in 2D and label the horizonal axis (pointing right) as the x-axis. The vertical axis (poining up on a piece of paper)
--- 
--- ## 3D
--- 
--- The x-axis points North. The z-axis points East. The y-axis points upwards and defines the altitue with respect to the mean sea level.
--- 
--- ## 2D
--- 
--- The x-axis points North (just like in the 3D) case. The y-axis points East.
--- 
+--
+-- DCS uses different conventions for 2D and 3D vectors. You only need to care about this when you call DCS API functions directly or pass
+-- plain DCS tables to VECTOR methods. A VECTOR itself is always 3D.
+--
+-- ## 3D (DCS#Vec3)
+--
+-- The x-axis points North. The z-axis points East. The y-axis points up and gives the altitude above mean sea level.
+--
+-- ## 2D (DCS#Vec2)
+--
+-- The x-axis points North, as in 3D. The y-axis points East, so it corresponds to the z-axis in 3D. There is no altitude.
+--
+-- Most methods accept a DCS#Vec2, a DCS#Vec3, a COORDINATE or a VECTOR as argument and detect a 2D table by its missing `z` field.
+-- When a DCS#Vec2 is converted to a VECTOR, its altitude is 0. Methods that need a 3D point for DCS, such as @{#VECTOR.IsVisible} or
+-- @{#VECTOR.GetProfile}, use the land height for a DCS#Vec2. @{#VECTOR.GetVec2} and @{#VECTOR.GetVec3} convert back to plain DCS tables.
+--
 -- # Constructors
--- 
--- There are different ways to create a new instance of a VECTOR. All methods start with `New`.
--- 
+--
+-- All constructors start with `New` and return a new instance.
+--
 -- ## From Components
--- 
+--
+-- @{#VECTOR.New} takes the components directly. With three arguments, they are `x` (North), `y` (altitude) and `z` (East).
+-- With two arguments, the second one is the East component and the altitude is 0.
+--
+--     local a=VECTOR:New(1000, 500, 2000)  -- 1000 m North, 2000 m East, 500 m altitude.
+--     local b=VECTOR:New(1000, 2000)       -- Same horizontal position at altitude 0.
+--
 -- ## From 2D or 3D Vectors
--- 
+--
+-- @{#VECTOR.NewFromVec} copies the position of a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR.
+-- @{#VECTOR.NewDirectionalVector} returns the vector pointing from one given position to another.
+--
+--     local v=VECTOR:NewFromVec(trigger.misc.getZone("Target").point)
+--
 -- ## From Polar Coordinates
--- 
+--
+-- @{#VECTOR.NewFromPolar} creates a horizontal vector from a distance and a heading in degrees (0 = North, 90 = East).
+--
+--     local east=VECTOR:NewFromPolar(1000, 90)  -- x=0, y=0, z=1000
+--
 -- ## From Spherical Coordinates
--- 
--- 
+--
+-- @{#VECTOR.NewFromSpherical} takes a distance, the angle from the upward y-axis and a heading, all angles in degrees.
+--
+--     local north=VECTOR:NewFromSpherical(1000, 90, 0)  -- Horizontal, x=1000, y=0, z=0
+--     local up=VECTOR:NewFromSpherical(1000, 0, 0)      -- Straight up, y=1000
+--
+-- ## From Latitude and Longitude
+--
+-- @{#VECTOR.NewFromLLDD} takes decimal degrees, @{#VECTOR.NewFromLLDMS} takes DMS strings. Without an altitude, both use the land height.
+--
+--     local v1=VECTOR:NewFromLLDD(41.93, 41.86)
+--     local v2=VECTOR:NewFromLLDMS([[41° 55' 48"N]], [[41° 51' 36"E]], 1000)
+--
 -- # Operators
--- 
--- ## Addition [MATH] `+`
--- 
--- ## Subtraction [MATH] `-`
--- 
--- ## Multiplication [MATH] `*`
--- 
--- ## Devision [MATH] `/`
--- 
--- ## Modulo [MATH] `%`
--- 
--- 
+--
+-- All operators return a new VECTOR and leave their operands unchanged. `+` and `-` only accept two VECTOR instances. To add or subtract
+-- a plain DCS#Vec2, DCS#Vec3 or COORDINATE, use @{#VECTOR.AddVec} or @{#VECTOR.SubVec}, which change the vector in place.
+--
+-- ## Addition and Subtraction `+`, `-`
+--
+--     local c=a+b  -- c.x=a.x+b.x, c.y=a.y+b.y, c.z=a.z+b.z
+--     local d=a-b  -- Directional vector from b to a.
+--
+-- ## Multiplication `*`
+--
+-- A vector times a number scales the vector. Two vectors are multiplied **component by component**. This is neither the dot product
+-- (@{#VECTOR.Dot}) nor the cross product (@{#VECTOR.Rot}).
+--
+--     local c=2*a   -- or a*2
+--     local d=a*b   -- d.x=a.x*b.x, d.y=a.y*b.y, d.z=a.z*b.z
+--
+-- ## Division `/`
+--
+-- A vector divided by a number scales the vector. Two vectors are divided component by component.
+--
+--     local c=a/2
+--
+-- ## Negation and Comparison `-`, `==`
+--
+-- Unary `-` reverses the direction. `==` is `true` if all components are exactly equal. For computed positions, compare the distance
+-- from @{#VECTOR.GetDistance} with a tolerance instead.
+--
+-- # Vector Algebra and Geometry
+--
+-- * Length and direction: @{#VECTOR.GetLength}, @{#VECTOR.SetLength}, @{#VECTOR.Normalize}, @{#VECTOR.GetHeading}
+-- * Relations to another vector: @{#VECTOR.GetDistance}, @{#VECTOR.GetDirectionalVectorTo}, @{#VECTOR.GetDirectionalVectorFrom},
+--   @{#VECTOR.GetHeadingTo}, @{#VECTOR.GetHeadingFrom}, @{#VECTOR.GetHeadingDelta}, @{#VECTOR.GetIntermediateVector}
+-- * Products: @{#VECTOR.Dot}, @{#VECTOR.Rot}
+-- * Changing the vector: @{#VECTOR.SetX}, @{#VECTOR.SetY}, @{#VECTOR.SetZ}, @{#VECTOR.AddVec}, @{#VECTOR.SubVec}, @{#VECTOR.Replace},
+--   @{#VECTOR.Translate}, @{#VECTOR.Rotate2D}, @{#VECTOR.Copy}
+--
+-- Methods that change the vector return `self`, so calls can be chained:
+--
+--     local v=VECTOR:NewFromVec(zone.point):SetY():Translate(500, 45)
+--
 -- # DCS API Interface
--- 
--- This class offers easy and convenient ways to access all vector related DCS API functions.
--- 
+--
 -- ## Land and Surface
--- 
+--
+-- @{#VECTOR.GetSurfaceHeight}, @{#VECTOR.GetSurfaceHeightAndDepth}, @{#VECTOR.GetSurfaceType}, @{#VECTOR.GetSurfaceTypeName},
+-- @{#VECTOR.IsVisible}, @{#VECTOR.GetProfile}, @{#VECTOR.GetInterceptPoint}, @{#VECTOR.GetClosestRoad}, @{#VECTOR.GetClosestRailroad},
+-- @{#VECTOR.GetPathOnRoad}
+--
 -- ## Atmosphere
--- 
+--
+-- @{#VECTOR.GetWindVector}, @{#VECTOR.GetTemperatureAndPressure}
+--
 -- ## Effects and Actions
--- 
+--
+-- @{#VECTOR.Smoke}, @{#VECTOR.SmokeAndFire}, @{#VECTOR.StopSmoke}, @{#VECTOR.IlluminationBomb}, @{#VECTOR.Explosion}, @{#VECTOR.Flare}
+--
 -- ## Map Markings
--- 
+--
+-- @{#VECTOR.Mark}, @{#VECTOR.ArrowTo}
+--
 -- ## Coordinates
--- 
--- # Inferface to other MOOSE Classes
--- 
--- Of course, this class is interfaced with other MOOSE classes in the sense that you can obtain and work with VECTOR instances from MOOSE objects, from which a position or direction
--- vector can be derived.
--- 
--- ## GROUP
--- 
--- ## UNIT
--- 
--- ## STATIC
--- 
--- ## SCENERY
--- 
--- ## ZONE
--- 
--- # Examples
--- 
--- A new `VECTOR` object can be created with the @{#VECTOR.New} function.
--- Here we create two vectors, a and b, and add them to create a new vector c. 
--- 
---     local a=VECTOR:New(1, 0)
---     local b=VECTOR:New(0, 1)
---     local c=a+b
---     
--- This is how it works.
+--
+-- @{#VECTOR.GetLatitudeLongitude}, @{#VECTOR.GetMGRS}, @{#VECTOR.ToStringMGRS}, @{#VECTOR.GetCoordinate}
+--
+-- # Interface to other MOOSE Classes
+--
+-- Several MOOSE classes provide their position or direction as VECTOR:
+--
+-- * @{Wrapper.Positionable#POSITIONABLE.GetVector}: Position of a UNIT, STATIC or other positionable object.
+-- * @{Wrapper.Positionable#POSITIONABLE.GetVelocityVector}: Velocity in m/s.
+-- * @{Wrapper.Positionable#POSITIONABLE.GetOrientationVectors}: Orientation as three unit vectors.
+-- * SCENERY objects store their position in the field `Vector`.
+--
+-- For other objects, such as zones or groups, create the vector from their DCS#Vec2 or DCS#Vec3 with @{#VECTOR.NewFromVec}.
 --
 -- @field #VECTOR
 VECTOR = {
@@ -147,8 +197,6 @@ VECTOR.__index = VECTOR
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 -- TODO: 3D rotation
--- DONE: Markers
--- TODO: Documentation
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Constructor
@@ -156,13 +204,13 @@ VECTOR.__index = VECTOR
 
 --- Create a new VECTOR class instance from given cartesian coordinates `x`, `y` and `z`, where `z` is optional.
 -- **Note** that whether the `z` component is passed or nil has great impact on the interpretation of the `y` component.
--- If `z` is not given (`nil`), then `y` is used as `z` (the coordinate pointing East) because we always constuct a 3D vector.
+-- If `z` is not given (`nil`), then `y` is used as `z` (the coordinate pointing East) and the altitude is set to 0, because we always construct a 3D vector.
 -- If `z` is given (not `nil`), then `y` is used as coordinate pointing up (out of plane) as for all 3D DCS vectors.
 -- @param #VECTOR self
 -- @param #number x Component of vector along x-axis (pointing North in both 2D and 3D).
 -- @param #number y Component of vector along y-axis (pointing East in 2D and Up in 3D).
 -- @param #number z (Optional) Component of the z-axis (pointing East in 3D).
--- @return #VECTOR self
+-- @return #VECTOR A new vector.
 function VECTOR:New(x, y, z)
 
   if z==nil then
@@ -181,8 +229,8 @@ end
 
 --- Create a new VECTOR class instance from given 2D or 3D vector object.
 -- @param #VECTOR self
--- @param DCS#Vec3 Vec Vector object with `x`, `y` and optionally `z` components. Can be a DCS#Vec2, DCS#Vec3, `COORDINATE`, `VECTOR` object.
--- @return #VECTOR self
+-- @param DCS#Vec3 Vec Vector object with `x`, `y` and optionally `z` components. Can be a DCS#Vec2, DCS#Vec3, `COORDINATE` or `VECTOR` object. A DCS#Vec2 gets altitude 0.
+-- @return #VECTOR A new vector.
 function VECTOR:NewFromVec(Vec)
 
   -- The :New function takes care whether this is a 2D or 3D vector.
@@ -191,59 +239,42 @@ function VECTOR:NewFromVec(Vec)
   return vector
 end
 
---- Create a new VECTOR class instance from polar coordinates (r, phi).
+--- Create a horizontal VECTOR from polar coordinates.
 -- @param #VECTOR self
--- @param #number r Distance.
--- @param #number phi Angle in Degrees. Note that 0° corresponds to North, 90° East etc.
--- @return #VECTOR self
+-- @param #number r Distance from the origin in meters.
+-- @param #number phi Heading in degrees. North is 0 (+x), east is 90 (+z).
+-- @return #VECTOR A new vector with zero altitude.
 function VECTOR:NewFromPolar(r, phi)
 
-  -- Convert deg to rad.
-  local Phi=math.rad(phi)
+  local heading=math.rad(phi)
+  local x=r*math.cos(heading)
+  local z=r*math.sin(heading)
 
-  -- Polar coordinates. What we want in DCS is:
-  -- North: Phi=0   ==> x= 1, y= 0
-  -- East : Phi=90  ==> x= 0, y= 1
-  -- South: Phi=180 ==> x=-1, y= 0
-  -- West : Phi=270 ==> x= 0, y=-1
-  
-  -- sin(0)=0 sin(90)=1, sin(180)=0, sin(270)=-1 ==> y
-  -- cos(0)=1 cos(90)=0, cos(180)=-1, cos(270)=0 ==> x
-  
-  local x=r*math.cos(phi)
-  local y=r*math.sin(phi)
-  
-  -- Create new vector. As z is nil, the 2D character is taken care of.
-  local v=VECTOR:New(x, y)
-   
-  return self
+  return VECTOR:New(x, 0, z)
 end
 
---- Create a new VECTOR class instance from spherical coordinates (r, theta, phi).
+--- Create a VECTOR from spherical coordinates in the DCS coordinate system.
 -- @param #VECTOR self
--- @param #number r Distance in meters with r>=0.
--- @param #number theta Polar angle in Degrees measured from a fixed polar axis or zenith direction. This angle is in [0°, 180°].
--- @param #number phi Azimuthal angle in Degrees. This angle is in [0°, 360°).
--- @return #VECTOR self
+-- @param #number r Non-negative distance from the origin in meters.
+-- @param #number theta Angle from the upward y-axis in degrees, from 0 to 180.
+-- @param #number phi Heading in degrees in [0, 360). North is 0 (+x), east is 90 (+z).
+-- @return #VECTOR A new vector at the requested position.
 function VECTOR:NewFromSpherical(r, theta, phi)
 
-  local sinPhi=math.sin(math.rad(phi))
-  local cosPhi=math.cos(math.rad(phi))
-  local sinTheta=math.sin(math.rad(theta))
-  local cosTheta=math.cos(math.rad(theta))
+  local polarAngle=math.rad(theta)
+  local heading=math.rad(phi)
 
-  --TODO: Check x,y,z convention for DCS.
-  local x=r*sinTheta*cosPhi
-  local y=r*sinTheta*sinPhi
-  local z=r*cosTheta
-  
-  local v=VECTOR:New(x, y, z)
-   
-  return self
+  local horizontalDistance=r*math.sin(polarAngle)
+  local x=horizontalDistance*math.cos(heading)
+  local y=r*math.cos(polarAngle)
+  local z=horizontalDistance*math.sin(heading)
+
+  return VECTOR:New(x, y, z)
 end
 
 --- Get the directional vector that points from a given vector `a` to another given vector `b`.
--- The vector is `c=-a+b=b-a`.
+-- The vector is `c=-a+b=b-a`. If either vector is a DCS#Vec2, the result is horizontal (`y=0`),
+-- as with @{#VECTOR.GetDirectionalVectorTo}.
 -- @param #VECTOR self
 -- @param #VECTOR a Vector a. This can also be given as any table with x, y and z components (z optional).
 -- @param #VECTOR b Vector b. This can also be given as any table with x, y and z components (z optional).
@@ -251,71 +282,45 @@ end
 function VECTOR:NewDirectionalVector(a, b)
 
   local x=b.x-a.x
-  local y
-  local z
-    
+
   if a.z and b.z then
-    -- Both given vectors are 3D
-    y=b.y-a.y
-    z=b.z-a.z
-  elseif b.z then
-    -- a is 2D and b is 3D
-    y=b.y-0
-    z=b.z-a.y
-  elseif a.z then
-    -- a is 3D and b is 2D
-    y=0-a.y
-    z=b.y-a.z
-  else
-    -- a is 2D and b is 2D
-    y=b.y-a.y
-    z=nil --We leave z=nil, so the New function takes care of the 2D character.
+    -- Both given vectors are 3D.
+    return VECTOR:New(x, b.y-a.y, b.z-a.z)
   end
-  
-  local c=VECTOR:New(x, y, z)
-   
-  return c
+
+  -- At least one vector is 2D, which has no altitude. The east coordinate is z in 3D and y in 2D.
+  return VECTOR:New(x, (b.z or b.y)-(a.z or a.y))
 end
 
 
---- Creates a new VECTOR instance from given the latitude and longitude in decimal degrees (DD).
+--- Create a new VECTOR from latitude and longitude in decimal degrees (DD).
 -- @param #VECTOR self
 -- @param #number Latitude Latitude in decimal degrees.
 -- @param #number Longitude Longitude in decimal degrees.
 -- @param #number Altitude (Optional) Altitude in meters. Default is the land height at the 2D position.
--- @return #VECTOR self
+-- @return #VECTOR A new vector at the requested position.
 function VECTOR:NewFromLLDD(Latitude, Longitude, Altitude)
 
-  -- Returns a point from latitude and longitude in the vec3 format.
   local vec3=coord.LLtoLO(Latitude, Longitude)
+  local vector=VECTOR:NewFromVec(vec3)
 
-  -- Convert vec3 to coordinate object.
-  self=VECTOR:NewFromVec(vec3)
-  
-  -- Adjust height
-  if Altitude then
-    self.y=Altitude
-  end
-
-  return self
+  return vector:SetY(Altitude)
 end
 
---- Creates a new VECTOR instance from given latitude and longitude in degrees, minutes and seconds (DMS).
--- **Note** that latitude and longitude are passed as strings and the characters `°`, `'` and `"` are important.
+--- Create a new VECTOR from latitude and longitude in degrees, minutes, and seconds (DMS).
+-- Use a leading sign or a trailing hemisphere letter for direction. See @{Utilities.Utils#UTILS.LLDMSstringToDD} for the format.
 -- @param #VECTOR self
--- @param #string Latitude Latitude in DMS as string, e.g. "`42° 24' 14.3"`".
--- @param #string Longitude Longitude in DMS as string, e.g. "`42° 24' 14.3"`".
+-- @param #string Latitude Latitude in DMS, for example `42° 24' 14.3"N`.
+-- @param #string Longitude Longitude in DMS, for example `30° 15' 00"E`.
 -- @param #number Altitude (Optional) Altitude in meters. Default is the land height at the coordinate.
--- @return #VECTOR
+-- @return #VECTOR A new vector at the requested position.
 function VECTOR:NewFromLLDMS(Latitude, Longitude, Altitude)
 
-  local lat=UTILS.LLDMSstringToDD(Latitude)
-  local lon=UTILS.LLDMSstringToDD(Longitude)
-  
-  self=VECTOR:NewFromLLDD(lat, lon, Altitude)
+  local latitude=UTILS.LLDMSstringToDD(Latitude)
+  local longitude=UTILS.LLDMSstringToDD(Longitude)
 
-  return self
-end  
+  return VECTOR:NewFromLLDD(latitude, longitude, Altitude)
+end
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- User Functions
@@ -323,7 +328,7 @@ end
 
 --- Get 2D vector as simple table.
 -- @param #VECTOR self
--- @return DCS#Vec2 2D array {x, y}.
+-- @return DCS#Vec2 New table `{x=x, y=z}`. In 2D, `y` points East.
 function VECTOR:GetVec2()
 
   local vec={x=self.x, y=self.z}
@@ -333,8 +338,8 @@ end
 
 --- Get 3D vector as simple table.
 -- @param #VECTOR self
--- @param #boolean OnSurface If `true`, the `y` component is set the land height [m] of the 2D position.
--- @return DCS#Vec3 3D array {x=x, y=y, z=z}.
+-- @param #boolean OnSurface (Optional) If `true`, the `y` component is set to the land height [m] at the 2D position.
+-- @return DCS#Vec3 New table `{x=x, y=y, z=z}`.
 function VECTOR:GetVec3(OnSurface)
 
   local x=self.x
@@ -348,7 +353,7 @@ end
 
 --- Get a COORDINATE object.
 -- @param #VECTOR self
--- @param #boolean OnSurface If `true`, the `y` component is set the land height [m] of the 2D position.
+-- @param #boolean OnSurface (Optional) If `true`, the altitude is set to the land height [m] at the 2D position.
 -- @return Core.Point#COORDINATE The COORDINATE object.
 function VECTOR:GetCoordinate(OnSurface)
 
@@ -361,8 +366,8 @@ end
 
 --- Get the distance from this vector to another vector.
 -- @param #VECTOR self
--- @param #VECTOR Vector Vector to which the distance is requested.
--- @param #boolean Only2D If `true`, calculate only the projected 2D distance. 
+-- @param #VECTOR Vector Vector to which the distance is requested. Also accepts a DCS#Vec2, DCS#Vec3 or COORDINATE. A DCS#Vec2 always gives the 2D distance.
+-- @param #boolean Only2D (Optional) If `true`, calculate only the projected 2D distance.
 -- @return #number Distance in meters.
 function VECTOR:GetDistance(Vector, Only2D)
 
@@ -390,7 +395,7 @@ end
 --- Get the directional vector that points from this VECTOR to another VECTOR `a`.
 -- @param #VECTOR self
 -- @param #VECTOR a Vector `a`. This can also be given as any table with `x`, `y` and `z` components, where `z` is optional.
--- @return #VECTOR Directional vector from this vector to `a`.
+-- @return #VECTOR Directional vector from this vector to `a`. Horizontal (`y=0`) if `a` is a DCS#Vec2.
 function VECTOR:GetDirectionalVectorTo(a)
 
   local x=a.x-self.x
@@ -415,7 +420,7 @@ end
 --- Get the directional vector that points from another VECTOR `a` to this VECTOR.
 -- @param #VECTOR self
 -- @param #VECTOR a Vector a. This can also be given as any table with x,y and z components (z optional).
--- @return #VECTOR Directional vector from self to a.
+-- @return #VECTOR Directional vector from `a` to this vector. Horizontal (`y=0`) if `a` is a DCS#Vec2.
 function VECTOR:GetDirectionalVectorFrom(a)
   
   local x=self.x-a.x
@@ -456,25 +461,16 @@ end
 -- * 270° = West.
 -- 
 -- @param #VECTOR self
--- @param #boolean To360 If `true` or `nil`, adjust heading to [0,360) range. If `false`, headings not in this range can occur.
+-- @param #boolean To360 If `true` or `nil`, adjust heading to [0,360) range. If `false`, the heading is in (-180,180].
 -- @return #number Heading in degrees.
 function VECTOR:GetHeading(To360)
 
-  -- Get heading.
-  local heading=math.atan2(self.z, self.x)
-  
-  -- Convert to degrees.
-  heading=math.deg(heading)
-  
-  
+  -- Heading in degrees in (-180,180].
+  local heading=math.deg(math.atan2(self.z, self.x))
+
   if To360==nil or To360==true then
     -- Adjust heading so it is in [0,360).
     heading=UTILS.AdjustHeading360(heading)
-  else
-    -- Just make sure 360 is returned a 0.
-    if heading==360.0 then
-      heading=0.0
-    end  
   end
 
   return heading
@@ -482,11 +478,11 @@ end
 
 --- Get the heading from this vector to another given vector.
 -- @param #VECTOR self
--- @param #VECTOR Vector Vector to which the heading is requested.
--- @return #number Heading from this vector to the other vector in degrees.
+-- @param #VECTOR Vector Vector to which the heading is requested. Also accepts a DCS#Vec2, DCS#Vec3 or COORDINATE.
+-- @return #number Heading from this vector to the other vector in degrees in [0,360).
 function VECTOR:GetHeadingTo(Vector)
 
-  -- Get directional vector from given vector to this vector.
+  -- Get directional vector from this vector to the given vector.
   local a=self:GetDirectionalVectorTo(Vector)
   
   -- Get heading of directional vector.
@@ -500,8 +496,8 @@ end
 
 --- Get the heading from a given vector to this vector.
 -- @param #VECTOR self
--- @param #VECTOR Vector Vector from which the heading is requested.
--- @return #number Heading from the other vector to this vector in degrees.
+-- @param #VECTOR Vector Vector from which the heading is requested. Also accepts a DCS#Vec2, DCS#Vec3 or COORDINATE.
+-- @return #number Heading from the other vector to this vector in degrees in [0,360).
 function VECTOR:GetHeadingFrom(Vector)
 
   -- Get directional vector from given vector to this vector.
@@ -536,7 +532,7 @@ end
 -- `MGRS = {UTMZone = string, MGRSDigraph = string, Easting = number, Northing = number}`
 -- 
 -- @param #VECTOR self
--- @return #table MGRS table with `UTMZone`, `MGRSDiGraph`, `Easting` and `Northing` keys.
+-- @return #table MGRS table with `UTMZone`, `MGRSDigraph`, `Easting` and `Northing` keys.
 function VECTOR:GetMGRS()
 
   local lat, long=self:GetLatitudeLongitude()
@@ -556,59 +552,40 @@ function VECTOR:GetMGRS()
   return mgrs
 end
 
---- Get the difference of the heading of this vector w.
--- 
--- **Example 1:**
--- This vector has a heading of 90° (pointing East) and the other vector has a heading of 225° (pointing South-West),
--- we would optain a delta of 225°-90°=135°.
--- 
--- **Example 2:**
--- This vector has a heading of 180 (pointing South) and the other vector has a heading of 90° (pointing East),
--- we would optain a delta of 90°-180°=-90°.
--- 
+--- Get the shortest signed heading change from this vector to another vector.
+-- Positive values turn clockwise. A half-turn returns -180 degrees.
 -- @param #VECTOR self
--- @param #VECTOR Vector Vector to which the heading is requested.
--- @return #number Heading from this vector to the other vector in degrees.
+-- @param #VECTOR Vector The vector giving the target heading.
+-- @return #number Heading change in degrees in the range [-180, 180).
 function VECTOR:GetHeadingDelta(Vector)
 
-  local h1=self:GetHeading(false)
-  
-  local h2=Vector:GetHeading(false)
+  local fromHeading=self:GetHeading(false)
+  local toHeading=Vector:GetHeading(false)
+  local delta=toHeading-fromHeading
 
-  local delta=h2-h1
-  
-  return delta
+  return (delta+180)%360-180
 end
 
---- Return an intermediate VECTOR between this and another given vector.
+--- Interpolate from this vector to the destination.
+-- With a Vec2 destination, the result uses this vector's altitude.
 -- @param #VECTOR self
--- @param #VECTOR Vector The destination vector.
--- @param #number Fraction (Optional) The fraction (0,1) where the new vector is created. Default 0.5, *i.e.* in the middle.
--- @return #VECTOR Vector between this and the other vector.
+-- @param #VECTOR Vector The destination vector. Also accepts a DCS#Vec2 or DCS#Vec3.
+-- @param #number Fraction (Optional) Fraction along the segment from 0 to 1. Defaults to 0.5.
+-- @return #VECTOR A new vector at the interpolated position.
 function VECTOR:GetIntermediateVector(Vector, Fraction)
 
-  local f=Fraction or 0.5
+  local fraction=Fraction or 0.5
+  local offset=self:GetDirectionalVectorTo(Vector)*fraction
 
-  -- Get the directional vector to the given Vector.
-  local vec=self:GetDirectionalVectorTo(Vector)
-  
-  -- Get the length of the vector.
-  local length=vec:GetLength()
-  
-  -- Set/scale the length.
-  vec:SetLength(f*length)
- 
-  -- Get to the desired position.
-  vec=self+vec
-  
-  return vec
+  return self+offset
 end
 
 
 
---- Set length/norm/magnitude of this vector.
+--- Set length/norm/magnitude of this vector. A zero vector stays zero.
 -- @param #VECTOR self
 -- @param #number Length Desired length of vector.
+-- @return #VECTOR self
 function VECTOR:SetLength(Length)
 
   -- Normalize this vector to a length of 1.
@@ -632,7 +609,7 @@ function VECTOR:SetX(x)
   return self
 end
 
---- Set y-component of vector. The y-axis points to the upwards and describes the altitude above mean sea level.
+--- Set y-component of vector. The y-axis points upwards and describes the altitude above mean sea level.
 -- @param #VECTOR self
 -- @param #number y (Optional) Value of y. Default land/surface height at this point.
 -- @return #VECTOR self
@@ -655,8 +632,8 @@ function VECTOR:SetZ(z)
 end
 
 
---- Add a vector to this. This function works for DCS#Vec2, DCS#Vec3, VECTOR, COORDINATE objects.
--- Note that if you want to add a VECTOR, you can also simply use the `+` operator.
+--- Add a vector to this vector in place. This function works for DCS#Vec2, DCS#Vec3, VECTOR and COORDINATE objects.
+-- A DCS#Vec2 leaves the altitude unchanged. To get a new vector from two VECTORs, use the `+` operator.
 -- @param #VECTOR self
 -- @param DCS#Vec3 Vec Vector to add. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
 -- @return #VECTOR self
@@ -675,11 +652,10 @@ function VECTOR:AddVec(Vec)
   return self
 end
 
---- Subtract a vector from this one. This function works for DCS#Vec2, DCS#Vec3, VECTOR, COORDINATE objects.
--- 
--- **Note** that if you want to add a VECTOR, you can also simply use the `-` operator.
+--- Subtract a vector from this vector in place. This function works for DCS#Vec2, DCS#Vec3, VECTOR and COORDINATE objects.
+-- A DCS#Vec2 leaves the altitude unchanged. To get a new vector from two VECTORs, use the `-` operator.
 -- @param #VECTOR self
--- @param DCS#Vec3 Vec Vector to substract. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
+-- @param DCS#Vec3 Vec Vector to subtract. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
 -- @return #VECTOR self
 function VECTOR:SubVec(Vec)
 
@@ -696,7 +672,8 @@ function VECTOR:SubVec(Vec)
   return self
 end
 
---- Calculate the dot product of this VECTOR with another vector. This function works for DCS#Vec2, DCS#Vec3, VECTOR, COORDINATE objects.
+--- Calculate the dot product of this VECTOR with another vector. This function works for DCS#Vec2, DCS#Vec3, VECTOR and COORDINATE objects.
+-- A DCS#Vec2 only uses the horizontal components.
 -- @param #VECTOR self
 -- @param DCS#Vec3 Vec The other vector. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
 -- @return #number Dot product Sum_i(a[i]*b[i]). Note that this is a **scalar** and not a vector any more!
@@ -713,26 +690,27 @@ function VECTOR:Dot(Vec)
   return dot
 end
 
---- Calculate the rotation or cross product of this VECTOR with another vector. This function works for DCS#Vec2, DCS#Vec3, VECTOR, COORDINATE objects.
+--- Calculate the cross product of this VECTOR with another vector.
 -- @param #VECTOR self
--- @param DCS#Vec3 Vec The other vector. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
--- @return #VECTOR The cross product vector.
+-- @param DCS#Vec3 Vec The right-hand operand. Also accepts a DCS#Vec2, VECTOR, or COORDINATE.
+-- @return #VECTOR The cross product as a new vector. Both operands are unchanged.
 function VECTOR:Rot(Vec)
 
-  -- TODO:
-  local dot=self.x*Vec.x
-  if Vec.z then
-    dot=dot+self.y*Vec.y+self.z*Vec.z
-  else
-    -- Vec is 2D ==> we take its y-component for z.
-    dot=dot+self.z*Vec.y
+  local vx, vy, vz=Vec.x, Vec.y, Vec.z
+  if vz==nil then
+    -- Map a DCS Vec2 to the x-z plane at zero altitude.
+    vy, vz=0, vy
   end
-   
-  return dot
+
+  local x=self.y*vz-self.z*vy
+  local y=self.z*vx-self.x*vz
+  local z=self.x*vy-self.y*vx
+
+  return VECTOR:New(x, y, z)
 end
 
 
---- Get a clone (deep copy) of this vector.
+--- Get a copy of this vector. The copy gets its own `uid`.
 -- @param #VECTOR self
 -- @return #VECTOR Copy of the vector.
 function VECTOR:Copy()
@@ -742,11 +720,11 @@ function VECTOR:Copy()
   return c
 end
 
---- Replace this vector with another one.
--- If the given vector is 2D, we 
+--- Replace the components of this vector with those of another one.
+-- If the given vector is a DCS#Vec2, only the horizontal components are replaced unless `Project2D` is set.
 -- @param #VECTOR self
--- @param #VECTOR Vector The vector that is used to replace this vector.
--- @param #boolean Project2D If `true` and the given vector is 2D, we project the updated vector to 2D (`y=0`). Otherwise, we leave `y` untouched.
+-- @param #VECTOR Vector The vector that is used to replace this vector. Also accepts a DCS#Vec2, DCS#Vec3 or COORDINATE.
+-- @param #boolean Project2D (Optional) If `true` and the given vector is 2D, the altitude is set to 0. Otherwise, `y` stays unchanged.
 -- @return #VECTOR self updated
 function VECTOR:Replace(Vector, Project2D)
   
@@ -767,7 +745,7 @@ function VECTOR:Replace(Vector, Project2D)
   return self
 end
 
---- Normalize this vector, so that has a length of 1.
+--- Normalize this vector so that it has a length of 1. A zero vector stays zero.
 -- @param #VECTOR self
 -- @return #VECTOR self
 function VECTOR:Normalize()
@@ -781,12 +759,12 @@ function VECTOR:Normalize()
   return self
 end
 
---- Translate the vector by a given distance and angle.
+--- Translate the vector horizontally by a given distance and heading. The altitude `y` stays unchanged.
 -- @param #VECTOR self
 -- @param #number Distance (Optional) Distance in meters. Default 1000 meters.
 -- @param #number Heading (Optional) Heading angle in degrees. Default 0° = North.
--- @param #boolean Copy Create a copy of the VECTOR so the original stays unchanged.
--- @return #VECTOR The translated vector or a copy of it.
+-- @param #boolean Copy (Optional) If `true`, translate a copy and leave this vector unchanged.
+-- @return #VECTOR This vector or the translated copy.
 function VECTOR:Translate(Distance, Heading, Copy)
 
   -- Set default distance if not passed.
@@ -805,11 +783,11 @@ function VECTOR:Translate(Distance, Heading, Copy)
   return vector
 end
 
---- Rotate the VECTOR clockwise in the 2D (x,z) plane.
+--- Rotate the VECTOR clockwise (seen from above) in the horizontal (x,z) plane. The altitude `y` stays unchanged.
 -- @param #VECTOR self
--- @param #number Angle (Optional) Rotation angle in degrees). Default 0.
--- @param #boolean Copy Create a copy of the VECTOR so the original stays unchanged.
--- @return #VECTOR The translated vector or a copy of it.
+-- @param #number Angle (Optional) Rotation angle in degrees. Default 0.
+-- @param #boolean Copy (Optional) If `true`, rotate a copy and leave this vector unchanged.
+-- @return #VECTOR This vector or the rotated copy.
 function VECTOR:Rotate2D(Angle, Copy)
 
   -- Angle in rad.
@@ -842,18 +820,14 @@ end
 
 --- Provides an MGRS string.
 -- @param #VECTOR self
--- @param Core.Settings#SETTINGS Settings (Optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
+-- @param Core.Settings#SETTINGS Settings (Optional) Settings providing `MGRS_Accuracy`. Default is the global `_SETTINGS`.
 -- @return #string The MGRS text.
 function VECTOR:ToStringMGRS(Settings)
 
   -- Get Accuracy.
   local MGRS_Accuracy = Settings and Settings.MGRS_Accuracy or _SETTINGS.MGRS_Accuracy
-  
-  local lat, lon = coord.LOtoLL( self:GetVec3() )
-  
-  local MGRS = coord.LLtoMGRS( lat, lon )
-  
-  local text="MGRS " .. UTILS.tostringMGRS( MGRS, MGRS_Accuracy )
+
+  local text="MGRS " .. UTILS.tostringMGRS( self:GetMGRS(), MGRS_Accuracy )
   
   return text
 end
@@ -882,23 +856,17 @@ function VECTOR:GetSurfaceType()
 end
 
 
---- Get the name of surface type at the vector.
--- 
--- * LAND = 1
--- * SHALLOW_WATER = 2
--- * WATER = 3
--- * ROAD = 4
--- * RUNWAY = 5
--- 
+--- Get the name of the surface type at the vector.
+-- The name is the key in `land.SurfaceType`: `LAND`, `SHALLOW_WATER`, `WATER`, `ROAD` or `RUNWAY`.
 -- @param #VECTOR self
--- @return #string Surface type name
+-- @return #string Surface type name, or `"unknown"` if DCS returns a type not listed in `land.SurfaceType`.
 function VECTOR:GetSurfaceTypeName()
 
   local vec2=self:GetVec2()
   
   local s=land.getSurfaceType(vec2)
   
-  for name,id in land.SurfaceType() do
+  for name,id in pairs(land.SurfaceType) do
     if id==s then
       return name
     end
@@ -909,22 +877,24 @@ end
 
 --- Check if a given vector has line of sight with this vector.
 -- @param #VECTOR self
--- @param #VECTOR Vec The other vector.
--- @return #number Surface Type
+-- @param #VECTOR Vec The other vector. Also accepts a DCS#Vec3 or COORDINATE. A DCS#Vec2 uses the terrain height.
+-- @return #boolean True if there is line of sight between the vectors.
 function VECTOR:IsVisible(Vec)
 
-  local vec1=self:GetVec3()
-  
-  local vec2={x=Vec.x, Vec.y, Vec.z}
-  
-  local los=land.isVisible(vec1, vec2)
+  local origin=self:GetVec3()
 
-  return los
+  local target={x=Vec.x, y=Vec.y, z=Vec.z}
+  if Vec.z==nil then
+    -- Place the horizontal Vec2 target at its terrain height.
+    target={x=Vec.x, y=land.getHeight(Vec), z=Vec.y}
+  end
+
+  return land.isVisible(origin, target)
 end
 
---- Get a vector on the closest road.
+--- Get the closest point on a road.
 -- @param #VECTOR self
--- @return #VECTOR Closest vector to a road.
+-- @return #VECTOR Closest point on a road with altitude 0, or nil if DCS returns no point.
 function VECTOR:GetClosestRoad()
 
   local vec2=self:GetVec2()
@@ -939,9 +909,9 @@ function VECTOR:GetClosestRoad()
   return road
 end
 
---- Get a vector on the closest railroad.
+--- Get the closest point on a railroad.
 -- @param #VECTOR self
--- @return #VECTOR Closest vector to a railroad.
+-- @return #VECTOR Closest point on a railroad with altitude 0, or nil if DCS returns no point.
 function VECTOR:GetClosestRailroad()
 
   local vec2=self:GetVec2()
@@ -957,16 +927,27 @@ function VECTOR:GetClosestRailroad()
 end
 
 
---- Get the path on road from this vector to a given other vector.
+--- Get the path on roads from this vector to a given other vector.
 -- @param #VECTOR self
--- @param #VECTOR Vec The destination vector.
--- @return Core.Pathline#PATHLINE Pathline with points on road.
+-- @param #VECTOR Vec The destination vector. Also accepts a DCS#Vec2, DCS#Vec3 or any MOOSE object with a `GetVec2` method, such as a COORDINATE, ZONE or UNIT.
+-- @return Core.Pathline#PATHLINE Pathline with points on road, or nil if no path is found or the destination has no position.
 function VECTOR:GetPathOnRoad(Vec)
 
   local vec1=self:GetVec2()
-  local vec2=Vec:GetVec2()
-  
-  local vec2points=land.findPathOnRoads("roads", vec1.x , vec1.y, vec2.x, vec2.y)
+
+  local destination
+  if Vec.GetVec2 then
+    -- MOOSE objects such as ZONE, UNIT or COORDINATE.
+    destination=Vec:GetVec2()
+  else
+    -- Plain DCS tables. The east coordinate is z in 3D and y in 2D.
+    destination={x=Vec.x, y=Vec.z or Vec.y}
+  end
+  if destination==nil then
+    return nil
+  end
+
+  local vec2points=land.findPathOnRoads("roads", vec1.x, vec1.y, destination.x, destination.y)
   
   local path=nil  
   if vec2points then    
@@ -977,37 +958,40 @@ function VECTOR:GetPathOnRoad(Vec)
 end
 
 
---- Get profile of the land between the two passed points.
+--- Get the terrain profile from this vector to the destination.
 -- @param #VECTOR self
--- @param #VECTOR Vec3 The 3D destination vector. If a 2D vector is passed, `y` is set to the land height.
--- @return Core.Pathline#PATHLINE Pathline with points of the profile.
-function VECTOR:GetProfile(Vec3)
+-- @param DCS#Vec3 Destination The destination as a Vec3 or VECTOR. A DCS#Vec2 uses the terrain height.
+-- @return Core.Pathline#PATHLINE The profile as a pathline, or nil if no profile is available.
+function VECTOR:GetProfile(Destination)
 
-  local vec3=self:GetVec3()
-
-  -- Get profile
-  local vec3s=land.profile(vec3, Vec3)
-
-  local profile=nil
-  if vec3s then
-  
-    profile=PATHLINE:NewFromVec3Array("Profile", vec3s)
-  
+  local origin=self:GetVec3()
+  local target=Destination
+  if Destination.z==nil then
+    -- Place the horizontal Vec2 destination at its terrain height.
+    target={x=Destination.x, y=land.getHeight(Destination), z=Destination.y}
   end
 
-  return profile
+  local points=land.profile(origin, target)
+  if points then
+    return PATHLINE:NewFromVec3Array("Profile", points)
+  end
+
+  return nil
 end
 
---- Returns an intercept point at which a ray drawn from the this vector in the passed normalized direction for a specified distance.
+--- Returns the point where a ray from this vector in the given direction intercepts the terrain within a specified distance.
 -- @param #VECTOR self
--- @param DCS#Vec3 DirectionVector Directional vector.
--- @param #number Distance (Optional) Distance in meters. Default 1000 m.
+-- @param DCS#Vec3 DirectionVector Directional vector of any length. It is normalized before it is passed to DCS and stays unchanged.
+-- @param #number Distance (Optional) Maximum ray length in meters. Default 1000 m.
 -- @return #VECTOR Intercept vector. Can be `nil` if no intercept point is found.
 function VECTOR:GetInterceptPoint(DirectionVector, Distance)
 
   local vec3=self:GetVec3()
 
-  local ip3=land.getIP(vec3, DirectionVector, Distance or 1000) --DCS#Vec3
+  -- DCS expects a normalized direction.
+  local direction=VECTOR:NewFromVec(DirectionVector):Normalize():GetVec3()
+
+  local ip3=land.getIP(vec3, direction, Distance or 1000) --DCS#Vec3
   
   local ipvector=nil
   
@@ -1018,9 +1002,9 @@ function VECTOR:GetInterceptPoint(DirectionVector, Distance)
   return ipvector
 end
 
---- Returns the distance from sea level at this vector.
+--- Returns the land height at the 2D position of this vector.
 -- @param #VECTOR self
--- @return #number Distance above sea leavel in meters.
+-- @return #number Height above mean sea level in meters.
 function VECTOR:GetSurfaceHeight()
 
   local vec2=self:GetVec2()
@@ -1031,10 +1015,10 @@ function VECTOR:GetSurfaceHeight()
 end
 
 
---- Returns the distance from sea level at this vector.
+--- Returns the surface height and the water depth at the 2D position of this vector.
 -- @param #VECTOR self
--- @return #number Heigh above sea leavel in meters.
--- @return #number Depth (positive) at this point in meters.
+-- @return #number Surface height above mean sea level in meters.
+-- @return #number Water depth (positive) at this point in meters.
 function VECTOR:GetSurfaceHeightAndDepth()
 
   local vec2=self:GetVec2()
@@ -1044,9 +1028,9 @@ function VECTOR:GetSurfaceHeightAndDepth()
   return h,d
 end
 
---- Returns a velocity vector of the wind at this vector. Turbolences can be optionally be included.
+--- Returns the wind velocity vector at this vector. Turbulence can optionally be included.
 -- @param #VECTOR self
--- @param #boolean WithTurbulence If `true`, return wind including turbulence.
+-- @param #boolean WithTurbulence (Optional) If `true`, return wind including turbulence.
 -- @return #VECTOR Velocity 3D vector [m/s] the wind is blowing to.
 function VECTOR:GetWindVector(WithTurbulence)
 
@@ -1060,16 +1044,16 @@ function VECTOR:GetWindVector(WithTurbulence)
     wind=atmosphere.getWind(vec3)
   end
   
-  local vector=VECTOR:New(wind)
+  local vector=VECTOR:NewFromVec(wind)
 
   return vector
 end
 
---- Returns a temperature and pressure at this vector.
+--- Returns the temperature and pressure at this vector.
 -- @param #VECTOR self
--- @return #number Temperatur in Kelvin.
+-- @return #number Temperature in Kelvin.
 -- @return #number Pressure in Pascals.
-function VECTOR:GetTemperaturAndPressure()
+function VECTOR:GetTemperatureAndPressure()
 
   local vec3=self:GetVec3()
 
@@ -1078,19 +1062,34 @@ function VECTOR:GetTemperaturAndPressure()
   return t,p
 end
 
+--- Returns the temperature and pressure at this vector.
+-- Kept for compatibility. Use @{#VECTOR.GetTemperatureAndPressure} instead.
+-- @param #VECTOR self
+-- @return #number Temperature in Kelvin.
+-- @return #number Pressure in Pascals.
+function VECTOR:GetTemperaturAndPressure()
+  return self:GetTemperatureAndPressure()
+end
+
+local smokeEffectId=0
+
+local function nextSmokeEffectName(effect, vectorId)
+  smokeEffectId=smokeEffectId+1
+  return string.format("Vector-%s-%d-%d", effect, vectorId, smokeEffectId)
+end
+
 --- Creates a smoke at this vector.
 -- @param #VECTOR self
--- @param #number Color (Optional) Color of the smoke: 0=Green, 1=Red, 2=White, 3=Orange, 4=Blue. Default 0.
--- @param #number Duration (Optional) Duration of the smoke in seconds. Default nil.
--- @return #string Name of the smoke object. Can be used to stop it. 
+-- @param #number Color (Optional) Color of the smoke, see `SMOKECOLOR`: 0=Green, 1=Red, 2=White, 3=Orange, 4=Blue. Default 0.
+-- @param #number Duration (Optional) Duration of the smoke in seconds. Default: no automatic stop.
+-- @return #string Unique name of this smoke effect. Pass it to StopSmoke to stop the effect.
 function VECTOR:Smoke(Color, Duration)
 
   local vec3=self:GetVec3()
   
   Color=Color or 0
 
-  -- Create a name for the smoke object
-  local name=string.format("Vector-Smoke-%d", self.uid)
+  local name=nextSmokeEffectName("Smoke", self.uid)
   
   -- Create smoke at this position
   trigger.action.smoke(vec3, Color, name)
@@ -1117,8 +1116,8 @@ end
 -- @param #VECTOR self
 -- @param #number Preset (Optional) Preset of smoke. Default `BIGSMOKEPRESET.LargeSmokeAndFire`.
 -- @param #number Density (Optional) Density between [0,1]. Default 0.5.
--- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
--- @return #string Name of the smoke. Can be used to stop it. 
+-- @param #number Duration (Optional) Duration of the smoke and fire in seconds. Default: no automatic stop.
+-- @return #string Unique name of this smoke and fire effect. Pass it to StopSmoke to stop the effect.
 function VECTOR:SmokeAndFire(Preset, Density, Duration)
 
   Preset=Preset or BIGSMOKEPRESET.LargeSmokeAndFire
@@ -1126,8 +1125,7 @@ function VECTOR:SmokeAndFire(Preset, Density, Duration)
 
   local vec3=self:GetVec3()
   
-  -- Get a name of this smoke & fire object
-  local name=string.format("Vector-Fire-%d", self.uid)
+  local name=nextSmokeEffectName("Fire", self.uid)
 
   trigger.action.effectSmokeBig(vec3, Preset, Density, name)
   
@@ -1140,8 +1138,8 @@ end
 
 --- Stop smoke or fire effect.
 -- @param #VECTOR self
--- @param #string Name Name of the smoke object.
--- @param #number Delay Delay in seconds before the smoke is stopped.
+-- @param #string Name Name of the effect as returned by @{#VECTOR.Smoke} or @{#VECTOR.SmokeAndFire}.
+-- @param #number Delay (Optional) Delay in seconds before the effect is stopped. Default: stop immediately.
 -- @return #VECTOR self
 function VECTOR:StopSmoke(Name, Delay)
 
@@ -1159,10 +1157,10 @@ function VECTOR:StopSmoke(Name, Delay)
 end
 
 
---- Creates an illumination bomb at the specified point.
+--- Creates an illumination bomb at this vector.
 -- @param #VECTOR self
 -- @param #number Power (Optional) The power in Candela (cd). Should be between 1 and 1000000. Default 1000 cd.
--- @param #number Altitude (Optional) Altitude [m] at which the illumination bomb is created.
+-- @param #number Altitude (Optional) Altitude [m] at which the illumination bomb is created. Default is the altitude of this vector.
 -- @return #VECTOR self
 function VECTOR:IlluminationBomb(Power, Altitude)
 
@@ -1178,7 +1176,7 @@ function VECTOR:IlluminationBomb(Power, Altitude)
   return self
 end
 
---- Creates an explosion at a given point at the specified power.
+--- Creates an explosion at this vector with the specified power.
 -- @param #VECTOR self
 -- @param #number Power (Optional) The power in kg TNT. Default 100 kg.
 -- @return #VECTOR self
@@ -1191,9 +1189,9 @@ function VECTOR:Explosion(Power)
   return self
 end
 
---- Creates a signal flare at the given point in the specified color. The flare will be launched in the direction of the azimuth angle.
+--- Creates a signal flare at this vector in the specified color. The flare will be launched in the direction of the azimuth angle.
 -- @param #VECTOR self
--- @param #number Color (Optional) Color of flare. Default Green.
+-- @param #number Color (Optional) Color of the flare, see `FLARECOLOR`: 0=Green, 1=Red, 2=White, 3=Yellow. Default 0.
 -- @param #number Azimuth (Optional) Azimuth angle in degrees. Default 0.
 -- @return #VECTOR self
 function VECTOR:Flare(Color, Azimuth)
@@ -1206,9 +1204,10 @@ function VECTOR:Flare(Color, Azimuth)
 end
 
 
---- Creates a arrow from this VECTOR to another vector on the F10 map.
+--- Creates an arrow on the F10 map from this vector to the given vector.
+-- DCS draws the arrowhead at the first point passed to `trigger.action.arrowToAll`, so the given vector is passed first, as in @{Core.Point#COORDINATE.ArrowToAll}.
 -- @param #VECTOR self
--- @param #VECTOR Vector The vector defining the endpoint.
+-- @param #VECTOR Vector The vector the arrow points to.
 -- @param #number Coalition (Optional) Coalition Id: -1=All, 0=Neutral, 1=Red, 2=Blue. Default -1.
 -- @param #table Color (Optional) RGB color with alpha {r, g, b, alpha}. Default {1, 0, 0, 0.7}.
 -- @param #table FillColor (Optional) RGB color with alpha {r, g, b, alpha}. Default {1, 0, 0, 0.5}.
@@ -1236,28 +1235,30 @@ end
 
 --- Create mark on F10 map.
 -- @param #VECTOR self
--- @param #string MarkText Free format text that shows the marking clarification.
+-- @param #string MarkText Free format text of the mark.
 -- @param #number Recipient (Optional) Recipient of the mark: -1=All (default), 0=Neutral, 1=Red, 2=Blue. Can also be a `GROUP` object.
 -- @param #boolean ReadOnly (Optional) Mark is readonly and cannot be removed by users. Default false.
--- @return #number Mark ID.
+-- @return #number Mark ID, or nil if the recipient is unknown.
 function VECTOR:Mark(MarkText, Recipient, ReadOnly)
 
   Recipient=Recipient or -1
 
   if type(Recipient)=="number" then
-  
+
+    local sides={[0]=coalition.side.NEUTRAL, [1]=coalition.side.RED, [2]=coalition.side.BLUE}
+    if Recipient~=-1 and sides[Recipient]==nil then
+      env.error(string.format("VECTOR.Mark: Unknown recipient %s. Expected -1, 0, 1, 2 or a GROUP.", tostring(Recipient)))
+      return nil
+    end
+
     local MarkID = UTILS.GetMarkID()
-  
+
     if Recipient==-1 then
       trigger.action.markToAll(MarkID, MarkText, self:GetVec3(), ReadOnly, "")
-    elseif Recipient==0 then
-      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), coalition.side.NEUTRAL, ReadOnly, "")
-    elseif Recipient==1 then
-      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), coalition.side.RED, ReadOnly, "")
-    elseif Recipient==2 then
-      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), coalition.side.BLUE, ReadOnly, "")
+    else
+      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), sides[Recipient], ReadOnly, "")
     end
-  
+
     return MarkID
       
   elseif type(Recipient)=="table" then
@@ -1314,10 +1315,11 @@ function VECTOR.__sub(a,b)
 end
 
 
---- Meta function to multiplicate vector by another vector or a scalar.
+--- Meta function to multiply a vector by a scalar or, component by component, by another vector.
+-- This is not the dot product, see @{#VECTOR.Dot}.
 -- @param #VECTOR a Vector a. Can also be a #number.
 -- @param #VECTOR b Vector b. Can also be a #number.
--- @return #VECTOR Returns a new VECTOR c with c[i]=a[i]*b[i] for i=x,y,z.
+-- @return #VECTOR Returns a new VECTOR c with c[i]=s*v[i] for a scalar or c[i]=a[i]*b[i] for two vectors, for i=x,y,z.
 function VECTOR.__mul(a, b)
 
   local c=nil --#VECTOR
@@ -1354,6 +1356,7 @@ end
 
 --- Meta function to make vectors negative.
 -- @param #VECTOR v Vector v.
+-- @return #VECTOR Returns a new VECTOR c with c[i]=-v[i] for i=x,y,z.
 function VECTOR.__unm(v)
   local c=VECTOR:New(-v.x, -v.y, -v.z)
   return c
@@ -1362,7 +1365,7 @@ end
 --- Meta function to check if two vectors are equal.
 -- @param #VECTOR a Vector a.
 -- @param #VECTOR b Vector b.
--- @return #boolean If `true`, both vectors are equal
+-- @return #boolean If `true`, all components are exactly equal. Use @{#VECTOR.GetDistance} with a tolerance for computed positions.
 function VECTOR.__eq(a, b)
   return a.x==b.x and a.y==b.y and a.z==b.z
 end
