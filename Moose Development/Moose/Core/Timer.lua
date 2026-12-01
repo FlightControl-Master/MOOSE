@@ -25,7 +25,7 @@
 -- @field #number Tstart Relative start time in seconds.
 -- @field #number Tstop Relative stop time in seconds.
 -- @field #number dT Time interval between function calls in seconds.
--- @field #number ncalls Counter of function calls.
+-- @field #number ncalls Counter of function calls in the current run.
 -- @field #number ncallsMax Max number of function calls. If reached, timer is stopped.
 -- @field #boolean isrunning If `true`, timer is running. Else it was not started yet or was stopped.
 -- @extends Core.Base#BASE
@@ -155,13 +155,21 @@ function TIMER:New(Function, ...)
   return self
 end
 
---- Start TIMER object.
+--- Start TIMER object. A running timer is stopped first, and the new run starts with a reset call counter and stop time.
 -- @param #TIMER self
 -- @param #number Tstart Relative start time in seconds.
 -- @param #number dT Interval between function calls in seconds. If not specified `nil`, the function is called only once.
 -- @param #number Duration Time in seconds for how long the timer is running. If not specified `nil`, the timer runs forever or until stopped manually by the `TIMER:Stop()` function.
 -- @return #TIMER self
 function TIMER:Start(Tstart, dT, Duration)
+
+  -- A TIMER owns only one native timer at a time.
+  if self.tid then
+    self:Stop()
+  end
+
+  -- Count the calls of this run only.
+  self.ncalls=0
 
   -- Current time.
   local Tnow=timer.getTime()
@@ -172,10 +180,8 @@ function TIMER:Start(Tstart, dT, Duration)
   -- Set time interval.
   self.dT=dT
   
-  -- Stop time.
-  if Duration then
-    self.Tstop=self.Tstart+Duration
-  end
+  -- Stop time. Do not carry a previous duration or delayed stop into the new run.
+  self.Tstop=Duration and self.Tstart+Duration or nil
   
   -- Call DCS timer function.
   self.tid=timer.scheduleFunction(self._Function, self, self.Tstart)
@@ -237,7 +243,8 @@ function TIMER:Stop(Delay)
         self:E(self.lid..string.format("WARNING: Could not remove timer function! isrunning=%s", tostring(self.isrunning)))
       end
       
-      -- Not running any more.
+      -- Not running any more. Do not retain an obsolete native timer ID.
+      self.tid=nil
       self.isrunning=false
 
     end
