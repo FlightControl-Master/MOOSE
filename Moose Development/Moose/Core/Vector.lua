@@ -225,7 +225,8 @@ function VECTOR:NewFromSpherical(r, theta, phi)
 end
 
 --- Get the directional vector that points from a given vector `a` to another given vector `b`.
--- The vector is `c=-a+b=b-a`.
+-- The vector is `c=-a+b=b-a`. If either vector is a DCS#Vec2, the result is horizontal (`y=0`),
+-- as with @{#VECTOR.GetDirectionalVectorTo}.
 -- @param #VECTOR self
 -- @param #VECTOR a Vector a. This can also be given as any table with x, y and z components (z optional).
 -- @param #VECTOR b Vector b. This can also be given as any table with x, y and z components (z optional).
@@ -233,30 +234,14 @@ end
 function VECTOR:NewDirectionalVector(a, b)
 
   local x=b.x-a.x
-  local y
-  local z
-    
+
   if a.z and b.z then
-    -- Both given vectors are 3D
-    y=b.y-a.y
-    z=b.z-a.z
-  elseif b.z then
-    -- a is 2D and b is 3D
-    y=b.y-0
-    z=b.z-a.y
-  elseif a.z then
-    -- a is 3D and b is 2D
-    y=0-a.y
-    z=b.y-a.z
-  else
-    -- a is 2D and b is 2D
-    y=b.y-a.y
-    z=nil --We leave z=nil, so the New function takes care of the 2D character.
+    -- Both given vectors are 3D.
+    return VECTOR:New(x, b.y-a.y, b.z-a.z)
   end
-  
-  local c=VECTOR:New(x, y, z)
-   
-  return c
+
+  -- At least one vector is 2D, which has no altitude. The east coordinate is z in 3D and y in 2D.
+  return VECTOR:New(x, (b.z or b.y)-(a.z or a.y))
 end
 
 
