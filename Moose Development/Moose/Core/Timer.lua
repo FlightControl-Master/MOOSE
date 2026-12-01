@@ -160,7 +160,7 @@ end
 --- Start TIMER object. A running timer is stopped first, and the new run starts with a reset call counter and stop time.
 -- @param #TIMER self
 -- @param #number Tstart Relative start time in seconds.
--- @param #number dT Interval between function calls in seconds. If not specified `nil`, the function is called only once.
+-- @param #number dT Interval between function calls in seconds, at least one millisecond. If not specified `nil`, the function is called only once.
 -- @param #number Duration Time in seconds for how long the timer is running. If not specified `nil`, the timer runs forever or until stopped manually by the `TIMER:Stop()` function.
 -- @return #TIMER self
 function TIMER:Start(Tstart, dT, Duration)
@@ -184,8 +184,8 @@ function TIMER:Start(Tstart, dT, Duration)
   self.Tstart=Tstart and Tnow+math.max(Tstart, 0.001) or Tnow+0.001  -- one millisecond delay if Tstart=nil
   
   -- Set time interval.
-  self.dT=dT
-  
+  self:SetTimeInterval(dT)
+
   -- Stop time. Do not carry a previous duration or delayed stop into the new run.
   self.Tstop=Duration and self.Tstart+Duration or nil
 
@@ -280,10 +280,10 @@ end
 
 --- Set time interval. Can also be set when the timer is already running and is applied after the next function call.
 -- @param #TIMER self
--- @param #number dT Time interval in seconds.
+-- @param #number dT Time interval in seconds. Values below one millisecond are raised to one millisecond. If `nil`, the function is called only once.
 -- @return #TIMER self
 function TIMER:SetTimeInterval(dT)
-  self.dT=dT
+  self.dT=dT and math.max(dT, 0.001) or nil
   return self
 end
 
