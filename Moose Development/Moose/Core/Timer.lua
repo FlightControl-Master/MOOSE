@@ -275,9 +275,24 @@ end
 function TIMER:Stop(Delay)
 
   if Delay and Delay>0 then
-  
-    self.Tstop=timer.getTime()+Delay
-    
+
+    local Tstop=timer.getTime()+Delay
+    self.Tstop=Tstop
+
+    -- If the pending call is after the stop time, end the run at the stop time instead of waiting for that call.
+    -- A restart or a later delayed stop makes this obsolete.
+    if self.isrunning and self.Tnext and self.Tnext>Tstop then
+      local generation=self.generation
+      local function stop(owner)
+        if owner.generation==generation and owner.isrunning and owner.Tstop==Tstop then
+          owner:T(owner.lid..string.format("Delayed stop at %.3f before scheduled call at %.3f", Tstop, owner.Tnext))
+          owner:Stop()
+        end
+        return nil
+      end
+      timer.scheduleFunction(stop, self, Tstop)
+    end
+
   else
 
     if self.tid then
