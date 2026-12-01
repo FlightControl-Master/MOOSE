@@ -24,6 +24,7 @@
 -- @field #table para Parameters passed to the timer function, with their count in `n`.
 -- @field #number Tstart Relative start time in seconds.
 -- @field #number Tstop Relative stop time in seconds.
+-- @field #number Tnext Scheduled time of the pending function call.
 -- @field #number dT Time interval between function calls in seconds.
 -- @field #number ncalls Counter of function calls in the current run.
 -- @field #number generation Number of the current run. Increased by every start.
@@ -187,6 +188,9 @@ function TIMER:Start(Tstart, dT, Duration)
   
   -- Stop time. Do not carry a previous duration or delayed stop into the new run.
   self.Tstop=Duration and self.Tstart+Duration or nil
+
+  -- Scheduled time of the pending call.
+  self.Tnext=self.Tstart
   
   -- Call DCS timer function. A native timer may survive a failed removal, so only the active run may enter.
   local function run(owner, time)
@@ -225,7 +229,7 @@ end
 
 --- Stop the timer by removing the timer function.
 -- @param #TIMER self
--- @param #number Delay (Optional) Delay in seconds, before the timer is stopped.
+-- @param #number Delay (Optional) Delay in seconds, before the timer is stopped. No function call happens after this time.
 -- @return #TIMER self
 function TIMER:Stop(Delay)
 
@@ -296,6 +300,13 @@ end
 -- @return #number Time when the function is called again or `nil` if the timer is stopped.
 function TIMER:_Function(time)
 
+  -- A delayed stop may fall before this call, which was scheduled earlier.
+  if self.Tstop and self.Tnext>self.Tstop then
+    self:T(self.lid..string.format("Stop time %.3f before scheduled call at %.3f ==> Stopping timer after %d function calls", self.Tstop, self.Tnext, self.ncalls))
+    self:Stop()
+    return nil
+  end
+
   -- Call function.
   -- The function may stop or restart this TIMER.
   local generation=self.generation
@@ -335,6 +346,7 @@ function TIMER:_Function(time)
     return nil
   else
     -- Call again in Tnext seconds.
+    self.Tnext=Tnext
     return Tnext
   end
 end
