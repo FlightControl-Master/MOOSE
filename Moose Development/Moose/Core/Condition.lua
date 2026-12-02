@@ -57,7 +57,7 @@ CONDITION = {
 --- Condition function.
 -- @type CONDITION.Function
 -- @field #number uid Unique ID of the condition function.
--- @field #string type Type of the condition function: "gen", "any", "all".
+-- @field #number type Type of the condition function: 0=general (`AddFunction`), 1=any (`AddFunctionAny`), 2=all (`AddFunctionAll`).
 -- @field #boolean persistence If `true`, this is persistent.
 -- @field #function func Callback function to check for a condition. Must return a `#boolean`.
 -- @field #table arg (Optional) Arguments passed to the condition callback function if any.
@@ -193,7 +193,7 @@ function CONDITION:AddFunctionAll(Function, ...)
   return condition
 end
 
---- Remove a condition function.
+--- Remove a condition function. Only the given condition function table of this CONDITION object is removed.
 -- @param #CONDITION self
 -- @param #CONDITION.Function ConditionFunction The condition function to be removed.
 -- @return #CONDITION self
@@ -213,7 +213,7 @@ function CONDITION:RemoveFunction(ConditionFunction)
     if data then
       for i=#data,1,-1 do
         local cf=data[i] --#CONDITION.Function
-        if cf.uid==ConditionFunction.uid then
+        if cf==ConditionFunction then
           self:T(self.lid..string.format("Removed ConditionFunction UID=%d", cf.uid))
           table.remove(data, i)
           return self
@@ -257,9 +257,9 @@ end
 
 
 --- Evaluate condition functions.
--- If a condition function raises a Lua error, the error is written to the DCS log and the function counts as `false`.
+-- If a condition function raises a Lua error, the error is written to the DCS log and `Evaluate` returns `false`, also if the result is negated.
 -- @param #CONDITION self
--- @param #boolean AnyTrue (Optional) If `true`, evaluation return `true` if *any* condition function returns `true`. By default, *all* condition functions must return true.
+-- @param #boolean AnyTrue (Optional) Applies only to the general condition functions added with @{#CONDITION.AddFunction}. If `true`, they return `true` if *any* of them returns `true`; if `false`, *all* must return `true`. Default is the setting of @{#CONDITION.SetAny}. Functions added with @{#CONDITION.AddFunctionAny} and @{#CONDITION.AddFunctionAll} are not affected.
 -- @return #boolean Result of condition functions.
 function CONDITION:Evaluate(AnyTrue)
 
@@ -274,18 +274,22 @@ function CONDITION:Evaluate(AnyTrue)
     evalAny=AnyTrue
   end
   
-  local isGen=nil
+  -- Errors are tracked per call (no instance field), so nested calls of Evaluate() do not interfere.
+  local isGen, errGen
   if evalAny then
-    isGen=self:_EvalConditionsAny(self.functionsGen)
+    isGen, errGen=self:_EvalConditionsAny(self.functionsGen)
   else
-    isGen=self:_EvalConditionsAll(self.functionsGen)
+    isGen, errGen=self:_EvalConditionsAll(self.functionsGen)
   end
   
   -- Is any?
-  local isAny=self:_EvalConditionsAny(self.functionsAny)
+  local isAny, errAny=self:_EvalConditionsAny(self.functionsAny)
   
   -- Is all?
-  local isAll=self:_EvalConditionsAll(self.functionsAll)
+  local isAll, errAll=self:_EvalConditionsAll(self.functionsAll)
+
+  -- Did any condition function raise a Lua error?
+  local isError=errGen or errAny or errAll
   
   -- Result.
   local result=isGen and isAny and isAll
@@ -294,9 +298,14 @@ function CONDITION:Evaluate(AnyTrue)
   if self.negateResult then
     result=not result
   end
+
+  -- A Lua error in a condition function blocks the condition, also if the result is negated.
+  if isError then
+    result=false
+  end
   
   -- Debug message.
-  self:T(self.lid..string.format("Evaluate: isGen=%s, isAny=%s, isAll=%s (negate=%s) ==> result=%s", tostring(isGen), tostring(isAny), tostring(isAll), tostring(self.negateResult), tostring(result)))
+  self:T(self.lid..string.format("Evaluate: isGen=%s, isAny=%s, isAll=%s (negate=%s, error=%s) ==> result=%s", tostring(isGen), tostring(isAny), tostring(isAll), tostring(self.negateResult), tostring(isError), tostring(result)))
 
   return result
 end
@@ -309,6 +318,7 @@ end
 -- @param #CONDITION self
 -- @param #table functions Functions to evaluate.
 -- @return #boolean If true, all conditions were true (or functions was empty/nil). Returns false if at least one condition returned false.
+-- @return #boolean If true, a condition function raised a Lua error.
 function CONDITION:_EvalConditionsAll(functions)
 
   -- All conditions must be true.
@@ -316,28 +326,32 @@ function CONDITION:_EvalConditionsAll(functions)
     local condition=_condition --#CONDITION.Function
 
     -- Call function.
-    local istrue=self:_CallCondition(condition)
+    local istrue, iserror=self:_CallCondition(condition)
 
     -- Any false will return false.
     if not istrue then
-      return false
+      return false, iserror
     end
 
   end
   
   -- All conditions were true.
-  return true
+  return true, false
 end
 
 
 --- Check if any of the given conditions is true.
 -- @param #CONDITION self
 -- @param #table functions Functions to evaluate.
--- @return #boolean If true, at least one condition is true (or functions was emtpy/nil).
+-- @return #boolean If true, at least one condition is true (or functions was empty/nil).
+-- @return #boolean If true, a condition function raised a Lua error.
 function CONDITION:_EvalConditionsAny(functions)
 
   -- At least one condition?
   local gotone=false
+
+  -- Did a condition function raise a Lua error?
+  local gotError=false
 
   -- Any condition must be true.
   for _,_condition in ipairs(functions or {}) do
@@ -347,21 +361,22 @@ function CONDITION:_EvalConditionsAny(functions)
     gotone=true
 
     -- Call function.
-    local istrue=self:_CallCondition(condition)
+    local istrue, iserror=self:_CallCondition(condition)
+    gotError=gotError or iserror
 
     -- Any true will return true.
     if istrue then
-      return true
+      return true, gotError
     end
 
   end
   
   -- No condition was true.
   if gotone then
-    return false
+    return false, gotError
   else
     -- No functions passed.
-    return true
+    return true, false
   end
 end
 
@@ -369,16 +384,17 @@ end
 -- @param #CONDITION self
 -- @param #CONDITION.Function condition The condition function.
 -- @return #boolean Result of the condition function.
+-- @return #boolean If true, the function raised a Lua error.
 function CONDITION:_CallCondition(condition)
 
   local ok, result=pcall(condition.func, unpack(condition.arg, 1, condition.narg or #condition.arg))
 
   if not ok then
     self:E(self.lid..string.format("ERROR in condition function UID=%s: %s", tostring(condition.uid), tostring(result)))
-    return false
+    return false, true
   end
 
-  return result
+  return result, false
 end
 
 --- Create condition function object.
