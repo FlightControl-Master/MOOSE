@@ -1994,12 +1994,13 @@ end
 
 
 --- Handles the OnEventDeleteZone.
+-- A zone with NoDestroy set is kept, like in SET_ZONE.
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA EventData
 function DATABASE:OnEventDeleteZone( EventData )
   self:F2( { EventData } )
 
-  if EventData.Zone then
+  if EventData.Zone and not EventData.Zone.NoDestroy then
     self:DeleteZone( EventData.Zone.ZoneName )
   end
 end
@@ -2026,13 +2027,14 @@ end
 --- Handles the OnEventDeleteZoneGoal event.
 -- An OPSZONE is removed from DATABASE.OPSZONES, other zone goals from DATABASE.ZONES_GOAL.
 -- Only the entry of the deleted object is removed, not an entry of another object with the same name.
+-- A zone goal with NoDestroy set is kept, like in SET_ZONE_GOAL and SET_OPSZONE.
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA EventData
 function DATABASE:OnEventDeleteZoneGoal( EventData )
   self:F2( { EventData } )
 
   local ZoneGoal = EventData.ZoneGoal
-  if ZoneGoal then
+  if ZoneGoal and not ZoneGoal.NoDestroy then
     if ZoneGoal.ClassName == "OPSZONE" then
       local ZoneName = ZoneGoal:GetName()
       if self.OPSZONES[ZoneName] == ZoneGoal then

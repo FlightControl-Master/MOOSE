@@ -6849,32 +6849,32 @@ do -- SET_ZONE_GOAL
     return MZoneInclude
   end
 
-  --- Handles the OnEventNewZone event for the Set.
+  --- Handles the NewZoneGoal event for the Set.
+  -- If several zone goals have the same name, the set takes the instance the DATABASE holds, which is the first one.
+  -- So a running set and a set started later contain the same object.
   -- @param #SET_ZONE_GOAL self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE_GOAL:OnEventNewZoneGoal(EventData)
 
-    -- Debug info.
-    --self:T(({ "New Zone Capture Coalition", EventData })
-    --self:T(({ "Zone Capture Coalition", EventData.ZoneGoal })
-
-    if EventData.ZoneGoal then
-      if EventData.ZoneGoal and self:IsIncludeObject(EventData.ZoneGoal) then
-        --self:T(({ "Adding Zone Capture Coalition", EventData.ZoneGoal.ZoneName, EventData.ZoneGoal })
-        self:Add(EventData.ZoneGoal.ZoneName, EventData.ZoneGoal)
+    local ZoneGoal = EventData.ZoneGoal
+    if ZoneGoal and ZoneGoal.ZoneName then
+      ZoneGoal = self.Database[ZoneGoal.ZoneName] or ZoneGoal
+      if self:IsIncludeObject(ZoneGoal) then
+        self:Add(ZoneGoal.ZoneName, ZoneGoal)
       end
     end
   end
 
   --- Handles the DeleteZoneGoal event and removes the deleted zone from the set, unless the zone has NoDestroy set.
   -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
+  -- Only the zone goal of the set is removed, not another instance with the same name.
   -- @param #SET_ZONE_GOAL self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE_GOAL:OnEventDeleteZoneGoal(EventData) -- R2.1
     --self:F3({ EventData })
 
     local Zone = EventData.ZoneGoal
-    if Zone and Zone.ZoneName and not Zone.NoDestroy then
+    if Zone and Zone.ZoneName and not Zone.NoDestroy and self.Set[Zone.ZoneName] == Zone then
       self:Remove(Zone.ZoneName)
     end
   end
@@ -7253,13 +7253,18 @@ do -- SET_OPSZONE
 
   --- Handles the NewZoneGoal event for the Set.
   -- Only OPSZONE objects are added. Other zone goals, for example a ZONE_CAPTURE_COALITION with the same name, are ignored.
+  -- If several OPSZONEs have the same name, the set takes the instance the DATABASE holds, which is the first one.
   -- @param #SET_OPSZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_OPSZONE:OnEventNewZoneGoal(EventData)
 
     local OpsZone = EventData.ZoneGoal
-    if OpsZone and OpsZone.ClassName == "OPSZONE" and self:IsIncludeObject(OpsZone) then
-      self:Add(OpsZone:GetName(), OpsZone)
+    if OpsZone and OpsZone.ClassName == "OPSZONE" then
+      local ZoneName = OpsZone:GetName()
+      OpsZone = self.Database[ZoneName] or OpsZone
+      if self:IsIncludeObject(OpsZone) then
+        self:Add(ZoneName, OpsZone)
+      end
     end
   end
 
