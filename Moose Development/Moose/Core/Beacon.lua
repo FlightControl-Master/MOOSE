@@ -387,7 +387,9 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
   
   -- Check the filename
   if type(FileName) == "string" then
-    if FileName:find(".ogg", 1, true) or FileName:find(".wav", 1, true) then
+    -- The file must end with .ogg or .wav, in any letter case.
+    local Name = FileName:lower()
+    if Name:find("%.ogg$") or Name:find("%.wav$") then
       if not FileName:find("l10n/DEFAULT/", 1, true) then
         FileName = "l10n/DEFAULT/" .. FileName
       end
