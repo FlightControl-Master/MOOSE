@@ -3225,8 +3225,8 @@ end
 -- @return #ZONE_POLYGON self, or `nil` if the mission has no closed line or polygon drawing with this name.
 function ZONE_POLYGON:NewFromDrawing(DrawingName)
     local points = {}
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    for _, layer in pairs(env.mission.drawings and env.mission.drawings.layers or {}) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == DrawingName then
                 if (object["primitiveType"] == "Line" and object["closed"] == true) or (object["polygonMode"] == "free") then
                     -- points for the drawings are saved in local space, so add the object's map x and y coordinates to get

@@ -6328,13 +6328,14 @@ do -- SET_ZONE
 
   --- Handles the DeleteZone event and removes the deleted zone from the set, unless the zone has NoDestroy set.
   -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
+  -- Only the zone of the set is removed, not another instance with the same name.
   -- @param #SET_ZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE:OnEventDeleteZone(EventData) -- R2.1
     --self:F3({ EventData })
 
     local Zone = EventData.Zone
-    if Zone and Zone.ZoneName and not Zone.NoDestroy then
+    if Zone and Zone.ZoneName and not Zone.NoDestroy and self.Set[Zone.ZoneName] == Zone then
       self:Remove(Zone.ZoneName)
     end
   end

@@ -1994,14 +1994,16 @@ end
 
 
 --- Handles the OnEventDeleteZone.
+-- Only the entry of the deleted zone is removed, not an entry of another zone with the same name.
 -- A zone with NoDestroy set is kept, like in SET_ZONE.
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA EventData
 function DATABASE:OnEventDeleteZone( EventData )
   self:F2( { EventData } )
 
-  if EventData.Zone and not EventData.Zone.NoDestroy then
-    self:DeleteZone( EventData.Zone.ZoneName )
+  local Zone = EventData.Zone
+  if Zone and Zone.ZoneName and not Zone.NoDestroy and self.ZONES[Zone.ZoneName] == Zone then
+    self:DeleteZone( Zone.ZoneName )
   end
 end
 
