@@ -6309,15 +6309,19 @@ do -- SET_ZONE
   end
 
   --- Handles the OnEventNewZone event for the Set.
+  -- If the DATABASE already holds a zone with the same name, the set uses that zone, like the DATABASE, which keeps the first zone of a name.
   -- @param #SET_ZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE:OnEventNewZone(EventData) -- R2.1
 
     --self:F({ "New Zone", EventData })
 
-    if EventData.Zone then
-      if EventData.Zone and self:IsIncludeObject(EventData.Zone) then
-        self:Add(EventData.Zone.ZoneName, EventData.Zone)
+    local Zone = EventData.Zone
+    if Zone and Zone.ZoneName then
+      -- Use the zone of the DATABASE if the name is already taken, so that the set and the DATABASE hold the same zone.
+      Zone = self.Database[Zone.ZoneName] or Zone
+      if self:IsIncludeObject(Zone) then
+        self:Add(Zone.ZoneName, Zone)
       end
     end
   end

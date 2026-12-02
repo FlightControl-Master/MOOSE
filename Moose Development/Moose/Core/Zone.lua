@@ -3919,7 +3919,8 @@ function ZONE_OVAL:New(name, vec2, major_axis, minor_axis, angle)
     self.MinorAxis = minor_axis
     self.Angle = angle or 0
 
-    _DATABASE:AddZone(name, self)
+    -- Zone objects are added to the _DATABASE and running SET_ZONE objects.
+    _EVENTDISPATCHER:CreateEventNewZone(self)
 
     return self
 end
@@ -3952,7 +3953,8 @@ function ZONE_OVAL:NewFromDrawing(DrawingName)
     self.MinorAxis = oval["r2"]
     self.Angle = oval["angle"] or 0
 
-    _DATABASE:AddZone(DrawingName, self)
+    -- Zone objects are added to the _DATABASE and running SET_ZONE objects.
+    _EVENTDISPATCHER:CreateEventNewZone(self)
 
     return self
 end
