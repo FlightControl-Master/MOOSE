@@ -27,7 +27,7 @@
 -- ## Aircraft TACAN Beacon usage
 -- 
 -- This beacon only works with airborne @{Wrapper.Unit#UNIT} or a @{Wrapper.Group#GROUP}. Use @{#BEACON.ActivateTACAN}() to set the beacon parameters and start the beacon.
--- Use @{#BEACON.StopRadioBeacon}() to stop it.
+-- Use @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateBeacon}() of the positionable to stop it.
 -- 
 -- ## General Purpose Radio Beacon usage
 -- 
@@ -392,8 +392,8 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
   
   -- Check the filename
   if type(FileName) == "string" then
-    if FileName:find(".ogg") or FileName:find(".wav") then
-      if not FileName:find("l10n/DEFAULT/") then
+    if FileName:find(".ogg", 1, true) or FileName:find(".wav", 1, true) then
+      if not FileName:find("l10n/DEFAULT/", 1, true) then
         FileName = "l10n/DEFAULT/" .. FileName
       end
       IsValid = true
@@ -427,28 +427,47 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
     Power = math.floor(math.abs(Power)) --TODO Find what is the maximum power allowed by DCS and limit power to that
 
     self:T2({"Activating Beacon on ", Frequency, Modulation})
+
+    -- A BEACON runs one radio transmission. Stop the previous one, so it does not keep running without a name to stop it.
+    if self.BeaconName then
+      self:StopRadioBeacon()
+    end
+
     -- Note that this is looped. I have to give this transmission a unique name, I use the class ID
     BEACON.UniqueName = BEACON.UniqueName + 1
-    self.BeaconName = "MooseBeacon"..tostring(BEACON.UniqueName)
-    trigger.action.radioTransmission(FileName, self.Positionable:GetPositionVec3(), Modulation, true, Frequency, Power, self.BeaconName)
+    local BeaconName = "MooseBeacon"..tostring(BEACON.UniqueName)
+    self.BeaconName = BeaconName
+    trigger.action.radioTransmission(FileName, self.Positionable:GetPositionVec3(), Modulation, true, Frequency, Power, BeaconName)
 
-     if BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
-       SCHEDULER:New( nil, 
-         function()
-           self:StopRadioBeacon()
-         end, {}, BeaconDuration)
-     end
+    if BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
+      SCHEDULER:New( nil,
+        function()
+          -- Only stop the transmission started here, not a later one of this BEACON.
+          if self.BeaconName == BeaconName then
+            self:StopRadioBeacon()
+          end
+        end, {}, BeaconDuration)
+    end
   end
   return self 
 end
 
---- Stops the Radio Beacon
+--- Stops the Radio Beacon started with @{#BEACON.RadioBeacon}().
 -- @param #BEACON self
 -- @return #BEACON self
 function BEACON:StopRadioBeacon()
   self:F()
+
+  -- Nothing to stop without a running transmission.
+  if not self.BeaconName then
+    self:E({"No radio beacon running, nothing to stop", self.name})
+    return self
+  end
+
   -- The unique name of the transmission is the class ID
   trigger.action.stopRadioTransmission(self.BeaconName)
+  self.BeaconName = nil
+
   return self
 end
 
