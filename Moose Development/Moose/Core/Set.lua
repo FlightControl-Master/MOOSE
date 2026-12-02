@@ -437,10 +437,15 @@ do -- SET_BASE
   end
 
   --- [Internal] Creates a new empty set of the same class as this set, e.g. a SET_GROUP for a SET_GROUP.
-  -- If the class is not available as global class table, a SET_BASE is created.
+  -- A SET_BASE is created, if the other set has a different class, or if the class is not available as global class table.
+  -- The SET_BASE can hold objects of both sets, e.g. a SET_OPSGROUP:Add() rejects a STATIC.
   -- @param #SET_BASE self
+  -- @param Core.Set#SET_BASE OtherSet (Optional) The other set, whose objects are added to the new set as well.
   -- @return #SET_BASE The new empty set.
-  function SET_BASE:_NewSetOfSameClass()
+  function SET_BASE:_NewSetOfSameClass(OtherSet)
+    if OtherSet and OtherSet.ClassName ~= self.ClassName then
+      return SET_BASE:New()
+    end
     local SetClass = _G[self.ClassName]
     if type(SetClass) == "table" and type(SetClass.New) == "function" then
       return SetClass:New()
@@ -451,10 +456,10 @@ do -- SET_BASE
   --- Get the *union* of two sets.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set *B*.
-  -- @return Core.Set#SET_BASE The union set of the same class as this set *A*, i.e. contains objects that are in set *A* **or** in set *B*.
+  -- @return Core.Set#SET_BASE The union set, i.e. contains objects that are in set *A* **or** in set *B*. It has the class of both sets, if they have the same class, and is a SET_BASE otherwise.
   function SET_BASE:GetSetUnion(SetB)
 
-    local union = self:_NewSetOfSameClass()
+    local union = self:_NewSetOfSameClass(SetB)
 
     -- Use the names of the sets. Not every object has an ObjectName, e.g. zones.
     union:AddSet(self)
@@ -484,10 +489,11 @@ do -- SET_BASE
   --- Get the *complement* of two sets.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set other set, called *B*.
-  -- @return Core.Set#SET_BASE A set of the same class as this set *A* with the objects that are in set *B* but **not** in this set *A*.
+  -- @return Core.Set#SET_BASE A set of the same class as set *B* with the objects that are in set *B* but **not** in this set *A*.
   function SET_BASE:GetSetComplement(SetB)
 
-    local complement = self:_NewSetOfSameClass()
+    -- The complement only contains objects of set B.
+    local complement = SetB:_NewSetOfSameClass()
 
     -- Objects of set B, which are not in this set A.
     for ObjectName,Object in pairs(SetB.Set) do
@@ -669,6 +675,11 @@ do -- SET_BASE
     -- Remove the filters completely. An empty table would still count as an active filter that matches nothing.
     for key,value in pairs(self.Filter) do
       self.Filter[key]=nil
+    end
+
+    -- Without zone filter, the continuous zone filter of an active filtering would add every database object.
+    if self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      self.ZoneTimer:Stop()
     end
 
     return self
@@ -1708,7 +1719,8 @@ do
       self:UnHandleEvent(EVENTS.UnitLost)
       self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
       
-      if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      -- Stop the zone timer independent of Filter.Zones, which FilterClear() removes.
+      if self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
       end
     end
@@ -2817,7 +2829,8 @@ do -- SET_UNIT
       self:UnHandleEvent(EVENTS.RemoveUnit)
       self:UnHandleEvent(EVENTS.UnitLost)
       
-      if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      -- Stop the zone timer independent of Filter.Zones, which FilterClear() removes.
+      if self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
       end
     end
@@ -4787,7 +4800,8 @@ do -- SET_CLIENT
       self:UnHandleEvent(EVENTS.PlayerEnterUnit)
       self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
       
-      if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      -- Stop the zone timer independent of Filter.Zones, which FilterClear() removes.
+      if self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
       end
     end
@@ -6325,20 +6339,16 @@ do -- SET_ZONE
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive units set.
+  --- Handles the DeleteZone event and removes the deleted zone from the set, unless the zone has NoDestroy set.
+  -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
   -- @param #SET_ZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE:OnEventDeleteZone(EventData) -- R2.1
     --self:F3({ EventData })
 
-    if EventData.Zone then
-      local Zone = _DATABASE:FindZone(EventData.Zone.ZoneName)
-      if Zone and Zone.ZoneName then
-        if Zone.NoDestroy then
-        else
-          self:Remove(Zone.ZoneName)
-        end
-      end
+    local Zone = EventData.Zone
+    if Zone and Zone.ZoneName and not Zone.NoDestroy then
+      self:Remove(Zone.ZoneName)
     end
   end
 
@@ -6852,20 +6862,16 @@ do -- SET_ZONE_GOAL
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive units set.
+  --- Handles the DeleteZoneGoal event and removes the deleted zone from the set, unless the zone has NoDestroy set.
+  -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
   -- @param #SET_ZONE_GOAL self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE_GOAL:OnEventDeleteZoneGoal(EventData) -- R2.1
     --self:F3({ EventData })
 
-    if EventData.ZoneGoal then
-      local Zone = _DATABASE:FindZone(EventData.ZoneGoal.ZoneName)
-      if Zone and Zone.ZoneName then
-        if Zone.NoDestroy then
-        else
-          self:Remove(Zone.ZoneName)
-        end
-      end
+    local Zone = EventData.ZoneGoal
+    if Zone and Zone.ZoneName and not Zone.NoDestroy then
+      self:Remove(Zone.ZoneName)
     end
   end
 
@@ -7023,13 +7029,16 @@ do -- SET_OPSZONE
       local ZoneFound = nil -- Core.Zone#ZONE_BASE
 
       -- Loop until a zone has been found.
-      -- The :GetZoneMaybe() call will evaluate the probability for the zone to be selected.
+      -- The probability belongs to the zone of the OPSZONE. Its :GetZoneMaybe() call evaluates the probability for the zone to be selected.
       -- If the zone is not selected, then nil is returned by :GetZoneMaybe() and the loop continues!
       -- Stop after margin tries, so that zones with a low or zero probability cannot block the loop.
       local counter = 0
       while (not ZoneFound) and (counter < margin) do
         local ZoneRandom = math.random(1, #Index)
-        ZoneFound = self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+        local OpsZone = self.Set[Index[ZoneRandom]] --Ops.OpsZone#OPSZONE
+        if OpsZone:GetZone():GetZoneMaybe() then
+          ZoneFound = OpsZone
+        end
         counter = counter + 1
       end
 
@@ -7039,13 +7048,14 @@ do -- SET_OPSZONE
     return nil
   end
 
-  --- Set a zone probability.
+  --- Set a zone probability. The probability is set for the zone of the OPSZONE.
   -- @param #SET_OPSZONE self
   -- @param #string ZoneName The name of the zone.
-  -- @param #number Probability The probability in percent.
+  -- @param #number Probability The probability between 0 and 1. 0 = 0% and 1 = 100% probability.
+  -- @return #SET_OPSZONE self
   function SET_OPSZONE:SetZoneProbability(ZoneName, Probability)
-    local Zone = self:FindZone(ZoneName)
-    Zone:SetZoneProbability(Probability)
+    local OpsZone = self:FindZone(ZoneName) --Ops.OpsZone#OPSZONE
+    OpsZone:GetZone():SetZoneProbability(Probability)
     return self
   end
 
@@ -7254,20 +7264,16 @@ do -- SET_OPSZONE
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive units set.
+  --- Handles the DeleteZoneGoal event and removes the deleted zone from the set, unless the zone has NoDestroy set.
+  -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
   -- @param #SET_OPSZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_OPSZONE:OnEventDeleteZoneGoal(EventData) -- R2.1
     --self:F3({ EventData })
 
-    if EventData.ZoneGoal then
-      local Zone = _DATABASE:FindZone(EventData.ZoneGoal.ZoneName)
-      if Zone and Zone.ZoneName then
-        if Zone.NoDestroy then
-        else
-          self:Remove(Zone.ZoneName)
-        end
-      end
+    local Zone = EventData.ZoneGoal
+    if Zone and Zone.ZoneName and not Zone.NoDestroy then
+      self:Remove(Zone.ZoneName)
     end
   end
   
