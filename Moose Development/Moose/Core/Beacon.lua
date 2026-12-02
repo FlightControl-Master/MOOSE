@@ -31,6 +31,7 @@
 --
 -- A positive duration schedules a stop in seconds. A duration of `0` or less stops the beacon immediately after activation. Omit the duration to leave the beacon running until stopped.
 -- Reactivating the same system on the same BEACON instance makes the earlier scheduled stop ineffective, even when the new call omits the duration.
+-- The legacy @{#BEACON.AATACAN}() counts as TACAN and shares the scheduled stop with @{#BEACON.ActivateTACAN}().
 --
 -- ## General-purpose radio beacons
 --
@@ -41,6 +42,8 @@
 -- @type BEACON
 -- @field #string ClassName Name of the class "BEACON".
 -- @field Wrapper.Positionable#POSITIONABLE Positionable The source of the beacon. Controller beacons require a supported CONTROLLABLE.
+-- @field #string name Name of the positionable.
+-- @field #string BeaconName Name of the current radio transmission, or `nil` if none is running.
 -- @field #number UniqueName Shared counter used to name radio transmissions.
 -- @field #table StopTokens Token of the latest scheduled stop for each beacon system ("TACAN", "ICLS", "Link4").
 -- @extends Core.Base#BASE
@@ -336,20 +339,16 @@ function BEACON:AATACAN(TACANChannel, Message, Bearing, BeaconDuration)
   return self
 end
 
---- Stops the TACAN beacon on the controllable used by the legacy @{#BEACON.AATACAN}() method.
+--- Stops the active TACAN beacon of the controllable. Counterpart of the legacy @{#BEACON.AATACAN}() method.
+-- This also stops a beacon started with @{#BEACON.ActivateTACAN}(), because DCS deactivates any active beacon of the controllable.
 -- @param #BEACON self
 -- @return #BEACON self
 function BEACON:StopAATACAN()
   self:F()
-  if not self.Positionable then
-    self:E({"Start the beacon first before stoping it !"})
-  else
-    self.Positionable:SetCommand({
-      id = 'DeactivateBeacon', 
-        params = { 
-      } 
-    })
-  end
+  self.Positionable:SetCommand({
+    id = 'DeactivateBeacon',
+    params = {}
+  })
   return self
 end
 
@@ -366,11 +365,11 @@ end
 --
 -- A successful start replaces any active radio transmission on this BEACON. Invalid parameters or an unavailable position leave the current transmission running.
 -- @param #BEACON self
--- @param #string FileName Mission audio file ending in `.ogg` or `.wav`. The extension is checked without regard to case. A bare file name is prefixed with `l10n/DEFAULT/`.
--- @param #number Frequency Frequency in MHz.
+-- @param #string FileName Mission audio file ending in `.ogg` or `.wav`. The extension is checked without regard to case. A name without `l10n/DEFAULT/` is prefixed with it.
+-- @param #number Frequency Frequency in MHz, e.g. `0.4` for 400 kHz.
 -- @param #number Modulation (Optional) `radio.modulation.AM` or `radio.modulation.FM`. Defaults to AM.
 -- @param #number Power Transmitter power in watts.
--- @param #number BeaconDuration (Optional) Seconds until the scheduled stop. Omit to keep transmitting until the beacon is stopped or replaced.
+-- @param #number BeaconDuration (Optional) Seconds until the scheduled stop. A value of `0` or less stops immediately. Omit to keep transmitting until the beacon is stopped or replaced.
 -- @return #BEACON self
 -- @usage
 -- -- Broadcast a mission sound file for five minutes from Unit1's current location.
@@ -441,7 +440,10 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
     self.BeaconName = BeaconName
     trigger.action.radioTransmission(FileName, Vec3, Modulation, true, Frequency, Power, BeaconName)
 
-    if BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
+    -- Without delay, stop at once like the controller beacons.
+    if BeaconDuration and BeaconDuration <= 0 then
+      self:StopRadioBeacon()
+    elseif BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
       SCHEDULER:New( nil,
         function()
           -- Only stop the transmission started here, not a later one of this BEACON.
@@ -455,7 +457,7 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
 end
 
 --- Stops this BEACON's current @{#BEACON.RadioBeacon}() transmission.
--- An idle beacon returns `self` immediately.
+-- Without a running transmission, nothing is sent to DCS.
 -- @param #BEACON self
 -- @return #BEACON self
 function BEACON:StopRadioBeacon()
@@ -463,7 +465,7 @@ function BEACON:StopRadioBeacon()
 
   -- Nothing to stop without a running transmission.
   if not self.BeaconName then
-    self:E({"No radio beacon running, nothing to stop", self.name})
+    self:T({"No radio beacon running, nothing to stop", self.name})
     return self
   end
 
@@ -502,12 +504,11 @@ function BEACON:_ScheduleStop(System, Duration, StopFunction)
   end
 end
 
---- Converts a TACAN Channel/Mode couple into a frequency in Hz
+--- [Internal] Converts a TACAN channel and mode into a frequency. Use @{Utilities.Utils#UTILS.TACANToFrequency}() instead.
 -- @param #BEACON self
--- @param #number TACANChannel
--- @param #string TACANMode
--- @return #number Frequency in Hz.
--- @return #nil if parameters are invalid
+-- @param #number TACANChannel TACAN channel number, such as `10` for `10Y`.
+-- @param #string TACANMode TACAN mode `X` or `Y`.
+-- @return #number Frequency in Hz, or `nil` if the parameters are invalid.
 function BEACON:_TACANToFrequency(TACANChannel, TACANMode)
   self:F3({TACANChannel, TACANMode})
 
