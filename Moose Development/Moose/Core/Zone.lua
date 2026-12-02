@@ -1716,7 +1716,7 @@ end
 -- @param #ZONE_RADIUS self
 -- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0m.
 -- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
--- @param #number distance (Optional) Minimum distance from any building coordinate. Defaults to 100m.
+-- @param #number distance (Optional) Minimum 2D distance in meters from any building coordinate. Defaults to 100m. The first search also keeps outside the bounding radius of each building. If that fails, a second search uses only the minimum distance.
 -- @param #boolean markbuildings (Optional) Place markers on found buildings (if any).
 -- @param #boolean markfinal (Optional) Place marker on the final coordinate (if any).
 -- @return Core.Point#COORDINATE The random coordinate or `nil` if cannot be found in 1000 iterations.
@@ -1776,8 +1776,10 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
     found = true
     for _,_coord in pairs (buildingzones) do
       local zone = _coord -- Core.Zone#ZONE_RADIUS
-      -- keep >50m dist from buildings
-      if zone:IsPointVec2InZone(rcoord) then
+      -- Keep outside the bounding radius of the building and at least the minimum distance from it.
+      local zvec2 = zone:GetVec2()
+      local dx, dy = rcoord.x - zvec2.x, rcoord.z - zvec2.y
+      if math.sqrt(dx * dx + dy * dy) < math.max(zone:GetRadius(), dist) then
         found = false
         break
       end
@@ -1799,8 +1801,8 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
       found = true
       for _,_coord in pairs (buildings) do
         local coord = _coord -- Core.Point#COORDINATE
-        -- keep >50m dist from buildings
-        if coord:Get3DDistance(rcoord) < dist then
+        -- Keep at least the minimum distance from the building.
+        if coord:Get2DDistance(rcoord) < dist then
           found = false
         end
       end
@@ -2220,16 +2222,17 @@ function _ZONE_TRIANGLE:Draw(Coalition, Color, Alpha, FillColor, FillAlpha, Line
     return self.DrawID
 end
 
---- Draw the triangle
+--- Fill the triangle on the F10 map.
+-- The triangle does not keep the mark ID. The caller manages it, e.g. ZONE_POLYGON_BASE:ReFill().
 -- @param #_ZONE_TRIANGLE self
--- @return #table of draw IDs
+-- @param #number Coalition (Optional) Coalition: All=-1, Neutral=0, Red=1, Blue=2. Default -1=All.
+-- @param #table FillColor RGB fill color table {r, g, b}.
+-- @param #number FillAlpha Fill transparency [0,1].
+-- @param #boolean ReadOnly (Optional) Not used.
+-- @return #number Mark ID of the fill.
 function _ZONE_TRIANGLE:Fill(Coalition, FillColor, FillAlpha, ReadOnly)
     Coalition=Coalition or -1
-    FillColor = FillColor
-    FillAlpha = FillAlpha
-    local newID = self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
-    self.DrawID[#self.DrawID+1] = newID
-    return self.DrawID
+    return self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
 end
 
 
@@ -2694,8 +2697,7 @@ function ZONE_POLYGON_BASE:ReFill(Color,Alpha)
   end
   -- refill, keeping the fill mark ID of each triangle
   for _,triangle in pairs(self._Triangles) do
-      local draw_ids = triangle:Fill(coalition,color,alpha,nil)
-      local newID = draw_ids[#draw_ids]
+      local newID = triangle:Fill(coalition,color,alpha,nil)
       self.FillTriangles[#self.FillTriangles+1] = newID
       self.DrawID[#self.DrawID+1] = newID
   end
@@ -2770,9 +2772,11 @@ function ZONE_POLYGON_BASE:GetRadius()
 end
 
 --- Get the smallest circular zone encompassing all points of the polygon zone.
+-- Without a name, the circle is an unregistered helper zone with the name of the polygon zone.
+-- It is not registered, because it would replace the polygon zone in running SET_ZONE objects, while the database keeps the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone.
--- @param #boolean DoNotRegisterZone (Optional) If `true`, zone is not registered.
+-- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone. Only a zone with its own name is registered.
+-- @param #boolean DoNotRegisterZone (Optional) If `true`, a zone with its own name is not registered either.
 -- @return #ZONE_RADIUS The circular zone.
 function ZONE_POLYGON_BASE:GetZoneRadius(ZoneName, DoNotRegisterZone)
 
@@ -2780,16 +2784,18 @@ function ZONE_POLYGON_BASE:GetZoneRadius(ZoneName, DoNotRegisterZone)
 
   local radius=self:GetRadius()
 
-  local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName, center, radius, DoNotRegisterZone)
+  local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName, center, radius, DoNotRegisterZone or ZoneName==nil)
 
   return zone
 end
 
 
 --- Get the smallest rectangular zone encompassing all points points of the polygon zone.
+-- Without a name, the rectangle is an unregistered helper zone with the name of the polygon zone.
+-- It is not registered, because it would replace the polygon zone in running SET_ZONE objects, while the database keeps the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone.
--- @param #boolean DoNotRegisterZone (Optional) If `true`, zone is not registered.
+-- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone. Only a zone with its own name is registered.
+-- @param #boolean DoNotRegisterZone (Optional) If `true`, a zone with its own name is not registered either.
 -- @return #ZONE_POLYGON The rectangular zone.
 function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName, DoNotRegisterZone)
 
@@ -2801,10 +2807,10 @@ function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName, DoNotRegisterZone)
   local points={vec1, vec2, vec3, vec4}
 
   local zone=nil --#ZONE_POLYGON
-  if DoNotRegisterZone then
-    zone=BASE:Inherit(ZONE_POLYGON, ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName, points))
+  if ZoneName and not DoNotRegisterZone then
+    zone=ZONE_POLYGON:NewFromPointsArray(ZoneName, points)
   else
-    zone=ZONE_POLYGON:NewFromPointsArray(ZoneName or self.ZoneName, points)
+    zone=BASE:Inherit(ZONE_POLYGON, ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName, points))
   end
 
   return zone
@@ -2812,7 +2818,9 @@ end
 
 --- Remove junk inside the zone. Due to DCS limitations, this works only for rectangular zones. So we get the smallest rectangular zone encompassing all points points of the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #number Height (Optional) Height of the box in meters. Default 1000.
+-- The box reaches from `Height` below the lowest to `Height` above the highest land height at the vertices and the center of the zone.
+-- @param #ZONE_POLYGON_BASE self
+-- @param #number Height (Optional) Vertical margin in meters below and above the land height. Default 1000.
 -- @return #number Number of removed objects.
 function ZONE_POLYGON_BASE:RemoveJunk(Height)
 
@@ -2820,11 +2828,17 @@ function ZONE_POLYGON_BASE:RemoveJunk(Height)
 
   local vec2SW, vec2NE=self:GetBoundingVec2()
 
-  local vec3SW={x=vec2SW.x, y=-Height, z=vec2SW.y} --DCS#Vec3
-  local vec3NE={x=vec2NE.x, y= Height, z=vec2NE.y} --DCS#Vec3
+  -- Align the box with the terrain, so that it also covers zones on high ground.
+  local hmin=land.getHeight(self:GetVec2())
+  local hmax=hmin
+  for _,vec2 in pairs(self._.Polygon) do
+    local h=land.getHeight(vec2)
+    hmin=math.min(hmin, h)
+    hmax=math.max(hmax, h)
+  end
 
-  --local coord1=COORDINATE:NewFromVec3(vec3SW):MarkToAll("SW")
-  --local coord1=COORDINATE:NewFromVec3(vec3NE):MarkToAll("NE")
+  local vec3SW={x=vec2SW.x, y=hmin-Height, z=vec2SW.y} --DCS#Vec3
+  local vec3NE={x=vec2NE.x, y=hmax+Height, z=vec2NE.y} --DCS#Vec3
 
   local volume = {
     id = world.VolumeType.BOX,
@@ -3208,7 +3222,7 @@ end
 --- Constructor to create a ZONE_POLYGON instance, taking the name of a drawing made with the draw tool in the Mission Editor.
 -- @param #ZONE_POLYGON self
 -- @param #string DrawingName The name of the drawing in the Mission Editor
--- @return #ZONE_POLYGON self
+-- @return #ZONE_POLYGON self, or `nil` if the mission has no closed line or polygon drawing with this name.
 function ZONE_POLYGON:NewFromDrawing(DrawingName)
     local points = {}
     for _, layer in pairs(env.mission.drawings.layers) do
@@ -3260,6 +3274,12 @@ function ZONE_POLYGON:NewFromDrawing(DrawingName)
             end
         end
     end
+    -- Do not create a zone without geometry, e.g. for a missing drawing or an unsupported drawing type.
+    if #points < 3 then
+        BASE:E(string.format("ZONE_POLYGON: No closed line or polygon drawing with the name %s and at least 3 points found in the mission.", tostring(DrawingName)))
+        return nil
+    end
+
     local self = BASE:Inherit(self, ZONE_POLYGON_BASE:New(DrawingName, points))
     _EVENTDISPATCHER:CreateEventNewZone(self)
     return self
@@ -3908,22 +3928,29 @@ end
 --- ported from https://github.com/nielsvaes/CCMOOSE/blob/master/Moose%20Development/Moose/Shapes/Oval.lua
 -- @param #ZONE_OVAL self
 -- @param #string DrawingName The name of the drawing in the Mission Editor
--- @return #ZONE_OVAL self
+-- @return #ZONE_OVAL self, or `nil` if the mission has no oval drawing with this name.
 function ZONE_OVAL:NewFromDrawing(DrawingName)
-    self = BASE:Inherit(self, ZONE_BASE:New(DrawingName))
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
-            if object["name"] == DrawingName then
-                if object["polygonMode"] == "oval" then
-                    self.CenterVec2 = { x = object["mapX"], y = object["mapY"] }
-                    self.MajorAxis = object["r1"]
-                    self.MinorAxis = object["r2"]
-                    self.Angle = object["angle"]
 
-                end
+    -- Find the oval drawing first, so that no zone without geometry is created.
+    local oval = nil
+    for _, layer in pairs(env.mission.drawings and env.mission.drawings.layers or {}) do
+        for _, object in pairs(layer["objects"] or {}) do
+            if object["name"] == DrawingName and object["polygonMode"] == "oval" then
+                oval = object
             end
         end
     end
+
+    if not oval then
+        BASE:E(string.format("ZONE_OVAL: No oval drawing with the name %s found in the mission.", tostring(DrawingName)))
+        return nil
+    end
+
+    self = BASE:Inherit(self, ZONE_BASE:New(DrawingName))
+    self.CenterVec2 = { x = oval["mapX"], y = oval["mapY"] }
+    self.MajorAxis = oval["r1"]
+    self.MinorAxis = oval["r2"]
+    self.Angle = oval["angle"] or 0
 
     _DATABASE:AddZone(DrawingName, self)
 
@@ -4084,6 +4111,9 @@ function ZONE_OVAL:DrawZone(Coalition, Color, Alpha, FillColor, FillAlpha, LineT
     --
     -- doesn't seem to fill in the shape for an n-sided polygon
     self:SetFillColor(FillColor, FillAlpha)
+
+    -- Remove a previous drawing, because the drawing polygon is replaced.
+    self:UndrawZone()
 
     -- The polygon is only used for drawing, so it is not registered as a zone.
     self.DrawPoly = ZONE_POLYGON_BASE:New(self.ZoneName, self:PointsOnEdge(80))
