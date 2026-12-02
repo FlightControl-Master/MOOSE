@@ -211,14 +211,14 @@ function BEACON:ActivateTACAN(Channel, Mode, Message, Bearing, Duration)
   local UnitID=self.Positionable:GetID()
 
   -- Debug.
-  self:I({string.format("BEACON Activating TACAN %s: Channel=%d%s, Morse=%s, Bearing=%s, Duration=%s!", tostring(self.name), Channel, Mode, Message, tostring(Bearing), tostring(Duration))})
+  self:I({string.format("BEACON Activating TACAN %s: Channel=%d%s, Morse=%s, Bearing=%s, Duration=%s!", tostring(self.name), Channel, Mode, tostring(Message), tostring(Bearing), tostring(Duration))})
 
   -- Start beacon.
   self.Positionable:CommandActivateBeacon(Type, System, Frequency, UnitID, Channel, Mode, AA, Message, Bearing)
 
-  -- Stop scheduler.
+  -- Schedule the stop of the beacon.
   if Duration then
-    self.Positionable:DeactivateBeacon(Duration)
+    self.Positionable:CommandDeactivateBeacon(Duration)
   end
 
   return self
@@ -244,7 +244,7 @@ function BEACON:ActivateICLS(Channel, Callsign, Duration)
 
   -- Stop scheduler
   if Duration then -- Schedule the stop of the BEACON if asked by the MD
-    self.Positionable:DeactivateBeacon(Duration)
+    self.Positionable:CommandDeactivateICLS(Duration)
   end
 
   return self
@@ -355,6 +355,7 @@ function BEACON:StopAATACAN()
       } 
     })
   end
+  return self
 end
 
 --- Activates a general purpose Radio Beacon
@@ -407,7 +408,6 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
     self:E({"Frequency invalid. ", Frequency})
     IsValid = false
   end
-  Frequency = Frequency * 1000000 -- Conversion to Hz
 
   -- Check the modulation
   if Modulation ~= radio.modulation.AM and Modulation ~= radio.modulation.FM and IsValid then --TODO Maybe make this future proof if ED decides to add an other modulation ?
@@ -420,9 +420,12 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
     self:E({"Power is invalid. ", Power})
     IsValid = false
   end
-  Power = math.floor(math.abs(Power)) --TODO Find what is the maximum power allowed by DCS and limit power to that
 
   if IsValid then
+    -- Convert the validated parameters.
+    Frequency = Frequency * 1000000 -- Conversion to Hz
+    Power = math.floor(math.abs(Power)) --TODO Find what is the maximum power allowed by DCS and limit power to that
+
     self:T2({"Activating Beacon on ", Frequency, Modulation})
     -- Note that this is looped. I have to give this transmission a unique name, I use the class ID
     BEACON.UniqueName = BEACON.UniqueName + 1
@@ -458,31 +461,6 @@ end
 function BEACON:_TACANToFrequency(TACANChannel, TACANMode)
   self:F3({TACANChannel, TACANMode})
 
-  if type(TACANChannel) ~= "number" then
-    if TACANMode ~= "X" and TACANMode ~= "Y" then
-      return nil -- error in arguments
-    end
-  end
-
--- This code is largely based on ED's code, in DCS World\Scripts\World\Radio\BeaconTypes.lua, line 137.
--- I have no idea what it does but it seems to work
-  local A = 1151 -- 'X', channel >= 64
-  local B = 64   -- channel >= 64
-
-  if TACANChannel < 64 then
-    B = 1
-  end
-
-  if TACANMode == 'Y' then
-    A = 1025
-    if TACANChannel < 64 then
-      A = 1088
-    end
-  else -- 'X'
-    if TACANChannel < 64 then
-      A = 962
-    end
-  end
-
-  return (A + TACANChannel - B) * 1000000
+  -- Use the shared conversion, which also validates the channel and mode.
+  return UTILS.TACANToFrequency(TACANChannel, TACANMode)
 end
