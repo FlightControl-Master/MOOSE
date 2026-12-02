@@ -478,13 +478,19 @@ end
 --- Schedules the stop of a beacon system and cancels the stop scheduled by an earlier activation of the same system.
 -- @param #BEACON self
 -- @param #string System Beacon system key, i.e. "TACAN", "ICLS" or "Link4".
--- @param #number Duration (Optional) Time in seconds until the beacon is stopped. If nil, only an earlier stop is cancelled.
+-- @param #number Duration (Optional) Time in seconds until the beacon is stopped. If 0 or less, the beacon is stopped at once. If nil, only an earlier stop is cancelled.
 -- @param #function StopFunction Function that stops the beacon.
 function BEACON:_ScheduleStop(System, Duration, StopFunction)
 
   -- A new token invalidates the stop scheduled earlier for this system.
   local Token=(self.StopTokens[System] or 0)+1
   self.StopTokens[System]=Token
+
+  -- Without delay, stop at once like CONTROLLABLE does.
+  if Duration and Duration<=0 then
+    StopFunction()
+    return
+  end
 
   -- Stop only if no later activation of this system replaced the token.
   if Duration then
