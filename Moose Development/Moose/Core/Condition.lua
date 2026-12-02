@@ -19,7 +19,7 @@
 -- @module Core.Condition
 -- @image MOOSE.JPG
 
---- CONDITON class.
+--- CONDITION class.
 -- @type CONDITION
 -- @field #string ClassName Name of the class.
 -- @field #string lid Class id string for output to DCS log file.
@@ -61,10 +61,11 @@ CONDITION = {
 -- @field #boolean persistence If `true`, this is persistent.
 -- @field #function func Callback function to check for a condition. Must return a `#boolean`.
 -- @field #table arg (Optional) Arguments passed to the condition callback function if any.
+-- @field #number narg Number of arguments passed to the condition callback function (including `nil` values).
 
 --- CONDITION class version.
 -- @field #string version
-CONDITION.version="0.3.0"
+CONDITION.version="0.3.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -127,7 +128,7 @@ function CONDITION:SetNoneResult(ReturnValue)
   return self
 end
 
---- Set whether condition functions are persistent, *i.e.* are removed.
+--- Set whether condition functions are persistent, *i.e.* are **not** removed by @{#CONDITION.RemoveNonPersistant}.
 -- @param #CONDITION self
 -- @param #boolean IsPersistent If `true`, condition functions are persistent.
 -- @return #CONDITION self
@@ -255,14 +256,15 @@ function CONDITION:RemoveNonPersistant()
 end
 
 
---- Evaluate conditon functions.
+--- Evaluate condition functions.
+-- If a condition function raises a Lua error, the error is written to the DCS log and the function counts as `false`.
 -- @param #CONDITION self
 -- @param #boolean AnyTrue (Optional) If `true`, evaluation return `true` if *any* condition function returns `true`. By default, *all* condition functions must return true.
 -- @return #boolean Result of condition functions.
 function CONDITION:Evaluate(AnyTrue)
 
   -- Check if at least one function was given.
-  if #self.functionsAll + #self.functionsAny + #self.functionsAll == 0 then
+  if #self.functionsGen + #self.functionsAny + #self.functionsAll == 0 then
     return self.noneResult
   end
 
@@ -309,19 +311,12 @@ end
 -- @return #boolean If true, all conditions were true (or functions was empty/nil). Returns false if at least one condition returned false.
 function CONDITION:_EvalConditionsAll(functions)
 
-  -- At least one condition?
-  local gotone=false
-
-
-  -- Any stop condition must be true.
-  for _,_condition in pairs(functions or {}) do
+  -- All conditions must be true.
+  for _,_condition in ipairs(functions or {}) do
     local condition=_condition --#CONDITION.Function
 
-    -- At least one condition was defined.
-    gotone=true
-
     -- Call function.
-    local istrue=condition.func(unpack(condition.arg))
+    local istrue=self:_CallCondition(condition)
 
     -- Any false will return false.
     if not istrue then
@@ -344,15 +339,15 @@ function CONDITION:_EvalConditionsAny(functions)
   -- At least one condition?
   local gotone=false
 
-  -- Any stop condition must be true.
-  for _,_condition in pairs(functions or {}) do
+  -- Any condition must be true.
+  for _,_condition in ipairs(functions or {}) do
     local condition=_condition --#CONDITION.Function
     
     -- At least one condition was defined.
     gotone=true
 
     -- Call function.
-    local istrue=condition.func(unpack(condition.arg))
+    local istrue=self:_CallCondition(condition)
 
     -- Any true will return true.
     if istrue then
@@ -370,9 +365,25 @@ function CONDITION:_EvalConditionsAny(functions)
   end
 end
 
---- Create conditon function object.
+--- Call a condition function with its arguments. A Lua error raised by the function is written to the DCS log and the function counts as `false`.
 -- @param #CONDITION self
--- @param #number Ftype Function type: 0=Gen, 1=All, 2=Any.
+-- @param #CONDITION.Function condition The condition function.
+-- @return #boolean Result of the condition function.
+function CONDITION:_CallCondition(condition)
+
+  local ok, result=pcall(condition.func, unpack(condition.arg, 1, condition.narg or #condition.arg))
+
+  if not ok then
+    self:E(self.lid..string.format("ERROR in condition function UID=%s: %s", tostring(condition.uid), tostring(result)))
+    return false
+  end
+
+  return result
+end
+
+--- Create condition function object.
+-- @param #CONDITION self
+-- @param #number Ftype Function type: 0=Gen, 1=Any, 2=All.
 -- @param #function Function The function to call.
 -- @param ... (Optional) Parameters passed to the function (if any).
 -- @return #CONDITION.Function Condition function.
@@ -387,10 +398,8 @@ function CONDITION:_CreateCondition(Ftype, Function, ...)
   condition.type=Ftype or 0
   condition.persistence=self.defaultPersist
   condition.func=Function
-  condition.arg={}
-  if arg then
-    condition.arg=arg
-  end
+  condition.arg={...}
+  condition.narg=select("#", ...)
   
   return condition
 end
@@ -419,11 +428,10 @@ function CONDITION.IsTimeGreater(Time, Absolute)
     return false      
   end    
 
-  return nil
 end
 
 --- Function that returns `true` (success) with a certain probability. For example, if you specify `Probability=80` there is an 80% chance that `true` is returned.
--- Technically, a random number between 0 and 100 is created. If the given success probability is less then this number, `true` is returned.
+-- Technically, a random number between 0 and 100 is created. If this number is less than the given success probability, `true` is returned.
 -- @param #number Probability (Optional) Success probability in percent. Default 50 %.
 -- @return #boolean Returns `true` for success and `false` otherwise.
 function CONDITION.IsRandomSuccess(Probability)
