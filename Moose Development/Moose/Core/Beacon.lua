@@ -416,6 +416,13 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
     IsValid = false
   end
 
+  -- Check the position. It is nil if the DCS object no longer exists.
+  local Vec3 = IsValid and self.Positionable:GetPositionVec3() or nil
+  if IsValid and not Vec3 then
+    self:E({"Position of the beacon unit unavailable, the BEACON is not emitting", self.name})
+    IsValid = false
+  end
+
   if IsValid then
     -- Convert the validated parameters.
     Frequency = Frequency * 1000000 -- Conversion to Hz
@@ -432,7 +439,7 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
     BEACON.UniqueName = BEACON.UniqueName + 1
     local BeaconName = "MooseBeacon"..tostring(BEACON.UniqueName)
     self.BeaconName = BeaconName
-    trigger.action.radioTransmission(FileName, self.Positionable:GetPositionVec3(), Modulation, true, Frequency, Power, BeaconName)
+    trigger.action.radioTransmission(FileName, Vec3, Modulation, true, Frequency, Power, BeaconName)
 
     if BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
       SCHEDULER:New( nil,
