@@ -165,7 +165,7 @@ do -- SET_BASE
   -- @param #SET_BASE self
   -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a CONTROLLABLE object as first argument.
   -- @param ... Condition function arguments, if any.
-  -- @return #boolean If true, at least one condition is true
+  -- @return #SET_BASE self
   function SET_BASE:FilterFunction(ConditionFunction, ...)
   
     local condition={}
@@ -187,15 +187,15 @@ do -- SET_BASE
   -- @param Wrapper.Controllable#CONTROLLABLE Object The object to filter for
   -- @return #boolean If true, if **all** conditions are true
   function SET_BASE:_EvalFilterFunctions(Object) 
-    -- All conditions must be true.
+    -- All conditions must return true. A condition that returns nothing or nil does not match.
     for _,_condition in pairs(self.Filter.Functions or {}) do
       local condition=_condition
       -- Call function.
-      if condition.func(Object,unpack(condition.arg)) == false then
+      if not condition.func(Object,unpack(condition.arg)) then
         return false
       end
     end  
-    -- No condition was false.
+    -- All conditions were true.
     return true
   end
   
@@ -6497,6 +6497,19 @@ do -- SET_ZONE
     return self
   end
   
+  --- (Internal) Check if a trigger object is in a zone.
+  -- With PartlyInside set on the zone, a GROUP is inside as soon as any of its units is inside. Otherwise the coordinate of the object is checked.
+  -- @param #SET_ZONE self
+  -- @param Wrapper.Controllable#CONTROLLABLE obj The object.
+  -- @param Core.Zone#ZONE_BASE zone The zone.
+  -- @return #boolean If true, the object is in the zone.
+  function SET_ZONE:_IsTriggerObjectInZone(obj, zone)
+    if zone.PartlyInside and obj.ClassName == "GROUP" then
+      return obj:IsAnyInZone(zone) and true or false
+    end
+    return zone:IsCoordinateInZone(obj:GetCoordinate()) and true or false
+  end
+
   --- (Internal) Check the assigned objects for being in/out of the zone
   -- @param #SET_ZONE self
   -- @param #boolean fromstart If true, do the init of the objects
@@ -6516,11 +6529,7 @@ do -- SET_ZONE
           local TriggerInZone = {}
           self.TriggerInZone[obj:GetName()] = TriggerInZone
           for _,_zone in pairs(self.Set) do
-            if _zone:IsCoordinateInZone(obj:GetCoordinate()) then
-              TriggerInZone[_zone.ZoneName] = true
-            else
-              TriggerInZone[_zone.ZoneName] = false
-            end
+            TriggerInZone[_zone.ZoneName] = self:_IsTriggerObjectInZone(obj, _zone)
             --self:I("Object "..obj:GetName().." is in zone = "..tostring(TriggerInZone[_zone.ZoneName]))
           end
         end
@@ -6542,12 +6551,7 @@ do -- SET_ZONE
               TriggerInZone[_zone.ZoneName] = false
             end
             -- is obj in this zone?
-            local inzone
-            if _zone.PartlyInside and obj.ClassName == "GROUP" then
-                inzone = obj:IsAnyInZone(_zone)                 -- TRUE as soon as any unit is inside
-            else
-                inzone = _zone:IsCoordinateInZone(obj:GetCoordinate())  -- original centroid test
-            end
+            local inzone = self:_IsTriggerObjectInZone(obj, _zone)
             --self:I("Object "..obj:GetName().." is in zone: "..tostring(inzone))
             if inzone and not TriggerInZone[_zone.ZoneName] then
               -- wasn't in zone before

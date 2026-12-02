@@ -693,6 +693,19 @@ end
   self.PartlyInside = state or not ( state == false )
   return self
   end
+
+--- (Internal) Check if a trigger object is in the zone.
+-- With PartlyInside set, a GROUP is inside as soon as any of its units is inside. Otherwise the coordinate of the object is checked.
+-- @param #ZONE_BASE self
+-- @param Wrapper.Controllable#CONTROLLABLE obj The object.
+-- @return #boolean If true, the object is in the zone.
+function ZONE_BASE:_IsTriggerObjectInZone(obj)
+  if self.PartlyInside and obj.ClassName == "GROUP" then
+    return obj:IsAnyInZone(self) and true or false
+  end
+  return self:IsCoordinateInZone(obj:GetCoordinate()) and true or false
+end
+
 --- (Internal) Check the assigned objects for being in/out of the zone
 -- @param #ZONE_BASE self
 -- @param #boolean fromstart If true, do the init of the objects
@@ -712,7 +725,7 @@ function ZONE_BASE:_TriggerCheck(fromstart)
       local obj = _object -- Wrapper.Controllable#CONTROLLABLE
       local state = { InZone = false, DeadNotification = false }
       self.TriggerStates[obj:GetName()] = state
-      if obj:IsAlive() and self:IsCoordinateInZone(obj:GetCoordinate()) then
+      if obj:IsAlive() and self:_IsTriggerObjectInZone(obj) then
         state.InZone = true
         self.ObjectsInZone = true
       end
@@ -731,12 +744,7 @@ function ZONE_BASE:_TriggerCheck(fromstart)
       local state = self.TriggerStates[ObjectName]
       if obj:IsAlive() then
         -- is obj in zone?
-        local inzone
-        if self.PartlyInside and obj.ClassName == "GROUP" then
-            inzone = obj:IsAnyInZone(self)                     -- TRUE if any unit is inside
-        else
-            inzone = self:IsCoordinateInZone(obj:GetCoordinate()) -- original barycentre test
-        end
+        local inzone = self:_IsTriggerObjectInZone(obj)
         --self:I("Object "..obj:GetName().." is in zone: "..tostring(inzone))
         if inzone and state.InZone then
           -- just count
