@@ -1,9 +1,9 @@
---- **Core** - Define any or all conditions to be evaluated.
+--- **Core** - Combine callback results into a single condition.
 --
 -- **Main Features:**
 --
---    * Add arbitrary numbers of conditon functions
---    * Evaluate *any* or *all* conditions
+--    * Register callbacks with optional arguments.
+--    * Combine groups in which any or all callbacks must pass.
 --
 -- ===
 --
@@ -24,9 +24,9 @@
 -- @field #string ClassName Name of the class.
 -- @field #string lid Class id string for output to DCS log file.
 -- @field #string name Name of the condition.
--- @field #boolean isAny General functions are evaluated as any condition.
--- @field #boolean negateResult Negate result of evaluation.
--- @field #boolean noneResult Boolean that is returned if no condition functions at all were specified.
+-- @field #boolean isAny Whether any callback in the general group can make that group pass.
+-- @field #boolean negateResult Whether to invert the combined group result.
+-- @field #boolean noneResult Result returned when all three callback groups are empty. Defaults to `false`.
 -- @field #table functionsGen General condition functions.
 -- @field #table functionsAny Any condition functions.
 -- @field #table functionsAll All condition functions.
@@ -40,8 +40,19 @@
 -- ===
 --
 -- # The CONDITION Concept
--- 
--- 
+--
+-- A CONDITION evaluates up to three groups of callbacks according to how they were registered.
+--
+-- * @{#CONDITION.AddFunction}() adds to the general group. All its callbacks must pass by default. Use @{#CONDITION.SetAny}() to change the default or pass `AnyTrue` to @{#CONDITION.Evaluate}() for a single call.
+-- * @{#CONDITION.AddFunctionAny}() adds to a group that passes when any callback returns `true`.
+-- * @{#CONDITION.AddFunctionAll}() adds to a group that passes when all callbacks return `true`.
+--
+-- Each group evaluates callbacks in registration order. A group that requires any callback to pass stops at the first `true` result.
+-- A group that requires all callbacks to pass stops at the first `false` or `nil` result.
+--
+-- The combined result is `true` when every populated group passes. Use @{#CONDITION.SetNegateResult}() to invert that result.
+-- If there are no callbacks, @{#CONDITION.Evaluate}() returns the value set by @{#CONDITION.SetNoneResult}().
+-- If an evaluated callback raises a Lua error, the error is logged and the evaluation returns `false` even when negation is enabled.
 --
 -- @field #CONDITION
 CONDITION = {
@@ -56,11 +67,11 @@ CONDITION = {
 
 --- Condition function.
 -- @type CONDITION.Function
--- @field #number uid Unique ID of the condition function.
+-- @field #number uid ID of the callback within this CONDITION instance.
 -- @field #number type Type of the condition function: 0=general (`AddFunction`), 1=any (`AddFunctionAny`), 2=all (`AddFunctionAll`).
 -- @field #boolean persistence If `true`, this is persistent.
--- @field #function func Callback function to check for a condition. Must return a `#boolean`.
--- @field #table arg (Optional) Arguments passed to the condition callback function if any.
+-- @field #function func Callback that returns `true`, `false`, or `nil`. A `nil` result counts as `false`.
+-- @field #table arg Arguments passed to the callback.
 -- @field #number narg Number of arguments passed to the condition callback function (including `nil` values).
 
 --- CONDITION class version.
@@ -97,27 +108,28 @@ function CONDITION:New(Name)
   return self
 end
 
---- Set that general condition functions return `true` if `any` function returns `true`. Default is that *all* functions must return `true`.
+--- Set how the general group added through @{#CONDITION.AddFunction}() is evaluated.
 -- @param #CONDITION self
--- @param #boolean Any If `true`, *any* condition can be true. Else *all* conditions must result `true`.
+-- @param #boolean Any If `true`, the general group passes when any callback returns `true`. Otherwise all callbacks in the group must return `true`, which is the default.
 -- @return #CONDITION self
 function CONDITION:SetAny(Any)
   self.isAny=Any
   return self
 end
 
---- Negate result.
+--- Invert the combined result of the callback groups.
+-- Empty evaluations return the value configured by @{#CONDITION.SetNoneResult}(). A callback error always makes the evaluation return `false`.
 -- @param #CONDITION self
--- @param #boolean Negate If `true`, result is negated else  not.
+-- @param #boolean Negate If `true`, invert the combined result.
 -- @return #CONDITION self
 function CONDITION:SetNegateResult(Negate)
   self.negateResult=Negate
   return self
 end
 
---- Set whether `true` or `false` is returned, if no conditions at all were specified. By default `false` is returned.
+--- Set the result of an evaluation with no registered callbacks.
 -- @param #CONDITION self
--- @param #boolean ReturnValue Returns this boolean.
+-- @param #boolean ReturnValue Result to return for an empty evaluation. Defaults to `false`.
 -- @return #CONDITION self
 function CONDITION:SetNoneResult(ReturnValue)
   if not ReturnValue then
@@ -128,28 +140,27 @@ function CONDITION:SetNoneResult(ReturnValue)
   return self
 end
 
---- Set whether condition functions are persistent, *i.e.* are **not** removed by @{#CONDITION.RemoveNonPersistant}.
+--- Set the default persistence for newly added callbacks.
 -- @param #CONDITION self
--- @param #boolean IsPersistent If `true`, condition functions are persistent.
+-- @param #boolean IsPersistent If `true`, newly added callbacks survive @{#CONDITION.RemoveNonPersistant}(). Defaults to `false`.
 -- @return #CONDITION self
 function CONDITION:SetDefaultPersistence(IsPersistent)
   self.defaultPersist=IsPersistent
   return self
 end
 
---- Add a function that is evaluated. It must return a `#boolean` value, *i.e.* either `true` or `false` (or `nil`).
+--- Add a callback to the general group. Use @{#CONDITION.SetAny}() to choose whether any or all callbacks in this group must pass.
 -- @param #CONDITION self
--- @param #function Function The function to call.
--- @param ... (Optional) Parameters passed to the function (if any).
--- 
+-- @param #function Function Callback that returns `true`, `false`, or `nil`. A `nil` result counts as `false`.
+-- @param ... (Optional) Arguments passed to the callback, including any `nil` values.
+-- @return #CONDITION.Function Callback table. Pass this table to @{#CONDITION.RemoveFunction}() to remove the callback.
 -- @usage
--- local function isAequalB(a, b)
---   return a==b
+-- local function valuesMatch(a, b)
+--   return a == b
 -- end
--- 
--- myCondition:AddFunction(isAequalB, a, b)
--- 
--- @return #CONDITION.Function Condition function table.
+-- local condition = CONDITION:New("Matching values")
+-- condition:AddFunction(valuesMatch, 3, 3)
+-- local matches = condition:Evaluate() -- true
 function CONDITION:AddFunction(Function, ...)
 
   -- Condition function.
@@ -161,11 +172,11 @@ function CONDITION:AddFunction(Function, ...)
   return condition
 end
 
---- Add a function that is evaluated. It must return a `#boolean` value, *i.e.* either `true` or `false` (or `nil`).
+--- Add a callback to the group that passes when any callback returns `true`.
 -- @param #CONDITION self
--- @param #function Function The function to call.
--- @param ... (Optional) Parameters passed to the function (if any).
--- @return #CONDITION.Function Condition function table.
+-- @param #function Function Callback that returns `true`, `false`, or `nil`. A `nil` result counts as `false`.
+-- @param ... (Optional) Arguments passed to the callback, including any `nil` values.
+-- @return #CONDITION.Function Callback table. Pass this table to @{#CONDITION.RemoveFunction}() to remove the callback.
 function CONDITION:AddFunctionAny(Function, ...)
 
   -- Condition function.
@@ -177,11 +188,11 @@ function CONDITION:AddFunctionAny(Function, ...)
   return condition
 end
 
---- Add a function that is evaluated. It must return a `#boolean` value, *i.e.* either `true` or `false` (or `nil`).
+--- Add a callback to the group that passes when all callbacks return `true`.
 -- @param #CONDITION self
--- @param #function Function The function to call.
--- @param ... (Optional) Parameters passed to the function (if any).
--- @return #CONDITION.Function Condition function table.
+-- @param #function Function Callback that returns `true`, `false`, or `nil`. A `nil` result counts as `false`.
+-- @param ... (Optional) Arguments passed to the callback, including any `nil` values.
+-- @return #CONDITION.Function Callback table. Pass this table to @{#CONDITION.RemoveFunction}() to remove the callback.
 function CONDITION:AddFunctionAll(Function, ...)
 
   -- Condition function.
@@ -193,9 +204,9 @@ function CONDITION:AddFunctionAll(Function, ...)
   return condition
 end
 
---- Remove a condition function. Only the given condition function table of this CONDITION object is removed.
+--- Remove a registered callback from this CONDITION instance.
 -- @param #CONDITION self
--- @param #CONDITION.Function ConditionFunction The condition function to be removed.
+-- @param #CONDITION.Function ConditionFunction Original callback table returned by @{#CONDITION.AddFunction}(), @{#CONDITION.AddFunctionAny}(), or @{#CONDITION.AddFunctionAll}() on this instance.
 -- @return #CONDITION self
 function CONDITION:RemoveFunction(ConditionFunction)
 
@@ -226,7 +237,7 @@ function CONDITION:RemoveFunction(ConditionFunction)
   return self
 end
 
---- Remove all non-persistant condition functions.
+--- Remove all nonpersistent callbacks from all three groups.
 -- @param #CONDITION self
 -- @return #CONDITION self
 function CONDITION:RemoveNonPersistant()
@@ -256,11 +267,12 @@ function CONDITION:RemoveNonPersistant()
 end
 
 
---- Evaluate condition functions.
--- If a condition function raises a Lua error, the error is written to the DCS log and `Evaluate` returns `false`, also if the result is negated.
+--- Evaluate the callback groups.
+-- Every populated group must pass. With no callbacks, the return value is the one configured by @{#CONDITION.SetNoneResult}().
+-- An error raised by an evaluated callback is logged and makes this call return `false` even when negation is enabled.
 -- @param #CONDITION self
--- @param #boolean AnyTrue (Optional) Applies only to the general condition functions added with @{#CONDITION.AddFunction}. If `true`, they return `true` if *any* of them returns `true`; if `false`, *all* must return `true`. Default is the setting of @{#CONDITION.SetAny}. Functions added with @{#CONDITION.AddFunctionAny} and @{#CONDITION.AddFunctionAll} are not affected.
--- @return #boolean Result of condition functions.
+-- @param #boolean AnyTrue (Optional) Override the general group for this call. Use `true` to require any callback to pass or `false` to require all callbacks to pass. Defaults to the setting from @{#CONDITION.SetAny}().
+-- @return #boolean Combined result of the populated groups after applying negation. An empty evaluation returns the configured empty result, and a callback error returns `false`.
 function CONDITION:Evaluate(AnyTrue)
 
   -- Check if at least one function was given.
@@ -314,11 +326,11 @@ end
 -- Private Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Check if all given condition are true.
+--- Check whether all callbacks in a group pass.
 -- @param #CONDITION self
--- @param #table functions Functions to evaluate.
--- @return #boolean If true, all conditions were true (or functions was empty/nil). Returns false if at least one condition returned false.
--- @return #boolean If true, a condition function raised a Lua error.
+-- @param #table functions Callbacks to evaluate.
+-- @return #boolean Whether all callbacks passed. An empty group passes. The first failing callback ends the evaluation of this group.
+-- @return #boolean Whether an evaluated callback raised a Lua error.
 function CONDITION:_EvalConditionsAll(functions)
 
   -- All conditions must be true.
@@ -340,11 +352,11 @@ function CONDITION:_EvalConditionsAll(functions)
 end
 
 
---- Check if any of the given conditions is true.
+--- Check whether any callback in a group passes.
 -- @param #CONDITION self
--- @param #table functions Functions to evaluate.
--- @return #boolean If true, at least one condition is true (or functions was empty/nil).
--- @return #boolean If true, a condition function raised a Lua error.
+-- @param #table functions Callbacks to evaluate.
+-- @return #boolean Whether a callback passed or the group was empty. The first passing callback ends the evaluation of this group.
+-- @return #boolean Whether an evaluated callback raised a Lua error.
 function CONDITION:_EvalConditionsAny(functions)
 
   -- At least one condition?
@@ -380,11 +392,11 @@ function CONDITION:_EvalConditionsAny(functions)
   end
 end
 
---- Call a condition function with its arguments. A Lua error raised by the function is written to the DCS log and the function counts as `false`.
+--- Call a condition callback with its arguments and log any Lua error it raises.
 -- @param #CONDITION self
--- @param #CONDITION.Function condition The condition function.
--- @return #boolean Result of the condition function.
--- @return #boolean If true, the function raised a Lua error.
+-- @param #CONDITION.Function condition Callback registration.
+-- @return Callback result (`true`, `false`, or `nil`). Returns `false` on error.
+-- @return #boolean Whether the callback raised a Lua error.
 function CONDITION:_CallCondition(condition)
 
   local ok, result=pcall(condition.func, unpack(condition.arg, 1, condition.narg or #condition.arg))
@@ -397,7 +409,7 @@ function CONDITION:_CallCondition(condition)
   return result, false
 end
 
---- Create condition function object.
+--- Create a callback registration with the original argument count.
 -- @param #CONDITION self
 -- @param #number Ftype Function type: 0=Gen, 1=Any, 2=All.
 -- @param #function Function The function to call.
@@ -424,10 +436,10 @@ end
 -- Global Condition Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Condition to check if time is greater than a given threshold time.
--- @param #number Time Time in seconds.
--- @param #boolean Absolute (Optional) If `true`, abs. mission time from `timer.getAbsTime()` is checked. Default is relative mission time from `timer.getTime()`.
--- @return #boolean Returns `true` if time is greater than give the time.
+--- Check whether the current simulation time exceeds a threshold.
+-- @param #number Time Threshold in seconds on the selected clock.
+-- @param #boolean Absolute (Optional) If `true`, use mission time from `timer.getAbsTime()`. Defaults to model time from `timer.getTime()`.
+-- @return #boolean `true` when the selected clock is strictly past the threshold.
 function CONDITION.IsTimeGreater(Time, Absolute)
 
   local Tnow=nil 
@@ -446,10 +458,9 @@ function CONDITION.IsTimeGreater(Time, Absolute)
 
 end
 
---- Function that returns `true` (success) with a certain probability. For example, if you specify `Probability=80` there is an 80% chance that `true` is returned.
--- Technically, a random number between 0 and 100 is created. If this number is less than the given success probability, `true` is returned.
--- @param #number Probability (Optional) Success probability in percent. Default 50 %.
--- @return #boolean Returns `true` for success and `false` otherwise.
+--- Return `true` with the specified probability.
+-- @param #number Probability (Optional) Success probability in percent, from 0 to 100. Defaults to 50.
+-- @return #boolean `true` if the random draw falls below the specified probability.
 function CONDITION.IsRandomSuccess(Probability)
 
   Probability=Probability or 50
