@@ -141,6 +141,8 @@ function DATABASE:New()
   self:HandleEvent( EVENTS.Hit, self.AccountHits )
   self:HandleEvent( EVENTS.NewZone )
   self:HandleEvent( EVENTS.DeleteZone )
+  self:HandleEvent( EVENTS.NewZoneGoal )
+  self:HandleEvent( EVENTS.DeleteZoneGoal )
   --self:HandleEvent( EVENTS.PlayerEnterUnit, self._EventOnPlayerEnterUnit ) -- This is not working anymore!, handling this through the birth event.
   self:HandleEvent( EVENTS.PlayerLeaveUnit, self._EventOnPlayerLeaveUnit )
   -- DCS 2.9.7 Moose own dynamic cargo events
@@ -1999,6 +2001,46 @@ function DATABASE:OnEventDeleteZone( EventData )
 
   if EventData.Zone then
     self:DeleteZone( EventData.Zone.ZoneName )
+  end
+end
+
+
+--- Handles the OnEventNewZoneGoal event.
+-- An OPSZONE is added to DATABASE.OPSZONES, other zone goals to DATABASE.ZONES_GOAL.
+-- @param #DATABASE self
+-- @param Core.Event#EVENTDATA EventData
+function DATABASE:OnEventNewZoneGoal( EventData )
+  self:F2( { EventData } )
+
+  local ZoneGoal = EventData.ZoneGoal
+  if ZoneGoal then
+    if ZoneGoal.ClassName == "OPSZONE" then
+      self:AddOpsZone( ZoneGoal )
+    elseif ZoneGoal.ZoneName then
+      self:AddZoneGoal( ZoneGoal.ZoneName, ZoneGoal )
+    end
+  end
+end
+
+
+--- Handles the OnEventDeleteZoneGoal event.
+-- An OPSZONE is removed from DATABASE.OPSZONES, other zone goals from DATABASE.ZONES_GOAL.
+-- Only the entry of the deleted object is removed, not an entry of another object with the same name.
+-- @param #DATABASE self
+-- @param Core.Event#EVENTDATA EventData
+function DATABASE:OnEventDeleteZoneGoal( EventData )
+  self:F2( { EventData } )
+
+  local ZoneGoal = EventData.ZoneGoal
+  if ZoneGoal then
+    if ZoneGoal.ClassName == "OPSZONE" then
+      local ZoneName = ZoneGoal:GetName()
+      if self.OPSZONES[ZoneName] == ZoneGoal then
+        self:DeleteOpsZone( ZoneName )
+      end
+    elseif ZoneGoal.ZoneName and self.ZONES_GOAL[ZoneGoal.ZoneName] == ZoneGoal then
+      self:DeleteZoneGoal( ZoneGoal.ZoneName )
+    end
   end
 end
 

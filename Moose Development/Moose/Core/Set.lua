@@ -7251,33 +7251,31 @@ do -- SET_OPSZONE
     return MZoneInclude
   end
 
-  --- Handles the OnEventNewZone event for the Set.
+  --- Handles the NewZoneGoal event for the Set.
+  -- Only OPSZONE objects are added. Other zone goals, for example a ZONE_CAPTURE_COALITION with the same name, are ignored.
   -- @param #SET_OPSZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_OPSZONE:OnEventNewZoneGoal(EventData)
 
-    -- Debug info.
-    --self:T(({ "New Zone Capture Coalition", EventData })
-    --self:T(({ "Zone Capture Coalition", EventData.ZoneGoal })
-
-    if EventData.ZoneGoal then
-      if EventData.ZoneGoal and self:IsIncludeObject(EventData.ZoneGoal) then
-        --self:T(({ "Adding Zone Capture Coalition", EventData.ZoneGoal.ZoneName, EventData.ZoneGoal })
-        self:Add(EventData.ZoneGoal.ZoneName, EventData.ZoneGoal)
-      end
+    local OpsZone = EventData.ZoneGoal
+    if OpsZone and OpsZone.ClassName == "OPSZONE" and self:IsIncludeObject(OpsZone) then
+      self:Add(OpsZone:GetName(), OpsZone)
     end
   end
 
-  --- Handles the DeleteZoneGoal event and removes the deleted zone from the set, unless the zone has NoDestroy set.
-  -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
+  --- Handles the DeleteZoneGoal event and removes the deleted OPSZONE from the set, unless the zone has NoDestroy set.
+  -- Only the OPSZONE object of the set is removed. Other zone goals with the same name are ignored.
   -- @param #SET_OPSZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_OPSZONE:OnEventDeleteZoneGoal(EventData) -- R2.1
     --self:F3({ EventData })
 
-    local Zone = EventData.ZoneGoal
-    if Zone and Zone.ZoneName and not Zone.NoDestroy then
-      self:Remove(Zone.ZoneName)
+    local OpsZone = EventData.ZoneGoal
+    if OpsZone and OpsZone.ClassName == "OPSZONE" and not OpsZone.NoDestroy then
+      local ZoneName = OpsZone:GetName()
+      if self.Set[ZoneName] == OpsZone then
+        self:Remove(ZoneName)
+      end
     end
   end
   
