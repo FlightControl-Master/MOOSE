@@ -648,6 +648,15 @@ do -- Zones and Pathlines
               points[i]=UTILS.Vec2Add(point, vec2)
             end
 
+            -- Include the closing segment if a closed drawing does not already end at its first point.
+            if objectData.closed==true then
+              local first=points[1]
+              local last=points[#points]
+              if first.x~=last.x or first.y~=last.y then
+                table.insert(points, {x=first.x, y=first.y})
+              end
+            end
+
             -- Debug output
             self:I(string.format("Register PATHLINE: %s (Line drawing with %d points)", Name, #points))
 
