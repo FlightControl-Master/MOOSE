@@ -23,6 +23,9 @@
 -- There are two types of BEACONs available : the (aircraft) TACAN Beacon and the general purpose Radio Beacon.
 -- Note that in both case, you can set an optional parameter : the `BeaconDuration`. This can be very useful to simulate the battery time if your BEACON is
 -- attach to a cargo crate, for example. 
+-- Activating a TACAN, ICLS or LINK4 beacon again replaces the stop scheduled by an earlier activation of the same system, even if the new call has no duration.
+-- This only applies to the same BEACON object. Keep the object returned by @{Wrapper.Positionable#POSITIONABLE.GetBeacon}() and use it for later calls,
+-- because each call of GetBeacon() creates a new BEACON.
 -- 
 -- ## Aircraft TACAN Beacon usage
 -- 
@@ -39,6 +42,7 @@
 -- @field #string ClassName Name of the class "BEACON".
 -- @field Wrapper.Controllable#CONTROLLABLE Positionable The @{Wrapper.Controllable#CONTROLLABLE} that will receive radio capabilities.
 -- @field #number UniqueName Counter to make the unique naming work.
+-- @field #table StopTokens Token of the latest scheduled stop for each beacon system ("TACAN", "ICLS", "Link4").
 -- @extends Core.Base#BASE
 BEACON = {
   ClassName    = "BEACON",
@@ -150,6 +154,7 @@ function BEACON:New(Positionable)
   if Positionable:GetPointVec2() then -- It's stupid, but the only way I found to make sure positionable is valid
     self.Positionable = Positionable
     self.name=Positionable:GetName()
+    self.StopTokens={}
     self:I(string.format("New BEACON %s", tostring(self.name)))
     return self
   end
@@ -216,10 +221,8 @@ function BEACON:ActivateTACAN(Channel, Mode, Message, Bearing, Duration)
   -- Start beacon.
   self.Positionable:CommandActivateBeacon(Type, System, Frequency, UnitID, Channel, Mode, AA, Message, Bearing)
 
-  -- Schedule the stop of the beacon.
-  if Duration then
-    self.Positionable:CommandDeactivateBeacon(Duration)
-  end
+  -- Schedule the stop of the beacon, replacing an earlier one.
+  self:_ScheduleStop("TACAN", Duration, function() self.Positionable:CommandDeactivateBeacon() end)
 
   return self
 end
@@ -242,10 +245,8 @@ function BEACON:ActivateICLS(Channel, Callsign, Duration)
   -- Start beacon.
   self.Positionable:CommandActivateICLS(Channel, UnitID, Callsign)
 
-  -- Stop scheduler
-  if Duration then -- Schedule the stop of the BEACON if asked by the MD
-    self.Positionable:CommandDeactivateICLS(Duration)
-  end
+  -- Schedule the stop of the beacon, replacing an earlier one.
+  self:_ScheduleStop("ICLS", Duration, function() self.Positionable:CommandDeactivateICLS() end)
 
   return self
 end
@@ -268,10 +269,8 @@ function BEACON:ActivateLink4(Frequency, Morse, Duration)
   -- Start beacon.
   self.Positionable:CommandActivateLink4(Frequency,UnitID,Morse)
 
-  -- Stop sheduler
-  if Duration then -- Schedule the stop of the BEACON if asked by the MD
-    self.Positionable:CommandDeactivateLink4(Duration)
-  end
+  -- Schedule the stop of the beacon, replacing an earlier one.
+  self:_ScheduleStop("Link4", Duration, function() self.Positionable:CommandDeactivateLink4() end)
 
   return self
 end
@@ -330,12 +329,8 @@ function BEACON:AATACAN(TACANChannel, Message, Bearing, BeaconDuration)
         }
       })
 
-    if BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
-      SCHEDULER:New(nil, 
-      function()
-        self:StopAATACAN()
-      end, {}, BeaconDuration)
-    end
+    -- Schedule the stop of the beacon, replacing an earlier one.
+    self:_ScheduleStop("TACAN", BeaconDuration, function() self:StopAATACAN() end)
   end
 
   return self
@@ -469,6 +464,28 @@ function BEACON:StopRadioBeacon()
   self.BeaconName = nil
 
   return self
+end
+
+--- Schedules the stop of a beacon system and cancels the stop scheduled by an earlier activation of the same system.
+-- @param #BEACON self
+-- @param #string System Beacon system key, i.e. "TACAN", "ICLS" or "Link4".
+-- @param #number Duration (Optional) Time in seconds until the beacon is stopped. If nil, only an earlier stop is cancelled.
+-- @param #function StopFunction Function that stops the beacon.
+function BEACON:_ScheduleStop(System, Duration, StopFunction)
+
+  -- A new token invalidates the stop scheduled earlier for this system.
+  local Token=(self.StopTokens[System] or 0)+1
+  self.StopTokens[System]=Token
+
+  -- Stop only if no later activation of this system replaced the token.
+  if Duration then
+    SCHEDULER:New(nil,
+      function()
+        if self.StopTokens[System]==Token then
+          StopFunction()
+        end
+      end, {}, Duration)
+  end
 end
 
 --- Converts a TACAN Channel/Mode couple into a frequency in Hz
