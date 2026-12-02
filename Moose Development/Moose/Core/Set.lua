@@ -59,6 +59,8 @@
 -- For example, `FilterPrefixes("UH-1H Al-Assad")` matches names containing that text with the default settings.
 -- Use `FilterSetRegex(true):FilterPrefixes("UH-1H Al-Assad")` to treat every character in the search as literal text.
 -- Use `FilterSetRegex(false, false)` to leave patterns as supplied, for example when providing an explicit `%-`.
+-- Only hyphens are escaped. Other magic characters such as `.`, `%`, `(`, `)`, `[`, `]`, `+`, `*`, `?`, `^` and `$` keep their pattern meaning.
+-- For example, `FilterPrefixes("F.A")` also matches `F-A` and `FXA`. Use `FilterSetRegex(true)` to search for such characters as literal text.
 --
 -- ===
 --
@@ -1206,7 +1208,7 @@ do
   --
   -- Create a new SET_GROUP object with the @{#SET_GROUP.New} method:
   --
-  --    * @{#SET_GROUP.New}: Creates a new SET_GROUP object.
+  --    * @{#SET_GROUP.New}() creates a new SET_GROUP object.
   --
   -- ## Add or Remove GROUP(s) from SET_GROUP
   --
@@ -1218,26 +1220,26 @@ do
   -- You can set filter criteria to define the set of groups within the SET_GROUP.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_GROUP.FilterCoalitions}: Builds the SET_GROUP with the groups belonging to the coalition(s).
-  --    * @{#SET_GROUP.FilterCategories}: Builds the SET_GROUP with the groups belonging to the category(ies).
-  --    * @{#SET_GROUP.FilterCountries}: Builds the SET_GROUP with the groups belonging to the country(ies).
+  --    * @{#SET_GROUP.FilterCoalitions}() builds the SET_GROUP with the groups belonging to the coalition(s).
+  --    * @{#SET_GROUP.FilterCategories}() builds the SET_GROUP with the groups belonging to the category(ies).
+  --    * @{#SET_GROUP.FilterCountries}() builds the SET_GROUP with the groups belonging to the country(ies).
   --    * @{#SET_GROUP.FilterPrefixes}() matches group names.
-  --    * @{#SET_GROUP.FilterActive}: Builds the SET_GROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_GROUP.FilterActive}() builds the SET_GROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
   --
   -- For the Category Filter, extra methods have been added:
   --
-  --    * @{#SET_GROUP.FilterCategoryAirplane}: Builds the SET_GROUP from airplanes.
-  --    * @{#SET_GROUP.FilterCategoryHelicopter}: Builds the SET_GROUP from helicopters.
-  --    * @{#SET_GROUP.FilterCategoryGround}: Builds the SET_GROUP from ground vehicles or infantry.
-  --    * @{#SET_GROUP.FilterCategoryShip}: Builds the SET_GROUP from ships.
-  --    * @{#SET_GROUP.FilterCategoryStructure}: Builds the SET_GROUP from structures.
-  --    * @{#SET_GROUP.FilterZones}: Builds the SET_GROUP with the groups within a @{Core.Zone#ZONE}.
-  --    * @{#SET_GROUP.FilterFunction}: Builds the SET_GROUP with a custom condition.
+  --    * @{#SET_GROUP.FilterCategoryAirplane}() builds the SET_GROUP from airplanes.
+  --    * @{#SET_GROUP.FilterCategoryHelicopter}() builds the SET_GROUP from helicopters.
+  --    * @{#SET_GROUP.FilterCategoryGround}() builds the SET_GROUP from ground vehicles or infantry.
+  --    * @{#SET_GROUP.FilterCategoryShip}() builds the SET_GROUP from ships.
+  --    * @{#SET_GROUP.FilterCategoryStructure}() builds the SET_GROUP from structures.
+  --    * @{#SET_GROUP.FilterZones}() builds the SET_GROUP with the groups within a @{Core.Zone#ZONE}.
+  --    * @{#SET_GROUP.FilterFunction}() builds the SET_GROUP with a custom condition.
   --
   -- Once the filter criteria have been set for the SET_GROUP, you can start filtering using:
   --
-  --    * @{#SET_GROUP.FilterStart}: Starts the filtering of the groups within the SET_GROUP and add or remove GROUP objects **dynamically**.
-  --    * @{#SET_GROUP.FilterOnce}: Filters of the groups **once**.
+  --    * @{#SET_GROUP.FilterStart}() starts the filtering of the groups within the SET_GROUP and adds or removes GROUP objects **dynamically**.
+  --    * @{#SET_GROUP.FilterOnce}() filters the groups **once**.
   --
   -- ## SET_GROUP iterators
   --
@@ -1246,9 +1248,9 @@ do
   -- The following iterator methods are currently available within the SET_GROUP:
   --
   --   * @{#SET_GROUP.ForEachGroup}() calls a function for each group in the set.
-  --   * @{#SET_GROUP.ForEachGroupCompletelyInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence completely in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
-  --   * @{#SET_GROUP.ForEachGroupPartlyInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence partly in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
-  --   * @{#SET_GROUP.ForEachGroupNotInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence not in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
+  --   * @{#SET_GROUP.ForEachGroupCompletelyInZone}() iterates the SET_GROUP and calls an iterator function for each **alive** GROUP presence completely in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
+  --   * @{#SET_GROUP.ForEachGroupPartlyInZone}() iterates the SET_GROUP and calls an iterator function for each **alive** GROUP presence partly in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
+  --   * @{#SET_GROUP.ForEachGroupNotInZone}() iterates the SET_GROUP and calls an iterator function for each **alive** GROUP presence not in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
   --
   --
   -- ## SET_GROUP trigger events on the GROUP objects.
@@ -2353,7 +2355,7 @@ do -- SET_UNIT
   --
   -- Create a new SET_UNIT object with the @{#SET_UNIT.New} method:
   --
-  --    * @{#SET_UNIT.New}: Creates a new SET_UNIT object.
+  --    * @{#SET_UNIT.New}() creates a new SET_UNIT object.
   --
   -- ## 2) Add or Remove UNIT(s) from SET_UNIT
   --
@@ -2365,19 +2367,19 @@ do -- SET_UNIT
   -- You can set filter criteria to define the set of units within the SET_UNIT.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_UNIT.FilterCoalitions}: Builds the SET_UNIT with the units belonging to the coalition(s).
-  --    * @{#SET_UNIT.FilterCategories}: Builds the SET_UNIT with the units belonging to the category(ies).
-  --    * @{#SET_UNIT.FilterTypes}: Builds the SET_UNIT with the units belonging to the unit type(s).
-  --    * @{#SET_UNIT.FilterCountries}: Builds the SET_UNIT with the units belonging to the country(ies).
+  --    * @{#SET_UNIT.FilterCoalitions}() builds the SET_UNIT with the units belonging to the coalition(s).
+  --    * @{#SET_UNIT.FilterCategories}() builds the SET_UNIT with the units belonging to the category(ies).
+  --    * @{#SET_UNIT.FilterTypes}() builds the SET_UNIT with the units belonging to the unit type(s).
+  --    * @{#SET_UNIT.FilterCountries}() builds the SET_UNIT with the units belonging to the country(ies).
   --    * @{#SET_UNIT.FilterPrefixes}() matches unit names.
-  --    * @{#SET_UNIT.FilterActive}: Builds the SET_UNIT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
-  --    * @{#SET_UNIT.FilterZones}: Builds the SET_UNIT with the units within a @{Core.Zone#ZONE}.
-  --    * @{#SET_UNIT.FilterFunction}: Builds the SET_UNIT with a custom condition.
+  --    * @{#SET_UNIT.FilterActive}() builds the SET_UNIT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_UNIT.FilterZones}() builds the SET_UNIT with the units within a @{Core.Zone#ZONE}.
+  --    * @{#SET_UNIT.FilterFunction}() builds the SET_UNIT with a custom condition.
   --    
   -- Once the filter criteria have been set for the SET_UNIT, you can start filtering using:
   --
-  --   * @{#SET_UNIT.FilterStart}: Starts the filtering of the units **dynamically**.
-  --   * @{#SET_UNIT.FilterOnce}: Filters of the units **once**.
+  --   * @{#SET_UNIT.FilterStart}() starts the filtering of the units **dynamically**.
+  --   * @{#SET_UNIT.FilterOnce}() filters the units **once**.
   --
   -- ## 4) SET_UNIT iterators
   --
@@ -2387,14 +2389,14 @@ do -- SET_UNIT
   --
   --   * @{#SET_UNIT.ForEachUnit}() calls a function for each unit in the set.
   --   * @{#SET_UNIT.ForEachUnitCompletelyInZone}() calls a function for each unit in the specified zone.
-  --   * @{#SET_UNIT.ForEachUnitNotInZone}: Iterate the SET_UNIT and call an iterator function for each **alive** UNIT object presence not in a @{Core.Zone}, providing the UNIT object and optional parameters to the called function.
+  --   * @{#SET_UNIT.ForEachUnitNotInZone}() iterates the SET_UNIT and calls an iterator function for each **alive** UNIT object presence not in a @{Core.Zone}, providing the UNIT object and optional parameters to the called function.
   --   * @{#SET_UNIT.ForEachUnitPerThreatLevel}() calls a function for each unit in the specified threat-level range.
   --
   -- ## 5) SET_UNIT atomic methods
   --
   -- Various methods exist for a SET_UNIT to perform actions or calculations and retrieve results from the SET_UNIT:
   --
-  --   * @{#SET_UNIT.GetTypeNames}(): Retrieve the type names of the @{Wrapper.Unit}s in the SET, delimited by a comma.
+  --   * @{#SET_UNIT.GetTypeNames}() retrieves the type names of the @{Wrapper.Unit}s in the SET, delimited by a comma.
   --
   -- ## 6) SET_UNIT trigger events on the UNIT objects.
   --
@@ -3609,7 +3611,7 @@ do -- SET_STATIC
   --
   -- Create a new SET_STATIC object with the @{#SET_STATIC.New} method:
   --
-  --    * @{#SET_STATIC.New}: Creates a new SET_STATIC object.
+  --    * @{#SET_STATIC.New}() creates a new SET_STATIC object.
   --
   -- ## Add or Remove STATIC(s) from SET_STATIC
   --
@@ -3621,17 +3623,17 @@ do -- SET_STATIC
   -- You can set filter criteria to define the set of units within the SET_STATIC.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_STATIC.FilterCoalitions}: Builds the SET_STATIC with the units belonging to the coalition(s).
-  --    * @{#SET_STATIC.FilterCategories}: Builds the SET_STATIC with the units belonging to the category(ies).
-  --    * @{#SET_STATIC.FilterTypes}: Builds the SET_STATIC with the units belonging to the unit type(s).
-  --    * @{#SET_STATIC.FilterCountries}: Builds the SET_STATIC with the units belonging to the country(ies).
+  --    * @{#SET_STATIC.FilterCoalitions}() builds the SET_STATIC with the statics belonging to the coalition(s).
+  --    * @{#SET_STATIC.FilterCategories}() builds the SET_STATIC with the statics belonging to the category(ies).
+  --    * @{#SET_STATIC.FilterTypes}() builds the SET_STATIC with the statics belonging to the static type(s).
+  --    * @{#SET_STATIC.FilterCountries}() builds the SET_STATIC with the statics belonging to the country(ies).
   --    * @{#SET_STATIC.FilterPrefixes}() matches static object names.
-  --    * @{#SET_STATIC.FilterZones}: Builds the SET_STATIC with the units within a @{Core.Zone#ZONE}.
-  --    * @{#SET_STATIC.FilterFunction}: Builds the SET_STATIC with a custom condition.
+  --    * @{#SET_STATIC.FilterZones}() builds the SET_STATIC with the statics within a @{Core.Zone#ZONE}.
+  --    * @{#SET_STATIC.FilterFunction}() builds the SET_STATIC with a custom condition.
   --    
   -- Once the filter criteria have been set for the SET_STATIC, you can start filtering using:
   --
-  --   * @{#SET_STATIC.FilterStart}: Starts the filtering of the units within the SET_STATIC.
+  --   * @{#SET_STATIC.FilterStart}() starts the filtering of the statics within the SET_STATIC.
   --
   -- ## SET_STATIC iterators
   --
@@ -3640,15 +3642,15 @@ do -- SET_STATIC
   -- The following iterator methods are currently available within the SET_STATIC:
   --
   --   * @{#SET_STATIC.ForEachStatic}() calls a function for each static object in the set.
-  --   * @{#SET_STATIC.ForEachStaticCompletelyInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
-  --   * @{#SET_STATIC.ForEachStaticInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
-  --   * @{#SET_STATIC.ForEachStaticNotInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence not in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+  --   * @{#SET_STATIC.ForEachStaticCompletelyInZone}() iterates the SET_STATIC and calls an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+  --   * @{#SET_STATIC.ForEachStaticInZone}() iterates the SET_STATIC and calls an iterator function for each **alive** STATIC presence in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+  --   * @{#SET_STATIC.ForEachStaticNotInZone}() iterates the SET_STATIC and calls an iterator function for each **alive** STATIC presence not in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
   --
   -- ## SET_STATIC atomic methods
   --
   -- Various methods exist for a SET_STATIC to perform actions or calculations and retrieve results from the SET_STATIC:
   --
-  --   * @{#SET_STATIC.GetTypeNames}(): Retrieve the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.
+  --   * @{#SET_STATIC.GetTypeNames}() retrieves the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.
   --
   -- ===
   -- @field #SET_STATIC SET_STATIC
@@ -4381,7 +4383,7 @@ do -- SET_CLIENT
   --
   -- Create a new SET_CLIENT object with the @{#SET_CLIENT.New} method:
   --
-  --    * @{#SET_CLIENT.New}: Creates a new SET_CLIENT object.
+  --    * @{#SET_CLIENT.New}() creates a new SET_CLIENT object.
   --
   -- ## 2) Add or Remove CLIENT(s) from SET_CLIENT
   --
@@ -4393,19 +4395,19 @@ do -- SET_CLIENT
   -- You can set filter criteria to define the set of clients within the SET_CLIENT.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_CLIENT.FilterCoalitions}: Builds the SET_CLIENT with the clients belonging to the coalition(s).
-  --    * @{#SET_CLIENT.FilterCategories}: Builds the SET_CLIENT with the clients belonging to the category(ies).
-  --    * @{#SET_CLIENT.FilterTypes}: Builds the SET_CLIENT with the clients belonging to the client type(s).
-  --    * @{#SET_CLIENT.FilterCountries}: Builds the SET_CLIENT with the clients belonging to the country(ies).
+  --    * @{#SET_CLIENT.FilterCoalitions}() builds the SET_CLIENT with the clients belonging to the coalition(s).
+  --    * @{#SET_CLIENT.FilterCategories}() builds the SET_CLIENT with the clients belonging to the category(ies).
+  --    * @{#SET_CLIENT.FilterTypes}() builds the SET_CLIENT with the clients belonging to the client type(s).
+  --    * @{#SET_CLIENT.FilterCountries}() builds the SET_CLIENT with the clients belonging to the country(ies).
   --    * @{#SET_CLIENT.FilterPrefixes}() matches unit names. Use @{#SET_CLIENT.FilterPlayernames}() to match the current player's name.
-  --    * @{#SET_CLIENT.FilterActive}: Builds the SET_CLIENT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
-  --    * @{#SET_CLIENT.FilterZones}: Builds the SET_CLIENT with the clients within a @{Core.Zone#ZONE}.
-  --    * @{#SET_CLIENT.FilterFunction}: Builds the SET_CLIENT with a custom condition.
+  --    * @{#SET_CLIENT.FilterActive}() builds the SET_CLIENT with the clients that are only active. Clients that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_CLIENT.FilterZones}() builds the SET_CLIENT with the clients within a @{Core.Zone#ZONE}.
+  --    * @{#SET_CLIENT.FilterFunction}() builds the SET_CLIENT with a custom condition.
   --    
   -- Once the filter criteria have been set for the SET_CLIENT, you can start filtering using:
   --
-  --   * @{#SET_CLIENT.FilterStart}: Starts the filtering of the clients **dynamically**.
-  --   * @{#SET_CLIENT.FilterOnce}: Filters the clients **once**.
+  --   * @{#SET_CLIENT.FilterStart}() starts the filtering of the clients **dynamically**.
+  --   * @{#SET_CLIENT.FilterOnce}() filters the clients **once**.
   --
   -- ## 4) SET_CLIENT iterators
   --
@@ -5597,7 +5599,7 @@ do -- SET_AIRBASE
   --
   -- Create a new SET_AIRBASE object with the @{#SET_AIRBASE.New} method:
   --
-  --    * @{#SET_AIRBASE.New}: Creates a new SET_AIRBASE object.
+  --    * @{#SET_AIRBASE.New}() creates a new SET_AIRBASE object.
   --
   -- ## Add or Remove AIRBASEs from SET_AIRBASE
   --
@@ -5609,11 +5611,11 @@ do -- SET_AIRBASE
   -- You can set filter criteria to define the set of clients within the SET_AIRBASE.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_AIRBASE.FilterCoalitions}: Builds the SET_AIRBASE with the airbases belonging to the coalition(s).
+  --    * @{#SET_AIRBASE.FilterCoalitions}() builds the SET_AIRBASE with the airbases belonging to the coalition(s).
   --
   -- Once the filter criteria have been set for the SET_AIRBASE, you can start filtering using:
   --
-  --   * @{#SET_AIRBASE.FilterStart}: Starts the filtering of the airbases within the SET_AIRBASE.
+  --   * @{#SET_AIRBASE.FilterStart}() starts the filtering of the airbases within the SET_AIRBASE.
   --
   -- ## SET_AIRBASE iterators
   --
@@ -5621,7 +5623,7 @@ do -- SET_AIRBASE
   -- The iterator methods will walk the SET_AIRBASE set, and call for each airbase within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_AIRBASE:
   --
-  --   * @{#SET_AIRBASE.ForEachAirbase}: Calls a function for each airbase it finds within the SET_AIRBASE.
+  --   * @{#SET_AIRBASE.ForEachAirbase}() calls a function for each airbase it finds within the SET_AIRBASE.
   --
   -- ===
   -- @field #SET_AIRBASE SET_AIRBASE
@@ -5988,7 +5990,7 @@ do -- SET_ZONE
   --
   -- Create a new SET_ZONE object with the @{#SET_ZONE.New} method:
   --
-  --    * @{#SET_ZONE.New}: Creates a new SET_ZONE object.
+  --    * @{#SET_ZONE.New}() creates a new SET_ZONE object.
   --
   -- ## Add or Remove ZONEs from SET_ZONE
   --
@@ -6004,7 +6006,7 @@ do -- SET_ZONE
   --
   -- Once the filter criteria have been set for the SET_ZONE, you can start filtering using:
   --
-  --   * @{#SET_ZONE.FilterStart}: Starts the filtering of the zones within the SET_ZONE.
+  --   * @{#SET_ZONE.FilterStart}() starts the filtering of the zones within the SET_ZONE.
   --
   -- ## SET_ZONE iterators
   --
@@ -6012,7 +6014,7 @@ do -- SET_ZONE
   -- The iterator methods will walk the SET_ZONE set, and call for each airbase within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_ZONE:
   --
-  --   * @{#SET_ZONE.ForEachZone}: Calls a function for each zone it finds within the SET_ZONE.
+  --   * @{#SET_ZONE.ForEachZone}() calls a function for each zone it finds within the SET_ZONE.
   --
   -- ===
   -- @field #SET_ZONE SET_ZONE
@@ -6584,7 +6586,7 @@ do -- SET_ZONE_GOAL
   --
   -- Create a new SET_ZONE_GOAL object with the @{#SET_ZONE_GOAL.New} method:
   --
-  --    * @{#SET_ZONE_GOAL.New}: Creates a new SET_ZONE_GOAL object.
+  --    * @{#SET_ZONE_GOAL.New}() creates a new SET_ZONE_GOAL object.
   --
   -- ## Add or Remove ZONEs from SET_ZONE_GOAL
   --
@@ -6600,7 +6602,7 @@ do -- SET_ZONE_GOAL
   --
   -- `FilterStart()` reads registered zone goals and listens for zone-goal creation and deletion events.
   --
-  --   * @{#SET_ZONE_GOAL.FilterStart}: Starts the filtering of the zones within the SET_ZONE_GOAL.
+  --   * @{#SET_ZONE_GOAL.FilterStart}() starts the filtering of the zones within the SET_ZONE_GOAL.
   --
   -- ## SET_ZONE_GOAL iterators
   --
@@ -6608,7 +6610,7 @@ do -- SET_ZONE_GOAL
   -- Pass a callback to process each ZONE_GOAL object in the set.
   -- The following iterator methods are currently available within the SET_ZONE_GOAL:
   --
-  --   * @{#SET_ZONE_GOAL.ForEachZone}: Calls a function for each zone it finds within the SET_ZONE_GOAL.
+  --   * @{#SET_ZONE_GOAL.ForEachZone}() calls a function for each zone it finds within the SET_ZONE_GOAL.
   --
   -- ===
   -- @field #SET_ZONE_GOAL SET_ZONE_GOAL
@@ -6889,17 +6891,17 @@ do -- SET_OPSZONE
   -- @extends Core.Set#SET_BASE
 
   --- A collection of OPSZONE objects from `DATABASE.OPSZONES`.
-  -- When multiple objects are created with the same name, running and newly started sets both use the first registered instance.
+  -- When multiple OPSZONE objects are created with the same name, `DATABASE.OPSZONES` keeps the first one, so `FilterOnce()` and `FilterStart()` use the first instance.
   --
   -- ## SET_OPSZONE constructor
   --
   -- Create a new SET_OPSZONE object with the @{#SET_OPSZONE.New} method:
   --
-  --    * @{#SET_OPSZONE.New}: Creates a new SET_OPSZONE object.
+  --    * @{#SET_OPSZONE.New}() creates a new SET_OPSZONE object.
   --
   -- ## Add or Remove ZONEs from SET_OPSZONE
   --
-  -- Add a OPSZONE object with @{Core.Set#SET_OPSZONE.AddZone}().
+  -- Add an OPSZONE object with @{Core.Set#SET_OPSZONE.AddZone}().
   -- Remove one or more entries by name with @{Core.Set#SET_OPSZONE.RemoveZonesByName}().
   --
   -- ## SET_OPSZONE filter criteria
@@ -6910,8 +6912,10 @@ do -- SET_OPSZONE
   --    * @{#SET_OPSZONE.FilterPrefixes}() matches OPSZONE names.
   --
   -- `FilterStart()` reads registered OPSZONE objects and processes zone-goal events carrying an OPSZONE.
+  -- `OPSZONE:New()` registers the OPSZONE in the DATABASE but raises no such event. An OPSZONE created after `FilterStart()` is therefore not added automatically.
+  -- Add it with @{#SET_OPSZONE.AddZone}() or call @{#SET_OPSZONE.FilterOnce}() again.
   --
-  --   * @{#SET_OPSZONE.FilterStart}: Starts the filtering of the zones within the SET_OPSZONE.
+  --   * @{#SET_OPSZONE.FilterStart}() starts the filtering of the zones within the SET_OPSZONE.
   --
   -- ## SET_OPSZONE iterators
   --
@@ -6919,7 +6923,7 @@ do -- SET_OPSZONE
   -- Pass a callback to process each OPSZONE object in the set.
   -- The following iterator methods are currently available within the SET_OPSZONE:
   --
-  --   * @{#SET_OPSZONE.ForEachZone}: Calls a function for each zone it finds within the SET_OPSZONE.
+  --   * @{#SET_OPSZONE.ForEachZone}() calls a function for each zone it finds within the SET_OPSZONE.
   --
   -- ===
   -- @field #SET_OPSZONE SET_OPSZONE
@@ -7355,7 +7359,7 @@ do -- SET_OPSGROUP
   --
   -- Create a new SET_OPSGROUP object with the @{#SET_OPSGROUP.New} method:
   --
-  --    * @{#SET_OPSGROUP.New}: Creates a new SET_OPSGROUP object.
+  --    * @{#SET_OPSGROUP.New}() creates a new SET_OPSGROUP object.
   --
   -- ## Add or Remove GROUP(s) from SET_OPSGROUP
   --
@@ -7367,24 +7371,24 @@ do -- SET_OPSGROUP
   -- You can set filter criteria to define the set of groups within the SET_OPSGROUP.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_OPSGROUP.FilterCoalitions}: Builds the SET_OPSGROUP with the groups belonging to the coalition(s).
-  --    * @{#SET_OPSGROUP.FilterCategories}: Builds the SET_OPSGROUP with the groups belonging to the category(ies).
-  --    * @{#SET_OPSGROUP.FilterCountries}: Builds the SET_OPSGROUP with the groups belonging to the country(ies).
+  --    * @{#SET_OPSGROUP.FilterCoalitions}() builds the SET_OPSGROUP with the groups belonging to the coalition(s).
+  --    * @{#SET_OPSGROUP.FilterCategories}() builds the SET_OPSGROUP with the groups belonging to the category(ies).
+  --    * @{#SET_OPSGROUP.FilterCountries}() builds the SET_OPSGROUP with the groups belonging to the country(ies).
   --    * @{#SET_OPSGROUP.FilterPrefixes}() matches group names.
-  --    * @{#SET_OPSGROUP.FilterActive}: Builds the SET_OPSGROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_OPSGROUP.FilterActive}() builds the SET_OPSGROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
   --
   -- For the Category Filter, extra methods have been added:
   --
-  --    * @{#SET_OPSGROUP.FilterCategoryAirplane}: Builds the SET_OPSGROUP from airplanes.
-  --    * @{#SET_OPSGROUP.FilterCategoryHelicopter}: Builds the SET_OPSGROUP from helicopters.
-  --    * @{#SET_OPSGROUP.FilterCategoryGround}: Builds the SET_OPSGROUP from ground vehicles or infantry.
-  --    * @{#SET_OPSGROUP.FilterCategoryShip}: Builds the SET_OPSGROUP from ships.
+  --    * @{#SET_OPSGROUP.FilterCategoryAirplane}() builds the SET_OPSGROUP from airplanes.
+  --    * @{#SET_OPSGROUP.FilterCategoryHelicopter}() builds the SET_OPSGROUP from helicopters.
+  --    * @{#SET_OPSGROUP.FilterCategoryGround}() builds the SET_OPSGROUP from ground vehicles or infantry.
+  --    * @{#SET_OPSGROUP.FilterCategoryShip}() builds the SET_OPSGROUP from ships.
   --
   --
   -- Once the filter criteria have been set for the SET_OPSGROUP, you can start filtering using:
   --
-  --    * @{#SET_OPSGROUP.FilterStart}: Starts the filtering of the groups within the SET_OPSGROUP and add or remove GROUP objects **dynamically**.
-  --    * @{#SET_OPSGROUP.FilterOnce}: Filters of the groups **once**.
+  --    * @{#SET_OPSGROUP.FilterStart}() starts the filtering of the groups within the SET_OPSGROUP and adds or removes GROUP objects **dynamically**.
+  --    * @{#SET_OPSGROUP.FilterOnce}() filters the groups **once**.
   --
   --
   -- ## SET_OPSGROUP iterators
@@ -8036,7 +8040,7 @@ do -- SET_SCENERY
   --
   -- Create a new SET_SCENERY object with the @{#SET_SCENERY.New} method:
   --
-  --    * @{#SET_SCENERY.New}: Creates a new SET_SCENERY object.
+  --    * @{#SET_SCENERY.New}() creates a new SET_SCENERY object.
   --
   -- ## Add or Remove SCENERY(s) from SET_SCENERY
   --
@@ -8053,7 +8057,7 @@ do -- SET_SCENERY
   -- The iterator methods will walk the SET_SCENERY set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_SCENERY:
   --
-  --   * @{#SET_SCENERY.ForEachScenery}: Calls a function for each alive object it finds within the SET_SCENERY.
+  --   * @{#SET_SCENERY.ForEachScenery}() calls a function for each alive object it finds within the SET_SCENERY.
   --
   -- ## SET_SCENERY atomic methods
   --
@@ -8464,29 +8468,29 @@ do -- SET_DYNAMICCARGO
   --
   -- Create a new SET_DYNAMICCARGO object with the @{#SET_DYNAMICCARGO.New} method:
   --
-  --    * @{#SET_DYNAMICCARGO.New}: Creates a new SET_DYNAMICCARGO object.
+  --    * @{#SET_DYNAMICCARGO.New}() creates a new SET_DYNAMICCARGO object.
   --
   -- ## SET_DYNAMICCARGO filter criteria
   --
   -- You can set filter criteria to define the set of objects within the SET_DYNAMICCARGO.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_DYNAMICCARGO.FilterCoalitions}: Builds the SET_DYNAMICCARGO with the objects belonging to the coalition(s).
-  --    * @{#SET_DYNAMICCARGO.FilterTypes}: Filters cargo by type name.
-  --    * @{#SET_DYNAMICCARGO.FilterCountries}: Builds the SET_DYNAMICCARGO with the objects belonging to the country(ies).
+  --    * @{#SET_DYNAMICCARGO.FilterCoalitions}() builds the SET_DYNAMICCARGO with the objects belonging to the coalition(s).
+  --    * @{#SET_DYNAMICCARGO.FilterTypes}() filters cargo by type name.
+  --    * @{#SET_DYNAMICCARGO.FilterCountries}() builds the SET_DYNAMICCARGO with the objects belonging to the country(ies).
   --    * @{#SET_DYNAMICCARGO.FilterNamePattern}() and @{#SET_DYNAMICCARGO.FilterPrefixes}() match cargo names.
-  --    * @{#SET_DYNAMICCARGO.FilterZones}: Builds the SET_DYNAMICCARGO with the cargo within a @{Core.Zone#ZONE}.
-  --    * @{#SET_DYNAMICCARGO.FilterFunction}: Builds the SET_DYNAMICCARGO with a custom condition.
-  --    * @{#SET_DYNAMICCARGO.FilterCurrentOwner}: Builds the SET_DYNAMICCARGO with a specific owner name.
-  --    * @{#SET_DYNAMICCARGO.FilterIsLoaded}: Builds the SET_DYNAMICCARGO which is in state LOADED.
-  --    * @{#SET_DYNAMICCARGO.FilterIsNew}: Builds the SET_DYNAMICCARGO with is in state NEW.
-  --    * @{#SET_DYNAMICCARGO.FilterIsUnloaded}: Builds the SET_DYNAMICCARGO with is in state UNLOADED.
+  --    * @{#SET_DYNAMICCARGO.FilterZones}() builds the SET_DYNAMICCARGO with the cargo within a @{Core.Zone#ZONE}.
+  --    * @{#SET_DYNAMICCARGO.FilterFunction}() builds the SET_DYNAMICCARGO with a custom condition.
+  --    * @{#SET_DYNAMICCARGO.FilterCurrentOwner}() builds the SET_DYNAMICCARGO with a specific owner name.
+  --    * @{#SET_DYNAMICCARGO.FilterIsLoaded}() builds the SET_DYNAMICCARGO with the cargo in state LOADED.
+  --    * @{#SET_DYNAMICCARGO.FilterIsNew}() builds the SET_DYNAMICCARGO with the cargo in state NEW.
+  --    * @{#SET_DYNAMICCARGO.FilterIsUnloaded}() builds the SET_DYNAMICCARGO with the cargo in state UNLOADED.
   --    
   -- Once the filter criteria have been set for the SET\_DYNAMICCARGO, you can start and stop filtering using:
   --
-  --   * @{#SET_DYNAMICCARGO.FilterStart}: Starts the continous filtering of the objects within the SET_DYNAMICCARGO.
-  --   * @{#SET_DYNAMICCARGO.FilterStop}: Stops the continous filtering of the objects within the SET_DYNAMICCARGO.
-  --   * @{#SET_DYNAMICCARGO.FilterOnce}: Filters once for the objects within the SET_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.FilterStart}() starts the continuous filtering of the objects within the SET_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.FilterStop}() stops the continuous filtering of the objects within the SET_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.FilterOnce}() filters once for the objects within the SET_DYNAMICCARGO.
   --
   -- ## SET_DYNAMICCARGO iterators
   --
@@ -8494,7 +8498,7 @@ do -- SET_DYNAMICCARGO
   -- The iterator methods will walk the SET\_DYNAMICCARGO set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET\_DYNAMICCARGO:
   --
-  --   * @{#SET_DYNAMICCARGO.ForEach}: Calls a function for each alive dynamic cargo it finds within the SET\_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.ForEach}() calls a function for each alive dynamic cargo it finds within the SET\_DYNAMICCARGO.
   --
   -- ## SET_DYNAMICCARGO atomic methods
   --
