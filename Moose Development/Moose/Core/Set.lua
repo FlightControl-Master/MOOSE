@@ -12,10 +12,25 @@
 --
 -- ===
 --
--- Group objects or data of the same type into a collection, which is either:
+-- ## Managing a set
 --
---   * Manually managed using the **:Add...()** or **:Remove...()** methods. The initial SET can be filtered with the **@{#SET_BASE.FilterOnce}()** method.
---   * Dynamically updated when new objects are created or objects are destroyed using the **@{#SET_BASE.FilterStart}()** method.
+-- Use `Add...()` and `Remove...()` to manage entries explicitly. Use @{#SET_BASE.FilterOnce}() to apply the current criteria once.
+-- This example collects groups whose names contain `Transport`.
+--
+--     local transports = SET_GROUP:New():FilterPrefixes("Transport"):FilterOnce()
+--
+-- To keep updating the set, call `FilterStart()` on the concrete class. It adds matching objects from its data source and subscribes to the events supported by that class.
+-- For `SET_GROUP`, `SET_UNIT`, `SET_CLIENT` and `SET_DYNAMICCARGO`, a configured zone filter also checks membership periodically.
+-- With a mission zone named `Transport Area`, check membership every 30 seconds.
+--
+--     local area = ZONE:FindByName("Transport Area")
+--     transports:FilterZones({ area }):FilterOnce()
+--     transports:FilterZoneTimer(30):FilterStart()
+--
+-- Call `FilterStop()` to stop active updates and keep the current members. @{#SET_BASE.FilterClear}() clears the criteria and stops the zone timer while leaving event subscriptions active.
+-- Call `FilterOnce()` to apply changed criteria to the data source immediately. Call `FilterStart()` again to start periodic checks after configuring a new zone filter.
+-- On filter methods that take `Clear`, passing `true` replaces the previous values of that criterion with the supplied values.
+-- `SET_SCENERY:FilterOnce()` filters the entries already collected in the set. Use `SET_SCENERY:New(ZoneSet)` or `SET_SCENERY:NewFromZone(Zone)` to find scenery.
 --
 -- Various types of SET_ classes are available:
 --
@@ -25,6 +40,9 @@
 --   * @{#SET_CLIENT}: Defines a collection of @{Wrapper.Client}s filtered by filter criteria.
 --   * @{#SET_AIRBASE}: Defines a collection of @{Wrapper.Airbase}s filtered by filter criteria.
 --   * @{#SET_ZONE}: Defines a collection of @{Core.Zone}s filtered by filter criteria.
+--   * @{#SET_ZONE_GOAL}: Defines a collection of @{Functional.ZoneGoal#ZONE_GOAL} objects.
+--   * @{#SET_OPSZONE}: Defines a collection of @{Ops.OpsZone#OPSZONE} objects.
+--   * @{#SET_OPSGROUP}: Defines a collection of @{Ops.OpsGroup#OPSGROUP} objects.
 --   * @{#SET_SCENERY}: Defines a collection of @{Wrapper.Scenery}s added via a filtered @{#SET_ZONE}.
 --   * @{#SET_DYNAMICCARGO}: Defines a collection of @{Wrapper.DynamicCargo}s filtered by filter criteria.
 --
@@ -35,12 +53,14 @@
 --   * Validate the presence of objects in the SET.
 --   * Trigger events when objects in the SET change a zone presence.
 --
--- ## Notes on `FilterPrefixes()`:  
--- 
--- This filter always looks for a **partial match** somewhere in the given field. LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
--- Have a read through the following to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching).  
--- For example, setting a filter like so `FilterPrefixes("Huey")` is perfectly all right, whilst `FilterPrefixes("UH-1H Al-Assad")` might not be due to the minus signs. A quick fix here is to use a dot (.) 
--- in place of the special character, or escape it with a percentage sign (%), i.e. either `FilterPrefixes("UH.1H Al.Assad")` or `FilterPrefixes("UH%-1H Al%-Assad")` will give you the expected results.
+-- ## Matching names
+--
+-- `FilterPrefixes()` searches for a match anywhere in the name. It uses Lua patterns and escapes hyphens by default.
+-- For example, `FilterPrefixes("UH-1H Al-Assad")` matches names containing that text with the default settings.
+-- Use `FilterSetRegex(true):FilterPrefixes("UH-1H Al-Assad")` to treat every character in the search as literal text.
+-- Use `FilterSetRegex(false, false)` to leave patterns as supplied, for example when providing an explicit `%-`.
+-- Only hyphens are escaped. Other magic characters such as `.`, `%`, `(`, `)`, `[`, `]`, `+`, `*`, `?`, `^` and `$` keep their pattern meaning.
+-- For example, `FilterPrefixes("F.A")` also matches `F-A` and `FXA`. Use `FilterSetRegex(true)` to search for such characters as literal text.
 --
 -- ===
 --
@@ -62,24 +82,23 @@ do -- SET_BASE
   -- @field #table List Unused table.
   -- @field Core.Scheduler#SCHEDULER CallScheduler
   -- @field #SET_BASE.Filters Filter Filters
-  -- @field #boolean filterNoRegex If true, FilterPrefix ignores special characters and evaluates plain string. Defaults to false.
-  -- @field #boolean filterReplaceDash If true then if filterNoRegex is false, replace dashes with regex pattern friendly pattern. Defaults to true
+  -- @field #boolean filterNoRegex Whether name filters perform a plain-text search. Defaults to `false`.
+  -- @field #boolean filterReplaceDash Whether to escape hyphens in Lua patterns. Defaults to `true`.
   -- @extends Core.Base#BASE
 
   --- The @{Core.Set#SET_BASE} class defines the core functions that define a collection of objects.
-  -- A SET provides iterators to iterate the SET, but will **temporarily** yield the ForEach iterator loop at defined **"intervals"** to the mail simulator loop.
-  -- In this way, large loops can be done while not blocking the simulator main processing loop.
-  -- The default **"yield interval"** is after 10 objects processed.
-  -- The default **"time interval"** is after 0.001 seconds.
+  -- @{#SET_BASE.ForEach}() and @{#SET_BASE.ForSome}() call their callbacks synchronously.
+  -- The iterator receives the object first, followed by any iterator arguments.
+  -- An optional condition receives its arguments first, followed by the object.
   --
   -- ## Add or remove objects from the SET
   --
   -- Some key core functions are @{Core.Set#SET_BASE.Add} and @{Core.Set#SET_BASE.Remove} to add or remove objects from the SET in your logic.
   --
-  -- ## Define the SET iterator **"yield interval"** and the **"time interval"**
+  -- ## Limit the number of objects evaluated
   --
-  -- Modify the iterator intervals with the @{Core.Set#SET_BASE.SetIteratorIntervals} method.
-  -- You can set the **"yield interval"**, and the **"time interval"**. (See above).
+  -- @{#SET_BASE.SetSomeIteratorLimit}() sets the maximum number of objects evaluated by `ForSome()`.
+  -- Objects that fail the optional condition still count toward the limit.
   --
   -- @field #SET_BASE SET_BASE
   SET_BASE = {
@@ -111,12 +130,12 @@ do -- SET_BASE
   -- @field #table Coalition Coalitions
   -- @field #table Prefix Prefixes.
 
-  --- Creates a new SET_BASE object, building a set of units belonging to a coalitions, categories, countries, types or with defined prefix names.
+  --- Creates an empty set.
   -- @param #SET_BASE self
-  -- @return #SET_BASE
+  -- @param #table Database (Optional) Source table keyed by object name. Supply a source table to use `FilterOnce()`.
+  -- @return #SET_BASE The new set.
   -- @usage
-  -- -- Define a new SET_BASE Object. This DBObject will contain a reference to all Group and Unit Templates defined within the ME and the DCSRTE.
-  -- DBObject = SET_BASE:New()
+  -- local set = SET_BASE:New()
   function SET_BASE:New(Database)
 
     -- Inherits from BASE
@@ -161,11 +180,11 @@ do -- SET_BASE
     return self
   end
   
-  --- [Internal] Add a functional filter
+  --- Adds a custom filter condition. An object must pass all registered conditions.
   -- @param #SET_BASE self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a CONTROLLABLE object as first argument.
-  -- @param ... Condition function arguments, if any.
-  -- @return #boolean If true, at least one condition is true
+  -- @param #function ConditionFunction Receives the object followed by the optional arguments. Any return value other than `false` or `nil` passes.
+  -- @param ... Optional arguments passed after the object.
+  -- @return #SET_BASE self
   function SET_BASE:FilterFunction(ConditionFunction, ...)
   
     local condition={}
@@ -182,20 +201,20 @@ do -- SET_BASE
     return self
   end
     
-  --- [Internal] Check if the condition functions returns true.
+  --- [Internal] Tests the object against all custom filter conditions.
   -- @param #SET_BASE self
-  -- @param Wrapper.Controllable#CONTROLLABLE Object The object to filter for
-  -- @return #boolean If true, if **all** conditions are true
+  -- @param Core.Base#BASE Object The object to test.
+  -- @return #boolean `true` if every condition returned a value other than `false` or `nil`.
   function SET_BASE:_EvalFilterFunctions(Object) 
-    -- All conditions must be true.
+    -- Every condition must return a value other than false or nil.
     for _,_condition in pairs(self.Filter.Functions or {}) do
       local condition=_condition
       -- Call function.
-      if condition.func(Object,unpack(condition.arg)) == false then
+      if not condition.func(Object,unpack(condition.arg)) then
         return false
       end
     end  
-    -- No condition was false.
+    -- Every condition passed.
     return true
   end
   
@@ -249,33 +268,34 @@ do -- SET_BASE
   end
 
 
-  --- Compares string for FilterPrefix function.
+  --- [Internal] Finds a name match using the set's pattern options.
   -- @param #SET_BASE self
-  -- @param #string Name The Name of the object.
-  -- @param #string Pattern The pattern that is contained in the Name.
-  -- @param #boolean NoRegex (Optional) If `true`, special characters in the Name are interpreted as plain text and not regular expressions. Default is `self.filterNoregex`. 
-  -- @param #boolean ReplaceDash If `true`, dashes are not used as regex.
-  -- @return #boolean Returns `true`, if the pattern is contained in the name and false otherwise.
+  -- @param #string Name Text to search.
+  -- @param #string Pattern Lua pattern or literal text to find.
+  -- @param #boolean NoRegex (Optional) If `true`, search for literal text. Defaults to `self.filterNoRegex`.
+  -- @param #boolean ReplaceDash (Optional) Escape hyphens when using Lua patterns. Defaults to `self.filterReplaceDash`.
+  -- @return #number The starting index of the first match, or `nil` if there is no match.
   function SET_BASE:_SearchPattern(Name, Pattern, NoRegex, ReplaceDash)
-    NoRegex=NoRegex or self.filterNoRegex
-    ReplaceDash=ReplaceDash or self.filterReplaceDash
+    -- Use nil checks, so that an explicit false is not overridden by the set defaults.
+    if NoRegex == nil then NoRegex = self.filterNoRegex end
+    if ReplaceDash == nil then ReplaceDash = self.filterReplaceDash end
     if ReplaceDash==true and NoRegex ~= true then
-      -- Not sure why "-" is replaced by "%-" ?! - So we can still match group names with a dash in them
-      -- reason is that the string is interpreted as a pattern and "-" is a special character then. For interpreting it as a string, fourth parameter needs to be set to true.
+      -- Treat hyphens in names as literal characters when using Lua patterns.
       Pattern=Pattern:gsub("-", "%%-")
     end
     local contain=string.find(Name, Pattern, 1, NoRegex)
     return contain
   end  
   
-  ---Set Regex Options for FilterPrefix function.
+  --- Configures the search options for `FilterPrefixes()` and other name filters that use these options.
   -- @param #SET_BASE self
-  -- @param #boolean NoRegex If true, switch off Regex pattern matching for FilterPrefixes.
-  -- @param #boolean ReplaceDash If false, switch off dash "-" replacement in strings for FilterPrefixes.
+  -- @param #boolean NoRegex (Optional) If `true`, search for literal text. If omitted, keep the current setting.
+  -- @param #boolean ReplaceDash (Optional) Whether to escape hyphens in Lua patterns. Defaults to `true` on each call.
   -- @return #SET_BASE self
   function SET_BASE:FilterSetRegex(NoRegex,ReplaceDash)
     if NoRegex ~= nil then self.filterNoRegex = NoRegex end
-    self.filterReplaceDash = ReplaceDash or true
+    if ReplaceDash == nil then ReplaceDash = true end
+    self.filterReplaceDash = ReplaceDash
     return self
   end
 
@@ -355,16 +375,22 @@ do -- SET_BASE
   -- @param #SET_BASE self
   -- @param #string ObjectName The name of the object.
   -- @param Core.Base#BASE Object The object itself.
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @return #SET_BASE self
   function SET_BASE:Add(ObjectName, Object)
   
     -- Debug info.
     --self:T2({ ObjectName = ObjectName, Object = Object })
     
-    -- Error ahndling
+    -- Error handling
     if not ObjectName or ObjectName == "" then
       self:E("SET_BASE:Add - Invalid ObjectName handed")
       self:E({ObjectName=ObjectName, Object=Object})
+      return self
+    end
+
+    -- Without an object, the name would be in the index but not in the set, e.g. AddUnitsByName() with an unknown name.
+    if Object == nil then
+      self:E("SET_BASE:Add - No object found for name " .. tostring(ObjectName))
       return self
     end
     
@@ -388,19 +414,19 @@ do -- SET_BASE
   --- Adds a @{Core.Base#BASE} object in the @{Core.Set#SET_BASE}, using the Object Name as the index.
   -- @param #SET_BASE self
   -- @param Wrapper.Object#OBJECT Object
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @return #SET_BASE self
   function SET_BASE:AddObject(Object)
     --self:F2(Object.ObjectName)
 
     --self:T(Object.UnitName)
     --self:T(Object.ObjectName)
-    self:Add(Object.ObjectName, Object)
+    return self:Add(Object.ObjectName, Object)
 
   end
 
   --- Sort the set by name.
   -- @param #SET_BASE self
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @return #SET_BASE self
   function SET_BASE:SortByName()
   
     local function sort(a, b)
@@ -408,7 +434,8 @@ do -- SET_BASE
     end
   
     table.sort(self.Index)
-  
+
+    return self
   end
 
   --- Add a SET to this set.
@@ -419,78 +446,95 @@ do -- SET_BASE
     
     if not SetToAdd then return self end
     
-    for _,ObjectB in pairs(SetToAdd.Set) do
-      self:AddObject(ObjectB)
+    -- Use the names of the other set. Not every object has an ObjectName, e.g. zones.
+    for ObjectName,ObjectB in pairs(SetToAdd.Set) do
+      self:Add(ObjectName, ObjectB)
     end
 
     return self
   end
 
+  --- [Internal] Creates a new empty set of the same class as this set, e.g. a SET_GROUP for a SET_GROUP.
+  -- A SET_BASE is created, if the other set has a different class, or if the class is not available as global class table.
+  -- The SET_BASE can hold objects of both sets, e.g. a SET_OPSGROUP:Add() rejects a STATIC.
+  -- @param #SET_BASE self
+  -- @param Core.Set#SET_BASE OtherSet (Optional) The other set, whose objects are added to the new set as well.
+  -- @return #SET_BASE The new empty set.
+  function SET_BASE:_NewSetOfSameClass(OtherSet)
+    if OtherSet and OtherSet.ClassName ~= self.ClassName then
+      return SET_BASE:New()
+    end
+    local SetClass = _G[self.ClassName]
+    if type(SetClass) == "table" and type(SetClass.New) == "function" then
+      return SetClass:New()
+    end
+    return SET_BASE:New()
+  end
 
-  --- Get the *union* of two sets.
+  --- Gets a new set containing the union of the two sets by stored name.
+  -- When a name is present in both sets, the object from SetB takes precedence.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set *B*.
-  -- @return Core.Set#SET_BASE The union set, i.e. contains objects that are in set *A* **or** in set *B*.
+  -- @return Core.Set#SET_BASE The union set, i.e. contains objects that are in set *A* **or** in set *B*. It has the class of both sets, if they have the same class, and is a SET_BASE otherwise.
   function SET_BASE:GetSetUnion(SetB)
 
-    local union = SET_BASE:New()
+    local union = self:_NewSetOfSameClass(SetB)
 
-    for _, ObjectA in pairs(self.Set) do
-      union:AddObject(ObjectA)
-    end
-
-    for _, ObjectB in pairs(SetB.Set) do
-      union:AddObject(ObjectB)
-    end
+    -- Use the names of the sets. Not every object has an ObjectName, e.g. zones.
+    union:AddSet(self)
+    union:AddSet(SetB)
 
     return union
   end
 
-  --- Get the *intersection* of this set, called *A*, and another set.
+  --- Gets a new set containing the entries whose stored names occur in both sets.
+  -- Each entry in the result uses the object from this set.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set other set, called *B*.
-  -- @return Core.Set#SET_BASE A set of objects that is included in set *A* **and** in set *B*.
+  -- @return Core.Set#SET_BASE A set of the same class as this set *A* with the objects that are included in set *A* **and** in set *B*.
   function SET_BASE:GetSetIntersection(SetB)
 
-    local intersection=SET_BASE:New()
+    local intersection=self:_NewSetOfSameClass()
 
-    local union=self:GetSetUnion(SetB)
-
-    for _,Object in pairs(union.Set) do
-      if self:IsIncludeObject(Object) and SetB:IsIncludeObject(Object) then
-        intersection:AddObject(Object)
+    -- Check the membership by name. The filters of the sets do not tell, which objects are in the sets.
+    for ObjectName,Object in pairs(self.Set) do
+      if SetB.Set[ObjectName] then
+        intersection:Add(ObjectName, Object)
       end
     end
 
     return intersection
   end
 
-  --- Get the *complement* of two sets.
+  --- Gets a new set containing the entries of SetB whose stored names are absent from this set.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set other set, called *B*.
-  -- @return Core.Set#SET_BASE The set of objects that are in set *B* but **not** in this set *A*.
+  -- @return Core.Set#SET_BASE A set of the same class as set *B* with the objects that are in set *B* but **not** in this set *A*.
   function SET_BASE:GetSetComplement(SetB)
 
-    local complement = self:GetSetUnion(SetB)
-    local intersection = self:GetSetIntersection(SetB)
+    -- The complement only contains objects of set B.
+    local complement = SetB:_NewSetOfSameClass()
 
-    for _,Object in pairs(intersection.Set) do
-        complement:Remove(Object.ObjectName,true)
+    -- Objects of set B, which are not in this set A.
+    for ObjectName,Object in pairs(SetB.Set) do
+      if not self.Set[ObjectName] then
+        complement:Add(ObjectName, Object)
+      end
     end
 
     return complement
   end
 
-  --- Compare two sets.
+  --- Merge the objects of SetB, which pass the filters of SetA, into SetA.
   -- @param #SET_BASE self
-  -- @param Core.Set#SET_BASE SetA First set.
+  -- @param Core.Set#SET_BASE SetA First set. The objects are added to this set.
   -- @param Core.Set#SET_BASE SetB Set to be merged into first set.
-  -- @return Core.Set#SET_BASE The set of objects that are included in SetA and SetB.
+  -- @return Core.Set#SET_BASE SetA, which now also contains the objects of SetB passing the filters of SetA.
   function SET_BASE:CompareSets(SetA, SetB)
 
-    for _, ObjectB in pairs(SetB.Set) do
+    for ObjectName, ObjectB in pairs(SetB.Set) do
       if SetA:IsIncludeObject(ObjectB) then
-        SetA:Add(ObjectB)
+        SetA:Add(ObjectName, ObjectB)
       end
     end
 
@@ -539,6 +583,9 @@ do -- SET_BASE
     for _,_ind in pairs(self.Index) do
       tablemax = tablemax + 1
     end
+    if tablemax == 0 then
+      return nil
+    end
     --local tablemax = table.maxn(self.Index)
     local RandomItem = self.Set[self.Index[math.random(1,tablemax)]]
     --self:T3({ RandomItem })
@@ -554,6 +601,9 @@ do -- SET_BASE
     for _,_obj in pairs(self.Set) do
       tablemax = tablemax + 1
       sorted[tablemax] = _obj
+    end
+    if tablemax == 0 then
+      return nil
     end
     --local tablemax = table.maxn(self.Index)
     --local RandomItem = self.Set[self.Index[math.random(1,tablemax)]]
@@ -618,7 +668,8 @@ do -- SET_BASE
     return ThreatMax
   end
 
-  --- Filters for the defined collection.
+  --- Applies the current filter criteria to the set's source table once.
+  -- Adds matching source entries and removes nonmatching source entries from this set. Leaves manually added entries outside the source table alone.
   -- @param #SET_BASE self
   -- @return #SET_BASE self
   function SET_BASE:FilterOnce()
@@ -637,13 +688,20 @@ do -- SET_BASE
     return self
   end
   
-  --- Clear all filters. You still need to apply :FilterOnce()
+  --- Clears all filter criteria and stops the periodic zone filter if it is running.
+  -- Keeps the current set members and event subscriptions. Call `FilterOnce()` to apply the cleared criteria to the source table.
   -- @param #SET_BASE self
   -- @return #SET_BASE self
   function SET_BASE:FilterClear()
   
+    -- Remove the filters completely. An empty table would still count as an active filter that matches nothing.
     for key,value in pairs(self.Filter) do
-      self.Filter[key]={}
+      self.Filter[key]=nil
+    end
+
+    -- Without zone filter, the continuous zone filter of an active filtering would add every database object.
+    if self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      self.ZoneTimer:Stop()
     end
 
     return self
@@ -804,13 +862,31 @@ do -- SET_BASE
 
   -- Iterators
 
-  --- Iterate the SET_BASE and derived classes and call an iterator function for the given SET_BASE, providing the Object for each element within the set and optional parameters.
+  --- [Internal] Calls a condition function with its arguments followed by the object.
+  -- @param #function Function The condition function.
+  -- @param #table FunctionArguments (Optional) Arguments passed to the function before the object.
+  -- @param Core.Base#BASE Object The object passed as last argument.
+  -- @return #boolean The result of the condition function.
+  local function _CallConditionFunction(Function, FunctionArguments, Object)
+    local Arguments = {}
+    local n = 0
+    if FunctionArguments then
+      n = FunctionArguments.n or #FunctionArguments
+      for i = 1, n do
+        Arguments[i] = FunctionArguments[i]
+      end
+    end
+    Arguments[n + 1] = Object
+    return Function(unpack(Arguments, 1, n + 1))
+  end
+
+  --- Calls an iterator synchronously for each entry passing the optional condition.
   -- @param #SET_BASE self
-  -- @param #function IteratorFunction The function that will be called.
-  -- @param #table arg Arguments of the IteratorFunction.
-  -- @param #SET_BASE Set (Optional) The set to use. Default self:GetSet().
-  -- @param #function Function (Optional) A function returning a #boolean true/false. Only if true, the IteratorFunction is called.
-  -- @param #table FunctionArguments (Optional) Function arguments.
+  -- @param #function IteratorFunction Receives the object followed by the iterator arguments.
+  -- @param #table arg (Optional) Iterator arguments passed after the object.
+  -- @param #table Set (Optional) Table of objects to iterate. Defaults to `self:GetSet()`.
+  -- @param #function Function (Optional) Condition called with its arguments followed by the object. Only a `true` return value calls the iterator.
+  -- @param #table FunctionArguments (Optional) Condition arguments passed before the object.
   -- @return #SET_BASE self
   function SET_BASE:ForEach(IteratorFunction, arg, Set, Function, FunctionArguments)
     --self:F3(arg)
@@ -824,7 +900,7 @@ do -- SET_BASE
         local Object = ObjectData
         --self:T3(Object)
         if Function then
-          if Function(unpack(FunctionArguments or {}), Object) == true then
+          if _CallConditionFunction(Function, FunctionArguments, Object) == true then
             IteratorFunction(Object, unpack(arg))
           end
         else
@@ -863,9 +939,14 @@ do -- SET_BASE
     return self
   end
 
-  --- Iterate the SET_BASE and derived classes and call an iterator function for the given SET_BASE, providing the Object for each element within the set and optional parameters.
+  --- Calls an iterator synchronously for matching entries up to the evaluation limit set by `SetSomeIteratorLimit()`.
+  -- If no limit is set, the default is the number of objects in this set.
   -- @param #SET_BASE self
-  -- @param #function IteratorFunction The function that will be called.
+  -- @param #function IteratorFunction Receives the object followed by the iterator arguments.
+  -- @param #table arg (Optional) Iterator arguments passed after the object.
+  -- @param #table Set (Optional) Table of objects to iterate. Defaults to `self:GetSet()`.
+  -- @param #function Function (Optional) Condition called with its arguments followed by the object. Only a `true` return value calls the iterator.
+  -- @param #table FunctionArguments (Optional) Condition arguments passed before the object.
   -- @return #SET_BASE self
   function SET_BASE:ForSome(IteratorFunction, arg, Set, Function, FunctionArguments)
     --self:F3(arg)
@@ -881,7 +962,7 @@ do -- SET_BASE
         local Object = ObjectData
         --self:T3(Object)
         if Function then
-          if Function(unpack(FunctionArguments), Object) == true then
+          if _CallConditionFunction(Function, FunctionArguments, Object) == true then
             IteratorFunction(Object, unpack(arg))
           end
         else
@@ -995,7 +1076,7 @@ do -- SET_BASE
   --- Decides whether an object is **not** in the SET
   -- @param #SET_BASE self
   -- @param #table Object
-  -- @return #SET_BASE self
+  -- @return #boolean `true` if object is not in set and `false` otherwise.
   function SET_BASE:IsNotInSet(Object)
     --self:F3(Object)
     return not self:IsInSet(Object)
@@ -1019,23 +1100,55 @@ do -- SET_BASE
   -- @param #SET_BASE self
   -- @param Core.Zone#ZONE Zone The zone.
   -- @param #boolean Any If `true`, at least one object has to be inside the zone. If `false` or `nil`, all objects need to be in the zone.
-  -- @return #boolean Retruns `true` if objects are in the zone and `false` otherwise.
+  -- @return #boolean Returns `true` if objects are in the zone and `false` otherwise. An empty set returns `false` with `Any` and `true` without.
   function SET_BASE:IsInZone(Zone, Any)
   
     for ObjectName, Object in pairs(self.Set) do
       local object=Object --Wrapper.Positionable#POSITIONABLE
       local inzone=object:IsInZone(Zone)
-      if inzone and Any then
-        -- We want at least one and this one is
+      if Any and inzone then
+        -- We want at least one and this one is.
         return true
-      elseif not inzone then
-        -- We want all but at least one is not
+      elseif not Any and not inzone then
+        -- We want all but this one is not.
         return false
       end
     end    
   
-    return true
+    -- With Any, no object is inside. Without Any, no object is outside.
+    return not Any
   end  
+
+  --- [Internal] Get the center of the bounding box of the objects in the set.
+  -- @param #SET_BASE self
+  -- @param #boolean AliveOnly If `true`, only alive objects are used. Otherwise all objects with a position are used.
+  -- @return DCS#Vec3 Center of the bounding box or `nil` if no object has a position.
+  function SET_BASE:_GetBoundingBoxCenterVec3(AliveOnly)
+
+    local min, max = nil, nil
+
+    for ObjectName, Object in pairs(self.Set) do
+      local vec3 = nil --DCS#Vec3
+      if not AliveOnly or Object:IsAlive() then
+        vec3 = Object:GetVec3()
+      end
+      if vec3 then
+        if min then
+          min = { x = math.min(min.x, vec3.x), y = math.min(min.y, vec3.y), z = math.min(min.z, vec3.z) }
+          max = { x = math.max(max.x, vec3.x), y = math.max(max.y, vec3.y), z = math.max(max.z, vec3.z) }
+        else
+          min = { x = vec3.x, y = vec3.y, z = vec3.z }
+          max = { x = vec3.x, y = vec3.y, z = vec3.z }
+        end
+      end
+    end
+
+    if min then
+      return { x = (min.x + max.x) / 2, y = (min.y + max.y) / 2, z = (min.z + max.z) / 2 }
+    end
+
+    return nil
+  end
 
   --- Flushes the current SET_BASE contents in the log ... (for debugging reasons).
   -- @param #SET_BASE self
@@ -1095,7 +1208,7 @@ do
   --
   -- Create a new SET_GROUP object with the @{#SET_GROUP.New} method:
   --
-  --    * @{#SET_GROUP.New}: Creates a new SET_GROUP object.
+  --    * @{#SET_GROUP.New}() creates a new SET_GROUP object.
   --
   -- ## Add or Remove GROUP(s) from SET_GROUP
   --
@@ -1107,27 +1220,26 @@ do
   -- You can set filter criteria to define the set of groups within the SET_GROUP.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_GROUP.FilterCoalitions}: Builds the SET_GROUP with the groups belonging to the coalition(s).
-  --    * @{#SET_GROUP.FilterCategories}: Builds the SET_GROUP with the groups belonging to the category(ies).
-  --    * @{#SET_GROUP.FilterCountries}: Builds the SET_GROUP with the groups belonging to the country(ies).
-  --    * @{#SET_GROUP.FilterPrefixes}: Builds the SET_GROUP with the groups *containing* the given string in the group name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_GROUP.FilterActive}: Builds the SET_GROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_GROUP.FilterCoalitions}() builds the SET_GROUP with the groups belonging to the coalition(s).
+  --    * @{#SET_GROUP.FilterCategories}() builds the SET_GROUP with the groups belonging to the category(ies).
+  --    * @{#SET_GROUP.FilterCountries}() builds the SET_GROUP with the groups belonging to the country(ies).
+  --    * @{#SET_GROUP.FilterPrefixes}() matches group names.
+  --    * @{#SET_GROUP.FilterActive}() builds the SET_GROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
   --
   -- For the Category Filter, extra methods have been added:
   --
-  --    * @{#SET_GROUP.FilterCategoryAirplane}: Builds the SET_GROUP from airplanes.
-  --    * @{#SET_GROUP.FilterCategoryHelicopter}: Builds the SET_GROUP from helicopters.
-  --    * @{#SET_GROUP.FilterCategoryGround}: Builds the SET_GROUP from ground vehicles or infantry.
-  --    * @{#SET_GROUP.FilterCategoryShip}: Builds the SET_GROUP from ships.
-  --    * @{#SET_GROUP.FilterCategoryStructure}: Builds the SET_GROUP from structures.
-  --    * @{#SET_GROUP.FilterZones}: Builds the SET_GROUP with the groups within a @{Core.Zone#ZONE}.
-  --    * @{#SET_GROUP.FilterFunction}: Builds the SET_GROUP with a custom condition.
+  --    * @{#SET_GROUP.FilterCategoryAirplane}() builds the SET_GROUP from airplanes.
+  --    * @{#SET_GROUP.FilterCategoryHelicopter}() builds the SET_GROUP from helicopters.
+  --    * @{#SET_GROUP.FilterCategoryGround}() builds the SET_GROUP from ground vehicles or infantry.
+  --    * @{#SET_GROUP.FilterCategoryShip}() builds the SET_GROUP from ships.
+  --    * @{#SET_GROUP.FilterCategoryStructure}() builds the SET_GROUP from structures.
+  --    * @{#SET_GROUP.FilterZones}() builds the SET_GROUP with the groups within a @{Core.Zone#ZONE}.
+  --    * @{#SET_GROUP.FilterFunction}() builds the SET_GROUP with a custom condition.
   --
   -- Once the filter criteria have been set for the SET_GROUP, you can start filtering using:
   --
-  --    * @{#SET_GROUP.FilterStart}: Starts the filtering of the groups within the SET_GROUP and add or remove GROUP objects **dynamically**.
-  --    * @{#SET_GROUP.FilterOnce}: Filters of the groups **once**.
+  --    * @{#SET_GROUP.FilterStart}() starts the filtering of the groups within the SET_GROUP and adds or removes GROUP objects **dynamically**.
+  --    * @{#SET_GROUP.FilterOnce}() filters the groups **once**.
   --
   -- ## SET_GROUP iterators
   --
@@ -1135,10 +1247,10 @@ do
   -- The iterator methods will walk the SET_GROUP set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_GROUP:
   --
-  --   * @{#SET_GROUP.ForEachGroup}: Calls a function for each alive group it finds within the SET_GROUP.
-  --   * @{#SET_GROUP.ForEachGroupCompletelyInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence completely in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
-  --   * @{#SET_GROUP.ForEachGroupPartlyInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence partly in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
-  --   * @{#SET_GROUP.ForEachGroupNotInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence not in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
+  --   * @{#SET_GROUP.ForEachGroup}() calls a function for each group in the set.
+  --   * @{#SET_GROUP.ForEachGroupCompletelyInZone}() iterates the SET_GROUP and calls an iterator function for each **alive** GROUP presence completely in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
+  --   * @{#SET_GROUP.ForEachGroupPartlyInZone}() iterates the SET_GROUP and calls an iterator function for each **alive** GROUP presence partly in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
+  --   * @{#SET_GROUP.ForEachGroupNotInZone}() iterates the SET_GROUP and calls an iterator function for each **alive** GROUP presence not in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
   --
   --
   -- ## SET_GROUP trigger events on the GROUP objects.
@@ -1405,7 +1517,7 @@ do
   --- [User] Add a custom condition function.
   -- @function [parent=#SET_GROUP] FilterFunction
   -- @param #SET_GROUP self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a GROUP object as first argument.
+  -- @param #function ConditionFunction Receives the GROUP followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Condition function arguments if any.
   -- @return #SET_GROUP self
   -- @usage
@@ -1495,9 +1607,10 @@ do
   -- Possible current countries are those known within DCS world.
   -- @param #SET_GROUP self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_GROUP self
-  function SET_GROUP:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_GROUP:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -1513,9 +1626,10 @@ do
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all groups that **contain** the string.
   -- @param #SET_GROUP self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the group name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_GROUP self
-  function SET_GROUP:FilterPrefixes(Prefixes)
-    if not self.Filter.GroupPrefixes then
+  function SET_GROUP:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.GroupPrefixes then
       self.Filter.GroupPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -1535,9 +1649,12 @@ do
     local Database = _DATABASE.GROUPS
     
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -1546,25 +1663,14 @@ do
     
   end
 
-  --- Builds a set of groups that are active, ie in the mission but not yet activated (false) or actived (true).
-  -- Only the groups that are active will be included within the set.
+  --- Includes only active groups when the activity filter is enabled.
   -- @param #SET_GROUP self
-  -- @param #boolean Active (Optional) Include only active groups to the set.
-  -- Include inactive groups if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_GROUP self
   -- @usage
-  --
-  -- -- Include only active groups to the set.
-  -- GroupSet = SET_GROUP:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- GroupSet = SET_GROUP:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive groups to the set.
-  -- GroupSet = SET_GROUP:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  -- ... logic ...
-  -- GroupSet = SET_GROUP:New():FilterActive(false):FilterCoalition("blue"):FilterOnce()
+  -- local GroupSet = SET_GROUP:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive groups included.
+  -- GroupSet:FilterActive(false):FilterOnce()
   --
   function SET_GROUP:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -1594,7 +1700,8 @@ do
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.PlayerLeaveUnit, self._EventOnDeadOrCrash)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -1625,8 +1732,10 @@ do
       self:UnHandleEvent(EVENTS.Crash)
       self:UnHandleEvent(EVENTS.RemoveUnit)
       self:UnHandleEvent(EVENTS.UnitLost)
+      self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
       
-      if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      -- Stop the zone timer independent of Filter.Zones, which FilterClear() removes.
+      if self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
       end
     end
@@ -2246,7 +2355,7 @@ do -- SET_UNIT
   --
   -- Create a new SET_UNIT object with the @{#SET_UNIT.New} method:
   --
-  --    * @{#SET_UNIT.New}: Creates a new SET_UNIT object.
+  --    * @{#SET_UNIT.New}() creates a new SET_UNIT object.
   --
   -- ## 2) Add or Remove UNIT(s) from SET_UNIT
   --
@@ -2258,20 +2367,19 @@ do -- SET_UNIT
   -- You can set filter criteria to define the set of units within the SET_UNIT.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_UNIT.FilterCoalitions}: Builds the SET_UNIT with the units belonging to the coalition(s).
-  --    * @{#SET_UNIT.FilterCategories}: Builds the SET_UNIT with the units belonging to the category(ies).
-  --    * @{#SET_UNIT.FilterTypes}: Builds the SET_UNIT with the units belonging to the unit type(s).
-  --    * @{#SET_UNIT.FilterCountries}: Builds the SET_UNIT with the units belonging to the country(ies).
-  --    * @{#SET_UNIT.FilterPrefixes}: Builds the SET_UNIT with the units sharing the same string(s) in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_UNIT.FilterActive}: Builds the SET_UNIT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
-  --    * @{#SET_UNIT.FilterZones}: Builds the SET_UNIT with the units within a @{Core.Zone#ZONE}.
-  --    * @{#SET_UNIT.FilterFunction}: Builds the SET_UNIT with a custom condition.
+  --    * @{#SET_UNIT.FilterCoalitions}() builds the SET_UNIT with the units belonging to the coalition(s).
+  --    * @{#SET_UNIT.FilterCategories}() builds the SET_UNIT with the units belonging to the category(ies).
+  --    * @{#SET_UNIT.FilterTypes}() builds the SET_UNIT with the units belonging to the unit type(s).
+  --    * @{#SET_UNIT.FilterCountries}() builds the SET_UNIT with the units belonging to the country(ies).
+  --    * @{#SET_UNIT.FilterPrefixes}() matches unit names.
+  --    * @{#SET_UNIT.FilterActive}() builds the SET_UNIT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_UNIT.FilterZones}() builds the SET_UNIT with the units within a @{Core.Zone#ZONE}.
+  --    * @{#SET_UNIT.FilterFunction}() builds the SET_UNIT with a custom condition.
   --    
   -- Once the filter criteria have been set for the SET_UNIT, you can start filtering using:
   --
-  --   * @{#SET_UNIT.FilterStart}: Starts the filtering of the units **dynamically**.
-  --   * @{#SET_UNIT.FilterOnce}: Filters of the units **once**.
+  --   * @{#SET_UNIT.FilterStart}() starts the filtering of the units **dynamically**.
+  --   * @{#SET_UNIT.FilterOnce}() filters the units **once**.
   --
   -- ## 4) SET_UNIT iterators
   --
@@ -2279,16 +2387,16 @@ do -- SET_UNIT
   -- The iterator methods will walk the SET_UNIT set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_UNIT:
   --
-  --   * @{#SET_UNIT.ForEachUnit}: Calls a function for each alive unit it finds within the SET_UNIT.
-  --   * @{#SET_UNIT.ForEachUnitInZone}: Iterate the SET_UNIT and call an iterator function for each **alive** UNIT object presence completely in a @{Core.Zone}, providing the UNIT object and optional parameters to the called function.
-  --   * @{#SET_UNIT.ForEachUnitNotInZone}: Iterate the SET_UNIT and call an iterator function for each **alive** UNIT object presence not in a @{Core.Zone}, providing the UNIT object and optional parameters to the called function.
-  --   * @{#SET_UNIT:ForEachUnitPerThreatLevel}: Iterate the SET_UNIT **sorted *per Threat Level** and call an iterator function for each **alive** UNIT, providing the UNIT and optional parameters
+  --   * @{#SET_UNIT.ForEachUnit}() calls a function for each unit in the set.
+  --   * @{#SET_UNIT.ForEachUnitCompletelyInZone}() calls a function for each unit in the specified zone.
+  --   * @{#SET_UNIT.ForEachUnitNotInZone}() iterates the SET_UNIT and calls an iterator function for each **alive** UNIT object presence not in a @{Core.Zone}, providing the UNIT object and optional parameters to the called function.
+  --   * @{#SET_UNIT.ForEachUnitPerThreatLevel}() calls a function for each unit in the specified threat-level range.
   --
   -- ## 5) SET_UNIT atomic methods
   --
   -- Various methods exist for a SET_UNIT to perform actions or calculations and retrieve results from the SET_UNIT:
   --
-  --   * @{#SET_UNIT.GetTypeNames}(): Retrieve the type names of the @{Wrapper.Unit}s in the SET, delimited by a comma.
+  --   * @{#SET_UNIT.GetTypeNames}() retrieves the type names of the @{Wrapper.Unit}s in the SET, delimited by a comma.
   --
   -- ## 6) SET_UNIT trigger events on the UNIT objects.
   --
@@ -2456,9 +2564,10 @@ do -- SET_UNIT
   -- Possible current categories are plane, helicopter, ground, ship.
   -- @param #SET_UNIT self
   -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_UNIT:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -2474,9 +2583,10 @@ do -- SET_UNIT
   -- Possible current types are those types known within DCS world.
   -- @param #SET_UNIT self
   -- @param #string Types Can take those type strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_UNIT:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -2492,9 +2602,10 @@ do -- SET_UNIT
   -- Possible current countries are those known within DCS world.
   -- @param #SET_UNIT self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_UNIT:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -2510,9 +2621,10 @@ do -- SET_UNIT
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all units that **contain** the string. 
   -- @param #SET_UNIT self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the unit name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterPrefixes(Prefixes)
-    if not self.Filter.UnitPrefixes then
+  function SET_UNIT:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.UnitPrefixes then
       self.Filter.UnitPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -2527,9 +2639,10 @@ do -- SET_UNIT
   --- Builds a set of units in zones.
   -- @param #SET_UNIT self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_UNIT:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -2548,25 +2661,14 @@ do -- SET_UNIT
     return self
   end
   
-  --- Builds a set of units that are only active.
-  -- Only the units that are active will be included within the set.
+  --- Includes only active units when the activity filter is enabled.
   -- @param #SET_UNIT self
-  -- @param #boolean Active (Optional) Include only active units to the set.
-  -- Include inactive units if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_UNIT self
   -- @usage
-  --
-  -- -- Include only active units to the set.
-  -- UnitSet = SET_UNIT:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active units to the set of the blue coalition, and filter one time.
-  -- UnitSet = SET_UNIT:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  --
-  -- -- Include only active units to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive units to the set.
-  -- UnitSet = SET_UNIT:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  -- ... logic ...
-  -- UnitSet = SET_UNIT:New():FilterActive(false):FilterCoalition("blue"):FilterOnce()
+  -- local UnitSet = SET_UNIT:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive units included.
+  -- UnitSet:FilterActive(false):FilterOnce()
   --
   function SET_UNIT:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -2605,7 +2707,8 @@ do -- SET_UNIT
           local grp = unit:GetGroup()
           local gname = grp ~= nil and grp:GetName() or "none"
           for _,_fix in pairs(prefixes or {}) do
-            if string.find(gname,_fix) then
+            -- Use the same pattern matching as the other prefix filters, see FilterSetRegex().
+            if self:_SearchPattern(gname,_fix) then
               outcome = true
               break
             end
@@ -2623,10 +2726,13 @@ do -- SET_UNIT
   -- All the units having a radar of a given type will be included within the set.
   -- @param #SET_UNIT self
   -- @param #table RadarTypes The radar types.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterHasRadar(RadarTypes)
+  function SET_UNIT:FilterHasRadar(RadarTypes, Clear)
 
-    self.Filter.RadarTypes = self.Filter.RadarTypes or {}
+    if Clear or not self.Filter.RadarTypes then
+      self.Filter.RadarTypes = {}
+    end
     if type(RadarTypes) ~= "table" then
       RadarTypes = { RadarTypes }
     end
@@ -2671,10 +2777,10 @@ do -- SET_UNIT
 
     local AliveSet = SET_UNIT:New()
 
-    -- Clean the Set before returning with only the alive Groups.
-    for GroupName, GroupObject in pairs(self.Set) do       
-      if GroupObject and GroupObject:IsAlive() then      
-        AliveSet[GroupName] = GroupObject
+    -- Fill the new set with the alive units only.
+    for UnitName, UnitObject in pairs(self.Set) do
+      if UnitObject and UnitObject:IsAlive() then
+        AliveSet:Add(UnitName, UnitObject)
       end
     end
 
@@ -2689,9 +2795,12 @@ do -- SET_UNIT
     local Database = _DATABASE.UNITS
     
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -2721,8 +2830,10 @@ do -- SET_UNIT
       self:UnHandleEvent(EVENTS.Dead)
       self:UnHandleEvent(EVENTS.Crash)
       self:UnHandleEvent(EVENTS.RemoveUnit)
+      self:UnHandleEvent(EVENTS.UnitLost)
       
-      if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      -- Stop the zone timer independent of Filter.Zones, which FilterClear() removes.
+      if self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
       end
     end
@@ -2743,7 +2854,8 @@ do -- SET_UNIT
       self:HandleEvent(EVENTS.RemoveUnit, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -2755,7 +2867,7 @@ do -- SET_UNIT
   --- [User] Add a custom condition function.
   -- @function [parent=#SET_UNIT] FilterFunction
   -- @param #SET_UNIT self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a UNIT object as first argument.
+  -- @param #function ConditionFunction Receives the UNIT followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Condition function arguments if any.
   -- @return #SET_UNIT self
   -- @usage
@@ -2874,7 +2986,7 @@ do -- SET_UNIT
   -- @param #SET_UNIT self
   -- @param #number FromThreatLevel The TreatLevel to start the evaluation **From** (this must be a value between 0 and 10).
   -- @param #number ToThreatLevel The TreatLevel to stop the evaluation **To** (this must be a value between 0 and 10).
-  -- @return #SET_UNIT self
+  -- @return #table Array of UNIT objects ordered by threat level. Empty if the set is empty.
   function SET_UNIT:GetSetPerThreatLevel(FromThreatLevel, ToThreatLevel)
     --self:F2(arg)
 
@@ -2908,6 +3020,7 @@ do -- SET_UNIT
       return OrderedPerThreatLevelSet
     end
 
+    return {}
   end
 
 
@@ -3142,23 +3255,20 @@ do -- SET_UNIT
     return Coordinate
   end
 
-  --- Get the maximum velocity of the SET_UNIT.
+  --- Get the maximum velocity of the alive units in the SET_UNIT.
   -- @param #SET_UNIT self
-  -- @return #number The speed in mps in case of moving units.
+  -- @return #number The speed in mps. Zero if no unit is alive or moving.
   function SET_UNIT:GetVelocity()
-
-    local Coordinate = self:GetFirst():GetCoordinate()
 
     local MaxVelocity = 0
 
     for UnitName, UnitData in pairs(self:GetSet()) do
 
       local Unit = UnitData -- Wrapper.Unit#UNIT
-      local Coordinate = Unit:GetCoordinate()
 
-      local Velocity = Coordinate:GetVelocity()
-      if Velocity ~= 0 then
-        MaxVelocity = (MaxVelocity < Velocity) and Velocity or MaxVelocity
+      if Unit:IsAlive() then
+        local Velocity = Unit:GetVelocityMPS()
+        MaxVelocity = math.max(MaxVelocity, Velocity)
       end
     end
 
@@ -3167,22 +3277,19 @@ do -- SET_UNIT
 
   end
 
-  --- Get the average heading of the SET_UNIT.
+  --- Get the common heading of the moving alive units in the SET_UNIT.
   -- @param #SET_UNIT self
-  -- @return #number Heading Heading in degrees and speed in mps in case of moving units.
+  -- @return #number Heading in degrees of the first moving unit, or `nil` if no unit is moving or the headings of the moving units differ by more than 5 degrees.
   function SET_UNIT:GetHeading()
 
     local HeadingSet = nil
-    local MovingCount = 0
 
     for UnitName, UnitData in pairs(self:GetSet()) do
 
       local Unit = UnitData -- Wrapper.Unit#UNIT
-      local Coordinate = Unit:GetCoordinate()
 
-      local Velocity = Coordinate:GetVelocity()
-      if Velocity ~= 0 then
-        local Heading = Coordinate:GetHeading()
+      if Unit:IsAlive() and Unit:GetVelocityMPS() ~= 0 then
+        local Heading = Unit:GetHeading()
         if HeadingSet == nil then
           HeadingSet = Heading
         else
@@ -3504,7 +3611,7 @@ do -- SET_STATIC
   --
   -- Create a new SET_STATIC object with the @{#SET_STATIC.New} method:
   --
-  --    * @{#SET_STATIC.New}: Creates a new SET_STATIC object.
+  --    * @{#SET_STATIC.New}() creates a new SET_STATIC object.
   --
   -- ## Add or Remove STATIC(s) from SET_STATIC
   --
@@ -3516,18 +3623,17 @@ do -- SET_STATIC
   -- You can set filter criteria to define the set of units within the SET_STATIC.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_STATIC.FilterCoalitions}: Builds the SET_STATIC with the units belonging to the coalition(s).
-  --    * @{#SET_STATIC.FilterCategories}: Builds the SET_STATIC with the units belonging to the category(ies).
-  --    * @{#SET_STATIC.FilterTypes}: Builds the SET_STATIC with the units belonging to the unit type(s).
-  --    * @{#SET_STATIC.FilterCountries}: Builds the SET_STATIC with the units belonging to the country(ies).
-  --    * @{#SET_STATIC.FilterPrefixes}: Builds the SET_STATIC with the units containing the same string(s) in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_STATIC.FilterZones}: Builds the SET_STATIC with the units within a @{Core.Zone#ZONE}.
-  --    * @{#SET_STATIC.FilterFunction}: Builds the SET_STATIC with a custom condition.
+  --    * @{#SET_STATIC.FilterCoalitions}() builds the SET_STATIC with the statics belonging to the coalition(s).
+  --    * @{#SET_STATIC.FilterCategories}() builds the SET_STATIC with the statics belonging to the category(ies).
+  --    * @{#SET_STATIC.FilterTypes}() builds the SET_STATIC with the statics belonging to the static type(s).
+  --    * @{#SET_STATIC.FilterCountries}() builds the SET_STATIC with the statics belonging to the country(ies).
+  --    * @{#SET_STATIC.FilterPrefixes}() matches static object names.
+  --    * @{#SET_STATIC.FilterZones}() builds the SET_STATIC with the statics within a @{Core.Zone#ZONE}.
+  --    * @{#SET_STATIC.FilterFunction}() builds the SET_STATIC with a custom condition.
   --    
   -- Once the filter criteria have been set for the SET_STATIC, you can start filtering using:
   --
-  --   * @{#SET_STATIC.FilterStart}: Starts the filtering of the units within the SET_STATIC.
+  --   * @{#SET_STATIC.FilterStart}() starts the filtering of the statics within the SET_STATIC.
   --
   -- ## SET_STATIC iterators
   --
@@ -3535,16 +3641,16 @@ do -- SET_STATIC
   -- The iterator methods will walk the SET_STATIC set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_STATIC:
   --
-  --   * @{#SET_STATIC.ForEachStatic}: Calls a function for each alive unit it finds within the SET_STATIC.
-  --   * @{#SET_STATIC.ForEachStaticCompletelyInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
-  --   * @{#SET_STATIC.ForEachStaticInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
-  --   * @{#SET_STATIC.ForEachStaticNotInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence not in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+  --   * @{#SET_STATIC.ForEachStatic}() calls a function for each static object in the set.
+  --   * @{#SET_STATIC.ForEachStaticCompletelyInZone}() iterates the SET_STATIC and calls an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+  --   * @{#SET_STATIC.ForEachStaticInZone}() iterates the SET_STATIC and calls an iterator function for each **alive** STATIC presence in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+  --   * @{#SET_STATIC.ForEachStaticNotInZone}() iterates the SET_STATIC and calls an iterator function for each **alive** STATIC presence not in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
   --
   -- ## SET_STATIC atomic methods
   --
   -- Various methods exist for a SET_STATIC to perform actions or calculations and retrieve results from the SET_STATIC:
   --
-  --   * @{#SET_STATIC.GetTypeNames}(): Retrieve the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.
+  --   * @{#SET_STATIC.GetTypeNames}() retrieves the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.
   --
   -- ===
   -- @field #SET_STATIC SET_STATIC
@@ -3568,7 +3674,8 @@ do -- SET_STATIC
       Categories = {
         plane = Unit.Category.AIRPLANE,
         helicopter = Unit.Category.HELICOPTER,
-        ground = Unit.Category.GROUND_STATIC,
+        -- DCS returns the unit categories in the static description. Ground statics have GROUND_UNIT.
+        ground = Unit.Category.GROUND_UNIT,
         ship = Unit.Category.SHIP,
         structure = Unit.Category.STRUCTURE,
       },
@@ -3678,9 +3785,10 @@ do -- SET_STATIC
    --- Builds a set of statics in zones.
   -- @param #SET_STATIC self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_STATIC:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -3699,13 +3807,14 @@ do -- SET_STATIC
     return self
   end
 
-  --- Builds a set of units out of categories.
-  -- Possible current categories are plane, helicopter, ground, ship.
+  --- Builds a set of statics out of categories.
+  -- Possible current categories are plane, helicopter, ground, ship, structure.
   -- @param #SET_STATIC self
-  -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship".
+  -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship", "structure".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_STATIC:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -3721,9 +3830,10 @@ do -- SET_STATIC
   -- Possible current types are those types known within DCS world.
   -- @param #SET_STATIC self
   -- @param #string Types Can take those type strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_STATIC:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -3738,28 +3848,23 @@ do -- SET_STATIC
   --- [User] Add a custom condition function.
   -- @function [parent=#SET_STATIC] FilterFunction
   -- @param #SET_STATIC self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a STATIC object as first argument.
+  -- @param #function ConditionFunction Receives the STATIC followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Condition function arguments if any.
   -- @return #SET_STATIC self
   -- @usage
-  --          -- Image you want to exclude a specific CLIENT from a SET:
-  --          local groundset = SET_STATIC:New():FilterCoalitions("blue"):FilterActive(true):FilterFunction(
-  --          -- The function needs to take a STATIC object as first - and in this case, only - argument.
-  --          function(static)
-  --              local isinclude = true
-  --              if static:GetName() == "Exclude Me" then isinclude = false end
-  --              return isinclude
-  --          end
-  --         ):FilterOnce()
-  --          BASE:I(groundset:Flush())
+  -- local statics = SET_STATIC:New():FilterCoalitions("blue")
+  -- statics:FilterFunction(function(static)
+  --   return static:GetName() ~= "Exclude Me"
+  -- end):FilterOnce()
   
   --- Builds a set of units of defined countries.
   -- Possible current countries are those known within DCS world.
   -- @param #SET_STATIC self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_STATIC:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -3775,9 +3880,10 @@ do -- SET_STATIC
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all statics that **contain** the string. 
   -- @param #SET_STATIC self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the static name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterPrefixes(Prefixes)
-    if not self.Filter.StaticPrefixes then
+  function SET_STATIC:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.StaticPrefixes then
       self.Filter.StaticPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -3799,6 +3905,20 @@ do -- SET_STATIC
       self:HandleEvent(EVENTS.Birth, self._EventOnBirth)
       self:HandleEvent(EVENTS.Dead, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
+    end
+
+    return self
+  end
+
+  --- Stops the filtering.
+  -- @param #SET_STATIC self
+  -- @return #SET_STATIC self
+  function SET_STATIC:FilterStop()
+
+    if _DATABASE then
+      self:UnHandleEvent(EVENTS.Birth)
+      self:UnHandleEvent(EVENTS.Dead)
+      self:UnHandleEvent(EVENTS.UnitLost)
     end
 
     return self
@@ -3855,60 +3975,61 @@ do -- SET_STATIC
 
   do -- Is Zone methods
 
-    --- Check if minimal one element of the SET_STATIC is in the Zone.
+    --- Check if at least one alive element of the SET_STATIC is in the Zone.
     -- @param #SET_STATIC self
     -- @param Core.Zone#ZONE Zone The Zone to be tested for.
-    -- @return #boolean
+    -- @return #boolean `true` if at least one alive static is in the zone.
     function SET_STATIC:IsPartiallyInZone(Zone)
 
-      local IsPartiallyInZone = false
-
-      local function EvaluateZone(ZoneStatic)
-
-        local ZoneStaticName = ZoneStatic:GetName()
-        if self:FindStatic(ZoneStaticName) then
-          IsPartiallyInZone = true
-          return false
+      -- POSITIONABLE:IsInZone() works for all zone types and is false for a dead static.
+      for StaticName, Static in pairs(self.Set) do
+        if Static:IsInZone(Zone) then
+          return true
         end
-
-        return true
       end
 
-      return IsPartiallyInZone
+      return false
     end
 
-    --- Check if no element of the SET_STATIC is in the Zone.
+    --- Check if no alive element of the SET_STATIC is in the Zone.
     -- @param #SET_STATIC self
     -- @param Core.Zone#ZONE Zone The Zone to be tested for.
-    -- @return #boolean
+    -- @return #boolean `true` if no alive static is in the zone.
     function SET_STATIC:IsNotInZone(Zone)
-
-      local IsNotInZone = true
-
-      local function EvaluateZone(ZoneStatic)
-
-        local ZoneStaticName = ZoneStatic:GetName()
-        if self:FindStatic(ZoneStaticName) then
-          IsNotInZone = false
-          return false
-        end
-
-        return true
-      end
-
-      Zone:Search(EvaluateZone)
-
-      return IsNotInZone
+      return not self:IsPartiallyInZone(Zone)
     end
 
-    --- Check if minimal one element of the SET_STATIC is in the Zone.
+    --- Iterate the SET_STATIC and call an iterator function for each STATIC in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+    -- For compatibility, a call without zone, i.e. with the iterator function as first argument, iterates over all statics like before and logs an error.
     -- @param #SET_STATIC self
-    -- @param #function IteratorFunction The function that will be called when there is an alive STATIC in the SET_STATIC. The function needs to accept a STATIC parameter.
+    -- @param Core.Zone#ZONE ZoneObject The Zone to be tested for.
+    -- @param #function IteratorFunction The function that will be called when there is a STATIC in the zone. The function needs to accept a STATIC parameter.
     -- @return #SET_STATIC self
-    function SET_STATIC:ForEachStaticInZone(IteratorFunction, ...)
+    function SET_STATIC:ForEachStaticInZone(ZoneObject, IteratorFunction, ...)
       --self:F2(arg)
 
-      self:ForEach(IteratorFunction, arg, self:GetSet())
+      -- Old call without zone: the first argument is the iterator function, the others are its arguments.
+      if type(ZoneObject) == "function" then
+        self:E("SET_STATIC:ForEachStaticInZone - No zone given, iterating over all statics. Use ForEachStaticInZone(ZoneObject, IteratorFunction, ...).")
+        local n = arg and arg.n or 0
+        local Arguments = { IteratorFunction }
+        for i = 1, n do
+          Arguments[i + 1] = arg[i]
+        end
+        self:ForEach(ZoneObject, Arguments, self:GetSet())
+        return self
+      end
+
+      self:ForEach(IteratorFunction, arg, self:GetSet(),
+        -- @param Core.Zone#ZONE_BASE ZoneObject
+        -- @param Wrapper.Static#STATIC StaticObject
+        function(ZoneObject, StaticObject)
+          if StaticObject:IsInZone(ZoneObject) then
+            return true
+          else
+            return false
+          end
+        end, { ZoneObject })
 
       return self
     end
@@ -4019,53 +4140,19 @@ do -- SET_STATIC
 
   --- Get the center coordinate of the SET_STATIC.
   -- @param #SET_STATIC self
-  -- @return Core.Point#COORDINATE The center coordinate of all the units in the set, including heading in degrees and speed in mps in case of moving units.
+  -- @return Core.Point#COORDINATE The center of the bounding box of all alive statics with velocity 0, or `nil` if no static is alive.
   function SET_STATIC:GetCoordinate()
 
-    local Coordinate = self:GetFirst():GetCoordinate()
+    -- A dead static has no position.
+    local Vec3 = self:_GetBoundingBoxCenterVec3(true)
 
-    local x1 = Coordinate.x
-    local x2 = Coordinate.x
-    local y1 = Coordinate.y
-    local y2 = Coordinate.y
-    local z1 = Coordinate.z
-    local z2 = Coordinate.z
-    local MaxVelocity = 0
-    local AvgHeading = nil
-    local MovingCount = 0
-
-    for StaticName, StaticData in pairs(self:GetSet()) do
-
-      local Static = StaticData -- Wrapper.Static#STATIC
-      local Coordinate = Static:GetCoordinate()
-
-      x1 = (Coordinate.x < x1) and Coordinate.x or x1
-      x2 = (Coordinate.x > x2) and Coordinate.x or x2
-      y1 = (Coordinate.y < y1) and Coordinate.y or y1
-      y2 = (Coordinate.y > y2) and Coordinate.y or y2
-      z1 = (Coordinate.y < z1) and Coordinate.z or z1
-      z2 = (Coordinate.y > z2) and Coordinate.z or z2
-
-      local Velocity = Coordinate:GetVelocity()
-      if Velocity ~= 0 then
-        MaxVelocity = (MaxVelocity < Velocity) and Velocity or MaxVelocity
-        local Heading = Coordinate:GetHeading()
-        AvgHeading = AvgHeading and (AvgHeading + Heading) or Heading
-        MovingCount = MovingCount + 1
-      end
+    if Vec3 then
+      local Coordinate = COORDINATE:NewFromVec3(Vec3)
+      Coordinate:SetVelocity(0)
+      return Coordinate
     end
 
-    AvgHeading = AvgHeading and (AvgHeading / MovingCount)
-
-    Coordinate.x = (x2 - x1) / 2 + x1
-    Coordinate.y = (y2 - y1) / 2 + y1
-    Coordinate.z = (z2 - z1) / 2 + z1
-    Coordinate:SetHeading(AvgHeading)
-    Coordinate:SetVelocity(MaxVelocity)
-
-    --self:F({ Coordinate = Coordinate })
-    return Coordinate
-
+    return nil
   end
 
   --- Get the maximum velocity of the SET_STATIC.
@@ -4152,9 +4239,12 @@ do -- SET_STATIC
 
     if self.Filter.Categories then
       local MStaticCategory = false
+      -- Some database statics have no DCS object and no description, e.g. the M1 barrage balloon. They match no category.
+      local MStaticDesc = MStatic:GetDesc()
+      local MStaticDescCategory = MStaticDesc and MStaticDesc.category
       for CategoryID, CategoryName in pairs(self.Filter.Categories) do
-        --self:T(3({ "Category:", MStatic:GetDesc().category, self.FilterMeta.Categories[CategoryName], CategoryName })
-        if self.FilterMeta.Categories[CategoryName] and self.FilterMeta.Categories[CategoryName] == MStatic:GetDesc().category then
+        --self:T(3({ "Category:", MStaticDescCategory, self.FilterMeta.Categories[CategoryName], CategoryName })
+        if MStaticDescCategory ~= nil and self.FilterMeta.Categories[CategoryName] == MStaticDescCategory then
           MStaticCategory = true
         end
       end
@@ -4293,7 +4383,7 @@ do -- SET_CLIENT
   --
   -- Create a new SET_CLIENT object with the @{#SET_CLIENT.New} method:
   --
-  --    * @{#SET_CLIENT.New}: Creates a new SET_CLIENT object.
+  --    * @{#SET_CLIENT.New}() creates a new SET_CLIENT object.
   --
   -- ## 2) Add or Remove CLIENT(s) from SET_CLIENT
   --
@@ -4305,20 +4395,19 @@ do -- SET_CLIENT
   -- You can set filter criteria to define the set of clients within the SET_CLIENT.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_CLIENT.FilterCoalitions}: Builds the SET_CLIENT with the clients belonging to the coalition(s).
-  --    * @{#SET_CLIENT.FilterCategories}: Builds the SET_CLIENT with the clients belonging to the category(ies).
-  --    * @{#SET_CLIENT.FilterTypes}: Builds the SET_CLIENT with the clients belonging to the client type(s).
-  --    * @{#SET_CLIENT.FilterCountries}: Builds the SET_CLIENT with the clients belonging to the country(ies).
-  --    * @{#SET_CLIENT.FilterPrefixes}: Builds the SET_CLIENT with the clients containing the same string(s) in their unit/pilot name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_CLIENT.FilterActive}: Builds the SET_CLIENT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
-  --    * @{#SET_CLIENT.FilterZones}: Builds the SET_CLIENT with the clients within a @{Core.Zone#ZONE}.
-  --    * @{#SET_CLIENT.FilterFunction}: Builds the SET_CLIENT with a custom condition.
+  --    * @{#SET_CLIENT.FilterCoalitions}() builds the SET_CLIENT with the clients belonging to the coalition(s).
+  --    * @{#SET_CLIENT.FilterCategories}() builds the SET_CLIENT with the clients belonging to the category(ies).
+  --    * @{#SET_CLIENT.FilterTypes}() builds the SET_CLIENT with the clients belonging to the client type(s).
+  --    * @{#SET_CLIENT.FilterCountries}() builds the SET_CLIENT with the clients belonging to the country(ies).
+  --    * @{#SET_CLIENT.FilterPrefixes}() matches unit names. Use @{#SET_CLIENT.FilterPlayernames}() to match the current player's name.
+  --    * @{#SET_CLIENT.FilterActive}() builds the SET_CLIENT with the clients that are only active. Clients that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_CLIENT.FilterZones}() builds the SET_CLIENT with the clients within a @{Core.Zone#ZONE}.
+  --    * @{#SET_CLIENT.FilterFunction}() builds the SET_CLIENT with a custom condition.
   --    
   -- Once the filter criteria have been set for the SET_CLIENT, you can start filtering using:
   --
-  --   * @{#SET_CLIENT.FilterStart}: Starts the filtering of the clients **dynamically**.
-  --   * @{#SET_CLIENT.FilterOnce}: Filters the clients **once**.
+  --   * @{#SET_CLIENT.FilterStart}() starts the filtering of the clients **dynamically**.
+  --   * @{#SET_CLIENT.FilterOnce}() filters the clients **once**.
   --
   -- ## 4) SET_CLIENT iterators
   --
@@ -4326,7 +4415,7 @@ do -- SET_CLIENT
   -- The iterator methods will walk the SET_CLIENT set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_CLIENT:
   --
-  --   * @{#SET_CLIENT.ForEachClient}: Calls a function for each alive client it finds within the SET_CLIENT.
+  --   * @{#SET_CLIENT.ForEachClient}() calls a function for each client in the set.
   --
   -- ===
   -- @field #SET_CLIENT SET_CLIENT
@@ -4411,14 +4500,24 @@ do -- SET_CLIENT
 
   --- Remove CLIENT(s) from SET_CLIENT.
   -- @param Core.Set#SET_CLIENT self
-  -- @param Wrapper.Client#CLIENT RemoveClientNames A single object or an array of CLIENT objects.
+  -- @param #table RemoveClientNames A single client name or CLIENT object, or an array of client names or CLIENT objects.
   -- @return self
   function SET_CLIENT:RemoveClientsByName(RemoveClientNames)
 
-    local RemoveClientNamesArray = (type(RemoveClientNames) == "table") and RemoveClientNames or { RemoveClientNames }
+    -- A single CLIENT object is a table as well, so check for a class instance first.
+    local RemoveClientNamesArray = RemoveClientNames
+    if type(RemoveClientNames) ~= "table" or RemoveClientNames.ClassName then
+      RemoveClientNamesArray = { RemoveClientNames }
+    end
 
-    for RemoveClientID, RemoveClientName in pairs(RemoveClientNamesArray) do
-      self:Remove(RemoveClientName.ClientName)
+    for RemoveClientID, RemoveClient in pairs(RemoveClientNamesArray) do
+      local RemoveClientName = RemoveClient
+      if type(RemoveClient) == "table" then
+        RemoveClientName = RemoveClient.ClientName
+      end
+      if RemoveClientName then
+        self:Remove(RemoveClientName)
+      end
     end
 
     return self
@@ -4437,9 +4536,10 @@ do -- SET_CLIENT
   --- Builds a set of clients of certain callsigns.
   -- @param #SET_CLIENT self
   -- @param #string Callsigns Can be a single string e.g. "Ford", or a table of strings e.g. {"Uzi","Enfield","Chevy"}. Refers to the callsigns as they can be set in the mission editor.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterCallsigns(Callsigns)
-    if not self.Filter.Callsigns then
+  function SET_CLIENT:FilterCallsigns(Callsigns, Clear)
+    if Clear or not self.Filter.Callsigns then
       self.Filter.Callsigns = {}
     end
     if type(Callsigns) ~= "table" then
@@ -4451,12 +4551,13 @@ do -- SET_CLIENT
     return self
   end
 
-  --- Builds a set of clients of certain playernames.
+  --- Filters clients by matches in the current player's name using the options set by `FilterSetRegex()`.
   -- @param #SET_CLIENT self
-  -- @param #string Playernames Can be a single string e.g. "Apple", or a table of strings e.g. {"Walter","Hermann","Gonzo"}. Useful if you have e.g. a common squadron prefix.
+  -- @param #string Playernames A single search string or a table of search strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterPlayernames(Playernames)
-    if not self.Filter.Playernames then
+  function SET_CLIENT:FilterPlayernames(Playernames, Clear)
+    if Clear or not self.Filter.Playernames then
       self.Filter.Playernames = {}
     end
     if type(Playernames) ~= "table" then
@@ -4478,9 +4579,10 @@ do -- SET_CLIENT
   -- Possible current categories are plane, helicopter, ground, ship.
   -- @param #SET_CLIENT self
   -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_CLIENT:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -4496,9 +4598,10 @@ do -- SET_CLIENT
   -- Possible current types are those types known within DCS world.
   -- @param #SET_CLIENT self
   -- @param #string Types Can take those type strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_CLIENT:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -4514,9 +4617,10 @@ do -- SET_CLIENT
   -- Possible current countries are those known within DCS world.
   -- @param #SET_CLIENT self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_CLIENT:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -4528,13 +4632,13 @@ do -- SET_CLIENT
     return self
   end
 
-  --- Builds a set of CLIENTs that contain the given string in their **unit/pilot** name and **NOT** the group name!
-  -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all clients that **contain** the string. Pattern matching applies.
+  --- Filters clients by matches in the unit name. Use `FilterPlayernames()` to match the current player's name.
   -- @param #SET_CLIENT self
-  -- @param #string Prefixes The string pattern(s) that needs to be contained in the unit/pilot name. Can also be passed as a `#table` of strings.
+  -- @param #string Prefixes A single search string or a table of search strings. Matches can occur anywhere in the unit name.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterPrefixes(Prefixes)
-    if not self.Filter.ClientPrefixes then
+  function SET_CLIENT:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.ClientPrefixes then
       self.Filter.ClientPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -4561,7 +4665,8 @@ do -- SET_CLIENT
           local grp = unit:GetGroup()
           local gname = grp ~= nil and grp:GetName() or "none"
           for _,_fix in pairs(prefixes or {}) do
-            if string.find(gname,_fix) then
+            -- Use the same pattern matching as the other prefix filters, see FilterSetRegex().
+            if self:_SearchPattern(gname,_fix) then
               outcome = true
               break
             end
@@ -4575,25 +4680,14 @@ do -- SET_CLIENT
     return self
   end
 
-  --- Builds a set of clients that are only active.
-  -- Only the clients that are active will be included within the set.
+  --- Includes only clients that are active and alive when the activity filter is enabled.
   -- @param #SET_CLIENT self
-  -- @param #boolean Active (Optional) Include only active clients to the set.
-  -- Include inactive clients if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_CLIENT self
   -- @usage
-  --
-  -- -- Include only active clients to the set.
-  -- ClientSet = SET_CLIENT:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active clients to the set of the blue coalition, and filter one time.
-  -- ClientSet = SET_CLIENT:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  --
-  -- -- Include only active clients to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive clients to the set.
-  -- ClientSet = SET_CLIENT:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  -- ... logic ...
-  -- ClientSet = SET_CLIENT:New():FilterActive(false):FilterCoalition("blue"):FilterOnce()
+  -- local ClientSet = SET_CLIENT:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive clients included.
+  -- ClientSet:FilterActive(false):FilterOnce()
   --
   function SET_CLIENT:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -4621,9 +4715,10 @@ do -- SET_CLIENT
    --- Builds a set of clients in zones.
   -- @param #SET_CLIENT self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_CLIENT:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -4650,9 +4745,12 @@ do -- SET_CLIENT
     local Database = _DATABASE.CLIENTS
     
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -4681,10 +4779,12 @@ do -- SET_CLIENT
       self:UnHandleEvent(EVENTS.Birth)
       self:UnHandleEvent(EVENTS.Dead)
       self:UnHandleEvent(EVENTS.Crash)
-      --self:UnHandleEvent(EVENTS.PlayerEnterUnit)
+      -- PlayerEnterUnit is only handled for CA slots, see HandleCASlots().
+      self:UnHandleEvent(EVENTS.PlayerEnterUnit)
       self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
       
-      if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      -- Stop the zone timer independent of Filter.Zones, which FilterClear() removes.
+      if self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
       end
     end
@@ -4703,9 +4803,14 @@ do -- SET_CLIENT
       self:HandleEvent(EVENTS.Crash, self._EventOnDeadOrCrash)
       --self:HandleEvent(EVENTS.PlayerEnterUnit, self._EventPlayerEnterUnit)
       self:HandleEvent(EVENTS.PlayerLeaveUnit, self._EventPlayerLeaveUnit)
+      if self.HandleCASlotsEnabled then
+        -- Subscribe again after FilterStop(), if CA slots are handled.
+        self:HandleEvent(EVENTS.PlayerEnterUnit, self._EventPlayerEnterUnit)
+      end
       --self:SetEventPriority(1)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -4756,6 +4861,8 @@ do -- SET_CLIENT
   -- @param #SET_CLIENT self
   -- @return #SET_CLIENT self
   function SET_CLIENT:HandleCASlots()
+    -- Remember the CA slot handling, so that FilterStart() subscribes again after FilterStop().
+    self.HandleCASlotsEnabled = true
     self:HandleEvent(EVENTS.PlayerEnterUnit,self._EventPlayerEnterUnit)
     --self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventPlayerLeaveUnit) -- Already set in :FilterStart()
     self:FilterFunction(function(client) if client and client:IsAlive() and client:IsGround() then return true else return false end end)
@@ -4881,7 +4988,7 @@ do -- SET_CLIENT
   --- [User] Add a custom condition function.
   -- @function [parent=#SET_CLIENT] FilterFunction
   -- @param #SET_CLIENT self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a CLIENT object as first argument.
+  -- @param #function ConditionFunction Receives the CLIENT followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Condition function arguments if any.
   -- @return #SET_CLIENT self
   -- @usage
@@ -5492,7 +5599,7 @@ do -- SET_AIRBASE
   --
   -- Create a new SET_AIRBASE object with the @{#SET_AIRBASE.New} method:
   --
-  --    * @{#SET_AIRBASE.New}: Creates a new SET_AIRBASE object.
+  --    * @{#SET_AIRBASE.New}() creates a new SET_AIRBASE object.
   --
   -- ## Add or Remove AIRBASEs from SET_AIRBASE
   --
@@ -5504,11 +5611,11 @@ do -- SET_AIRBASE
   -- You can set filter criteria to define the set of clients within the SET_AIRBASE.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_AIRBASE.FilterCoalitions}: Builds the SET_AIRBASE with the airbases belonging to the coalition(s).
+  --    * @{#SET_AIRBASE.FilterCoalitions}() builds the SET_AIRBASE with the airbases belonging to the coalition(s).
   --
   -- Once the filter criteria have been set for the SET_AIRBASE, you can start filtering using:
   --
-  --   * @{#SET_AIRBASE.FilterStart}: Starts the filtering of the airbases within the SET_AIRBASE.
+  --   * @{#SET_AIRBASE.FilterStart}() starts the filtering of the airbases within the SET_AIRBASE.
   --
   -- ## SET_AIRBASE iterators
   --
@@ -5516,7 +5623,7 @@ do -- SET_AIRBASE
   -- The iterator methods will walk the SET_AIRBASE set, and call for each airbase within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_AIRBASE:
   --
-  --   * @{#SET_AIRBASE.ForEachAirbase}: Calls a function for each airbase it finds within the SET_AIRBASE.
+  --   * @{#SET_AIRBASE.ForEachAirbase}() calls a function for each airbase it finds within the SET_AIRBASE.
   --
   -- ===
   -- @field #SET_AIRBASE SET_AIRBASE
@@ -5652,9 +5759,10 @@ do -- SET_AIRBASE
   -- Possible current categories are plane, helicopter, ground, ship.
   -- @param #SET_AIRBASE self
   -- @param #string Categories Can take the following values: "airdrome", "helipad", "ship".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_AIRBASE self
-  function SET_AIRBASE:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_AIRBASE:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -5669,9 +5777,10 @@ do -- SET_AIRBASE
   --- Builds a set of airbase objects in zones.
   -- @param #SET_AIRBASE self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_AIRBASE self
-  function SET_AIRBASE:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_AIRBASE:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -5710,6 +5819,19 @@ do -- SET_AIRBASE
           self:RemoveAirbasesByName(ObjectName)
         end
       end
+    end
+
+    return self
+  end
+
+  --- Stops the filtering.
+  -- @param #SET_AIRBASE self
+  -- @return #SET_AIRBASE self
+  function SET_AIRBASE:FilterStop()
+
+    if _DATABASE then
+      self:UnHandleEvent(EVENTS.BaseCaptured)
+      self:UnHandleEvent(EVENTS.Dead)
     end
 
     return self
@@ -5868,7 +5990,7 @@ do -- SET_ZONE
   --
   -- Create a new SET_ZONE object with the @{#SET_ZONE.New} method:
   --
-  --    * @{#SET_ZONE.New}: Creates a new SET_ZONE object.
+  --    * @{#SET_ZONE.New}() creates a new SET_ZONE object.
   --
   -- ## Add or Remove ZONEs from SET_ZONE
   --
@@ -5880,12 +6002,11 @@ do -- SET_ZONE
   -- You can set filter criteria to build the collection of zones in SET_ZONE.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_ZONE.FilterPrefixes}: Builds the SET_ZONE with the zones having a certain text pattern in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
+  --    * @{#SET_ZONE.FilterPrefixes}() matches zone names.
   --
   -- Once the filter criteria have been set for the SET_ZONE, you can start filtering using:
   --
-  --   * @{#SET_ZONE.FilterStart}: Starts the filtering of the zones within the SET_ZONE.
+  --   * @{#SET_ZONE.FilterStart}() starts the filtering of the zones within the SET_ZONE.
   --
   -- ## SET_ZONE iterators
   --
@@ -5893,7 +6014,7 @@ do -- SET_ZONE
   -- The iterator methods will walk the SET_ZONE set, and call for each airbase within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_ZONE:
   --
-  --   * @{#SET_ZONE.ForEachZone}: Calls a function for each zone it finds within the SET_ZONE.
+  --   * @{#SET_ZONE.ForEachZone}() calls a function for each zone it finds within the SET_ZONE.
   --
   -- ===
   -- @field #SET_ZONE SET_ZONE
@@ -5986,9 +6107,9 @@ do -- SET_ZONE
 
   --- Get a random zone from the set.
   -- @param #SET_ZONE self
-  -- @param #number margin Number of tries to find a zone
+  -- @param #number margin (Optional) Number of tries to find a zone. Default 100.
   -- @return Core.Zone#ZONE_BASE The random Zone.
-  -- @return #nil if no zone in the collection.
+  -- @return #nil if no zone in the collection or no zone was selected within margin tries.
   function SET_ZONE:GetRandomZone(margin)
 
     local margin = margin or 100
@@ -6000,8 +6121,9 @@ do -- SET_ZONE
       -- Loop until a zone has been found.
       -- The :GetZoneMaybe() call will evaluate the probability for the zone to be selected.
       -- If the zone is not selected, then nil is returned by :GetZoneMaybe() and the loop continues!
+      -- Stop after margin tries, so that zones with a low or zero probability cannot block the loop.
       local counter = 0
-      while (not ZoneFound) or (counter < margin) do
+      while (not ZoneFound) and (counter < margin) do
         local ZoneRandom = math.random(1, #Index)
         ZoneFound = self.Set[Index[ZoneRandom]]:GetZoneMaybe()
         counter = counter + 1
@@ -6013,9 +6135,10 @@ do -- SET_ZONE
     return nil
   end
 
-  --- Set a zone probability.
+  --- Sets the zone's probability of being accepted on a draw by `GetRandomZone()`.
   -- @param #SET_ZONE self
-  -- @param #string ZoneName The name of the zone.
+  -- @param #string ZoneName The name of the zone in this set.
+  -- @param #number ZoneProbability (Optional) Probability from `0` to `1`, where `1` is 100%. Defaults to `1`.
   function SET_ZONE:SetZoneProbability(ZoneName, ZoneProbability)
     local Zone = self:FindZone(ZoneName)
     Zone:SetZoneProbability(ZoneProbability)
@@ -6025,9 +6148,10 @@ do -- SET_ZONE
   -- **ATTENTION!** Bad naming convention as this **does not** filter only **prefixes** but all zones that **contain** the string. 
   -- @param #SET_ZONE self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the zone name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_ZONE self
-  function SET_ZONE:FilterPrefixes(Prefixes)
-    if not self.Filter.Prefixes then
+  function SET_ZONE:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.Prefixes then
       self.Filter.Prefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -6198,20 +6322,16 @@ do -- SET_ZONE
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive units set.
+  --- Handles the DeleteZone event and removes the deleted zone from the set, unless the zone has NoDestroy set.
+  -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
   -- @param #SET_ZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE:OnEventDeleteZone(EventData) -- R2.1
     --self:F3({ EventData })
 
-    if EventData.Zone then
-      local Zone = _DATABASE:FindZone(EventData.Zone.ZoneName)
-      if Zone and Zone.ZoneName then
-        if Zone.NoDestroy then
-        else
-          self:Remove(Zone.ZoneName)
-        end
-      end
+    local Zone = EventData.Zone
+    if Zone and Zone.ZoneName and not Zone.NoDestroy then
+      self:Remove(Zone.ZoneName)
     end
   end
 
@@ -6360,24 +6480,40 @@ do -- SET_ZONE
     return self
   end
   
+  --- (Internal) Check if a trigger object is in a zone.
+  -- With PartlyInside set on the zone, a GROUP is inside as soon as any of its units is inside. Otherwise the coordinate of the object is checked.
+  -- @param #SET_ZONE self
+  -- @param Wrapper.Controllable#CONTROLLABLE obj The object.
+  -- @param Core.Zone#ZONE_BASE zone The zone.
+  -- @return #boolean If true, the object is in the zone.
+  function SET_ZONE:_IsTriggerObjectInZone(obj, zone)
+    if zone.PartlyInside and obj.ClassName == "GROUP" then
+      return obj:IsAnyInZone(zone) and true or false
+    end
+    return zone:IsCoordinateInZone(obj:GetCoordinate()) and true or false
+  end
+
   --- (Internal) Check the assigned objects for being in/out of the zone
   -- @param #SET_ZONE self
   -- @param #boolean fromstart If true, do the init of the objects
   -- @return #SET_ZONE self
   function SET_ZONE:_TriggerCheck(fromstart)
     --self:I("_TriggerCheck | FromStart = "..tostring(fromstart))
+
+    -- The in-zone state is kept per set and object name, so that triggers of other sets or zones with the same zone name do not interfere.
+    if fromstart or not self.TriggerInZone then
+      self.TriggerInZone = {}
+    end
+
     if fromstart then
       for _,_object in pairs(self.objectset) do
         local obj = _object -- Wrapper.Controllable#CONTROLLABLE
         if obj and obj:IsAlive() then
+          local TriggerInZone = {}
+          self.TriggerInZone[obj:GetName()] = TriggerInZone
           for _,_zone in pairs(self.Set) do
-            if not obj.TriggerInZone then obj.TriggerInZone = {} end
-            if _zone:IsCoordinateInZone(obj:GetCoordinate()) then
-              obj.TriggerInZone[_zone.ZoneName] = true
-            else
-              obj.TriggerInZone[_zone.ZoneName] = false
-            end
-            --self:I("Object "..obj:GetName().." is in zone = "..tostring(obj.TriggerInZone[_zone.ZoneName]))
+            TriggerInZone[_zone.ZoneName] = self:_IsTriggerObjectInZone(obj, _zone)
+            --self:I("Object "..obj:GetName().." is in zone = "..tostring(TriggerInZone[_zone.ZoneName]))
           end
         end
       end
@@ -6385,34 +6521,31 @@ do -- SET_ZONE
       for _,_object in pairs(self.objectset) do
         local obj = _object -- Wrapper.Controllable#CONTROLLABLE
         if obj and obj:IsAlive() then
+          local ObjectName = obj:GetName()
+          -- Check for pop-up objects
+          if not self.TriggerInZone[ObjectName] then
+            -- has not been tagged previously - wasn't in set!
+            self.TriggerInZone[ObjectName] = {}
+          end
+          local TriggerInZone = self.TriggerInZone[ObjectName]
           for _,_zone in pairs(self.Set) do
-            -- Check for pop-up objects
-            if not obj.TriggerInZone then
+            if not TriggerInZone[_zone.ZoneName] then
               -- has not been tagged previously - wasn't in set! 
-              obj.TriggerInZone = {}
-            end
-            if not obj.TriggerInZone[_zone.ZoneName] then
-              -- has not been tagged previously - wasn't in set! 
-              obj.TriggerInZone[_zone.ZoneName] = false 
+              TriggerInZone[_zone.ZoneName] = false
             end
             -- is obj in this zone?
-            local inzone
-            if _zone.PartlyInside and obj.ClassName == "GROUP" then
-                inzone = obj:IsAnyInZone(_zone)                 -- TRUE as soon as any unit is inside
-            else
-                inzone = _zone:IsCoordinateInZone(obj:GetCoordinate())  -- original centroid test
-            end
+            local inzone = self:_IsTriggerObjectInZone(obj, _zone)
             --self:I("Object "..obj:GetName().." is in zone: "..tostring(inzone))
-            if inzone and not obj.TriggerInZone[_zone.ZoneName] then
+            if inzone and not TriggerInZone[_zone.ZoneName] then
               -- wasn't in zone before
               --self:I("Newly entered")
               self:__EnteredZone(0.5,obj,_zone)
-              obj.TriggerInZone[_zone.ZoneName] = true
-            elseif (not inzone) and obj.TriggerInZone[_zone.ZoneName] then
+              TriggerInZone[_zone.ZoneName] = true
+            elseif (not inzone) and TriggerInZone[_zone.ZoneName] then
               -- has left the zone
               --self:I("Newly left")
               self:__LeftZone(0.5,obj,_zone)
-              obj.TriggerInZone[_zone.ZoneName] = false
+              TriggerInZone[_zone.ZoneName] = false
             else
               --self:I("Not left or not entered, or something went wrong!")
             end
@@ -6446,38 +6579,38 @@ do -- SET_ZONE_GOAL
   -- @type SET_ZONE_GOAL
   -- @extends Core.Set#SET_BASE
 
-  --- Mission designers can use the @{Core.Set#SET_ZONE_GOAL} class to build sets of zones of various types.
+  --- A collection of ZONE_GOAL objects from `DATABASE.ZONES_GOAL`.
+  -- When multiple objects are created with the same name, running and newly started sets both use the first registered instance.
   --
   -- ## SET_ZONE_GOAL constructor
   --
   -- Create a new SET_ZONE_GOAL object with the @{#SET_ZONE_GOAL.New} method:
   --
-  --    * @{#SET_ZONE_GOAL.New}: Creates a new SET_ZONE_GOAL object.
+  --    * @{#SET_ZONE_GOAL.New}() creates a new SET_ZONE_GOAL object.
   --
   -- ## Add or Remove ZONEs from SET_ZONE_GOAL
   --
-  -- ZONEs can be added and removed using the @{Core.Set#SET_ZONE_GOAL.AddZonesByName} and @{Core.Set#SET_ZONE_GOAL.RemoveZonesByName} respectively.
-  -- These methods take a single ZONE name or an array of ZONE names to be added or removed from SET_ZONE_GOAL.
+  -- Add a ZONE_GOAL object with @{Core.Set#SET_ZONE_GOAL.AddZone}().
+  -- Remove one or more entries by name with @{Core.Set#SET_ZONE_GOAL.RemoveZonesByName}().
   --
   -- ## SET_ZONE_GOAL filter criteria
   --
   -- You can set filter criteria to build the collection of zones in SET_ZONE_GOAL.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_ZONE_GOAL.FilterPrefixes}: Builds the SET_ZONE_GOAL with the zones having a certain text pattern in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
+  --    * @{#SET_ZONE_GOAL.FilterPrefixes}() matches zone goal names.
   --
-  -- Once the filter criteria have been set for the SET_ZONE_GOAL, you can start filtering using:
+  -- `FilterStart()` reads registered zone goals and listens for zone-goal creation and deletion events.
   --
-  --   * @{#SET_ZONE_GOAL.FilterStart}: Starts the filtering of the zones within the SET_ZONE_GOAL.
+  --   * @{#SET_ZONE_GOAL.FilterStart}() starts the filtering of the zones within the SET_ZONE_GOAL.
   --
   -- ## SET_ZONE_GOAL iterators
   --
   -- Once the filters have been defined and the SET_ZONE_GOAL has been built, you can iterate the SET_ZONE_GOAL with the available iterator methods.
-  -- The iterator methods will walk the SET_ZONE_GOAL set, and call for each airbase within the set a function that you provide.
+  -- Pass a callback to process each ZONE_GOAL object in the set.
   -- The following iterator methods are currently available within the SET_ZONE_GOAL:
   --
-  --   * @{#SET_ZONE_GOAL.ForEachZone}: Calls a function for each zone it finds within the SET_ZONE_GOAL.
+  --   * @{#SET_ZONE_GOAL.ForEachZone}() calls a function for each zone it finds within the SET_ZONE_GOAL.
   --
   -- ===
   -- @field #SET_ZONE_GOAL SET_ZONE_GOAL
@@ -6542,10 +6675,12 @@ do -- SET_ZONE_GOAL
 
   --- Get a random zone from the set.
   -- @param #SET_ZONE_GOAL self
+  -- @param #number margin (Optional) Number of tries to find a zone. Default 100.
   -- @return Core.Zone#ZONE_BASE The random Zone.
-  -- @return #nil if no zone in the collection.
-  function SET_ZONE_GOAL:GetRandomZone()
+  -- @return #nil if no zone in the collection or no zone was selected within margin tries.
+  function SET_ZONE_GOAL:GetRandomZone(margin)
 
+    local margin = margin or 100
     if self:Count() ~= 0 then
 
       local Index = self.Index
@@ -6554,9 +6689,12 @@ do -- SET_ZONE_GOAL
       -- Loop until a zone has been found.
       -- The :GetZoneMaybe() call will evaluate the probability for the zone to be selected.
       -- If the zone is not selected, then nil is returned by :GetZoneMaybe() and the loop continues!
-      while not ZoneFound do
+      -- Stop after margin tries, so that zones with a low or zero probability cannot block the loop.
+      local counter = 0
+      while (not ZoneFound) and (counter < margin) do
         local ZoneRandom = math.random(1, #Index)
         ZoneFound = self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+        counter = counter + 1
       end
 
       return ZoneFound
@@ -6565,9 +6703,10 @@ do -- SET_ZONE_GOAL
     return nil
   end
 
-  --- Set a zone probability.
+  --- Sets the zone goal's probability of being accepted on a draw by `GetRandomZone()`.
   -- @param #SET_ZONE_GOAL self
-  -- @param #string ZoneName The name of the zone.
+  -- @param #string ZoneName The name of the zone goal in this set.
+  -- @param #number ZoneProbability (Optional) Probability from `0` to `1`, where `1` is 100%. Defaults to `1`.
   function SET_ZONE_GOAL:SetZoneProbability(ZoneName, ZoneProbability)
     local Zone = self:FindZone(ZoneName)
     Zone:SetZoneProbability(ZoneProbability)
@@ -6577,9 +6716,10 @@ do -- SET_ZONE_GOAL
   -- **ATTENTION!** Bad naming convention as this **does not** filter only **prefixes** but all zones that **contain** the string. 
   -- @param #SET_ZONE_GOAL self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the zone name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_ZONE_GOAL self
-  function SET_ZONE_GOAL:FilterPrefixes(Prefixes)
-    if not self.Filter.Prefixes then
+  function SET_ZONE_GOAL:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.Prefixes then
       self.Filter.Prefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -6693,37 +6833,33 @@ do -- SET_ZONE_GOAL
     return MZoneInclude
   end
 
-  --- Handles the OnEventNewZone event for the Set.
+  --- Handles the NewZoneGoal event for the Set.
+  -- If several zone goals have the same name, the set takes the instance the DATABASE holds, which is the first one.
+  -- So a running set and a set started later contain the same object.
   -- @param #SET_ZONE_GOAL self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE_GOAL:OnEventNewZoneGoal(EventData)
 
-    -- Debug info.
-    --self:T(({ "New Zone Capture Coalition", EventData })
-    --self:T(({ "Zone Capture Coalition", EventData.ZoneGoal })
-
-    if EventData.ZoneGoal then
-      if EventData.ZoneGoal and self:IsIncludeObject(EventData.ZoneGoal) then
-        --self:T(({ "Adding Zone Capture Coalition", EventData.ZoneGoal.ZoneName, EventData.ZoneGoal })
-        self:Add(EventData.ZoneGoal.ZoneName, EventData.ZoneGoal)
+    local ZoneGoal = EventData.ZoneGoal
+    if ZoneGoal and ZoneGoal.ZoneName then
+      ZoneGoal = self.Database[ZoneGoal.ZoneName] or ZoneGoal
+      if self:IsIncludeObject(ZoneGoal) then
+        self:Add(ZoneGoal.ZoneName, ZoneGoal)
       end
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive units set.
+  --- Handles the DeleteZoneGoal event and removes the deleted zone from the set, unless the zone has NoDestroy set.
+  -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
+  -- Only the zone goal of the set is removed, not another instance with the same name.
   -- @param #SET_ZONE_GOAL self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE_GOAL:OnEventDeleteZoneGoal(EventData) -- R2.1
     --self:F3({ EventData })
 
-    if EventData.ZoneGoal then
-      local Zone = _DATABASE:FindZone(EventData.ZoneGoal.ZoneName)
-      if Zone and Zone.ZoneName then
-        if Zone.NoDestroy then
-        else
-          self:Remove(Zone.ZoneName)
-        end
-      end
+    local Zone = EventData.ZoneGoal
+    if Zone and Zone.ZoneName and not Zone.NoDestroy and self.Set[Zone.ZoneName] == Zone then
+      self:Remove(Zone.ZoneName)
     end
   end
 
@@ -6754,38 +6890,40 @@ do -- SET_OPSZONE
   -- @type SET_OPSZONE
   -- @extends Core.Set#SET_BASE
 
-  --- Mission designers can use the @{Core.Set#SET_OPSZONE} class to build sets of zones of various types.
+  --- A collection of OPSZONE objects from `DATABASE.OPSZONES`.
+  -- When multiple OPSZONE objects are created with the same name, `DATABASE.OPSZONES` keeps the first one, so `FilterOnce()` and `FilterStart()` use the first instance.
   --
   -- ## SET_OPSZONE constructor
   --
   -- Create a new SET_OPSZONE object with the @{#SET_OPSZONE.New} method:
   --
-  --    * @{#SET_OPSZONE.New}: Creates a new SET_OPSZONE object.
+  --    * @{#SET_OPSZONE.New}() creates a new SET_OPSZONE object.
   --
   -- ## Add or Remove ZONEs from SET_OPSZONE
   --
-  -- ZONEs can be added and removed using the @{Core.Set#SET_OPSZONE.AddZonesByName} and @{Core.Set#SET_OPSZONE.RemoveZonesByName} respectively.
-  -- These methods take a single ZONE name or an array of ZONE names to be added or removed from SET_OPSZONE.
+  -- Add an OPSZONE object with @{Core.Set#SET_OPSZONE.AddZone}().
+  -- Remove one or more entries by name with @{Core.Set#SET_OPSZONE.RemoveZonesByName}().
   --
   -- ## SET_OPSZONE filter criteria
   --
   -- You can set filter criteria to build the collection of zones in SET_OPSZONE.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_OPSZONE.FilterPrefixes}: Builds the SET_OPSZONE with the zones having a certain text pattern in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
+  --    * @{#SET_OPSZONE.FilterPrefixes}() matches OPSZONE names.
   --
-  -- Once the filter criteria have been set for the SET_OPSZONE, you can start filtering using:
+  -- `FilterStart()` reads registered OPSZONE objects and processes zone-goal events carrying an OPSZONE.
+  -- `OPSZONE:New()` registers the OPSZONE in the DATABASE but raises no such event. An OPSZONE created after `FilterStart()` is therefore not added automatically.
+  -- Add it with @{#SET_OPSZONE.AddZone}() or call @{#SET_OPSZONE.FilterOnce}() again.
   --
-  --   * @{#SET_OPSZONE.FilterStart}: Starts the filtering of the zones within the SET_OPSZONE.
+  --   * @{#SET_OPSZONE.FilterStart}() starts the filtering of the zones within the SET_OPSZONE.
   --
   -- ## SET_OPSZONE iterators
   --
   -- Once the filters have been defined and the SET_OPSZONE has been built, you can iterate the SET_OPSZONE with the available iterator methods.
-  -- The iterator methods will walk the SET_OPSZONE set, and call for each airbase within the set a function that you provide.
+  -- Pass a callback to process each OPSZONE object in the set.
   -- The following iterator methods are currently available within the SET_OPSZONE:
   --
-  --   * @{#SET_OPSZONE.ForEachZone}: Calls a function for each zone it finds within the SET_OPSZONE.
+  --   * @{#SET_OPSZONE.ForEachZone}() calls a function for each zone it finds within the SET_OPSZONE.
   --
   -- ===
   -- @field #SET_OPSZONE SET_OPSZONE
@@ -6869,20 +7007,29 @@ do -- SET_OPSZONE
 
   --- Get a random zone from the set.
   -- @param #SET_OPSZONE self
+  -- @param #number margin (Optional) Number of tries to find a zone. Default 100.
   -- @return Ops.OpsZone#OPSZONE The random Zone.
-  function SET_OPSZONE:GetRandomZone()
+  -- @return #nil if no zone in the collection or no zone was selected within margin tries.
+  function SET_OPSZONE:GetRandomZone(margin)
 
+    local margin = margin or 100
     if self:Count() ~= 0 then
 
       local Index = self.Index
       local ZoneFound = nil -- Core.Zone#ZONE_BASE
 
       -- Loop until a zone has been found.
-      -- The :GetZoneMaybe() call will evaluate the probability for the zone to be selected.
+      -- The probability belongs to the zone of the OPSZONE. Its :GetZoneMaybe() call evaluates the probability for the zone to be selected.
       -- If the zone is not selected, then nil is returned by :GetZoneMaybe() and the loop continues!
-      while not ZoneFound do
+      -- Stop after margin tries, so that zones with a low or zero probability cannot block the loop.
+      local counter = 0
+      while (not ZoneFound) and (counter < margin) do
         local ZoneRandom = math.random(1, #Index)
-        ZoneFound = self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+        local OpsZone = self.Set[Index[ZoneRandom]] --Ops.OpsZone#OPSZONE
+        if OpsZone:GetZone():GetZoneMaybe() then
+          ZoneFound = OpsZone
+        end
+        counter = counter + 1
       end
 
       return ZoneFound
@@ -6891,13 +7038,14 @@ do -- SET_OPSZONE
     return nil
   end
 
-  --- Set a zone probability.
+  --- Set a zone probability. The probability is set for the zone of the OPSZONE.
   -- @param #SET_OPSZONE self
   -- @param #string ZoneName The name of the zone.
-  -- @param #number Probability The probability in percent.
+  -- @param #number Probability The probability between 0 and 1. 0 = 0% and 1 = 100% probability.
+  -- @return #SET_OPSZONE self
   function SET_OPSZONE:SetZoneProbability(ZoneName, Probability)
-    local Zone = self:FindZone(ZoneName)
-    Zone:SetZoneProbability(Probability)
+    local OpsZone = self:FindZone(ZoneName) --Ops.OpsZone#OPSZONE
+    OpsZone:GetZone():SetZoneProbability(Probability)
     return self
   end
 
@@ -6905,10 +7053,11 @@ do -- SET_OPSZONE
   -- **ATTENTION!** Bad naming convention as this **does not** filter only **prefixes** but all zones that **contain** the string. 
   -- @param #SET_OPSZONE self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the zone name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_OPSZONE self
-  function SET_OPSZONE:FilterPrefixes(Prefixes)
+  function SET_OPSZONE:FilterPrefixes(Prefixes, Clear)
   
-    if not self.Filter.Prefixes then
+    if Clear or not self.Filter.Prefixes then
       self.Filter.Prefixes = {}
     end
     
@@ -6950,9 +7099,8 @@ do -- SET_OPSZONE
   -- @return #SET_OPSZONE self
   function SET_OPSZONE:FilterClear()
   
-    local parent=self:GetParent(self, SET_OPSZONE) --#SET_BASE
-
-    parent:FilterClear()
+    -- Clear the filters of this set instance.
+    SET_BASE.FilterClear(self)
 
     return self
   end  
@@ -7089,36 +7237,35 @@ do -- SET_OPSZONE
     return MZoneInclude
   end
 
-  --- Handles the OnEventNewZone event for the Set.
+  --- Handles the NewZoneGoal event for the Set.
+  -- Only OPSZONE objects are added. Other zone goals, for example a ZONE_CAPTURE_COALITION with the same name, are ignored.
+  -- If several OPSZONEs have the same name, the set takes the instance the DATABASE holds, which is the first one.
   -- @param #SET_OPSZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_OPSZONE:OnEventNewZoneGoal(EventData)
 
-    -- Debug info.
-    --self:T(({ "New Zone Capture Coalition", EventData })
-    --self:T(({ "Zone Capture Coalition", EventData.ZoneGoal })
-
-    if EventData.ZoneGoal then
-      if EventData.ZoneGoal and self:IsIncludeObject(EventData.ZoneGoal) then
-        --self:T(({ "Adding Zone Capture Coalition", EventData.ZoneGoal.ZoneName, EventData.ZoneGoal })
-        self:Add(EventData.ZoneGoal.ZoneName, EventData.ZoneGoal)
+    local OpsZone = EventData.ZoneGoal
+    if OpsZone and OpsZone.ClassName == "OPSZONE" then
+      local ZoneName = OpsZone:GetName()
+      OpsZone = self.Database[ZoneName] or OpsZone
+      if self:IsIncludeObject(OpsZone) then
+        self:Add(ZoneName, OpsZone)
       end
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive units set.
+  --- Handles the DeleteZoneGoal event and removes the deleted OPSZONE from the set, unless the zone has NoDestroy set.
+  -- Only the OPSZONE object of the set is removed. Other zone goals with the same name are ignored.
   -- @param #SET_OPSZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_OPSZONE:OnEventDeleteZoneGoal(EventData) -- R2.1
     --self:F3({ EventData })
 
-    if EventData.ZoneGoal then
-      local Zone = _DATABASE:FindZone(EventData.ZoneGoal.ZoneName)
-      if Zone and Zone.ZoneName then
-        if Zone.NoDestroy then
-        else
-          self:Remove(Zone.ZoneName)
-        end
+    local OpsZone = EventData.ZoneGoal
+    if OpsZone and OpsZone.ClassName == "OPSZONE" and not OpsZone.NoDestroy then
+      local ZoneName = OpsZone:GetName()
+      if self.Set[ZoneName] == OpsZone then
+        self:Remove(ZoneName)
       end
     end
   end
@@ -7212,7 +7359,7 @@ do -- SET_OPSGROUP
   --
   -- Create a new SET_OPSGROUP object with the @{#SET_OPSGROUP.New} method:
   --
-  --    * @{#SET_OPSGROUP.New}: Creates a new SET_OPSGROUP object.
+  --    * @{#SET_OPSGROUP.New}() creates a new SET_OPSGROUP object.
   --
   -- ## Add or Remove GROUP(s) from SET_OPSGROUP
   --
@@ -7224,25 +7371,24 @@ do -- SET_OPSGROUP
   -- You can set filter criteria to define the set of groups within the SET_OPSGROUP.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_OPSGROUP.FilterCoalitions}: Builds the SET_OPSGROUP with the groups belonging to the coalition(s).
-  --    * @{#SET_OPSGROUP.FilterCategories}: Builds the SET_OPSGROUP with the groups belonging to the category(ies).
-  --    * @{#SET_OPSGROUP.FilterCountries}: Builds the SET_OPSGROUP with the groups belonging to the country(ies).
-  --    * @{#SET_OPSGROUP.FilterPrefixes}: Builds the SET_OPSGROUP with the groups *containing* the given string in the group name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_OPSGROUP.FilterActive}: Builds the SET_OPSGROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_OPSGROUP.FilterCoalitions}() builds the SET_OPSGROUP with the groups belonging to the coalition(s).
+  --    * @{#SET_OPSGROUP.FilterCategories}() builds the SET_OPSGROUP with the groups belonging to the category(ies).
+  --    * @{#SET_OPSGROUP.FilterCountries}() builds the SET_OPSGROUP with the groups belonging to the country(ies).
+  --    * @{#SET_OPSGROUP.FilterPrefixes}() matches group names.
+  --    * @{#SET_OPSGROUP.FilterActive}() builds the SET_OPSGROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
   --
   -- For the Category Filter, extra methods have been added:
   --
-  --    * @{#SET_OPSGROUP.FilterCategoryAirplane}: Builds the SET_OPSGROUP from airplanes.
-  --    * @{#SET_OPSGROUP.FilterCategoryHelicopter}: Builds the SET_OPSGROUP from helicopters.
-  --    * @{#SET_OPSGROUP.FilterCategoryGround}: Builds the SET_OPSGROUP from ground vehicles or infantry.
-  --    * @{#SET_OPSGROUP.FilterCategoryShip}: Builds the SET_OPSGROUP from ships.
+  --    * @{#SET_OPSGROUP.FilterCategoryAirplane}() builds the SET_OPSGROUP from airplanes.
+  --    * @{#SET_OPSGROUP.FilterCategoryHelicopter}() builds the SET_OPSGROUP from helicopters.
+  --    * @{#SET_OPSGROUP.FilterCategoryGround}() builds the SET_OPSGROUP from ground vehicles or infantry.
+  --    * @{#SET_OPSGROUP.FilterCategoryShip}() builds the SET_OPSGROUP from ships.
   --
   --
   -- Once the filter criteria have been set for the SET_OPSGROUP, you can start filtering using:
   --
-  --    * @{#SET_OPSGROUP.FilterStart}: Starts the filtering of the groups within the SET_OPSGROUP and add or remove GROUP objects **dynamically**.
-  --    * @{#SET_OPSGROUP.FilterOnce}: Filters of the groups **once**.
+  --    * @{#SET_OPSGROUP.FilterStart}() starts the filtering of the groups within the SET_OPSGROUP and adds or removes GROUP objects **dynamically**.
+  --    * @{#SET_OPSGROUP.FilterOnce}() filters the groups **once**.
   --
   --
   -- ## SET_OPSGROUP iterators
@@ -7251,7 +7397,7 @@ do -- SET_OPSGROUP
   -- The iterator methods will walk the SET_OPSGROUP set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_OPSGROUP:
   --
-  --   * @{#SET_OPSGROUP.ForEachGroup}: Calls a function for each alive group it finds within the SET_OPSGROUP.
+  --   * @{#SET_OPSGROUP.ForEachGroup}() calls a function for each OPS group in the set.
   --
   -- ## SET_OPSGROUP trigger events on the GROUP objects.
   --
@@ -7336,13 +7482,20 @@ do -- SET_OPSGROUP
     return AliveSet.Set or {}
   end
   
-  --- Adds a @{Core.Base#BASE} object in the @{Core.Set#SET_BASE}, using a given ObjectName as the index.
-  -- @param #SET_BASE self
+  --- Adds a GROUP or OPSGROUP object in the @{Core.Set#SET_OPSGROUP}, using a given ObjectName as the index.
+  -- A GROUP is converted to an OPSGROUP.
+  -- @param #SET_OPSGROUP self
   -- @param #string ObjectName The name of the object.
-  -- @param Core.Base#BASE Object The object itself.
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @param Core.Base#BASE Object The GROUP or OPSGROUP object.
+  -- @return #SET_OPSGROUP self
   function SET_OPSGROUP:Add(ObjectName, Object)
     --self:T(({ ObjectName = ObjectName, Object = Object })
+
+    -- Without an object, e.g. AddGroupsByName() with an unknown name, there is nothing to add.
+    if Object == nil then
+      self:E("SET_OPSGROUP:Add - No object found for name " .. tostring(ObjectName))
+      return self
+    end
 
     -- Ensure that the existing element is removed from the Set before a new one is inserted to the Set
     if self.Set[ObjectName] then
@@ -7378,6 +7531,11 @@ do -- SET_OPSGROUP
     else
       env.error("ERROR: Object must be a GROUP or OPSGROUP!")
     end
+
+    -- No OPSGROUP could be created.
+    if object == nil then
+      return self
+    end
     
     -- Add object to set.
     self.Set[ObjectName]=object
@@ -7387,6 +7545,8 @@ do -- SET_OPSGROUP
 
     -- Trigger Added event.
     self:Added(ObjectName, object)
+
+    return self
   end
   
   --- Adds a @{Core.Base#BASE} object in the @{Core.Set#SET_BASE}, using the Object Name as the index.
@@ -7629,25 +7789,14 @@ do -- SET_OPSGROUP
     return self
   end
 
-  --- Builds a set of groups that are only active.
-  -- Only the groups that are active will be included within the set.
+  --- Includes only active groups when the activity filter is enabled.
   -- @param #SET_OPSGROUP self
-  -- @param #boolean Active (optional) Include only active groups to the set.
-  -- Include inactive groups if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_OPSGROUP self
   -- @usage
-  --
-  -- -- Include only active groups to the set.
-  -- GroupSet = SET_OPSGROUP:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- GroupSet = SET_OPSGROUP:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive groups to the set.
-  -- GroupSet = SET_OPSGROUP:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  -- ... logic ...
-  -- GroupSet = SET_OPSGROUP:New():FilterActive(false):FilterCoalition("blue"):FilterOnce()
+  -- local GroupSet = SET_OPSGROUP:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive groups included.
+  -- GroupSet:FilterActive(false):FilterOnce()
   --
   function SET_OPSGROUP:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -7668,6 +7817,22 @@ do -- SET_OPSGROUP
       self:HandleEvent(EVENTS.Crash, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.RemoveUnit, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
+    end
+
+    return self
+  end
+
+  --- Stops the filtering.
+  -- @param #SET_OPSGROUP self
+  -- @return #SET_OPSGROUP self
+  function SET_OPSGROUP:FilterStop()
+
+    if _DATABASE then
+      self:UnHandleEvent(EVENTS.Birth)
+      self:UnHandleEvent(EVENTS.Dead)
+      self:UnHandleEvent(EVENTS.Crash)
+      self:UnHandleEvent(EVENTS.RemoveUnit)
+      self:UnHandleEvent(EVENTS.UnitLost)
     end
 
     return self
@@ -7875,7 +8040,7 @@ do -- SET_SCENERY
   --
   -- Create a new SET_SCENERY object with the @{#SET_SCENERY.New} method:
   --
-  --    * @{#SET_SCENERY.New}: Creates a new SET_SCENERY object.
+  --    * @{#SET_SCENERY.New}() creates a new SET_SCENERY object.
   --
   -- ## Add or Remove SCENERY(s) from SET_SCENERY
   --
@@ -7892,7 +8057,7 @@ do -- SET_SCENERY
   -- The iterator methods will walk the SET_SCENERY set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_SCENERY:
   --
-  --   * @{#SET_SCENERY.ForEachScenery}: Calls a function for each alive object it finds within the SET_SCENERY.
+  --   * @{#SET_SCENERY.ForEachScenery}() calls a function for each alive object it finds within the SET_SCENERY.
   --
   -- ## SET_SCENERY atomic methods
   --
@@ -8006,9 +8171,10 @@ do -- SET_SCENERY
    --- Builds a set of scenery objects in zones.
   -- @param #SET_SCENERY self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_SCENERY self
-  function SET_SCENERY:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_SCENERY:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -8032,9 +8198,10 @@ do -- SET_SCENERY
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all scenery that **contain** the string. 
   -- @param #SET_SCENERY self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the scenery name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_SCENERY self
-  function SET_SCENERY:FilterPrefixes(Prefixes)
-    if not self.Filter.SceneryPrefixes then
+  function SET_SCENERY:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.SceneryPrefixes then
       self.Filter.SceneryPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -8050,9 +8217,10 @@ do -- SET_SCENERY
   --- Builds a set of SCENERYs that **contain** an exact match of the "ROLE" property.
   -- @param #SET_SCENERY self
   -- @param #string Role The string pattern(s) that needs to exactly match the scenery "ROLE" property from the ME quad-zone properties. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_SCENERY self
-  function SET_SCENERY:FilterRoles(Role)
-    if not self.Filter.SceneryRoles then
+  function SET_SCENERY:FilterRoles(Role, Clear)
+    if Clear or not self.Filter.SceneryRoles then
       self.Filter.SceneryRoles = {}
     end
     if type(Role) ~= "table" then
@@ -8117,48 +8285,17 @@ do -- SET_SCENERY
 
   --- Get the center coordinate of the SET_SCENERY.
   -- @param #SET_SCENERY self
-  -- @return Core.Point#COORDINATE The center coordinate of all the objects in the set.
+  -- @return Core.Point#COORDINATE A new coordinate at the center of the bounding box of all objects in the set, or `nil` if the set is empty.
   function SET_SCENERY:GetCoordinate()
-    --[[
-    local Coordinate = COORDINATE:New({0,0,0})
 
-    local Item = self:GetRandomSurely()
-    
-    if Item then
-      Coordinate:GetCoordinate()
-    end
-    --]]
-    
-    local Coordinate = self:GetFirst():GetCoordinate()
-    
-    local x1 = Coordinate.x
-    local x2 = Coordinate.x
-    local y1 = Coordinate.y
-    local y2 = Coordinate.y
-    local z1 = Coordinate.z
-    local z2 = Coordinate.z
+    -- Use the positions of all objects. Some scenery objects always have 0 life points and a destroyed object keeps its position.
+    local Vec3 = self:_GetBoundingBoxCenterVec3(false)
 
-    for SceneryName, SceneryData in pairs(self:GetSet()) do
-
-      local Scenery = SceneryData -- Wrapper.Scenery#SCENERY
-      local Coordinate = Scenery:GetCoordinate()
-
-      x1 = (Coordinate.x < x1) and Coordinate.x or x1
-      x2 = (Coordinate.x > x2) and Coordinate.x or x2
-      y1 = (Coordinate.y < y1) and Coordinate.y or y1
-      y2 = (Coordinate.y > y2) and Coordinate.y or y2
-      z1 = (Coordinate.y < z1) and Coordinate.z or z1
-      z2 = (Coordinate.y > z2) and Coordinate.z or z2
-
+    if Vec3 then
+      return COORDINATE:NewFromVec3(Vec3)
     end
 
-    Coordinate.x = (x2 - x1) / 2 + x1
-    Coordinate.y = (y2 - y1) / 2 + y1
-    Coordinate.z = (z2 - z1) / 2 + z1
-
-    --self:F({ Coordinate = Coordinate })
-    return Coordinate
-
+    return nil
   end
 
   --- [Internal] Determine if an object is to be included in the SET
@@ -8174,9 +8311,9 @@ do -- SET_SCENERY
       local MSceneryName = MScenery:GetName()
       
       -- Filter Prefixes
-      if self.Filter.Prefixes then
+      if self.Filter.SceneryPrefixes then
         local MSceneryPrefix = false
-        for ZonePrefixId, ZonePrefix in pairs(self.Filter.Prefixes) do
+        for ZonePrefixId, ZonePrefix in pairs(self.Filter.SceneryPrefixes) do
           if self:_SearchPattern(MSceneryName, ZonePrefix, self.filterNoRegex, self.filterReplaceDash) then
             MSceneryPrefix = true
           end
@@ -8221,18 +8358,24 @@ do -- SET_SCENERY
     return MSceneryInclude
   end
   
-  --- Filters for the defined collection.
+  --- Applies the current criteria to the scenery already collected in this set.
+  -- Removes entries that do not match. Use `New(ZoneSet)` or `NewFromZone(Zone)` to find scenery.
   -- @param #SET_SCENERY self
   -- @return #SET_SCENERY self
   function SET_SCENERY:FilterOnce()
 
+    -- Collect the objects to remove first. Removing them while iterating over the same set with pairs() is undefined.
+    -- Objects passing the filters are already in the set, so they are not added again.
+    local RemoveNames = {}
     for ObjectName, Object in pairs(self:GetSet()) do
       --self:T((ObjectName)
-      if self:IsIncludeObject(Object) then
-        self:Add(ObjectName, Object)
-      else
-        self:Remove(ObjectName, true)
+      if not self:IsIncludeObject(Object) then
+        table.insert(RemoveNames, ObjectName)
       end
+    end
+
+    for _, ObjectName in ipairs(RemoveNames) do
+      self:Remove(ObjectName, true)
     end
 
     return self --FilteredSet
@@ -8272,11 +8415,14 @@ do -- SET_SCENERY
   -- of the last life value if life exceeds life0 ata any point.
   -- Thus we will get a smooth percentage decrease, if you use this e.g. as success criteria for a bombing task.
   -- @param #SET_SCENERY self
-  -- @return #number LifePoints
+  -- @return #number LifePoints, 0 if the set is empty or has no initial life points.
   function SET_SCENERY:GetRelativeLife()
     local life = self:GetLife()
     local life0 = self:GetLife0()
     --self:T(2(string.format("Set Lifepoints: %d life0 | %d life",life0,life))
+    if life0 <= 0 then
+      return 0
+    end
     local rlife = math.floor((life / life0) * 100)
     return rlife
   end
@@ -8322,30 +8468,29 @@ do -- SET_DYNAMICCARGO
   --
   -- Create a new SET_DYNAMICCARGO object with the @{#SET_DYNAMICCARGO.New} method:
   --
-  --    * @{#SET_DYNAMICCARGO.New}: Creates a new SET_DYNAMICCARGO object.
+  --    * @{#SET_DYNAMICCARGO.New}() creates a new SET_DYNAMICCARGO object.
   --
   -- ## SET_DYNAMICCARGO filter criteria
   --
   -- You can set filter criteria to define the set of objects within the SET_DYNAMICCARGO.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_DYNAMICCARGO.FilterCoalitions}: Builds the SET_DYNAMICCARGO with the objects belonging to the coalition(s).
-  --    * @{#SET_DYNAMICCARGO.FilterTypes}: Builds the SET_DYNAMICCARGO with the cargos belonging to the statiy type name(s).
-  --    * @{#SET_DYNAMICCARGO.FilterCountries}: Builds the SET_DYNAMICCARGO with the objects belonging to the country(ies).
-  --    * @{#SET_DYNAMICCARGO.FilterNamePatterns}, @{#SET_DYNAMICCARGO.FilterPrefixes}: Builds the SET_DYNAMICCARGO with the cargo containing the same string(s) in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_DYNAMICCARGO.FilterZones}: Builds the SET_DYNAMICCARGO with the cargo within a @{Core.Zone#ZONE}.
-  --    * @{#SET_DYNAMICCARGO.FilterFunction}: Builds the SET_DYNAMICCARGO with a custom condition.
-  --    * @{#SET_DYNAMICCARGO.FilterCurrentOwner}: Builds the SET_DYNAMICCARGO with a specific owner name.
-  --    * @{#SET_DYNAMICCARGO.FilterIsLoaded}: Builds the SET_DYNAMICCARGO which is in state LOADED.
-  --    * @{#SET_DYNAMICCARGO.FilterIsNew}: Builds the SET_DYNAMICCARGO with is in state NEW.
-  --    * @{#SET_DYNAMICCARGO.FilterIsUnloaded}: Builds the SET_DYNAMICCARGO with is in state UNLOADED.
+  --    * @{#SET_DYNAMICCARGO.FilterCoalitions}() builds the SET_DYNAMICCARGO with the objects belonging to the coalition(s).
+  --    * @{#SET_DYNAMICCARGO.FilterTypes}() filters cargo by type name.
+  --    * @{#SET_DYNAMICCARGO.FilterCountries}() builds the SET_DYNAMICCARGO with the objects belonging to the country(ies).
+  --    * @{#SET_DYNAMICCARGO.FilterNamePattern}() and @{#SET_DYNAMICCARGO.FilterPrefixes}() match cargo names.
+  --    * @{#SET_DYNAMICCARGO.FilterZones}() builds the SET_DYNAMICCARGO with the cargo within a @{Core.Zone#ZONE}.
+  --    * @{#SET_DYNAMICCARGO.FilterFunction}() builds the SET_DYNAMICCARGO with a custom condition.
+  --    * @{#SET_DYNAMICCARGO.FilterCurrentOwner}() builds the SET_DYNAMICCARGO with a specific owner name.
+  --    * @{#SET_DYNAMICCARGO.FilterIsLoaded}() builds the SET_DYNAMICCARGO with the cargo in state LOADED.
+  --    * @{#SET_DYNAMICCARGO.FilterIsNew}() builds the SET_DYNAMICCARGO with the cargo in state NEW.
+  --    * @{#SET_DYNAMICCARGO.FilterIsUnloaded}() builds the SET_DYNAMICCARGO with the cargo in state UNLOADED.
   --    
   -- Once the filter criteria have been set for the SET\_DYNAMICCARGO, you can start and stop filtering using:
   --
-  --   * @{#SET_DYNAMICCARGO.FilterStart}: Starts the continous filtering of the objects within the SET_DYNAMICCARGO.
-  --   * @{#SET_DYNAMICCARGO.FilterStop}: Stops the continous filtering of the objects within the SET_DYNAMICCARGO.
-  --   * @{#SET_DYNAMICCARGO.FilterOnce}: Filters once for the objects within the SET_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.FilterStart}() starts the continuous filtering of the objects within the SET_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.FilterStop}() stops the continuous filtering of the objects within the SET_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.FilterOnce}() filters once for the objects within the SET_DYNAMICCARGO.
   --
   -- ## SET_DYNAMICCARGO iterators
   --
@@ -8353,15 +8498,15 @@ do -- SET_DYNAMICCARGO
   -- The iterator methods will walk the SET\_DYNAMICCARGO set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET\_DYNAMICCARGO:
   --
-  --   * @{#SET_DYNAMICCARGO.ForEach}: Calls a function for each alive dynamic cargo it finds within the SET\_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.ForEach}() calls a function for each alive dynamic cargo it finds within the SET\_DYNAMICCARGO.
   --
   -- ## SET_DYNAMICCARGO atomic methods
   --
   -- Various methods exist for a SET_DYNAMICCARGO to perform actions or calculations and retrieve results from the SET\_DYNAMICCARGO:
   --
-  --   * @{#SET_DYNAMICCARGO.GetOwnerClientObjects}(): Retrieve the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.
-  --   * @{#SET_DYNAMICCARGO.GetOwnerNames}(): Retrieve the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.
-  --   * @{#SET_DYNAMICCARGO.GetStorageObjects}(): Retrieve the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.  
+  --   * @{#SET_DYNAMICCARGO.GetOwnerNames}() gets the distinct player names of current cargo owners.
+  --   * @{#SET_DYNAMICCARGO.GetOwnerClientObjects}() gets client objects keyed by the owner's player name.
+  --   * @{#SET_DYNAMICCARGO.GetStorageObjects}() gets storage objects keyed by cargo name.
   -- 
   -- ===
   -- @field #SET_DYNAMICCARGO SET_DYNAMICCARGO
@@ -8496,9 +8641,10 @@ do -- SET_DYNAMICCARGO
   --- Builds a set of dynamic cargo of defined dynamic cargo type names.
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Types Can take those type name strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_DYNAMICCARGO:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -8513,7 +8659,7 @@ do -- SET_DYNAMICCARGO
   --- [User] Add a custom condition function.
   -- @function [parent=#SET_DYNAMICCARGO] FilterFunction
   -- @param #SET_DYNAMICCARGO self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a DYNAMICCARGO object as first argument.
+  -- @param #function ConditionFunction Receives the DYNAMICCARGO followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Condition function arguments if any.
   -- @return #SET_DYNAMICCARGO self
   -- @usage
@@ -8532,9 +8678,10 @@ do -- SET_DYNAMICCARGO
   -- Possible current countries are those known within DCS world.
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_DYNAMICCARGO:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -8550,9 +8697,10 @@ do -- SET_DYNAMICCARGO
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all names that **contain** the string. LUA Regex applies.
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the dynamic cargo name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterPrefixes(Prefixes)
-    if not self.Filter.StaticPrefixes then
+  function SET_DYNAMICCARGO:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.StaticPrefixes then
       self.Filter.StaticPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -8568,9 +8716,10 @@ do -- SET_DYNAMICCARGO
   -- **Attention!** LUA Regex applies!
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Patterns The string pattern(s) that need to be contained in the dynamic cargo name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterNamePattern(Patterns)
-    return self:FilterPrefixes(Patterns)
+  function SET_DYNAMICCARGO:FilterNamePattern(Patterns, Clear)
+    return self:FilterPrefixes(Patterns, Clear)
   end
    
   --- Builds a set of DYNAMICCARGOs that are in state DYNAMICCARGO.State.LOADED (i.e. is on board of a Chinook).
@@ -8641,9 +8790,10 @@ do -- SET_DYNAMICCARGO
   --- Builds a set of dynamic cargo in zones.
   -- @param #SET_DYNAMICCARGO self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_DYNAMICCARGO:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -8670,7 +8820,8 @@ do -- SET_DYNAMICCARGO
       self:HandleEvent(EVENTS.NewDynamicCargo, self._EventHandlerDCAdd)
       self:HandleEvent(EVENTS.DynamicCargoRemoved, self._EventHandlerDCRemove)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -8701,9 +8852,12 @@ do -- SET_DYNAMICCARGO
   function SET_DYNAMICCARGO:_ContinousZoneFilter()   
     local Database = _DATABASE.DYNAMICCARGO  
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -8728,15 +8882,13 @@ do -- SET_DYNAMICCARGO
     return self
   end
   
-   --- Handles the remove event for dynamic cargo set.
+  --- Handles the remove event for dynamic cargo set.
   -- @param #SET_DYNAMICCARGO self
   -- @param Core.Event#EVENTDATA Event
   function SET_DYNAMICCARGO:_EventHandlerDCRemove(Event)
-    if Event.IniDCSUnitName then
-      local ObjectName, Object = self:FindInDatabase(Event)
-      if ObjectName then
-        self:Remove(ObjectName)
-      end
+    -- The removed cargo may no longer have a DCS object. The event always carries the cargo name.
+    if Event.IniDynamicCargoName then
+      self:Remove(Event.IniDynamicCargoName)
     end
     
     return self
@@ -8747,9 +8899,9 @@ do -- SET_DYNAMICCARGO
   -- @param #SET_DYNAMICCARGO self
   -- @param Core.Event#EVENTDATA Event
   -- @return #string The name of the DYNAMICCARGO
-  -- @return Wrapper.DynamicCargo#DYNAMICCARGO The DYNAMICCARGO object
+  -- @return Wrapper.DynamicCargo#DYNAMICCARGO The DYNAMICCARGO object or `nil` if it is not in the database.
   function SET_DYNAMICCARGO:FindInDatabase(Event)
-    return Event.IniDCSUnitName, self.Set[Event.IniDCSUnitName]
+    return Event.IniDynamicCargoName, self.Database[Event.IniDynamicCargoName]
   end
   
   --- Set filter timer interval for FilterZones if using active filtering with FilterStart().
@@ -8776,39 +8928,39 @@ do -- SET_DYNAMICCARGO
     return self
   end
   
-  --- Returns a list of current owners (playernames) indexed by playername from the SET.
+  --- Gets the distinct player names of the current cargo owners.
   -- @param #SET_DYNAMICCARGO self
-  -- @return #list<#string> Ownerlist
+  -- @return #map<#string,#string> A map from each player name to itself.
   function SET_DYNAMICCARGO:GetOwnerNames()
     local owners = {}
     self:ForEach(
       function(cargo)
         if cargo and cargo.Owner then
-          table.insert(owners, cargo.Owner, cargo.Owner)
+          owners[cargo.Owner] = cargo.Owner
         end
       end
   )  
     return owners
   end
   
-  --- Returns a list of @{Wrapper.Storage#STORAGE} objects from the SET indexed by cargo name.
+  --- Gets the storage objects associated with the cargo.
   -- @param #SET_DYNAMICCARGO self
-  -- @return #list<Wrapper.Storage#STORAGE> Storagelist
+  -- @return #map<#string,Wrapper.Storage#STORAGE> A map from cargo name to storage object.
   function SET_DYNAMICCARGO:GetStorageObjects()
     local owners = {}
     self:ForEach(
       function(cargo)
         if cargo and cargo.warehouse then
-          table.insert(owners, cargo.StaticName, cargo.warehouse)
+          owners[cargo.StaticName] = cargo.warehouse
         end
       end
   )  
     return owners
   end
   
-  --- Returns a list of current owners (Wrapper.Client#CLIENT objects) indexed by playername from the SET.
+  --- Gets the clients found for the current cargo owners.
   -- @param #SET_DYNAMICCARGO self
-  -- @return #list<#string> Ownerlist
+  -- @return #map<#string,Wrapper.Client#CLIENT> A map from player name to client. Only owners with a matching client are included.
   function SET_DYNAMICCARGO:GetOwnerClientObjects()
     local owners = {}
     self:ForEach(
@@ -8816,7 +8968,7 @@ do -- SET_DYNAMICCARGO
         if cargo and cargo.Owner then
           local client = CLIENT:FindByPlayerName(cargo.Owner)
           if client then
-            table.insert(owners, cargo.Owner, client)
+            owners[cargo.Owner] = client
           end
         end
       end

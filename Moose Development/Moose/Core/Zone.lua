@@ -693,6 +693,19 @@ end
   self.PartlyInside = state or not ( state == false )
   return self
   end
+
+--- (Internal) Check if a trigger object is in the zone.
+-- With PartlyInside set, a GROUP is inside as soon as any of its units is inside. Otherwise the coordinate of the object is checked.
+-- @param #ZONE_BASE self
+-- @param Wrapper.Controllable#CONTROLLABLE obj The object.
+-- @return #boolean If true, the object is in the zone.
+function ZONE_BASE:_IsTriggerObjectInZone(obj)
+  if self.PartlyInside and obj.ClassName == "GROUP" then
+    return obj:IsAnyInZone(self) and true or false
+  end
+  return self:IsCoordinateInZone(obj:GetCoordinate()) and true or false
+end
+
 --- (Internal) Check the assigned objects for being in/out of the zone
 -- @param #ZONE_BASE self
 -- @param #boolean fromstart If true, do the init of the objects
@@ -700,72 +713,67 @@ end
 function ZONE_BASE:_TriggerCheck(fromstart)
   --self:I("_TriggerCheck | FromStart = "..tostring(fromstart))
   local objectset = self.objectset or {}
+
+  -- The trigger state is kept per zone and object name, so that triggers of other zones with the same name do not interfere.
+  if fromstart or not self.TriggerStates then
+    self.TriggerStates = {}
+  end
+
   if fromstart then
     -- just earmark everyone in/out
     for _,_object in pairs(objectset) do
       local obj = _object -- Wrapper.Controllable#CONTROLLABLE
-      if not obj.TriggerInZone then 
-        obj.TriggerInZone = {}
-        obj.TriggerZoneDeadNotification = false 
-      end
-      if obj and obj:IsAlive() and self:IsCoordinateInZone(obj:GetCoordinate()) then
-        obj.TriggerInZone[self.ZoneName] = true
+      local state = { InZone = false, DeadNotification = false }
+      self.TriggerStates[obj:GetName()] = state
+      if obj:IsAlive() and self:_IsTriggerObjectInZone(obj) then
+        state.InZone = true
         self.ObjectsInZone = true
-      else
-        obj.TriggerInZone[self.ZoneName] = false
       end
-      --self:I("Object "..obj:GetName().." is in zone = "..tostring(obj.TriggerInZone[self.ZoneName]))
+      --self:I("Object "..obj:GetName().." is in zone = "..tostring(state.InZone))
     end
   else
     -- Check for changes
     local objcount = 0
     for _,_object in pairs(objectset) do
       local obj = _object -- Wrapper.Controllable#CONTROLLABLE
-      if obj and obj:IsAlive() then
-        if not obj.TriggerInZone then
-          -- has not been tagged previously - wasn't in set!
-          obj.TriggerInZone = {}
-        end
-        if not obj.TriggerInZone[self.ZoneName] then
-          -- has not been tagged previously - wasn't in set!
-          obj.TriggerInZone[self.ZoneName] = false
-        end
+      local ObjectName = obj:GetName()
+      if not self.TriggerStates[ObjectName] then
+        -- has not been tagged previously - wasn't in set!
+        self.TriggerStates[ObjectName] = { InZone = false, DeadNotification = false }
+      end
+      local state = self.TriggerStates[ObjectName]
+      if obj:IsAlive() then
         -- is obj in zone?
-        local inzone
-        if self.PartlyInside and obj.ClassName == "GROUP" then
-            inzone = obj:IsAnyInZone(self)                     -- TRUE if any unit is inside
-        else
-            inzone = self:IsCoordinateInZone(obj:GetCoordinate()) -- original barycentre test
-        end
+        local inzone = self:_IsTriggerObjectInZone(obj)
         --self:I("Object "..obj:GetName().." is in zone: "..tostring(inzone))
-        if inzone and obj.TriggerInZone[self.ZoneName] then
+        if inzone and state.InZone then
           -- just count
           objcount = objcount + 1
           self.ObjectsInZone = true
-          obj.TriggerZoneDeadNotification = false
+          state.DeadNotification = false
         end
-        if inzone and not obj.TriggerInZone[self.ZoneName] then
+        if inzone and not state.InZone then
           -- wasn't in zone before
           --self:I("Newly entered")
           self:__EnteredZone(0.5,obj)
-          obj.TriggerInZone[self.ZoneName] = true
+          state.InZone = true
           objcount = objcount + 1
           self.ObjectsInZone = true
-          obj.TriggerZoneDeadNotification = false
-        elseif (not inzone) and obj.TriggerInZone[self.ZoneName] then
+          state.DeadNotification = false
+        elseif (not inzone) and state.InZone then
           -- has left the zone
           --self:I("Newly left")
           self:__LeftZone(0.5,obj)
-          obj.TriggerInZone[self.ZoneName] = false
+          state.InZone = false
         else
           --self:I("Not left or not entered, or something went wrong!")
         end
       else
         -- object dead
-        if not obj.TriggerZoneDeadNotification == true then
-          obj.TriggerInZone = nil
+        if not state.DeadNotification then
+          state.InZone = false
           self:__ObjectDead(0.5,obj)
-          obj.TriggerZoneDeadNotification = true
+          state.DeadNotification = true
         end
       end
     end
