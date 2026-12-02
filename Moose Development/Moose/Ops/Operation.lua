@@ -93,6 +93,7 @@ _OPERATIONID=0
 -- @field #number uid Unique ID of the phase.
 -- @field #string name Name of the phase.
 -- @field Core.Condition#CONDITION conditionOver Conditions when the phase is over.
+-- @field Core.Condition#CONDITION conditionRepeat Conditions when the phase is repeated after it is over.
 -- @field #string status Phase status.
 -- @field #number Tstart Abs. mission time when the phase was started.
 -- @field #number nActive Number of times the phase was active.
@@ -128,14 +129,14 @@ OPERATION.PhaseStatus={
 
 --- OPERATION class version.
 -- @field #string version
-OPERATION.version="0.2.0"
+OPERATION.version="0.2.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 -- TODO: "Over" conditions.
--- TODO: Repeat phases: after over ==> planned (not over)
+-- DONE: Repeat phases.
 -- DONE: Branches.
 -- DONE: Phases.
 
@@ -170,11 +171,11 @@ function OPERATION:New(Name)
   -- Master branch.
   self.branchMaster=self:AddBranch("Master")
   
-  self.conditionStart=CONDITION:New("Operation %s start", self.name)
+  self.conditionStart=CONDITION:New(string.format("Operation %s start", self.name))
   self.conditionStart:SetNoneResult(false) --If no condition function is specified, the ops will NOT be over.
   self.conditionStart:SetDefaultPersistence(false)
   
-  self.conditionOver=CONDITION:New("Operation %s over", self.name)
+  self.conditionOver=CONDITION:New(string.format("Operation %s over", self.name))
   self.conditionOver:SetNoneResult(false)
   self.conditionOver:SetDefaultPersistence(false)
   
@@ -407,7 +408,13 @@ end
 -- @param #function Function Function that needs to be `true` before the operation is over. 
 -- @param ... Condition function arguments if any.
 -- @return Core.Condition#CONDITION.Function Condition function table.
-function OPERATION:AddConditonOverAny(Phase, Function, ...)
+function OPERATION:AddConditonOverAny(Function, ...)
+
+  -- Backward compatibility: Earlier versions expected an unused first parameter before the function.
+  if type(Function)~="function" and select("#", ...)>0 and type((select(1, ...)))=="function" then
+    return self.conditionOver:AddFunctionAny(select(1, ...))
+  end
+
   local cf=self.conditionOver:AddFunctionAny(Function, ...)
   return cf  
 end
@@ -578,10 +585,13 @@ function OPERATION:SetConditionFunctionPersistence(ConditionFunction, IsPersiste
 end
 
 --- Add condition function when the given phase is to be repeated. The provided function must return a `#boolean`.
--- If the condition evaluation returns `true`, the phase is set to state `Planned` instead of `Over` and can be repeated.
+-- The repeat condition is evaluated when the phase is over. If it returns `true`, the phase is activated again right away
+-- (events `PhaseOver` and `PhaseChange`); edges after this phase are not checked in that case.
+-- Non-persistent "over" condition functions are removed when the phase is over. Use @{#OPERATION.SetConditionFunctionPersistence}
+-- if they should also apply to the repeated phase.
 -- @param #OPERATION self
 -- @param #OPERATION.Phase Phase The phase.
--- @param #function Function Function that needs to be `true` before the phase is over. 
+-- @param #function Function Function that needs to be `true` for the phase to be repeated. 
 -- @param ... Condition function arguments if any.
 -- @return #OPERATION self
 function OPERATION:AddPhaseConditonRepeatAll(Phase, Function, ...)
@@ -1284,6 +1294,13 @@ function OPERATION:_CheckPhases()
     -- Set phase status to over. This also triggers the PhaseOver() event.
     if isOver then
       self:SetPhaseStatus(phase, OPERATION.PhaseStatus.OVER)
+
+      -- Check if the phase is repeated.
+      if phase.conditionRepeat and phase.conditionRepeat:Evaluate() then
+        self:T(self.lid..string.format("Repeating phase %s", tostring(phase.name)))
+        self:PhaseChange(phase)
+        return
+      end
     end
   end
   
@@ -1346,8 +1363,10 @@ function OPERATION:_CreatePhase(Name)
   local phase={} --#OPERATION.Phase
   phase.uid=self.counterPhase
   phase.name=Name or string.format("Phase-%02d", self.counterPhase)  
-  phase.conditionOver=CONDITION:New(Name.." Over")
+  phase.conditionOver=CONDITION:New(phase.name.." Over")
   phase.conditionOver:SetDefaultPersistence(false)
+  phase.conditionRepeat=CONDITION:New(phase.name.." Repeat")
+  phase.conditionRepeat:SetNoneResult(false) -- If no repeat condition is specified, the phase is not repeated.
   phase.status=OPERATION.PhaseStatus.PLANNED
   phase.nActive=0
 
