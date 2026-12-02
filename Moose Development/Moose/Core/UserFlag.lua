@@ -6,7 +6,7 @@
 --
 --   * Set or get DCS user flags within running missions.
 --   * Set or change flags with a delay, and cancel pending delayed changes.
---   * Check flags against a number or against true/false like the mission editor conditions.
+--   * Check flags against a number, or against true (value is not 0) and false (value is 0).
 --
 -- ===
 --
@@ -38,6 +38,9 @@ do -- UserFlag
   --
   --   * @{#USERFLAG.Set}(): Sets the flag to a number or to true/false (stored by DCS as 1/0), optionally with a delay.
   --   * @{#USERFLAG.Add}(): Adds a number to the flag value, optionally with a delay. The value is read when the change is made.
+  --   
+  -- Both functions also accept a string that contains a number, which is converted to that number.
+  -- Without a delay or with a delay that is not positive, the change is made at once.
   --   * @{#USERFLAG.CancelDelayed}(): Cancels all pending delayed calls of @{#USERFLAG.Set}() and @{#USERFLAG.Add}().
   --
   -- Note that a delayed call is not cancelled by a later call. For example, after `Set( 1, 10 )` and `Set( 0 )`, the flag is 1 after 10 seconds.
@@ -47,7 +50,9 @@ do -- UserFlag
   --
   --   * @{#USERFLAG.Get}(): Returns the flag value. DCS returns 0 for a flag that was never set.
   --   * @{#USERFLAG.Is}(): Checks the flag against a number, or against true (value is not 0) or false (value is 0).
-  --   * @{#USERFLAG.IsTrue}() and @{#USERFLAG.IsFalse}(): Check the flag like the mission editor conditions "FLAG IS TRUE" and "FLAG IS FALSE".
+  --   * @{#USERFLAG.IsTrue}() and @{#USERFLAG.IsFalse}(): Check if the value is not 0, or if it is 0.
+  --   
+  -- Every value that is not 0 counts as true, also a negative value like -1.
   --   * @{#USERFLAG.GetName}(): Returns the flag name.
   --
   -- @field #USERFLAG
@@ -83,8 +88,8 @@ do -- UserFlag
   -- A boolean value is stored by DCS as 1 (true) or 0 (false). A string that contains a number is converted to that number.
   -- Any other value is rejected with an error message in the log, and the flag is not changed.
   -- @param #USERFLAG self
-  -- @param #number Number The number value to set the flag to. Can also be true or false.
-  -- @param #number Delay Delay in seconds, before the flag is set. A pending delayed call can be cancelled with @{#USERFLAG.CancelDelayed}().
+  -- @param #number Number The number value to set the flag to. Can also be true or false, or a string that contains a number.
+  -- @param #number Delay (Optional) Delay in seconds, before the flag is set. Without a positive value, the flag is set at once. A pending delayed call can be cancelled with @{#USERFLAG.CancelDelayed}().
   -- @return #USERFLAG The userflag instance.
   -- @usage
   --   local BlueVictory = USERFLAG:New( "VictoryBlue" )
@@ -109,9 +114,10 @@ do -- UserFlag
 
   --- Add a number to the userflag value. A negative number decreases the value.
   -- With a delay, the flag value is read when the change is made, not when this function is called.
+  -- A string that contains a number is converted to that number. Any other value that is not a number is rejected with an error message in the log, and the flag is not changed.
   -- @param #USERFLAG self
-  -- @param #number Delta The number to add to the flag value.
-  -- @param #number Delay Delay in seconds, before the value is changed. A pending delayed call can be cancelled with @{#USERFLAG.CancelDelayed}().
+  -- @param #number Delta The number to add to the flag value. Can also be a string that contains a number.
+  -- @param #number Delay (Optional) Delay in seconds, before the value is changed. Without a positive value, the value is changed at once. A pending delayed call can be cancelled with @{#USERFLAG.CancelDelayed}().
   -- @return #USERFLAG The userflag instance.
   -- @usage
   --   local Kills = USERFLAG:New( "KillCounter" )
@@ -168,10 +174,11 @@ do -- UserFlag
   end
 
   --- Check if the userflag has a value of Number.
-  -- If Number is true or false, the flag is checked like the mission editor conditions "FLAG IS TRUE" (value is not 0) and "FLAG IS FALSE" (value is 0).
+  -- If Number is true, the check is if the flag value is not 0. Every value that is not 0 counts as true, also a negative value like -1.
+  -- If Number is false, the check is if the flag value is 0.
   -- @param #USERFLAG self
   -- @param #number Number The number value to be checked if it is the same as the userflag. Can also be true or false.
-  -- @return #boolean true if the Number is the value of the userflag.
+  -- @return #boolean If Number is a number: true if it is the value of the userflag. If Number is true: true if the value is not 0. If Number is false: true if the value is 0.
   -- @usage
   --   local BlueVictory = USERFLAG:New( "VictoryBlue" )
   --   if BlueVictory:Is( 1 ) then
@@ -179,24 +186,24 @@ do -- UserFlag
   --   end
   function USERFLAG:Is( Number ) --R2.3
 
-    local Value = trigger.misc.getUserFlag( self.UserFlagName )
+    local Value = self:Get()
 
     if type( Number ) == "boolean" then
-      return ( Value ~= 0 and Value ~= false ) == Number
+      return ( Value ~= 0 ) == Number
     end
 
     return Value == Number
 
   end
 
-  --- Check if the userflag is true, i.e. its value is not 0. This is the mission editor condition "FLAG IS TRUE".
+  --- Check if the userflag is true, i.e. its value is not 0. Also a negative value like -1 counts as true.
   -- @param #USERFLAG self
   -- @return #boolean true if the value of the userflag is not 0.
   function USERFLAG:IsTrue()
     return self:Is( true )
   end
 
-  --- Check if the userflag is false, i.e. its value is 0. This is the mission editor condition "FLAG IS FALSE".
+  --- Check if the userflag is false, i.e. its value is 0.
   -- @param #USERFLAG self
   -- @return #boolean true if the value of the userflag is 0.
   function USERFLAG:IsFalse()
