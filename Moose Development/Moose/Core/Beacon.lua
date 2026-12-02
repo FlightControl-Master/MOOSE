@@ -19,29 +19,29 @@
 
 --- *In order for the light to shine so brightly, the darkness must be present.* -- Francis Bacon
 -- 
--- After attaching a @{#BEACON} to your @{Wrapper.Positionable#POSITIONABLE}, you need to select the right function to activate the kind of beacon you want. 
--- There are two types of BEACONs available : the (aircraft) TACAN Beacon and the general purpose Radio Beacon.
--- Note that in both case, you can set an optional parameter : the `BeaconDuration`. This can be very useful to simulate the battery time if your BEACON is
--- attach to a cargo crate, for example. 
--- Activating a TACAN, ICLS or LINK4 beacon again replaces the stop scheduled by an earlier activation of the same system, even if the new call has no duration.
--- This only applies to the same BEACON object. Keep the object returned by @{Wrapper.Positionable#POSITIONABLE.GetBeacon}() and use it for later calls,
--- because each call of GetBeacon() creates a new BEACON.
--- 
--- ## Aircraft TACAN Beacon usage
--- 
--- This beacon only works with airborne @{Wrapper.Unit#UNIT} or a @{Wrapper.Group#GROUP}. Use @{#BEACON.ActivateTACAN}() to set the beacon parameters and start the beacon.
--- Use @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateBeacon}() of the positionable to stop it.
--- 
--- ## General Purpose Radio Beacon usage
--- 
--- This beacon will work with any @{Wrapper.Positionable#POSITIONABLE}, but **it won't follow the @{Wrapper.Positionable#POSITIONABLE}** ! This means that you should only use it with
--- @{Wrapper.Positionable#POSITIONABLE} that don't move, or move very slowly. Use @{#BEACON.RadioBeacon}() to set the beacon parameters and start the beacon.
--- Use @{#BEACON.StopRadioBeacon}() to stop it.
+-- Obtain a BEACON with @{Wrapper.Positionable#POSITIONABLE.GetBeacon}(). Keep the returned object for later calls because `GetBeacon()` creates a new instance each time.
+--
+-- ## Controller beacons
+--
+-- TACAN, ICLS and Link4 use the controller of a @{Wrapper.Controllable#CONTROLLABLE} that supports the selected system.
+--
+-- * @{#BEACON.ActivateTACAN}() selects the TACAN system for an aircraft or other supported controllable. Stop it with @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateBeacon}() on the controllable.
+-- * @{#BEACON.ActivateICLS}() starts ICLS on a supported aircraft carrier. Stop it with @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateICLS}() on the controllable.
+-- * @{#BEACON.ActivateLink4}() starts Link4 on a supported aircraft carrier. Stop it with @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateLink4}() on the controllable.
+--
+-- A positive duration schedules a stop in seconds. A duration of `0` or less stops the beacon immediately after activation. Omit the duration to leave the beacon running until stopped.
+-- Reactivating the same system on the same BEACON instance makes the earlier scheduled stop ineffective, even when the new call omits the duration.
+--
+-- ## General-purpose radio beacons
+--
+-- @{#BEACON.RadioBeacon}() broadcasts a looped mission audio file from the position of a @{Wrapper.Positionable#POSITIONABLE} at activation.
+-- The transmission stays at that location. A successful start replaces the current transmission of this BEACON.
+-- Use @{#BEACON.StopRadioBeacon}() to stop the transmission manually.
 -- 
 -- @type BEACON
 -- @field #string ClassName Name of the class "BEACON".
--- @field Wrapper.Controllable#CONTROLLABLE Positionable The @{Wrapper.Controllable#CONTROLLABLE} that will receive radio capabilities.
--- @field #number UniqueName Counter to make the unique naming work.
+-- @field Wrapper.Positionable#POSITIONABLE Positionable The source of the beacon. Controller beacons require a supported CONTROLLABLE.
+-- @field #number UniqueName Shared counter used to name radio transmissions.
 -- @field #table StopTokens Token of the latest scheduled stop for each beacon system ("TACAN", "ICLS", "Link4").
 -- @extends Core.Base#BASE
 BEACON = {
@@ -108,8 +108,8 @@ BEACON.Type={
 -- @field #number VOR Very High Frequency Omni-Directional Range
 -- @field #number ILS_LOCALIZER ILS localizer
 -- @field #number ILS_GLIDESLOPE ILS glide slope.
--- @field #number PRGM_LOCALIZER PRGM localizer.
--- @field #number PRGM_GLIDESLOPE PRGM glide slope.
+-- @field #number PRMG_LOCALIZER PRMG localizer.
+-- @field #number PRMG_GLIDESLOPE PRMG glide slope.
 -- @field #number BROADCAST_STATION Broadcast station.
 -- @field #number VORTAC Radio-based navigational aid for aircraft pilots consisting of a co-located VHF omni-directional range (VOR) beacon and a tactical air navigation system (TACAN) beacon.
 -- @field #number TACAN_AA_MODE_X TACtical Air Navigation for aircraft on X band.
@@ -137,11 +137,11 @@ BEACON.System={
   ICLS_GLIDESLOPE   = 17,
 }
 
---- Create a new BEACON Object. This doesn't activate the beacon, though, use @{#BEACON.ActivateTACAN} etc.
--- If you want to create a BEACON, you probably should use @{Wrapper.Positionable#POSITIONABLE.GetBeacon}() instead.
+--- Creates an inactive BEACON for the given positionable.
+-- @{Wrapper.Positionable#POSITIONABLE.GetBeacon}() also creates a new instance.
 -- @param #BEACON self
--- @param Wrapper.Positionable#POSITIONABLE Positionable The @{Wrapper.Positionable} that will receive radio capabilities.
--- @return #BEACON Beacon object or #nil if the positionable is invalid.
+-- @param Wrapper.Positionable#POSITIONABLE Positionable Source object for the beacon.
+-- @return #BEACON The new beacon, or `nil` if the provided object has no position.
 function BEACON:New(Positionable)
 
   -- Inherit BASE.
@@ -163,13 +163,13 @@ function BEACON:New(Positionable)
   return nil
 end
 
---- Activates a TACAN BEACON.
+--- Activates TACAN on a supported controllable.
 -- @param #BEACON self
--- @param #number Channel TACAN channel, i.e. the "10" part in "10Y".
--- @param #string Mode TACAN mode, i.e. the "Y" part in "10Y".
--- @param #string Message The Message that is going to be coded in Morse and broadcasted by the beacon.
--- @param #boolean Bearing If true, beacon provides bearing information. If false (or nil), only distance information is available.
--- @param #number Duration How long will the beacon last in seconds. Omit for forever.
+-- @param #number Channel TACAN channel number, such as `10` for `10Y`.
+-- @param #string Mode (Optional) TACAN mode `X` or `Y`. Defaults to `Y`.
+-- @param #string Message (Optional) Beacon identification callsign.
+-- @param #boolean Bearing (Optional) Pass `true` to request bearing information on supported controllables.
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 -- @usage
 -- -- Let's create a TACAN Beacon for a tanker
@@ -227,11 +227,11 @@ function BEACON:ActivateTACAN(Channel, Mode, Message, Bearing, Duration)
   return self
 end
 
---- Activates an ICLS BEACON. The unit the BEACON is attached to should be an aircraft carrier supporting this system.
+--- Activates ICLS on a supported aircraft carrier.
 -- @param #BEACON self
 -- @param #number Channel ICLS channel.
--- @param #string Callsign The Message that is going to be coded in Morse and broadcasted by the beacon.
--- @param #number Duration How long will the beacon last in seconds. Omit for forever.
+-- @param #string Callsign Beacon identification passed to the controller.
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 function BEACON:ActivateICLS(Channel, Callsign, Duration)
   self:F({Channel=Channel, Callsign=Callsign, Duration=Duration})
@@ -251,11 +251,11 @@ function BEACON:ActivateICLS(Channel, Callsign, Duration)
   return self
 end
 
---- Activates a LINK4 BEACON. The unit the BEACON is attached to should be an aircraft carrier supporting this system.
+--- Activates Link4 on a supported aircraft carrier.
 -- @param #BEACON self
--- @param #number Frequency LINK4 FRequency in MHz, eg 336.
--- @param #string Morse The ID that is going to be coded in Morse and broadcasted by the beacon.
--- @param #number Duration How long will the beacon last in seconds. Omit for forever.
+-- @param #number Frequency (Optional) Link4 frequency in MHz. Defaults to `336`.
+-- @param #string Morse (Optional) Beacon identification. Defaults to `"LNK"`.
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 function BEACON:ActivateLink4(Frequency, Morse, Duration)
   self:F({Frequency=Frequency, Morse=Morse, Duration=Duration})
@@ -278,10 +278,10 @@ end
 --- DEPRECATED: Please use @{#BEACON.ActivateTACAN}() instead.
 -- Activates a TACAN BEACON on an Aircraft.
 -- @param #BEACON self
--- @param #number TACANChannel (the "10" part in "10Y"). Note that AA TACAN are only available on Y Channels
+-- @param #number TACANChannel TACAN channel number. This legacy method uses `Y` mode.
 -- @param #string Message The Message that is going to be coded in Morse and broadcasted by the beacon
--- @param #boolean Bearing Can the BEACON be homed on ?
--- @param #number BeaconDuration How long will the beacon last in seconds. Omit for forever.
+-- @param #boolean Bearing (Optional) Pass `true` to request bearing information on supported aircraft.
+-- @param #number BeaconDuration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 -- @usage
 -- -- Let's create a TACAN Beacon for a tanker
@@ -336,7 +336,7 @@ function BEACON:AATACAN(TACANChannel, Message, Bearing, BeaconDuration)
   return self
 end
 
---- Stops the AA TACAN BEACON
+--- Stops the TACAN beacon on the controllable used by the legacy @{#BEACON.AATACAN}() method.
 -- @param #BEACON self
 -- @return #BEACON self
 function BEACON:StopAATACAN()
@@ -353,32 +353,30 @@ function BEACON:StopAATACAN()
   return self
 end
 
---- Activates a general purpose Radio Beacon
--- This uses the very generic singleton function "trigger.action.radioTransmission()" provided by DCS to broadcast a sound file on a specific frequency.
--- Although any frequency could be used, only a few DCS Modules can home on radio beacons at the time of writing, i.e. the Mi-8, Huey, Gazelle etc.
--- The following e.g. can home in on these specific frequencies : 
--- * **Mi8**
--- * R-828 -> 20-60MHz
--- * ARKUD -> 100-150MHz (canal 1 : 114166, canal 2 : 114333, canal 3 : 114583, canal 4 : 121500, canal 5 : 123100, canal 6 : 124100) AM
--- * ARK9 -> 150-1300KHz
+--- Starts a looped radio transmission at the positionable's current location using `trigger.action.radioTransmission()`.
+-- Receiver support depends on the DCS module and its radio equipment.
+--
+-- * **Mi-8**
+--   * R-828, 20–60 MHz
+--   * ARK-UD, 100–150 MHz AM
+--     Presets 1 through 6 in kHz are 114166, 114333, 114583, 121500, 123100 and 124100.
+--   * ARK-9, 150–1300 kHz
 -- * **Huey**
--- * AN/ARC-131 -> 30-76 Mhz FM
+--   * AN/ARC-131, 30–76 MHz FM
+--
+-- A successful start replaces any active radio transmission on this BEACON. Invalid parameters or an unavailable position leave the current transmission running.
 -- @param #BEACON self
--- @param #string FileName The name of the audio file
--- @param #number Frequency in MHz
--- @param #number Modulation either radio.modulation.AM or radio.modulation.FM
--- @param #number Power in W
--- @param #number BeaconDuration How long will the beacon last in seconds. Omit for forever.
+-- @param #string FileName Mission audio file ending in `.ogg` or `.wav`. The extension is checked without regard to case. A bare file name is prefixed with `l10n/DEFAULT/`.
+-- @param #number Frequency Frequency in MHz.
+-- @param #number Modulation (Optional) `radio.modulation.AM` or `radio.modulation.FM`. Defaults to AM.
+-- @param #number Power Transmitter power in watts.
+-- @param #number BeaconDuration (Optional) Seconds until the scheduled stop. Omit to keep transmitting until the beacon is stopped or replaced.
 -- @return #BEACON self
 -- @usage
--- -- Let's create a beacon for a unit in distress.
--- -- Frequency will be 40MHz FM (home-able by a Huey's AN/ARC-131)
--- -- The beacon they use is battery-powered, and only lasts for 5 min
+-- -- Broadcast a mission sound file for five minutes from Unit1's current location.
 -- local UnitInDistress = UNIT:FindByName("Unit1")
 -- local UnitBeacon = UnitInDistress:GetBeacon()
--- 
--- -- Set the beacon and start it
--- UnitBeacon:RadioBeacon("MySoundFileSOS.ogg", 40, radio.modulation.FM, 20, 5*60)
+-- UnitBeacon:RadioBeacon("MySoundFileSOS.ogg", 40, radio.modulation.FM, 20, 300)
 function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDuration)
   self:F({FileName, Frequency, Modulation, Power, BeaconDuration})
   local IsValid = false
@@ -456,7 +454,8 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
   return self 
 end
 
---- Stops the Radio Beacon started with @{#BEACON.RadioBeacon}().
+--- Stops this BEACON's current @{#BEACON.RadioBeacon}() transmission.
+-- An idle beacon returns `self` immediately.
 -- @param #BEACON self
 -- @return #BEACON self
 function BEACON:StopRadioBeacon()
@@ -475,10 +474,10 @@ function BEACON:StopRadioBeacon()
   return self
 end
 
---- Schedules the stop of a beacon system and cancels the stop scheduled by an earlier activation of the same system.
+--- [Internal] Applies the new duration for one controller beacon system. Earlier stop callbacks for that system become ineffective.
 -- @param #BEACON self
 -- @param #string System Beacon system key, i.e. "TACAN", "ICLS" or "Link4".
--- @param #number Duration (Optional) Time in seconds until the beacon is stopped. If 0 or less, the beacon is stopped at once. If nil, only an earlier stop is cancelled.
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. An omitted duration makes earlier stops ineffective.
 -- @param #function StopFunction Function that stops the beacon.
 function BEACON:_ScheduleStop(System, Duration, StopFunction)
 
@@ -507,7 +506,7 @@ end
 -- @param #BEACON self
 -- @param #number TACANChannel
 -- @param #string TACANMode
--- @return #number Frequecy
+-- @return #number Frequency in Hz.
 -- @return #nil if parameters are invalid
 function BEACON:_TACANToFrequency(TACANChannel, TACANMode)
   self:F3({TACANChannel, TACANMode})
