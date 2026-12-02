@@ -204,7 +204,7 @@ do -- SET_BASE
   -- @param Core.Base#BASE Object The object to test.
   -- @return #boolean `true` if every condition returned a value other than `false` or `nil`.
   function SET_BASE:_EvalFilterFunctions(Object) 
-    -- All conditions must return true. A condition that returns nothing or nil does not match.
+    -- Every condition must return a value other than false or nil.
     for _,_condition in pairs(self.Filter.Functions or {}) do
       local condition=_condition
       -- Call function.
@@ -212,7 +212,7 @@ do -- SET_BASE
         return false
       end
     end  
-    -- All conditions were true.
+    -- Every condition passed.
     return true
   end
   
@@ -278,8 +278,7 @@ do -- SET_BASE
     if NoRegex == nil then NoRegex = self.filterNoRegex end
     if ReplaceDash == nil then ReplaceDash = self.filterReplaceDash end
     if ReplaceDash==true and NoRegex ~= true then
-      -- Not sure why "-" is replaced by "%-" ?! - So we can still match group names with a dash in them
-      -- reason is that the string is interpreted as a pattern and "-" is a special character then. For interpreting it as a string, fourth parameter needs to be set to true.
+      -- Treat hyphens in names as literal characters when using Lua patterns.
       Pattern=Pattern:gsub("-", "%%-")
     end
     local contain=string.find(Name, Pattern, 1, NoRegex)
@@ -1222,7 +1221,7 @@ do
   --    * @{#SET_GROUP.FilterCoalitions}: Builds the SET_GROUP with the groups belonging to the coalition(s).
   --    * @{#SET_GROUP.FilterCategories}: Builds the SET_GROUP with the groups belonging to the category(ies).
   --    * @{#SET_GROUP.FilterCountries}: Builds the SET_GROUP with the groups belonging to the country(ies).
-  --    * @{#SET_GROUP.FilterPrefixes}: Matches group names.
+  --    * @{#SET_GROUP.FilterPrefixes}() matches group names.
   --    * @{#SET_GROUP.FilterActive}: Builds the SET_GROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
   --
   -- For the Category Filter, extra methods have been added:
@@ -1246,7 +1245,7 @@ do
   -- The iterator methods will walk the SET_GROUP set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_GROUP:
   --
-  --   * @{#SET_GROUP.ForEachGroup}: Calls a function for each group in the set.
+  --   * @{#SET_GROUP.ForEachGroup}() calls a function for each group in the set.
   --   * @{#SET_GROUP.ForEachGroupCompletelyInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence completely in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
   --   * @{#SET_GROUP.ForEachGroupPartlyInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence partly in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
   --   * @{#SET_GROUP.ForEachGroupNotInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence not in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
@@ -1662,25 +1661,14 @@ do
     
   end
 
-  --- Builds a set of groups that are active, ie in the mission but not yet activated (false) or actived (true).
-  -- Only the groups that are active will be included within the set.
+  --- Includes only active groups when the activity filter is enabled.
   -- @param #SET_GROUP self
-  -- @param #boolean Active (Optional) Include only active groups to the set.
-  -- Include inactive groups if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_GROUP self
   -- @usage
-  --
-  -- -- Include only active groups to the set.
-  -- GroupSet = SET_GROUP:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- GroupSet = SET_GROUP:New():FilterActive():FilterCoalitions("blue"):FilterOnce()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive groups to the set.
-  -- GroupSet = SET_GROUP:New():FilterActive():FilterCoalitions("blue"):FilterOnce()
-  -- ... logic ...
-  -- GroupSet = SET_GROUP:New():FilterActive(false):FilterCoalitions("blue"):FilterOnce()
+  -- local GroupSet = SET_GROUP:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive groups included.
+  -- GroupSet:FilterActive(false):FilterOnce()
   --
   function SET_GROUP:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -2381,7 +2369,7 @@ do -- SET_UNIT
   --    * @{#SET_UNIT.FilterCategories}: Builds the SET_UNIT with the units belonging to the category(ies).
   --    * @{#SET_UNIT.FilterTypes}: Builds the SET_UNIT with the units belonging to the unit type(s).
   --    * @{#SET_UNIT.FilterCountries}: Builds the SET_UNIT with the units belonging to the country(ies).
-  --    * @{#SET_UNIT.FilterPrefixes}: Matches unit names.
+  --    * @{#SET_UNIT.FilterPrefixes}() matches unit names.
   --    * @{#SET_UNIT.FilterActive}: Builds the SET_UNIT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
   --    * @{#SET_UNIT.FilterZones}: Builds the SET_UNIT with the units within a @{Core.Zone#ZONE}.
   --    * @{#SET_UNIT.FilterFunction}: Builds the SET_UNIT with a custom condition.
@@ -2397,10 +2385,10 @@ do -- SET_UNIT
   -- The iterator methods will walk the SET_UNIT set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_UNIT:
   --
-  --   * @{#SET_UNIT.ForEachUnit}: Calls a function for each unit in the set.
-  --   * @{#SET_UNIT.ForEachUnitCompletelyInZone}: Calls a function for each unit in the specified zone.
+  --   * @{#SET_UNIT.ForEachUnit}() calls a function for each unit in the set.
+  --   * @{#SET_UNIT.ForEachUnitCompletelyInZone}() calls a function for each unit in the specified zone.
   --   * @{#SET_UNIT.ForEachUnitNotInZone}: Iterate the SET_UNIT and call an iterator function for each **alive** UNIT object presence not in a @{Core.Zone}, providing the UNIT object and optional parameters to the called function.
-  --   * @{#SET_UNIT.ForEachUnitPerThreatLevel}: Calls a function for each unit in the specified threat-level range.
+  --   * @{#SET_UNIT.ForEachUnitPerThreatLevel}() calls a function for each unit in the specified threat-level range.
   --
   -- ## 5) SET_UNIT atomic methods
   --
@@ -2671,25 +2659,14 @@ do -- SET_UNIT
     return self
   end
   
-  --- Builds a set of units that are only active.
-  -- Only the units that are active will be included within the set.
+  --- Includes only active units when the activity filter is enabled.
   -- @param #SET_UNIT self
-  -- @param #boolean Active (Optional) Include only active units to the set.
-  -- Include inactive units if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_UNIT self
   -- @usage
-  --
-  -- -- Include only active units to the set.
-  -- UnitSet = SET_UNIT:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active units to the set of the blue coalition, and filter one time.
-  -- UnitSet = SET_UNIT:New():FilterActive():FilterCoalitions("blue"):FilterOnce()
-  --
-  -- -- Include only active units to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive units to the set.
-  -- UnitSet = SET_UNIT:New():FilterActive():FilterCoalitions("blue"):FilterOnce()
-  -- ... logic ...
-  -- UnitSet = SET_UNIT:New():FilterActive(false):FilterCoalitions("blue"):FilterOnce()
+  -- local UnitSet = SET_UNIT:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive units included.
+  -- UnitSet:FilterActive(false):FilterOnce()
   --
   function SET_UNIT:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -3648,7 +3625,7 @@ do -- SET_STATIC
   --    * @{#SET_STATIC.FilterCategories}: Builds the SET_STATIC with the units belonging to the category(ies).
   --    * @{#SET_STATIC.FilterTypes}: Builds the SET_STATIC with the units belonging to the unit type(s).
   --    * @{#SET_STATIC.FilterCountries}: Builds the SET_STATIC with the units belonging to the country(ies).
-  --    * @{#SET_STATIC.FilterPrefixes}: Matches static object names.
+  --    * @{#SET_STATIC.FilterPrefixes}() matches static object names.
   --    * @{#SET_STATIC.FilterZones}: Builds the SET_STATIC with the units within a @{Core.Zone#ZONE}.
   --    * @{#SET_STATIC.FilterFunction}: Builds the SET_STATIC with a custom condition.
   --    
@@ -3662,7 +3639,7 @@ do -- SET_STATIC
   -- The iterator methods will walk the SET_STATIC set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_STATIC:
   --
-  --   * @{#SET_STATIC.ForEachStatic}: Calls a function for each static object in the set.
+  --   * @{#SET_STATIC.ForEachStatic}() calls a function for each static object in the set.
   --   * @{#SET_STATIC.ForEachStaticCompletelyInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
   --   * @{#SET_STATIC.ForEachStaticInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
   --   * @{#SET_STATIC.ForEachStaticNotInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence not in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
@@ -4420,7 +4397,7 @@ do -- SET_CLIENT
   --    * @{#SET_CLIENT.FilterCategories}: Builds the SET_CLIENT with the clients belonging to the category(ies).
   --    * @{#SET_CLIENT.FilterTypes}: Builds the SET_CLIENT with the clients belonging to the client type(s).
   --    * @{#SET_CLIENT.FilterCountries}: Builds the SET_CLIENT with the clients belonging to the country(ies).
-  --    * @{#SET_CLIENT.FilterPrefixes}: Matches unit names. Use @{#SET_CLIENT.FilterPlayernames}() to match the current player's name.
+  --    * @{#SET_CLIENT.FilterPrefixes}() matches unit names. Use @{#SET_CLIENT.FilterPlayernames}() to match the current player's name.
   --    * @{#SET_CLIENT.FilterActive}: Builds the SET_CLIENT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
   --    * @{#SET_CLIENT.FilterZones}: Builds the SET_CLIENT with the clients within a @{Core.Zone#ZONE}.
   --    * @{#SET_CLIENT.FilterFunction}: Builds the SET_CLIENT with a custom condition.
@@ -4436,7 +4413,7 @@ do -- SET_CLIENT
   -- The iterator methods will walk the SET_CLIENT set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_CLIENT:
   --
-  --   * @{#SET_CLIENT.ForEachClient}: Calls a function for each client in the set.
+  --   * @{#SET_CLIENT.ForEachClient}() calls a function for each client in the set.
   --
   -- ===
   -- @field #SET_CLIENT SET_CLIENT
@@ -4701,25 +4678,14 @@ do -- SET_CLIENT
     return self
   end
 
-  --- Builds a set of clients that are only active.
-  -- Only the clients that are active will be included within the set.
+  --- Includes only clients that are active and alive when the activity filter is enabled.
   -- @param #SET_CLIENT self
-  -- @param #boolean Active (Optional) Include only active clients to the set.
-  -- Include inactive clients if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_CLIENT self
   -- @usage
-  --
-  -- -- Include only active clients to the set.
-  -- ClientSet = SET_CLIENT:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active clients to the set of the blue coalition, and filter one time.
-  -- ClientSet = SET_CLIENT:New():FilterActive():FilterCoalitions("blue"):FilterOnce()
-  --
-  -- -- Include only active clients to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive clients to the set.
-  -- ClientSet = SET_CLIENT:New():FilterActive():FilterCoalitions("blue"):FilterOnce()
-  -- ... logic ...
-  -- ClientSet = SET_CLIENT:New():FilterActive(false):FilterCoalitions("blue"):FilterOnce()
+  -- local ClientSet = SET_CLIENT:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive clients included.
+  -- ClientSet:FilterActive(false):FilterOnce()
   --
   function SET_CLIENT:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -6034,7 +6000,7 @@ do -- SET_ZONE
   -- You can set filter criteria to build the collection of zones in SET_ZONE.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_ZONE.FilterPrefixes}: Matches zone names.
+  --    * @{#SET_ZONE.FilterPrefixes}() matches zone names.
   --
   -- Once the filter criteria have been set for the SET_ZONE, you can start filtering using:
   --
@@ -6612,7 +6578,7 @@ do -- SET_ZONE_GOAL
   -- @extends Core.Set#SET_BASE
 
   --- A collection of ZONE_GOAL objects from `DATABASE.ZONES_GOAL`.
-  -- If two objects in this registry share a name, event-driven filtering and a newly started set both use the first registered instance.
+  -- When multiple objects are created with the same name, running and newly started sets both use the first registered instance.
   --
   -- ## SET_ZONE_GOAL constructor
   --
@@ -6630,7 +6596,7 @@ do -- SET_ZONE_GOAL
   -- You can set filter criteria to build the collection of zones in SET_ZONE_GOAL.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_ZONE_GOAL.FilterPrefixes}: Matches zone goal names.
+  --    * @{#SET_ZONE_GOAL.FilterPrefixes}() matches zone goal names.
   --
   -- `FilterStart()` reads registered zone goals and listens for zone-goal creation and deletion events.
   --
@@ -6923,7 +6889,7 @@ do -- SET_OPSZONE
   -- @extends Core.Set#SET_BASE
 
   --- A collection of OPSZONE objects from `DATABASE.OPSZONES`.
-  -- If two objects in this registry share a name, event-driven filtering and a newly started set both use the first registered instance.
+  -- When multiple objects are created with the same name, running and newly started sets both use the first registered instance.
   --
   -- ## SET_OPSZONE constructor
   --
@@ -6941,7 +6907,7 @@ do -- SET_OPSZONE
   -- You can set filter criteria to build the collection of zones in SET_OPSZONE.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_OPSZONE.FilterPrefixes}: Matches OPSZONE names.
+  --    * @{#SET_OPSZONE.FilterPrefixes}() matches OPSZONE names.
   --
   -- `FilterStart()` reads registered OPSZONE objects and processes zone-goal events carrying an OPSZONE.
   --
@@ -7404,7 +7370,7 @@ do -- SET_OPSGROUP
   --    * @{#SET_OPSGROUP.FilterCoalitions}: Builds the SET_OPSGROUP with the groups belonging to the coalition(s).
   --    * @{#SET_OPSGROUP.FilterCategories}: Builds the SET_OPSGROUP with the groups belonging to the category(ies).
   --    * @{#SET_OPSGROUP.FilterCountries}: Builds the SET_OPSGROUP with the groups belonging to the country(ies).
-  --    * @{#SET_OPSGROUP.FilterPrefixes}: Matches group names.
+  --    * @{#SET_OPSGROUP.FilterPrefixes}() matches group names.
   --    * @{#SET_OPSGROUP.FilterActive}: Builds the SET_OPSGROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
   --
   -- For the Category Filter, extra methods have been added:
@@ -7427,7 +7393,7 @@ do -- SET_OPSGROUP
   -- The iterator methods will walk the SET_OPSGROUP set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_OPSGROUP:
   --
-  --   * @{#SET_OPSGROUP.ForEachGroup}: Calls a function for each OPS group in the set.
+  --   * @{#SET_OPSGROUP.ForEachGroup}() calls a function for each OPS group in the set.
   --
   -- ## SET_OPSGROUP trigger events on the GROUP objects.
   --
@@ -7819,25 +7785,14 @@ do -- SET_OPSGROUP
     return self
   end
 
-  --- Builds a set of groups that are only active.
-  -- Only the groups that are active will be included within the set.
+  --- Includes only active groups when the activity filter is enabled.
   -- @param #SET_OPSGROUP self
-  -- @param #boolean Active (optional) Include only active groups to the set.
-  -- Include inactive groups if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_OPSGROUP self
   -- @usage
-  --
-  -- -- Include only active groups to the set.
-  -- GroupSet = SET_OPSGROUP:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- GroupSet = SET_OPSGROUP:New():FilterActive():FilterCoalitions("blue"):FilterOnce()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive groups to the set.
-  -- GroupSet = SET_OPSGROUP:New():FilterActive():FilterCoalitions("blue"):FilterOnce()
-  -- ... logic ...
-  -- GroupSet = SET_OPSGROUP:New():FilterActive(false):FilterCoalitions("blue"):FilterOnce()
+  -- local GroupSet = SET_OPSGROUP:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive groups included.
+  -- GroupSet:FilterActive(false):FilterOnce()
   --
   function SET_OPSGROUP:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -8545,9 +8500,9 @@ do -- SET_DYNAMICCARGO
   --
   -- Various methods exist for a SET_DYNAMICCARGO to perform actions or calculations and retrieve results from the SET\_DYNAMICCARGO:
   --
-  --   * @{#SET_DYNAMICCARGO.GetOwnerNames}(): Gets the distinct player names of current cargo owners.
-  --   * @{#SET_DYNAMICCARGO.GetOwnerClientObjects}(): Gets client objects keyed by the owner's player name.
-  --   * @{#SET_DYNAMICCARGO.GetStorageObjects}(): Gets storage objects keyed by cargo name.
+  --   * @{#SET_DYNAMICCARGO.GetOwnerNames}() gets the distinct player names of current cargo owners.
+  --   * @{#SET_DYNAMICCARGO.GetOwnerClientObjects}() gets client objects keyed by the owner's player name.
+  --   * @{#SET_DYNAMICCARGO.GetStorageObjects}() gets storage objects keyed by cargo name.
   -- 
   -- ===
   -- @field #SET_DYNAMICCARGO SET_DYNAMICCARGO
