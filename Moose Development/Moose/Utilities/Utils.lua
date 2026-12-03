@@ -855,6 +855,35 @@ UTILS.kg2lbs = function( kg )
   return kg * 2.20462
 end
 
+--- Convert a latitude or longitude in degrees, minutes, and seconds (DMS) to decimal degrees (DD).
+-- The expected format is `[sign]D°M'S"[hemisphere]`, for example `42° 24' 14.3"N`, `-043°15'00"` or the output of @{#UTILS.tostringLL}.
+-- The colon format `[sign]D:M:S[hemisphere]`, for example `41:51:00N` or `041:47:58 E`, is accepted as well.
+-- Spaces between the parts are optional and seconds may have decimals. Use either a leading sign or a trailing hemisphere letter (N, S, E, W, also lowercase), not both.
+-- @param #string DMS The coordinate in DMS.
+-- @return #number The coordinate in decimal degrees. South and West are negative.
+function UTILS.LLDMSstringToDD(DMS)
+
+  -- Captures: sign, degrees, minutes, seconds, hemisphere.
+  local sign, degrees, minutes, seconds, hemisphere=DMS:match(
+    [[^%s*([+-]?)(%d+)%s*°%s*(%d+)%s*'%s*(%d+%.?%d*)%s*"%s*([NSEWnsew]?)%s*$]])
+
+  -- Colon format.
+  if not degrees then
+    sign, degrees, minutes, seconds, hemisphere=DMS:match(
+      [[^%s*([+-]?)(%d+):(%d+):(%d+%.?%d*)%s*([NSEWnsew]?)%s*$]])
+  end
+  assert(degrees and (sign=="" or hemisphere==""), string.format("UTILS.LLDMSstringToDD: Expected a DMS coordinate with an optional sign or hemisphere suffix, got %s.", tostring(DMS)))
+
+  local angle=tonumber(degrees)+tonumber(minutes)/60+tonumber(seconds)/3600
+
+  hemisphere=hemisphere:upper()
+  if sign=="-" or hemisphere=="S" or hemisphere=="W" then
+    angle=-angle
+  end
+
+  return angle
+end
+
 --[[acc:
 in DM: decimal point of minutes.
 In DMS: decimal point of seconds.

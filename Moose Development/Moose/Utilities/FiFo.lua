@@ -15,6 +15,24 @@
 
 -- Date: April 2022
 
+--- [Internal] Calls a condition function with its arguments followed by the object.
+-- @param #function Function The condition function.
+-- @param #table FunctionArguments (Optional) Arguments passed to the function before the object.
+-- @param #table Object The object passed as last argument.
+-- @return #boolean The result of the condition function.
+local function _CallConditionFunction( Function, FunctionArguments, Object )
+  local Arguments = {}
+  local n = 0
+  if FunctionArguments then
+    n = FunctionArguments.n or #FunctionArguments
+    for i = 1, n do
+      Arguments[i] = FunctionArguments[i]
+    end
+  end
+  Arguments[n + 1] = Object
+  return Function( unpack( Arguments, 1, n + 1 ) )
+end
+
 do
 --- FIFO class.
 -- @type FIFO
@@ -331,7 +349,7 @@ function FIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
       local Object = ObjectData.data
         self:T( {Object} )
         if Function then
-          if Function( unpack( FunctionArguments or {} ), Object ) == true then
+          if _CallConditionFunction( Function, FunctionArguments, Object ) == true then
             IteratorFunction( Object, unpack( Arg ) )
           end
         else
@@ -734,7 +752,7 @@ function LIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
       local Object = ObjectData.data
         self:T( {Object} )
         if Function then
-          if Function( unpack( FunctionArguments or {} ), Object ) == true then
+          if _CallConditionFunction( Function, FunctionArguments, Object ) == true then
             IteratorFunction( Object, unpack( Arg ) )
           end
         else

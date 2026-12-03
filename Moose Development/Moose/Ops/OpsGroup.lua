@@ -3452,7 +3452,7 @@ function OPSGROUP:RemoveWaypointByID(uid)
   return self
 end
 
---- Remove a waypoint.
+--- Remove a waypoint. A missing waypoint or the only remaining waypoint leaves the route unchanged.
 -- @param #OPSGROUP self
 -- @param #number wpindex Waypoint number.
 -- @return #OPSGROUP self
@@ -3460,8 +3460,12 @@ function OPSGROUP:RemoveWaypoint(wpindex)
 
   if self.waypoints then
 
-    -- The waypoitn to be removed.
+    -- The waypoint to be removed.
     local wp=self:GetWaypoint(wpindex)
+    if not wp then
+      self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%s as it does not exist! N=%d waypoints", tostring(wpindex), #self.waypoints))
+      return self
+    end
 
     -- Is this a temporary waypoint.
     local istemp=wp.temp or wp.detour or wp.astar or wp.missionUID
@@ -3475,14 +3479,8 @@ function OPSGROUP:RemoveWaypoint(wpindex)
       return self
     end
 
-    -- Check that wpindex is not larger than the number of waypoints in the table.
-    if wpindex>N then
-      self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%d as there are only N=%d waypoints!", wpindex, N))
-      return self
-    end
-
     -- Remove waypoint marker.
-    if wp and wp.marker then
+    if wp.marker then
       wp.marker:Remove()
     end
 

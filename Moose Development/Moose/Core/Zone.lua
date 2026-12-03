@@ -125,7 +125,7 @@ ZONE_BASE = {
   ZoneName = "",
   ZoneProbability = 1,
   DrawID=nil,
-  Color={},
+  Color=nil,
   ZoneID=nil,
   Properties={},
   Surface=nil,
@@ -246,8 +246,8 @@ end
 
 --- Returns the @{DCS#Vec3} of the zone.
 -- @param #ZONE_BASE self
--- @param DCS#Distance Height The height to add to the land height where the center of the zone is located.
--- @return DCS#Vec3 The Vec3 of the zone.
+-- @param DCS#Distance Height (Optional) The height in meters to add to the land height where the center of the zone is located. Default 0.
+-- @return DCS#Vec3 The Vec3 of the zone at land height plus the given height.
 function ZONE_BASE:GetVec3( Height )
   --self:F2( self.ZoneName )
 
@@ -255,7 +255,7 @@ function ZONE_BASE:GetVec3( Height )
 
   local Vec2 = self:GetVec2()
 
-  local Vec3 = { x = Vec2.x, y = Height and Height or land.getHeight( self:GetVec2() ), z = Vec2.y }
+  local Vec3 = { x = Vec2.x, y = land.getHeight( Vec2 ) + Height, z = Vec2.y }
 
   --self:T2( { Vec3 } )
 
@@ -693,6 +693,19 @@ end
   self.PartlyInside = state or not ( state == false )
   return self
   end
+
+--- (Internal) Check if a trigger object is in the zone.
+-- With PartlyInside set, a GROUP is inside as soon as any of its units is inside. Otherwise the coordinate of the object is checked.
+-- @param #ZONE_BASE self
+-- @param Wrapper.Controllable#CONTROLLABLE obj The object.
+-- @return #boolean If true, the object is in the zone.
+function ZONE_BASE:_IsTriggerObjectInZone(obj)
+  if self.PartlyInside and obj.ClassName == "GROUP" then
+    return obj:IsAnyInZone(self) and true or false
+  end
+  return self:IsCoordinateInZone(obj:GetCoordinate()) and true or false
+end
+
 --- (Internal) Check the assigned objects for being in/out of the zone
 -- @param #ZONE_BASE self
 -- @param #boolean fromstart If true, do the init of the objects
@@ -700,72 +713,67 @@ end
 function ZONE_BASE:_TriggerCheck(fromstart)
   --self:I("_TriggerCheck | FromStart = "..tostring(fromstart))
   local objectset = self.objectset or {}
+
+  -- The trigger state is kept per zone and object name, so that triggers of other zones with the same name do not interfere.
+  if fromstart or not self.TriggerStates then
+    self.TriggerStates = {}
+  end
+
   if fromstart then
     -- just earmark everyone in/out
     for _,_object in pairs(objectset) do
       local obj = _object -- Wrapper.Controllable#CONTROLLABLE
-      if not obj.TriggerInZone then 
-        obj.TriggerInZone = {}
-        obj.TriggerZoneDeadNotification = false 
-      end
-      if obj and obj:IsAlive() and self:IsCoordinateInZone(obj:GetCoordinate()) then
-        obj.TriggerInZone[self.ZoneName] = true
+      local state = { InZone = false, DeadNotification = false }
+      self.TriggerStates[obj:GetName()] = state
+      if obj:IsAlive() and self:_IsTriggerObjectInZone(obj) then
+        state.InZone = true
         self.ObjectsInZone = true
-      else
-        obj.TriggerInZone[self.ZoneName] = false
       end
-      --self:I("Object "..obj:GetName().." is in zone = "..tostring(obj.TriggerInZone[self.ZoneName]))
+      --self:I("Object "..obj:GetName().." is in zone = "..tostring(state.InZone))
     end
   else
     -- Check for changes
     local objcount = 0
     for _,_object in pairs(objectset) do
       local obj = _object -- Wrapper.Controllable#CONTROLLABLE
-      if obj and obj:IsAlive() then
-        if not obj.TriggerInZone then
-          -- has not been tagged previously - wasn't in set!
-          obj.TriggerInZone = {}
-        end
-        if not obj.TriggerInZone[self.ZoneName] then
-          -- has not been tagged previously - wasn't in set!
-          obj.TriggerInZone[self.ZoneName] = false
-        end
+      local ObjectName = obj:GetName()
+      if not self.TriggerStates[ObjectName] then
+        -- has not been tagged previously - wasn't in set!
+        self.TriggerStates[ObjectName] = { InZone = false, DeadNotification = false }
+      end
+      local state = self.TriggerStates[ObjectName]
+      if obj:IsAlive() then
         -- is obj in zone?
-        local inzone
-        if self.PartlyInside and obj.ClassName == "GROUP" then
-            inzone = obj:IsAnyInZone(self)                     -- TRUE if any unit is inside
-        else
-            inzone = self:IsCoordinateInZone(obj:GetCoordinate()) -- original barycentre test
-        end
+        local inzone = self:_IsTriggerObjectInZone(obj)
         --self:I("Object "..obj:GetName().." is in zone: "..tostring(inzone))
-        if inzone and obj.TriggerInZone[self.ZoneName] then
+        if inzone and state.InZone then
           -- just count
           objcount = objcount + 1
           self.ObjectsInZone = true
-          obj.TriggerZoneDeadNotification = false
+          state.DeadNotification = false
         end
-        if inzone and not obj.TriggerInZone[self.ZoneName] then
+        if inzone and not state.InZone then
           -- wasn't in zone before
           --self:I("Newly entered")
           self:__EnteredZone(0.5,obj)
-          obj.TriggerInZone[self.ZoneName] = true
+          state.InZone = true
           objcount = objcount + 1
           self.ObjectsInZone = true
-          obj.TriggerZoneDeadNotification = false
-        elseif (not inzone) and obj.TriggerInZone[self.ZoneName] then
+          state.DeadNotification = false
+        elseif (not inzone) and state.InZone then
           -- has left the zone
           --self:I("Newly left")
           self:__LeftZone(0.5,obj)
-          obj.TriggerInZone[self.ZoneName] = false
+          state.InZone = false
         else
           --self:I("Not left or not entered, or something went wrong!")
         end
       else
         -- object dead
-        if not obj.TriggerZoneDeadNotification == true then
-          obj.TriggerInZone = nil
+        if not state.DeadNotification then
+          state.InZone = false
           self:__ObjectDead(0.5,obj)
-          obj.TriggerZoneDeadNotification = true
+          state.DeadNotification = true
         end
       end
     end
@@ -1589,17 +1597,18 @@ function ZONE_RADIUS:GetRandomClearZoneCoordinate(PosRadius, NumPositions)
 end
 
 --- Returns a random Vec2 location within the zone.
+-- The points are distributed uniformly over the area of the ring between the inner and outer distance from the center.
 -- @param #ZONE_RADIUS self
--- @param #number inner (Optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (Optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0. Values larger than `outer` are limited to `outer`.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
 -- @param #table surfacetypes (Optional) Table of surface types. Can also be a single surface type. We will try max 100 times to find the right type!
 -- @return DCS#Vec2 The random location within the zone.
 function ZONE_RADIUS:GetRandomVec2(inner, outer, surfacetypes)
 
   local Vec2 = self:GetVec2()
-  local _inner = inner or 0
   local _outer = outer or self:GetRadius()
-  
+  local _inner = math.min(inner or 0, _outer)
+
   math.random()
   math.random()
   math.random()
@@ -1608,12 +1617,11 @@ function ZONE_RADIUS:GetRandomVec2(inner, outer, surfacetypes)
     surfacetypes={surfacetypes}
   end
 
+  -- Draw the squared distance uniformly, so that the points are uniform over the area and not clustered at the center.
   local function _getpoint()
-    local point = {}
     local angle = math.random() * math.pi * 2
-    point.x = Vec2.x + math.cos(angle) * math.random(_inner, _outer)
-    point.y = Vec2.y + math.sin(angle) * math.random(_inner, _outer)
-    return point
+    local distance = math.sqrt(_inner * _inner + math.random() * (_outer * _outer - _inner * _inner))
+    return { x = Vec2.x + math.cos(angle) * distance, y = Vec2.y + math.sin(angle) * distance }
   end
 
   local function _checkSurface(point)
@@ -1647,7 +1655,7 @@ end
 --- Returns a @{Core.Point#COORDINATE} object reflecting a random 2D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number outer (optional) Maximal distance from the center of the zone. Default is the radius of the zone.
 -- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
 function ZONE_RADIUS:GetRandomPointVec2( inner, outer )
   --self:F( self.ZoneName, inner, outer )
@@ -1659,26 +1667,23 @@ function ZONE_RADIUS:GetRandomPointVec2( inner, outer )
   return PointVec2
 end
 
---- Returns Returns a random Vec3 location within the zone.
+--- Returns a random Vec3 location at land height within the zone.
 -- @param #ZONE_RADIUS self
--- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
 -- @return DCS#Vec3 The random location within the zone.
 function ZONE_RADIUS:GetRandomVec3( inner, outer )
-  --self:F( self.ZoneName, inner, outer )
 
   local Vec2 = self:GetRandomVec2( inner, outer )
 
-  --self:T3( { x = Vec2.x, y = self.y, z = Vec2.y } )
-
-  return { x = Vec2.x, y = self.y, z = Vec2.y }
+  return { x = Vec2.x, y = land.getHeight( Vec2 ), z = Vec2.y }
 end
 
 
 --- Returns a @{Core.Point#COORDINATE} object reflecting a random 3D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec3 table.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number outer (optional) Maximal distance from the center of the zone. Default is the radius of the zone.
 -- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
 function ZONE_RADIUS:GetRandomPointVec3( inner, outer )
   --self:F( self.ZoneName, inner, outer )
@@ -1694,7 +1699,7 @@ end
 --- Returns a @{Core.Point#COORDINATE} object reflecting a random 3D location within the zone.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0 m.
--- @param #number outer (Optional) Maximal distance from the outer edge of the zone in meters. Default is the radius of the zone.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
 -- @param #table surfacetypes (Optional) Table of surface types. Can also be a single surface type. We will try max 100 times to find the right type!
 -- @return Core.Point#COORDINATE The random coordinate.
 function ZONE_RADIUS:GetRandomCoordinate(inner, outer, surfacetypes)
@@ -1710,8 +1715,8 @@ end
 -- Does not find statics you might have placed there. **Note** This might be quite CPU intensive, use with care.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0m.
--- @param #number outer (Optional) Maximal distance from the outer edge of the zone in meters. Default is the radius of the zone.
--- @param #number distance (Optional) Minimum distance from any building coordinate. Defaults to 100m.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
+-- @param #number distance (Optional) Minimum 2D distance in meters from any building coordinate. Defaults to 100m. The first search also keeps outside the bounding radius of each building. If that fails, a second search uses only the minimum distance.
 -- @param #boolean markbuildings (Optional) Place markers on found buildings (if any).
 -- @param #boolean markfinal (Optional) Place marker on the final coordinate (if any).
 -- @return Core.Point#COORDINATE The random coordinate or `nil` if cannot be found in 1000 iterations.
@@ -1749,7 +1754,8 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
           end
           buildings[#buildings+1] = scenery:GetCoordinate()
           local bradius = scenery:GetBoundingRadius() or dist
-          local bzone = ZONE_RADIUS:New("Building-"..math.random(1,100000),scenery:GetVec2(),bradius,false)
+          -- Helper zone only, it is not registered in the database.
+          local bzone = ZONE_RADIUS:New("Building-"..math.random(1,100000),scenery:GetVec2(),bradius,true)
           buildingzones[#buildingzones+1] = bzone
           --bzone:DrawZone(-1,{1,0,0},Alpha,FillColor,FillAlpha,1,ReadOnly)
          end
@@ -1770,8 +1776,10 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
     found = true
     for _,_coord in pairs (buildingzones) do
       local zone = _coord -- Core.Zone#ZONE_RADIUS
-      -- keep >50m dist from buildings
-      if zone:IsPointVec2InZone(rcoord) then
+      -- Keep outside the bounding radius of the building and at least the minimum distance from it.
+      local zvec2 = zone:GetVec2()
+      local dx, dy = rcoord.x - zvec2.x, rcoord.z - zvec2.y
+      if math.sqrt(dx * dx + dy * dy) < math.max(zone:GetRadius(), dist) then
         found = false
         break
       end
@@ -1786,19 +1794,15 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
   end
 
   if not found then
-    -- max 1000 tries
-    local rcoord = nil
-    local found = true
-    local iterations = 0
-
+    -- Fallback: keep a minimum distance to the building coordinates. max 1000 tries
     for i=1,1000 do
       iterations = iterations + 1
       rcoord = self:GetRandomCoordinate(inner,outer)
       found = true
       for _,_coord in pairs (buildings) do
         local coord = _coord -- Core.Point#COORDINATE
-        -- keep >50m dist from buildings
-        if coord:Get3DDistance(rcoord) < dist then
+        -- Keep at least the minimum distance from the building.
+        if coord:Get2DDistance(rcoord) < dist then
           found = false
         end
       end
@@ -2022,29 +2026,6 @@ function ZONE_UNIT:GetVec2()
   return nil
 end
 
---- Returns a random location within the zone.
--- @param #ZONE_UNIT self
--- @return DCS#Vec2 The random location within the zone.
-function ZONE_UNIT:GetRandomVec2()
-  --self:F( self.ZoneName )
-
-  local RandomVec2 = {}
-  --local Vec2 = self.ZoneUNIT:GetVec2()  -- FF: This does not take care of the new offset feature!
-  local Vec2 = self:GetVec2()
-
-  if not Vec2 then
-    Vec2 = self.LastVec2
-  end
-
-  local angle = math.random() * math.pi*2;
-  RandomVec2.x = Vec2.x + math.cos( angle ) * math.random() * self:GetRadius();
-  RandomVec2.y = Vec2.y + math.sin( angle ) * math.random() * self:GetRadius();
-
-  --self:T( { RandomVec2 } )
-
-  return RandomVec2
-end
-
 --- Returns the @{DCS#Vec3} of the ZONE_UNIT.
 -- @param #ZONE_UNIT self
 -- @param DCS#Distance Height The height to add to the land height where the center of the zone is located.
@@ -2132,38 +2113,6 @@ function ZONE_GROUP:UpdateFromGroup(Group)
   return self
 end
 
---- Returns a random location within the zone of the @{Wrapper.Group}.
--- @param #ZONE_GROUP self
--- @return DCS#Vec2 The random location of the zone based on the @{Wrapper.Group} location.
-function ZONE_GROUP:GetRandomVec2()
-  --self:F( self.ZoneName )
-
-  local Point = {}
-  local Vec2 = self._.ZoneGROUP:GetVec2()
-
-  local angle = math.random() * math.pi*2;
-  Point.x = Vec2.x + math.cos( angle ) * math.random() * self:GetRadius();
-  Point.y = Vec2.y + math.sin( angle ) * math.random() * self:GetRadius();
-
-  --self:T( { Point } )
-
-  return Point
-end
-
---- Returns a @{Core.Point#COORDINATE} object reflecting a random 2D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
--- @param #ZONE_GROUP self
--- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
--- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
-function ZONE_GROUP:GetRandomPointVec2( inner, outer )
-  --self:F( self.ZoneName, inner, outer )
-
-  local PointVec2 = COORDINATE:NewFromVec2( self:GetRandomVec2() )
-
-  --self:T3( { PointVec2 } )
-
-  return PointVec2
-end
 
 
 --- Ported from https://github.com/nielsvaes/CCMOOSE/blob/master/Moose%20Development/Moose/Shapes/Triangle.lua
@@ -2273,16 +2222,17 @@ function _ZONE_TRIANGLE:Draw(Coalition, Color, Alpha, FillColor, FillAlpha, Line
     return self.DrawID
 end
 
---- Draw the triangle
+--- Fill the triangle on the F10 map.
+-- The triangle does not keep the mark ID. The caller manages it, e.g. ZONE_POLYGON_BASE:ReFill().
 -- @param #_ZONE_TRIANGLE self
--- @return #table of draw IDs
+-- @param #number Coalition (Optional) Coalition: All=-1, Neutral=0, Red=1, Blue=2. Default -1=All.
+-- @param #table FillColor RGB fill color table {r, g, b}.
+-- @param #number FillAlpha Fill transparency [0,1].
+-- @param #boolean ReadOnly (Optional) Not used.
+-- @return #number Mark ID of the fill.
 function _ZONE_TRIANGLE:Fill(Coalition, FillColor, FillAlpha, ReadOnly)
     Coalition=Coalition or -1
-    FillColor = FillColor
-    FillAlpha = FillAlpha
-    local newID = self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
-    self.DrawID[#self.DrawID+1] = newID
-    return self.DrawID
+    return self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
 end
 
 
@@ -2346,20 +2296,52 @@ function ZONE_POLYGON_BASE:New( ZoneName, PointsArray )
   --self:F( { ZoneName, PointsArray } )
 
   if PointsArray then
+    self:_SetPolygon(PointsArray)
+  end
 
-    self._.Polygon = {}
+  return self
+end
 
-    for i = 1, #PointsArray do
-      self._.Polygon[i] = {}
-      self._.Polygon[i].x = PointsArray[i].x
-      self._.Polygon[i].y = PointsArray[i].y
+--- (Internal) Set the vertices of the polygon and update its triangles and surface area.
+-- Consecutive duplicate points, including a last point equal to the first one, are removed, because they break the triangulation.
+-- @param #ZONE_POLYGON_BASE self
+-- @param #table Points List of the points. Each point is a DCS#Vec2, or a DCS#Vec3 if `IsVec3` is true.
+-- @param #boolean IsVec3 (Optional) If true, the points are DCS#Vec3 and their z coordinate is used.
+-- @return #ZONE_POLYGON_BASE self
+function ZONE_POLYGON_BASE:_SetPolygon(Points, IsVec3)
+
+  local polygon = {}
+
+  for i = 1, #Points do
+    local x = Points[i].x
+    local y = IsVec3 and Points[i].z or Points[i].y
+    local last = polygon[#polygon]
+    if not (last and last.x == x and last.y == y) then
+      polygon[#polygon + 1] = { x = x, y = y }
     end
+  end
 
-    -- triangulate the polygon so we can work with it
-    self._Triangles = self:_Triangulate()
-    -- set the polygon's surface area
-    self.SurfaceArea = self:_CalculateSurfaceArea()
+  -- A closed point list repeats the first point at the end.
+  local first, last = polygon[1], polygon[#polygon]
+  if #polygon > 1 and first.x == last.x and first.y == last.y then
+    polygon[#polygon] = nil
+  end
 
+  self._.Polygon = polygon
+
+  -- Triangulate the polygon so we can work with it and set its surface area.
+  self._Triangles = self:_Triangulate()
+  self.SurfaceArea = self:_CalculateSurfaceArea()
+
+  -- The triangles do not cover the polygon if it is self-intersecting or the triangulation found no ear.
+  local area = 0
+  for i = 1, #polygon do
+    local j = i % #polygon + 1
+    area = area + polygon[i].x * polygon[j].y - polygon[j].x * polygon[i].y
+  end
+  area = math.abs(area) / 2
+  if math.abs(self.SurfaceArea - area) > 1e-6 * area then
+    self:E(string.format("ZONE_POLYGON %s: triangulation covers %.1f of %.1f m2. Check the polygon for crossing edges.", tostring(self.ZoneName), self.SurfaceArea, area))
   end
 
   return self
@@ -2458,20 +2440,7 @@ end
 -- @param #ZONE_POLYGON_BASE.ListVec2 Vec2Array An array of @{DCS#Vec2}, forming a polygon.
 -- @return #ZONE_POLYGON_BASE self
 function ZONE_POLYGON_BASE:UpdateFromVec2(Vec2Array)
-
-  self._.Polygon = {}
-
-  for i=1,#Vec2Array do
-    self._.Polygon[i] = {}
-    self._.Polygon[i].x=Vec2Array[i].x
-    self._.Polygon[i].y=Vec2Array[i].y
-  end
-
-  -- triangulate the polygon so we can work with it
-  self._Triangles = self:_Triangulate()
-  -- set the polygon's surface area
-  self.SurfaceArea = self:_CalculateSurfaceArea()
-  return self
+  return self:_SetPolygon(Vec2Array)
 end
 
 --- Update polygon points with an array of @{DCS#Vec3}.
@@ -2479,20 +2448,7 @@ end
 -- @param #ZONE_POLYGON_BASE.ListVec3 Vec2Array An array of @{DCS#Vec3}, forming a polygon.
 -- @return #ZONE_POLYGON_BASE self
 function ZONE_POLYGON_BASE:UpdateFromVec3(Vec3Array)
-
-  self._.Polygon = {}
-
-  for i=1,#Vec3Array do
-    self._.Polygon[i] = {}
-    self._.Polygon[i].x=Vec3Array[i].x
-    self._.Polygon[i].y=Vec3Array[i].z
-  end
-
-  -- triangulate the polygon so we can work with it
-  self._Triangles = self:_Triangulate()
-  -- set the polygon's surface area
-  self.SurfaceArea = self:_CalculateSurfaceArea()
-  return self
+  return self:_SetPolygon(Vec3Array, true)
 end
 
 --- Calculates the surface area of the polygon. The surface area is the sum of the areas of the triangles that make up the polygon.
@@ -2732,21 +2688,18 @@ function ZONE_POLYGON_BASE:ReFill(Color,Alpha)
   local coalition = self:GetDrawCoalition() or -1
   -- undraw if already filled
   if #self.FillTriangles > 0 then
-    for _, triangle in pairs(self._Triangles) do
-      triangle:UndrawZone()
-    end
-    -- remove mark IDs
+    -- remove the fill marks and their IDs
     for _,_value in pairs(self.FillTriangles) do
+      UTILS.RemoveMark(_value)
       table.remove_by_value(self.DrawID, _value)
     end
-    self.FillTriangles = nil
     self.FillTriangles = {}
   end
-  -- refill
+  -- refill, keeping the fill mark ID of each triangle
   for _,triangle in pairs(self._Triangles) do
-      local draw_ids = triangle:Fill(coalition,color,alpha,nil)
-      self.FillTriangles = draw_ids
-      table.combine(self.DrawID, draw_ids)
+      local newID = triangle:Fill(coalition,color,alpha,nil)
+      self.FillTriangles[#self.FillTriangles+1] = newID
+      self.DrawID[#self.DrawID+1] = newID
   end
   return self
 end
@@ -2819,9 +2772,11 @@ function ZONE_POLYGON_BASE:GetRadius()
 end
 
 --- Get the smallest circular zone encompassing all points of the polygon zone.
+-- Without a name, the circle is an unregistered helper zone with the name of the polygon zone.
+-- It is not registered, because it would replace the polygon zone in running SET_ZONE objects, while the database keeps the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone.
--- @param #boolean DoNotRegisterZone (Optional) If `true`, zone is not registered.
+-- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone. Only a zone with its own name is registered.
+-- @param #boolean DoNotRegisterZone (Optional) If `true`, a zone with its own name is not registered either.
 -- @return #ZONE_RADIUS The circular zone.
 function ZONE_POLYGON_BASE:GetZoneRadius(ZoneName, DoNotRegisterZone)
 
@@ -2829,16 +2784,18 @@ function ZONE_POLYGON_BASE:GetZoneRadius(ZoneName, DoNotRegisterZone)
 
   local radius=self:GetRadius()
 
-  local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName, center, radius, DoNotRegisterZone)
+  local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName, center, radius, DoNotRegisterZone or ZoneName==nil)
 
   return zone
 end
 
 
 --- Get the smallest rectangular zone encompassing all points points of the polygon zone.
+-- Without a name, the rectangle is an unregistered helper zone with the name of the polygon zone.
+-- It is not registered, because it would replace the polygon zone in running SET_ZONE objects, while the database keeps the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone.
--- @param #boolean DoNotRegisterZone (Optional) If `true`, zone is not registered.
+-- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone. Only a zone with its own name is registered.
+-- @param #boolean DoNotRegisterZone (Optional) If `true`, a zone with its own name is not registered either.
 -- @return #ZONE_POLYGON The rectangular zone.
 function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName, DoNotRegisterZone)
 
@@ -2847,14 +2804,23 @@ function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName, DoNotRegisterZone)
   local vec2={x=vec1.x, y=vec3.y}
   local vec4={x=vec3.x, y=vec1.y}
 
-  local zone=ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName, {vec1, vec2, vec3, vec4})
+  local points={vec1, vec2, vec3, vec4}
+
+  local zone=nil --#ZONE_POLYGON
+  if ZoneName and not DoNotRegisterZone then
+    zone=ZONE_POLYGON:NewFromPointsArray(ZoneName, points)
+  else
+    zone=BASE:Inherit(ZONE_POLYGON, ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName, points))
+  end
 
   return zone
 end
 
 --- Remove junk inside the zone. Due to DCS limitations, this works only for rectangular zones. So we get the smallest rectangular zone encompassing all points points of the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #number Height (Optional) Height of the box in meters. Default 1000.
+-- The box reaches from `Height` below the lowest to `Height` above the highest land height at the vertices and the center of the zone.
+-- @param #ZONE_POLYGON_BASE self
+-- @param #number Height (Optional) Vertical margin in meters below and above the land height. Default 1000.
 -- @return #number Number of removed objects.
 function ZONE_POLYGON_BASE:RemoveJunk(Height)
 
@@ -2862,17 +2828,23 @@ function ZONE_POLYGON_BASE:RemoveJunk(Height)
 
   local vec2SW, vec2NE=self:GetBoundingVec2()
 
-  local vec3SW={x=vec2SW.x, y=-Height, z=vec2SW.y} --DCS#Vec3
-  local vec3NE={x=vec2NE.x, y= Height, z=vec2NE.y} --DCS#Vec3
+  -- Align the box with the terrain, so that it also covers zones on high ground.
+  local hmin=land.getHeight(self:GetVec2())
+  local hmax=hmin
+  for _,vec2 in pairs(self._.Polygon) do
+    local h=land.getHeight(vec2)
+    hmin=math.min(hmin, h)
+    hmax=math.max(hmax, h)
+  end
 
-  --local coord1=COORDINATE:NewFromVec3(vec3SW):MarkToAll("SW")
-  --local coord1=COORDINATE:NewFromVec3(vec3NE):MarkToAll("NE")
+  local vec3SW={x=vec2SW.x, y=hmin-Height, z=vec2SW.y} --DCS#Vec3
+  local vec3NE={x=vec2NE.x, y=hmax+Height, z=vec2NE.y} --DCS#Vec3
 
   local volume = {
     id = world.VolumeType.BOX,
     params = {
       min=vec3SW,
-      max=vec3SW
+      max=vec3NE
     }
   }
 
@@ -2999,24 +2971,23 @@ end
 function ZONE_POLYGON_BASE:GetRandomVec2()
     -- make sure we assign weights to the triangles based on their surface area, otherwise
     -- we'll be more likely to generate random points in smaller triangles
-    
-    math.random()
-    math.random()
-    math.random()
-    
-    local weights = {}
-    for _, triangle in pairs(self._Triangles) do
-        weights[triangle] = triangle.SurfaceArea / self.SurfaceArea
-    end
 
-    local random_weight = math.random()
-    local accumulated_weight = 0
-    for triangle, weight in pairs(weights) do
-        accumulated_weight = accumulated_weight + weight
-        if accumulated_weight >= random_weight then
+    math.random()
+    math.random()
+    math.random()
+
+    local random_area = math.random() * self.SurfaceArea
+    local accumulated_area = 0
+    for _, triangle in ipairs(self._Triangles) do
+        accumulated_area = accumulated_area + triangle.SurfaceArea
+        if accumulated_area >= random_area then
             return triangle:GetRandomVec2()
         end
     end
+
+    -- Rounding can leave the accumulated area slightly below the random area.
+    local triangle = self._Triangles[#self._Triangles]
+    return triangle and triangle:GetRandomVec2() or nil
 end
 
 --- Return a @{Core.Point#COORDINATE} object representing a random 2D point at landheight within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
@@ -3251,11 +3222,11 @@ end
 --- Constructor to create a ZONE_POLYGON instance, taking the name of a drawing made with the draw tool in the Mission Editor.
 -- @param #ZONE_POLYGON self
 -- @param #string DrawingName The name of the drawing in the Mission Editor
--- @return #ZONE_POLYGON self
+-- @return #ZONE_POLYGON self, or `nil` if the mission has no closed line or polygon drawing with this name.
 function ZONE_POLYGON:NewFromDrawing(DrawingName)
     local points = {}
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    for _, layer in pairs(env.mission.drawings and env.mission.drawings.layers or {}) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == DrawingName then
                 if (object["primitiveType"] == "Line" and object["closed"] == true) or (object["polygonMode"] == "free") then
                     -- points for the drawings are saved in local space, so add the object's map x and y coordinates to get
@@ -3303,6 +3274,12 @@ function ZONE_POLYGON:NewFromDrawing(DrawingName)
             end
         end
     end
+    -- Do not create a zone without geometry, e.g. for a missing drawing or an unsupported drawing type.
+    if #points < 3 then
+        BASE:E(string.format("ZONE_POLYGON: No closed line or polygon drawing with the name %s and at least 3 points found in the mission.", tostring(DrawingName)))
+        return nil
+    end
+
     local self = BASE:Inherit(self, ZONE_POLYGON_BASE:New(DrawingName, points))
     _EVENTDISPATCHER:CreateEventNewZone(self)
     return self
@@ -3862,8 +3839,12 @@ do -- ZONE_ELASTIC
       return {}
     end
 
+    -- The monotone chain needs the points sorted by x and then by y.
     table.sort(pl, function(left,right)
-      return left.x < right.x
+      if left.x ~= right.x then
+        return left.x < right.x
+      end
+      return left.y < right.y
     end)
 
     local h = {}
@@ -3913,7 +3894,6 @@ end
 -- @field #ZONE_OVAL
 ZONE_OVAL = {
     ClassName = "OVAL",
-    ZoneName="",
     MajorAxis = nil,
     MinorAxis = nil,
     Angle = 0,
@@ -3925,9 +3905,9 @@ ZONE_OVAL = {
 -- @param #ZONE_OVAL self
 -- @param #string name Name of the zone.
 -- @param #table vec2 The center point of the oval
--- @param #number major_axis The major axis of the oval
--- @param #number minor_axis The minor axis of the oval
--- @param #number angle The angle of the oval
+-- @param #number major_axis The major semi-axis of the oval in meters. At angle 0 it points north.
+-- @param #number minor_axis The minor semi-axis of the oval in meters.
+-- @param #number angle (Optional) Rotation of the oval in degrees, clockwise from north. Default 0.
 -- @return #ZONE_OVAL The new oval
 function ZONE_OVAL:New(name, vec2, major_axis, minor_axis, angle)
 
@@ -3939,7 +3919,8 @@ function ZONE_OVAL:New(name, vec2, major_axis, minor_axis, angle)
     self.MinorAxis = minor_axis
     self.Angle = angle or 0
 
-    _DATABASE:AddZone(name, self)
+    -- Zone objects are added to the _DATABASE and running SET_ZONE objects.
+    _EVENTDISPATCHER:CreateEventNewZone(self)
 
     return self
 end
@@ -3948,24 +3929,32 @@ end
 --- ported from https://github.com/nielsvaes/CCMOOSE/blob/master/Moose%20Development/Moose/Shapes/Oval.lua
 -- @param #ZONE_OVAL self
 -- @param #string DrawingName The name of the drawing in the Mission Editor
--- @return #ZONE_OVAL self
+-- @return #ZONE_OVAL self, or `nil` if the mission has no oval drawing with this name.
 function ZONE_OVAL:NewFromDrawing(DrawingName)
-    self = BASE:Inherit(self, ZONE_BASE:New(DrawingName))
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
-            if string.find(object["name"], DrawingName, 1, true) then
-                if object["polygonMode"] == "oval" then
-                    self.CenterVec2 = { x = object["mapX"], y = object["mapY"] }
-                    self.MajorAxis = object["r1"]
-                    self.MinorAxis = object["r2"]
-                    self.Angle = object["angle"]
 
-                end
+    -- Find the oval drawing first, so that no zone without geometry is created.
+    local oval = nil
+    for _, layer in pairs(env.mission.drawings and env.mission.drawings.layers or {}) do
+        for _, object in pairs(layer["objects"] or {}) do
+            if object["name"] == DrawingName and object["polygonMode"] == "oval" then
+                oval = object
             end
         end
     end
 
-    _DATABASE:AddZone(DrawingName, self)
+    if not oval then
+        BASE:E(string.format("ZONE_OVAL: No oval drawing with the name %s found in the mission.", tostring(DrawingName)))
+        return nil
+    end
+
+    self = BASE:Inherit(self, ZONE_BASE:New(DrawingName))
+    self.CenterVec2 = { x = oval["mapX"], y = oval["mapY"] }
+    self.MajorAxis = oval["r1"]
+    self.MinorAxis = oval["r2"]
+    self.Angle = oval["angle"] or 0
+
+    -- Zone objects are added to the _DATABASE and running SET_ZONE objects.
+    _EVENTDISPATCHER:CreateEventNewZone(self)
 
     return self
 end
@@ -3986,7 +3975,7 @@ end
 
 --- Gets the angle of the oval.
 -- @param #ZONE_OVAL self
--- @return #number The angle of the oval
+-- @return #number The rotation of the oval in degrees, clockwise from north.
 function ZONE_OVAL:GetAngle()
     return self.Angle
 end
@@ -4000,28 +3989,33 @@ end
 
 --- Checks if a point is contained within the oval.
 -- @param #ZONE_OVAL self
--- @param #table point The point to check
--- @return #boolean True if the point is contained, false otherwise
+-- @param DCS#Vec2 vec2 The point to check.
+-- @return #boolean True if the point is contained, false otherwise.
 function ZONE_OVAL:IsVec2InZone(vec2)
-    local cos, sin = math.cos, math.sin
+    if not vec2 then return false end
+    local angle = math.rad(self.Angle)
+    local cos, sin = math.cos(angle), math.sin(angle)
     local dx = vec2.x - self.CenterVec2.x
     local dy = vec2.y - self.CenterVec2.y
-    local rx = dx * cos(self.Angle) + dy * sin(self.Angle)
-    local ry = -dx * sin(self.Angle) + dy * cos(self.Angle)
+    local rx = dx * cos + dy * sin
+    local ry = -dx * sin + dy * cos
     return rx * rx / (self.MajorAxis * self.MajorAxis) + ry * ry / (self.MinorAxis * self.MinorAxis) <= 1
 end
 
---- Calculates the bounding box of the oval. The bounding box is the smallest rectangle that contains the oval.
+--- Calculates the bounding box of the oval. The bounding box is the smallest axis-aligned rectangle that contains the rotated oval.
 -- @param #ZONE_OVAL self
--- @return #table The bounding box of the oval
+-- @return #ZONE_BASE.BoundingSquare The bounding box of the oval.
 function ZONE_OVAL:GetBoundingSquare()
-    local min_x = self.CenterVec2.x - self.MajorAxis
-    local min_y = self.CenterVec2.y - self.MinorAxis
-    local max_x = self.CenterVec2.x + self.MajorAxis
-    local max_y = self.CenterVec2.y + self.MinorAxis
+    local angle = math.rad(self.Angle)
+    local a, b = self.MajorAxis, self.MinorAxis
+    local half_x = math.sqrt((a * math.cos(angle)) ^ 2 + (b * math.sin(angle)) ^ 2)
+    local half_y = math.sqrt((a * math.sin(angle)) ^ 2 + (b * math.cos(angle)) ^ 2)
 
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        x1 = self.CenterVec2.x - half_x,
+        y1 = self.CenterVec2.y - half_y,
+        x2 = self.CenterVec2.x + half_x,
+        y2 = self.CenterVec2.y + half_y,
     }
 end
 
@@ -4033,11 +4027,12 @@ function ZONE_OVAL:PointsOnEdge(num_points)
     num_points = num_points or 40
     local points = {}
     local dtheta = 2 * math.pi / num_points
+    local angle = math.rad(self.Angle)
 
     for i = 0, num_points - 1 do
         local theta = i * dtheta
-        local x = self.CenterVec2.x + self.MajorAxis * math.cos(theta) * math.cos(self.Angle) - self.MinorAxis * math.sin(theta) * math.sin(self.Angle)
-        local y = self.CenterVec2.y + self.MajorAxis * math.cos(theta) * math.sin(self.Angle) + self.MinorAxis * math.sin(theta) * math.cos(self.Angle)
+        local x = self.CenterVec2.x + self.MajorAxis * math.cos(theta) * math.cos(angle) - self.MinorAxis * math.sin(theta) * math.sin(angle)
+        local y = self.CenterVec2.y + self.MajorAxis * math.cos(theta) * math.sin(angle) + self.MinorAxis * math.sin(theta) * math.cos(angle)
         table.insert(points, {x = x, y = y})
     end
 
@@ -4074,7 +4069,7 @@ end
 -- @param #ZONE_OVAL self
 -- @return Core.Point#COORDINATE The COORDINATE coordinates.
 function ZONE_OVAL:GetRandomPointVec3()
-    return COORDINATE:NewFromVec3(self:GetRandomVec2())
+    return COORDINATE:NewFromVec2(self:GetRandomVec2())
 end
 
 --- Draw the zone on the F10 map.
@@ -4119,8 +4114,14 @@ function ZONE_OVAL:DrawZone(Coalition, Color, Alpha, FillColor, FillAlpha, LineT
     -- doesn't seem to fill in the shape for an n-sided polygon
     self:SetFillColor(FillColor, FillAlpha)
 
-    self.DrawPoly = ZONE_POLYGON:NewFromPointsArray(self.ZoneName, self:PointsOnEdge(80))
+    -- Remove a previous drawing, because the drawing polygon is replaced.
+    self:UndrawZone()
+
+    -- The polygon is only used for drawing, so it is not registered as a zone.
+    self.DrawPoly = ZONE_POLYGON_BASE:New(self.ZoneName, self:PointsOnEdge(80))
     self.DrawPoly:DrawZone(Coalition, Color, Alpha, FillColor, FillAlpha, LineType)
+
+    return self
 end
 
 --- Remove drawing from F10 map
@@ -4212,21 +4213,6 @@ do -- ZONE_AIRBASE
     --self:T( { ZoneVec2 } )
 
     return ZoneVec2
-  end
-
-  --- Returns a @{Core.Point#COORDINATE} object reflecting a random 2D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
-  -- @param #ZONE_AIRBASE self
-  -- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
-  -- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
-  -- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
-  function ZONE_AIRBASE:GetRandomPointVec2( inner, outer )
-    --self:F( self.ZoneName, inner, outer )
-
-    local PointVec2 = COORDINATE:NewFromVec2( self:GetRandomVec2() )
-
-    --self:T3( { PointVec2 } )
-
-    return PointVec2
   end
 
 end
