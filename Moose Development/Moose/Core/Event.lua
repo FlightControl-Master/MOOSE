@@ -1536,10 +1536,10 @@ function EVENT:onEvent( Event )
         Event.ZoneName = Event.zone.ZoneName
       end
 
-      -- Priority order.
+      -- Priority order. Priorities run from 1 to 10 (see BASE:SetEventPriority), reversed for events with Order -1.
       local PriorityOrder = EventMeta.Order
-      local PriorityBegin = PriorityOrder == -1 and 5 or 1
-      local PriorityEnd   = PriorityOrder == -1 and 1 or 5
+      local PriorityBegin = PriorityOrder == -1 and 10 or 1
+      local PriorityEnd   = PriorityOrder == -1 and 1 or 10
 
       for EventPriority = PriorityBegin, PriorityEnd, PriorityOrder do
 
