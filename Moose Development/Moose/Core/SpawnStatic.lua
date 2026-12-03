@@ -35,7 +35,7 @@
 -- @image Core_Spawnstatic.JPG
 
 --- @type SPAWNSTATIC
--- @field #string SpawnTemplatePrefix Name of the template group.
+-- @field #string SpawnTemplatePrefix Prefix used to generate automatic static names.
 -- @field #number CountryID Country ID.
 -- @field #number CoalitionID Coalition ID.
 -- @field #number CategoryID Category ID.
@@ -61,10 +61,10 @@
 -- Through creating a copy of an existing static object template as defined in the Mission Editor (ME), SPAWNSTATIC can retireve the properties of the defined static object template (like type, category etc),
 -- and "copy" these properties to create a new static object and place it at the desired coordinate.
 --
--- New spawned @{Wrapper.Static}s get the given name when a new name is provided at the Spawn method. The name is only used for this spawn.
--- By default, spawned @{Wrapper.Static}s will follow a naming convention at run-time:
+-- An explicit `NewName` applies to a single spawn. Otherwise each SPAWNSTATIC instance appends its own counter to the prefix, as in `Tent#00001`.
+-- The prefix defaults to the template name or to the static type when using @{#SPAWNSTATIC.NewFromType}(). Use @{#SPAWNSTATIC.InitNamePrefix}() to set it.
 --
---   * Spawned @{Wrapper.Static}s will have the name _StaticName_#_nnnnn_, where _StaticName_ is the name of the **Template Static**, and _nnnnn_ is a **counter from 00001 to 99999**.
+-- DCS replaces an existing static when a new one is spawned with the same name. @{Wrapper.Static#STATIC.SpawnAt}() uses this to respawn a static at a new position.
 --
 -- # SPAWNSTATIC Constructors
 --
@@ -88,7 +88,7 @@
 --
 -- Parameters such as the spawn position, heading, country etc. can be set via :Init*XYZ* functions. Note that these functions must be given before the actual spawn command!
 --
---   * @{#SPAWNSTATIC.InitCoordinate}(Coordinate) Sets the coordinate where the static is spawned. Statics are always spawnd on the ground.
+--   * @{#SPAWNSTATIC.InitCoordinate}(Coordinate) sets the default spawn position.
 --   * @{#SPAWNSTATIC.InitHeading}(Heading) sets the orientation of the static.
 --   * @{#SPAWNSTATIC.InitLivery}(LiveryName) sets the livery of the static. Not all statics support this.
 --   * @{#SPAWNSTATIC.InitType}(StaticType) sets the type of the static.
@@ -99,13 +99,13 @@
 --
 -- # Spawning the Statics
 --
--- Once the SPAWNSTATIC object is created and parameters are initialized, the spawn command can be given. There are different methods where some can be used to directly set parameters
--- such as position and heading.
+-- The spawn methods accept an optional heading in degrees and an optional name. A supplied heading remains configured for later spawns.
+-- When no heading has been configured, spawning uses the template heading.
 --
---   * @{#SPAWNSTATIC.Spawn}(Heading, NewName) spawns the static with the set parameters. Optionally, heading and name can be given. The name **must be unique**!
---   * @{#SPAWNSTATIC.SpawnFromCoordinate}(Coordinate, Heading, NewName) spawn the static at the given coordinate. Optionally, heading and name can be given. The name **must be unique**!
---   * @{#SPAWNSTATIC.SpawnFromPointVec2}(PointVec2, Heading, NewName) spawns the static at a COORDINATE coordinate. Optionally, heading and name can be given. The name **must be unique**!
---   * @{#SPAWNSTATIC.SpawnFromZone}(Zone, Heading, NewName) spawns the static at the center of a @{Core.Zone}. Optionally, heading and name can be given. The name **must be unique**!
+--   * @{#SPAWNSTATIC.Spawn}(Heading, NewName) spawns the static using the configured position or the template position.
+--   * @{#SPAWNSTATIC.SpawnFromCoordinate}(Coordinate, Heading, NewName) spawns the static at the supplied coordinate and stores that position for later spawns.
+--   * @{#SPAWNSTATIC.SpawnFromPointVec2}(PointVec2, Heading, NewName) uses the horizontal position and sets the altitude to terrain height.
+--   * @{#SPAWNSTATIC.SpawnFromZone}(Zone, Heading, NewName) spawns the static at the center of a @{Core.Zone}.
 --
 -- @field #SPAWNSTATIC SPAWNSTATIC
 --
@@ -197,10 +197,9 @@ function SPAWNSTATIC:NewFromType(StaticType, StaticCategory, CountryID)
   return self
 end
 
---- (Internal/Cargo) Init the resource table for STATIC object that should be spawned containing storage objects.
--- NOTE that you have to init many other parameters as the resources.
+--- Initialize the resource payload and mark the static as cargo.
 -- @param #SPAWNSTATIC self
--- @param #number CombinedWeight (Optional) The weight this cargo object should have (some have fixed weights!), defaults to 1kg.
+-- @param #number CombinedWeight (Optional) Cargo mass in kilograms. Defaults to the configured cargo mass or 1 kg if none is configured.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:_InitResourceTable(CombinedWeight)
   if not self.TemplateStaticUnit.resourcePayload then
@@ -214,16 +213,17 @@ function SPAWNSTATIC:_InitResourceTable(CombinedWeight)
     }
   end
   self:InitCargo(true)
-  self:InitCargoMass(CombinedWeight or 1)
+  self:InitCargoMass(CombinedWeight or self.InitStaticCargoMass or 1)
   return self
 end
 
---- (User/Cargo) Add to resource table for STATIC object that should be spawned containing storage objects. Inits the object table if necessary and sets it to be cargo for helicopters.
+--- Set the amount of an item or liquid in the static's cargo payload.
+-- The first call initializes a missing payload and marks the static as cargo. Repeated calls for the same item or liquid replace its amount and preserve the other entries.
 -- @param #SPAWNSTATIC self
 -- @param #string Type Type of cargo. Known types are: STORAGE.Type.WEAPONS, STORAGE.Type.LIQUIDS, STORAGE.Type.AIRCRAFT. Liquids are fuel.
 -- @param #string Name Name of the cargo type. Liquids can be STORAGE.LiquidName.JETFUEL, STORAGE.LiquidName.GASOLINE, STORAGE.LiquidName.MW50 and STORAGE.LiquidName.DIESEL. The currently available weapon items are available in the `ENUMS.Storage.weapons`, e.g. `ENUMS.Storage.weapons.bombs.Mk_82Y`. Aircraft go by their typename.
--- @param #number Amount of tons (liquids) or number (everything else) to add.
--- @param #number CombinedWeight (Optional) Combined weight in kg to be set to this static cargo object. NOTE - some static cargo objects have fixed weights! Default is the weight set before, or 1 kg.
+-- @param #number Amount Amount in tons for liquids, or a count for other items.
+-- @param #number CombinedWeight (Optional) Cargo mass override in kilograms. If omitted, the configured mass is kept. A new payload defaults to 1 kg when no mass is configured. Some DCS cargo objects have a fixed mass.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:AddCargoResource(Type,Name,Amount,CombinedWeight)
   if not self.TemplateStaticUnit.resourcePayload then
@@ -247,13 +247,13 @@ function SPAWNSTATIC:AddCargoResource(Type,Name,Amount,CombinedWeight)
   return self
 end
 
---- (User/Cargo) Resets resource table to zero for STATIC object that should be spawned containing storage objects. Inits the object table if necessary and sets it to be cargo for helicopters.
--- Handy if you spawn from cargo statics which have resources already set. A cargo mass set before is kept, otherwise it is set to 1 kg.
+--- Clear all cargo resources and mark the static as cargo.
+-- The configured cargo mass is kept. If none is configured, the mass defaults to 1 kg.
 -- @param #SPAWNSTATIC self
--- @return #SPAWNSTATIC self 
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:ResetCargoResources()
   self.TemplateStaticUnit.resourcePayload = nil
-  self:_InitResourceTable(self.InitStaticCargoMass)
+  self:_InitResourceTable()
   return self
 end
 
@@ -421,12 +421,11 @@ function SPAWNSTATIC:InitValidateAndRepositionStatic(OnOff, MaxRadius)
     return self
 end
 
---- Allows to place a CallFunction hook when a new static spawns.
--- The provided method will be called when a new group is spawned, including its given parameters.
--- The first parameter of the SpawnFunction is the @{Wrapper.Static#STATIC} that was spawned.
+--- Register a callback that runs about 0.3 seconds after a successful spawn.
+-- The callback receives the spawned @{Wrapper.Static#STATIC} as its first argument.
 -- @param #SPAWNSTATIC self
--- @param #function SpawnCallBackFunction The function to be called when a group spawns.
--- @param SpawnFunctionArguments A random amount of arguments to be provided to the function when the group spawns.
+-- @param #function SpawnCallBackFunction Callback to call after a successful spawn, or `nil` to clear it.
+-- @param ... (Optional) Additional arguments passed after the spawned static.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:OnSpawnStatic( SpawnCallBackFunction, ... )
   self:F( "OnSpawnStatic" )
@@ -442,7 +441,7 @@ end
 
 --- Spawn a new STATIC object.
 -- @param #SPAWNSTATIC self
--- @param #number Heading (Optional) The heading of the static, which is a number in degrees from 0 to 360. Default is the heading of the template.
+-- @param #number Heading (Optional) Heading in degrees. Defaults to the last heading set on this spawner, or the template heading if none has been set.
 -- @param #string NewName (Optional) The name of the new static. It is only used for this spawn. Default is the name prefix with a running number.
 -- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:Spawn(Heading, NewName)
@@ -455,9 +454,9 @@ function SPAWNSTATIC:Spawn(Heading, NewName)
 
 end
 
---- Creates a new @{Wrapper.Static} from a COORDINATE.
+--- Spawn a static at the terrain height of the coordinate's horizontal position.
 -- @param #SPAWNSTATIC self
--- @param Core.Point#COORDINATE PointVec2 The 2D coordinate where to spawn the static.
+-- @param Core.Point#COORDINATE PointVec2 Coordinate whose horizontal position is used.
 -- @param #number Heading (Optional) The heading of the static in degrees. Default is the heading set before or the heading of the template.
 -- @param #string NewName (Optional) The name of the new static. It is only used for this spawn.
 -- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
