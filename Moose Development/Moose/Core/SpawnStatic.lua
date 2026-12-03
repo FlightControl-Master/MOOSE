@@ -9,7 +9,9 @@
 --   * Spawn new statics from a given type.
 --   * Spawn with a custom heading and location.
 --   * Spawn within a zone.
---   * Spawn statics linked to units, .e.g on aircraft carriers.
+--   * Spawn statics linked to units, e.g. on aircraft carriers.
+--   * Spawn cargo statics with resources such as weapons and fuel.
+--   * Spawn FARPs.
 --
 -- ===
 --
@@ -48,17 +50,24 @@
 -- @field #string InitStaticLivery Livery for aircraft.
 -- @field #string InitStaticShape Shape of the static.
 -- @field #string InitStaticType Type of the static.
--- @field #string InitStaticCategory Categrory of the static.
+-- @field #string InitStaticCategory Category of the static.
 -- @field Core.Point#COORDINATE InitStaticCoordinate Coordinate where to spawn the static.
 -- @field #boolean InitStaticDead Set static to be dead if true.
 -- @field #boolean InitStaticCargo If true, static can act as cargo.
 -- @field #number InitStaticCargoMass Mass of cargo in kg.
+-- @field #SPAWNSTATIC.TemplateData TemplateStaticUnit Unit template used for spawning. Init values are written into it at each spawn.
+-- @field #boolean InitFarp If true, the static is spawned as FARP.
+-- @field #boolean SpawnHiddenOnMap If set, the static is hidden (`true`) or shown (`false`) on the map.
+-- @field #boolean SpawnHiddenOnMFD If true, the static is hidden on MFDs.
+-- @field #boolean SpawnHiddenOnPlanner If true, the static is hidden in the planner.
+-- @field #function SpawnFunctionHook Callback called after each successful spawn.
+-- @field #boolean ValidateAndRepositionStatic If true, the spawn position is moved to a clear ground location.
 -- @extends Core.Base#BASE
 
 
 --- Allows to spawn dynamically new @{Wrapper.Static}s into your mission.
 --
--- Through creating a copy of an existing static object template as defined in the Mission Editor (ME), SPAWNSTATIC can retireve the properties of the defined static object template (like type, category etc),
+-- Through creating a copy of an existing static object template as defined in the Mission Editor (ME), SPAWNSTATIC can retrieve the properties of the defined static object template (like type, category etc),
 -- and "copy" these properties to create a new static object and place it at the desired coordinate.
 --
 -- An explicit `NewName` applies to a single spawn. Otherwise each SPAWNSTATIC instance appends its own counter to the prefix, as in `Tent#00001`.
@@ -73,29 +82,43 @@
 -- ## Use another Static
 --
 -- A new SPAWNSTATIC object can be created using another static by the @{#SPAWNSTATIC.NewFromStatic}() function. All parameters such as position, heading, country will be initialized
--- from the static.
+-- from the template of the static. This works for statics placed in the ME and for statics spawned by SPAWNSTATIC, because their templates are registered as well.
 --
 -- ## From a Template
 --
 -- A SPAWNSTATIC object can also be created from a template table using the @{#SPAWNSTATIC.NewFromTemplate}(SpawnTemplate, CountryID) function. All parameters are taken from the template.
+-- The template is a static unit template (see @{#SPAWNSTATIC.TemplateData}) with at least the fields `name`, `type` and `category`.
 --
 -- ## From a Type
 --
 -- A very basic method is to create a SPAWNSTATIC object by just giving the type of the static. All parameters must be initialized from the InitXYZ functions described below. Otherwise default values
--- are used. For example, if no spawn coordinate is given, the static will be created at the origin of the map.
+-- are used. If no spawn coordinate is given, the static will be created at the origin of the map with heading 0.
 --
 -- # Setting Parameters
 --
 -- Parameters such as the spawn position, heading, country etc. can be set via :Init*XYZ* functions. Note that these functions must be given before the actual spawn command!
+-- The values stay set and apply to all later spawns of the same SPAWNSTATIC object.
 --
 --   * @{#SPAWNSTATIC.InitCoordinate}(Coordinate) sets the default spawn position.
 --   * @{#SPAWNSTATIC.InitHeading}(Heading) sets the orientation of the static.
 --   * @{#SPAWNSTATIC.InitLivery}(LiveryName) sets the livery of the static. Not all statics support this.
 --   * @{#SPAWNSTATIC.InitType}(StaticType) sets the type of the static.
---   * @{#SPAWNSTATIC.InitShape}(StaticType) sets the shape of the static. Not all statics have this parameter.
+--   * @{#SPAWNSTATIC.InitShape}(StaticShape) sets the shape of the static. Not all statics have this parameter.
 --   * @{#SPAWNSTATIC.InitNamePrefix}(NamePrefix) sets the name prefix of the spawned statics.
 --   * @{#SPAWNSTATIC.InitCountry}(CountryID) sets the country and therefore the coalition of the spawned statics.
 --   * @{#SPAWNSTATIC.InitLinkToUnit}(Unit, OffsetX, OffsetY, OffsetAngle) links the static to a unit, e.g. to an aircraft carrier.
+--   * @{#SPAWNSTATIC.InitDead}(IsDead) spawns the static as dead (destroyed).
+--   * @{#SPAWNSTATIC.InitHiddenOnMap}(OnOff), @{#SPAWNSTATIC.InitHiddenOnMFD}() and @{#SPAWNSTATIC.InitHiddenOnPlanner}() hide the static on the map, on MFDs or in the planner.
+--   * @{#SPAWNSTATIC.InitFARP}(CallsignID, Frequency, Modulation, DynamicSpawns, DynamicHotStarts) spawns the static as FARP with the given callsign and radio.
+--   * @{#SPAWNSTATIC.InitValidateAndRepositionStatic}(OnOff, MaxRadius) moves the spawn position to a clear ground location nearby if necessary.
+--   * @{#SPAWNSTATIC.OnSpawnStatic}(SpawnCallBackFunction, ...) calls a function after each successful spawn.
+--
+-- ## Cargo
+--
+--   * @{#SPAWNSTATIC.InitCargo}(IsCargo) makes the static a cargo that can be sling loaded.
+--   * @{#SPAWNSTATIC.InitCargoMass}(Mass) sets the cargo mass in kg.
+--   * @{#SPAWNSTATIC.AddCargoResource}(Type, Name, Amount, CombinedWeight) adds weapons, liquids or aircraft to the cargo payload.
+--   * @{#SPAWNSTATIC.ResetCargoResources}() clears the cargo payload, e.g. when the template already contains resources.
 --
 -- # Spawning the Statics
 --
@@ -106,6 +129,41 @@
 --   * @{#SPAWNSTATIC.SpawnFromCoordinate}(Coordinate, Heading, NewName) spawns the static at the supplied coordinate and stores that position for later spawns.
 --   * @{#SPAWNSTATIC.SpawnFromPointVec2}(PointVec2, Heading, NewName) uses the horizontal position and sets the altitude to terrain height.
 --   * @{#SPAWNSTATIC.SpawnFromZone}(Zone, Heading, NewName) spawns the static at the center of a @{Core.Zone}.
+--
+-- All spawn methods return the @{Wrapper.Static#STATIC} object, or `nil` if DCS did not spawn the static. In this case, an error is written to the log.
+--
+-- Each SPAWNSTATIC object counts its automatic names itself. Two SPAWNSTATIC objects with the same prefix both create `Prefix#00001`, so the second static
+-- replaces the first one. Use @{#SPAWNSTATIC.InitNamePrefix}() to give each object its own prefix, or create the SPAWNSTATIC object once and reuse it.
+--
+-- # Examples
+--
+-- ## Copy a static from the mission editor
+--
+--     local spawner = SPAWNSTATIC:NewFromStatic("Tent ME")
+--     local tent = spawner:SpawnFromZone(ZONE:FindByName("Camp"), 90)  -- Name "Tent ME#00001".
+--
+-- ## Spawn a static by type at a coordinate
+--
+--     local spawner = SPAWNSTATIC:NewFromType("Hangar A", "Fortifications", country.id.USA):InitNamePrefix("Hangar")
+--     local hangar = spawner:SpawnFromCoordinate(coordinate, 270)     -- Name "Hangar#00001".
+--
+-- ## Spawn a cargo with resources
+--
+--     local spawner = SPAWNSTATIC:NewFromType("ammo_cargo", "Cargos", country.id.USA)
+--     spawner:AddCargoResource(STORAGE.Type.WEAPONS, ENUMS.Storage.weapons.bombs.Mk_82, 10)
+--     spawner:AddCargoResource(STORAGE.Type.LIQUIDS, STORAGE.LiquidName.JETFUEL, 2, 2500)
+--     local cargo = spawner:SpawnFromCoordinate(coordinate, 0, "Ammo Cargo 1")
+--
+-- ## Spawn a FARP
+--
+--     local spawner = SPAWNSTATIC:NewFromType("FARP", "Heliports", country.id.USA):InitFARP(2, 129.5, radio.modulation.AM)
+--     local farp = spawner:SpawnFromCoordinate(coordinate, 0, "FARP North")
+--
+-- ## Place a static on a carrier deck
+--
+--     local carrier = UNIT:FindByName("CVN-75")
+--     local spawner = SPAWNSTATIC:NewFromType("FA-18C_hornet", "Planes", country.id.USA):InitLinkToUnit(carrier, -50, 20, 90)
+--     spawner:Spawn(0, "Deck Hornet 1")
 --
 -- @field #SPAWNSTATIC SPAWNSTATIC
 --
@@ -119,21 +177,30 @@ SPAWNSTATIC = {
 -- @field #string name Name of the static.
 -- @field #string type Type of the static.
 -- @field #string category Category of the static.
--- @field #number x X-coordinate of the static.
--- @field #number y Y-coordinate of teh static.
+-- @field #string shape_name (Optional) Shape of the static.
+-- @field #number x X-coordinate of the static in meters.
+-- @field #number y Y-coordinate of the static in meters (the z-coordinate of a Vec3).
+-- @field #number alt (Optional) Altitude in meters.
 -- @field #number heading Heading in rad.
 -- @field #boolean dead Static is dead if true.
 -- @field #string livery_id Livery name.
 -- @field #number unitId Unit ID.
 -- @field #number groupId Group ID.
--- @field #table offsets Offset parameters when linked to a unit.
+-- @field #number linkUnit (Optional) ID of the unit the static is linked to.
+-- @field #boolean linkOffset (Optional) If true, `offsets` are used relative to the linked unit.
+-- @field #table offsets Offset parameters when linked to a unit: `x` and `y` in meters, `angle` in rad.
 -- @field #number mass Cargo mass in kg.
 -- @field #boolean canCargo Static can be a cargo.
+-- @field #table resourcePayload (Optional) Cargo resources: `weapons`, `aircrafts` and the liquids `jet_fuel`, `gasoline`, `methanol_mixture` and `diesel`.
+-- @field #boolean hidden (Optional) If true, the static is hidden on the map.
+-- @field #boolean hiddenOnMFD (Optional) If true, the static is hidden on MFDs.
+-- @field #boolean hiddenOnPlanner (Optional) If true, the static is hidden in the planner.
 
 --- Creates the main object to spawn a @{Wrapper.Static} defined in the mission editor (ME).
+-- Statics spawned by SPAWNSTATIC can be used as well. Raises a Lua error if no static template with this name exists.
 -- @param #SPAWNSTATIC self
 -- @param #string SpawnTemplateName Name of the static object in the ME. Each new static will have the name starting with this prefix.
--- @param DCS#country.id SpawnCountryID (Optional) The ID of the country.
+-- @param DCS#country.id SpawnCountryID (Optional) The ID of the country. Default is the country of the template.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:NewFromStatic(SpawnTemplateName, SpawnCountryID)
 
@@ -160,7 +227,7 @@ end
 
 --- Creates the main object to spawn a @{Wrapper.Static} given a template table.
 -- @param #SPAWNSTATIC self
--- @param #table SpawnTemplate Template used for spawning.
+-- @param #SPAWNSTATIC.TemplateData SpawnTemplate Static unit template used for spawning. It needs at least `name`, `type` and `category`. The `name` is used as name prefix. The table is copied.
 -- @param DCS#country.id CountryID (Optional) The ID of the country. Default `country.id.USA`.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:NewFromTemplate(SpawnTemplate, CountryID)
@@ -175,10 +242,11 @@ function SPAWNSTATIC:NewFromTemplate(SpawnTemplate, CountryID)
 end
 
 --- Creates the main object to spawn a @{Wrapper.Static} from a given type.
--- NOTE that you have to init many other parameters as spawn coordinate etc.
+-- NOTE that you have to init many other parameters as spawn coordinate etc. Without them, the static is spawned at the origin of the map with heading 0.
+-- The type is used as name prefix.
 -- @param #SPAWNSTATIC self
--- @param #string StaticType Type of the static.
--- @param #string StaticCategory Category of the static, e.g. "Planes".
+-- @param #string StaticType Type of the static, e.g. "Hangar A".
+-- @param #string StaticCategory Category of the static, e.g. "Fortifications", "Cargos", "Heliports" or "Planes".
 -- @param DCS#country.id CountryID (Optional) The ID of the country. Default `country.id.USA`.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:NewFromType(StaticType, StaticCategory, CountryID)
@@ -304,11 +372,12 @@ end
 
 --- Initialize parameters for spawning FARPs.
 -- @param #SPAWNSTATIC self
+-- The FARP is spawned as a group with `coalition.addGroup()`. Because DCS does not create a BIRTH event for it, SPAWNSTATIC creates one so that the airbase is registered.
 -- @param #number CallsignID (Optional) Callsign ID. Default 1 (="London").
 -- @param #number Frequency (Optional) Frequency in MHz. Default 127.5 MHz.
--- @param #number Modulation (Optional) Modulation 0=AM, 1=FM. Defaults to 0
--- @param #boolean DynamicSpawns If true, allow Dynamic Spawns
--- @param #boolean DynamicHotStarts If true, and DynamicSpawns is true, then allow Dynamic Spawns with hot starts.
+-- @param #number Modulation (Optional) Modulation 0=AM, 1=FM. Default 0.
+-- @param #boolean DynamicSpawns (Optional) If true, allow dynamic spawns.
+-- @param #boolean DynamicHotStarts (Optional) If true and DynamicSpawns is true, allow dynamic spawns with hot starts.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitFARP(CallsignID, Frequency, Modulation, DynamicSpawns,DynamicHotStarts)
   self.InitFarp=true
@@ -372,9 +441,9 @@ function SPAWNSTATIC:InitDead(IsDead)
   return self
 end
 
---- Initialize country of the spawned static. This determines the category.
+--- Initialize country of the spawned static. This determines the coalition.
 -- @param #SPAWNSTATIC self
--- @param #string CountryID The country ID, e.g. country.id.USA.
+-- @param DCS#country.id CountryID The country ID, e.g. country.id.USA.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitCountry(CountryID)
   self.CountryID=CountryID
@@ -390,12 +459,13 @@ function SPAWNSTATIC:InitNamePrefix(NamePrefix)
   return self
 end
 
---- Init link to a unit.
+--- Init link to a unit, e.g. to place a static on the deck of a ship. The static moves with the unit.
+-- The unit must exist when the static is spawned.
 -- @param #SPAWNSTATIC self
 -- @param Wrapper.Unit#UNIT Unit The unit to which the static is linked.
--- @param #number OffsetX Offset in X.
--- @param #number OffsetY Offset in Y.
--- @param #number OffsetAngle Offset angle in degrees.
+-- @param #number OffsetX (Optional) Offset in meters along the x-axis of the unit. Default 0.
+-- @param #number OffsetY (Optional) Offset in meters along the y-axis of the unit. Default 0.
+-- @param #number OffsetAngle (Optional) Heading offset to the unit in degrees. Default 0.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitLinkToUnit(Unit, OffsetX, OffsetY, OffsetAngle)
 
@@ -408,12 +478,13 @@ function SPAWNSTATIC:InitLinkToUnit(Unit, OffsetX, OffsetY, OffsetAngle)
 end
 
 --- Uses Disposition and other fallback logic to find a better and valid ground spawn position.
---- NOTE: This is not a spawn randomizer.
---- It will try to a find clear ground location avoiding trees, water, roads, runways, map scenery, other statics and other units in the area.
---- Uses the initial position if it's a valid location.
+-- NOTE: This is not a spawn randomizer.
+-- It will try to find a clear ground location avoiding trees, water, roads, runways, map scenery, other statics and other units in the area.
+-- Uses the initial position if it's a valid location.
+-- To measure the static, a temporary static of the same type is spawned and destroyed before each spawn.
 -- @param #SPAWNSTATIC self
 -- @param #boolean OnOff Enable/disable the feature.
--- @param #number MaxRadius (Optional) Max radius to search for a valid ground location in meters. Default is 10 times the max radius of the static.
+-- @param #number MaxRadius (Optional) Max radius to search for a valid ground location in meters. Default is 5 times the bounding radius of the static, but at least 100 m.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitValidateAndRepositionStatic(OnOff, MaxRadius)
     self.ValidateAndRepositionStatic = OnOff
