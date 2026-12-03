@@ -273,7 +273,7 @@ function ATC_GROUND:_AirbaseMonitor()
               if IsOnGround then
                 local Taxi = Client:GetState( self, "Taxi" )
                 self:T( Taxi )
-                if Taxi == false then
+                if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
                                   Velocity:ToString() , 20, "ATC" )
@@ -734,7 +734,7 @@ function ATC_GROUND_UNIVERSAL:_AirbaseMonitor()
               if IsOnGround then
                 
                 self:T( Taxi )
-                if Taxi == false then
+                if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
                                   Velocity:ToString() , 20, "ATC" )
