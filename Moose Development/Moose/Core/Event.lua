@@ -278,6 +278,7 @@ EVENTS = {
   SimulationUnfreeze        = world.event.S_EVENT_SIMULATION_UNFREEZE or -1, 
   HumanAircraftRepairStart  = world.event.S_EVENT_HUMAN_AIRCRAFT_REPAIR_START or -1, 
   HumanAircraftRepairFinish = world.event.S_EVENT_HUMAN_AIRCRAFT_REPAIR_FINISH or -1,
+  GroupChangeOption         = world.event.S_EVENT_GROUP_CHANGE_OPTION or -1,
   -- dynamic cargo
   NewDynamicCargo           = world.event.S_EVENT_NEW_DYNAMIC_CARGO or -1,
   DynamicCargoLoaded        = world.event.S_EVENT_DYNAMIC_CARGO_LOADED or -1,
@@ -530,68 +531,81 @@ local _EVENTMETA = {
    },
    [EVENTS.RemoveUnit] = {
      Order = -1,
+     Side = "I",
      Event = "OnEventRemoveUnit",
      Text = "S_EVENT_REMOVE_UNIT"
    },
    [EVENTS.PlayerEnterAircraft] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventPlayerEnterAircraft",
      Text = "S_EVENT_PLAYER_ENTER_AIRCRAFT"
    },
    -- Added with DCS 2.5.6
    [EVENTS.DetailedFailure] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventDetailedFailure",
      Text = "S_EVENT_DETAILED_FAILURE"
    },
    [EVENTS.Kill] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventKill",
      Text = "S_EVENT_KILL"
    },
    [EVENTS.Score] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventScore",
      Text = "S_EVENT_SCORE"
    },
    [EVENTS.UnitLost] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventUnitLost",
      Text = "S_EVENT_UNIT_LOST"
    },
    [EVENTS.LandingAfterEjection] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventLandingAfterEjection",
      Text = "S_EVENT_LANDING_AFTER_EJECTION"
    },
    -- Added with DCS 2.7.0
    [EVENTS.ParatrooperLanding] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventParatrooperLanding",
      Text = "S_EVENT_PARATROOPER_LENDING"
    },
    [EVENTS.DiscardChairAfterEjection] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventDiscardChairAfterEjection",
      Text = "S_EVENT_DISCARD_CHAIR_AFTER_EJECTION"
    },
    [EVENTS.WeaponAdd] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventWeaponAdd",
      Text = "S_EVENT_WEAPON_ADD"
    },
    [EVENTS.TriggerZone] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventTriggerZone",
      Text = "S_EVENT_TRIGGER_ZONE"
    },
    [EVENTS.LandingQualityMark] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventLandingQualityMark",
-     Text = "S_EVENT_LANDING_QUALITYMARK"
+     Text = "S_EVENT_LANDING_QUALITY_MARK"
    },
    [EVENTS.BDA] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventBDA",
      Text = "S_EVENT_BDA"
    },
@@ -609,6 +623,7 @@ local _EVENTMETA = {
    },
    [EVENTS.FlightTime] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventFlightTime",
      Text = "S_EVENT_FLIGHT_TIME"
    },
@@ -620,6 +635,7 @@ local _EVENTMETA = {
    },
    [EVENTS.PlayerCaptureAirfield] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventPlayerCaptureAirfield",
      Text = "S_EVENT_PLAYER_CAPTURE_AIRFIELD"
    },
@@ -631,11 +647,13 @@ local _EVENTMETA = {
    },
    [EVENTS.UnitCreateTask] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventUnitCreateTask",
      Text = "S_EVENT_UNIT_CREATE_TASK"
    },
    [EVENTS.UnitDeleteTask] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventUnitDeleteTask",
      Text = "S_EVENT_UNIT_DELETE_TASK"
    },
@@ -667,7 +685,7 @@ local _EVENTMETA = {
      Order = 1,
      Side = "I",
      Event = "OnEventUnitTaskStage",
-     Text = "S_EVENT_UNIT_TASK_STAGE "
+     Text = "S_EVENT_UNIT_TASK_STAGE"
    },
   --[EVENTS.MacSubtaskScore] = {
     -- Order = 1,
@@ -679,7 +697,7 @@ local _EVENTMETA = {
      Order = 1,
      Side = "I",
      Event = "OnEventMacExtraScore",
-     Text = "S_EVENT_MAC_EXTRA_SCOREP"
+     Text = "S_EVENT_MAC_EXTRA_SCORE"
    },
   [EVENTS.MissionRestart] = {
      Order = 1,
@@ -735,6 +753,11 @@ local _EVENTMETA = {
      Event = "OnEventHumanAircraftRepairFinish",
      Text = "S_EVENT_HUMAN_AIRCRAFT_REPAIR_FINISH"
    },
+     [EVENTS.GroupChangeOption] = {
+     Order = 1,
+     Event = "OnEventGroupChangeOption",
+     Text = "S_EVENT_GROUP_CHANGE_OPTION"
+   },
    -- dynamic cargo
      [EVENTS.NewDynamicCargo] = {
      Order = 1,
@@ -786,7 +809,7 @@ end
 -- @param #EVENT self
 -- @param DCS#world.event EventID Event ID.
 -- @param Core.Base#BASE EventClass The class object for which events are handled.
--- @return #EVENT.Events
+-- @return #table The subscription data of the class for this event.
 function EVENT:Init( EventID, EventClass )
   self:F3( { _EVENTMETA[EventID].Text, EventClass } )
 
@@ -797,6 +820,13 @@ function EVENT:Init( EventID, EventClass )
 
   -- Each event has a subtable of EventClasses, ordered by EventPriority.
   local EventPriority = EventClass:GetEventPriority()
+
+  -- A class is subscribed only once per event. If the priority changed since an earlier subscription, the old entry is moved.
+  for Priority, EventClasses in pairs( self.Events[EventID] ) do
+    if Priority ~= EventPriority then
+      EventClasses[EventClass] = nil
+    end
+  end
 
   if not self.Events[EventID][EventPriority] then
     self.Events[EventID][EventPriority] = setmetatable( {}, { __mode = "k" } )
@@ -819,16 +849,13 @@ function EVENT:RemoveEvent( EventClass, EventID  )
   -- Debug info.
   self:F2( { "Removing subscription for class: ", EventClass:GetClassNameAndID() } )
 
-  -- Get event prio.
-  local EventPriority = EventClass:GetEventPriority()
-
-  -- Events.
-  self.Events = self.Events or {}
-  self.Events[EventID] = self.Events[EventID] or {}
-  self.Events[EventID][EventPriority] = self.Events[EventID][EventPriority] or {}
-
-  -- Remove
-  self.Events[EventID][EventPriority][EventClass] = nil
+  -- Remove the subscription from all priorities, as the priority may have changed since the subscription.
+  local EventPriorities = self.Events and self.Events[EventID]
+  if EventPriorities then
+    for EventPriority, EventClasses in pairs( EventPriorities ) do
+      EventClasses[EventClass] = nil
+    end
+  end
 
   return self
 end
@@ -836,8 +863,7 @@ end
 --- Resets subscriptions.
 -- @param #EVENT self
 -- @param Core.Base#BASE EventClass The self instance of the class for which the event is.
--- @param DCS#world.event EventID Event ID.
--- @return #EVENT.Events
+-- @return #EVENT self
 function EVENT:Reset( EventObject ) --R2.1
 
   self:F( { "Resetting subscriptions for class: ", EventObject:GetClassNameAndID() } )
@@ -855,6 +881,8 @@ function EVENT:Reset( EventObject ) --R2.1
       end
     end
   end
+
+  return self
 end
 
 
@@ -864,13 +892,8 @@ end
 -- @return #EVENT self
 function EVENT:RemoveAll(EventClass)
 
-  local EventClassName = EventClass:GetClassNameAndID()
-
-  -- Get Event prio.
-  local EventPriority = EventClass:GetEventPriority()
-
   for EventID, EventData in pairs( self.Events ) do
-    self.Events[EventID][EventPriority][EventClass] = nil
+    self:RemoveEvent( EventClass, EventID )
   end
 
   return self
@@ -1211,7 +1234,7 @@ function EVENT:onEvent( Event )
 
   --- Function to handle errors.
   local ErrorHandler = function( errmsg )
-    env.info( "Error in SCHEDULER function:" .. errmsg )
+    env.info( string.format( "Error in EVENT handler function for event ID %s: %s", tostring( Event and Event.id ), tostring( errmsg ) ) )
     if BASE.Debug ~= nil then
       env.info( debug.traceback() )
     end
@@ -1523,65 +1546,31 @@ function EVENT:onEvent( Event )
         if self.Events[Event.id][EventPriority] then
 
           -- Okay, we got the event from DCS. Now loop the SORTED self.EventSorted[] table for the received Event.id, and for each EventData registered, check if a function needs to be called.
-          for EventClass, EventData in pairs( self.Events[Event.id][EventPriority] ) do
+          -- Copy the subscribed classes first. Handlers may subscribe or unsubscribe classes while the event is processed.
+          -- Changing the table during a pairs() traversal would skip or repeat classes.
+          local EventClasses = self.Events[Event.id][EventPriority]
+          local EventClassList = {}
+          for EventClass in pairs( EventClasses ) do
+            EventClassList[#EventClassList + 1] = EventClass
+          end
 
-            --if Event.IniObjectCategory ~= Object.Category.STATIC then
-            --  self:E( { "Evaluating: ", EventClass:GetClassNameAndID() } )
-            --end
+          for _, EventClass in ipairs( EventClassList ) do
 
-            Event.IniGroup = Event.IniGroup or GROUP:FindByName( Event.IniDCSGroupName )
-            Event.TgtGroup = Event.TgtGroup or GROUP:FindByName( Event.TgtDCSGroupName )
+            -- Skip classes that were unsubscribed by an earlier handler of this event.
+            local EventData = EventClasses[EventClass]
+            if EventData then
 
-            -- If the EventData is for a UNIT, the call directly the EventClass EventFunction for that UNIT.
-            if EventData.EventUnit then
+              --if Event.IniObjectCategory ~= Object.Category.STATIC then
+              --  self:E( { "Evaluating: ", EventClass:GetClassNameAndID() } )
+              --end
 
-              -- So now the EventClass must be a UNIT class!!! We check if it is still "Alive".
-              if EventClass:IsAlive() or
-                 Event.id == EVENTS.PlayerEnterUnit or
-                 Event.id == EVENTS.Crash or
-                 Event.id == EVENTS.Dead or
-                 Event.id == EVENTS.RemoveUnit or
-                 Event.id == EVENTS.UnitLost then
+              Event.IniGroup = Event.IniGroup or GROUP:FindByName( Event.IniDCSGroupName )
+              Event.TgtGroup = Event.TgtGroup or GROUP:FindByName( Event.TgtDCSGroupName )
 
-                local UnitName = EventClass:GetName()
+              -- If the EventData is for a UNIT, the call directly the EventClass EventFunction for that UNIT.
+              if EventData.EventUnit then
 
-                if ( EventMeta.Side == "I" and UnitName == Event.IniDCSUnitName ) or
-                   ( EventMeta.Side == "T" and UnitName == Event.TgtDCSUnitName ) then
-                   
-                  -- First test if a EventFunction is Set, otherwise search for the default function
-                  if EventData.EventFunction then
- 
-                    local Result, Value = xpcall(
-                      function()
-                        return EventData.EventFunction( EventClass, Event )
-                      end, ErrorHandler )
-
-                  else
-
-                    -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
-                    local EventFunction = EventClass[ EventMeta.Event ]
-                    if EventFunction and type( EventFunction ) == "function" then
-
-                      -- Now call the default event function.
-                      local Result, Value = xpcall(
-                        function()
-                          return EventFunction( EventClass, Event )
-                        end, ErrorHandler )
-                    end
-                    
-                  end
-                end
-              else
-                -- The EventClass is not alive anymore, we remove it from the EventHandlers...
-                self:RemoveEvent( EventClass, Event.id )
-              end
-
-            else
-
-              --- If the EventData is for a GROUP, the call directly the EventClass EventFunction for the UNIT in that GROUP.
-              if EventData.EventGroup then
-
-                -- So now the EventClass must be a GROUP class!!! We check if it is still "Alive".
+                -- So now the EventClass must be a UNIT class!!! We check if it is still "Alive".
                 if EventClass:IsAlive() or
                    Event.id == EVENTS.PlayerEnterUnit or
                    Event.id == EVENTS.Crash or
@@ -1589,18 +1578,17 @@ function EVENT:onEvent( Event )
                    Event.id == EVENTS.RemoveUnit or
                    Event.id == EVENTS.UnitLost then
 
-                  -- We can get the name of the EventClass, which is now always a GROUP object.
-                  local GroupName = EventClass:GetName()
+                  local UnitName = EventClass:GetName()
 
-                  if ( EventMeta.Side == "I" and GroupName == Event.IniDCSGroupName ) or
-                     ( EventMeta.Side == "T" and GroupName == Event.TgtDCSGroupName ) then
-
+                  if ( EventMeta.Side == "I" and UnitName == Event.IniDCSUnitName ) or
+                     ( EventMeta.Side == "T" and UnitName == Event.TgtDCSUnitName ) then
+                   
                     -- First test if a EventFunction is Set, otherwise search for the default function
                     if EventData.EventFunction then
-
+ 
                       local Result, Value = xpcall(
                         function()
-                          return EventData.EventFunction( EventClass, Event, unpack( EventData.Params ) )
+                          return EventData.EventFunction( EventClass, Event )
                         end, ErrorHandler )
 
                     else
@@ -1612,46 +1600,94 @@ function EVENT:onEvent( Event )
                         -- Now call the default event function.
                         local Result, Value = xpcall(
                           function()
-                            return EventFunction( EventClass, Event, unpack( EventData.Params ) )
+                            return EventFunction( EventClass, Event )
                           end, ErrorHandler )
                       end
+                    
                     end
                   end
                 else
                   -- The EventClass is not alive anymore, we remove it from the EventHandlers...
-                  --self:RemoveEvent( EventClass, Event.id )
+                  self:RemoveEvent( EventClass, Event.id )
                 end
+
               else
-              
-                -- If the EventData is not bound to a specific unit, then call the EventClass EventFunction.
-                -- Note that here the EventFunction will need to implement and determine the logic for the relevant source- or target unit, or weapon.
-                if not EventData.EventUnit then
 
-                  -- First test if a EventFunction is Set, otherwise search for the default function
-                  if EventData.EventFunction then
+                --- If the EventData is for a GROUP, the call directly the EventClass EventFunction for the UNIT in that GROUP.
+                if EventData.EventGroup then
 
-                    -- There is an EventFunction defined, so call the EventFunction.
-                    local Result, Value = xpcall(
-                      function()
-                        return EventData.EventFunction( EventClass, Event )
-                      end, ErrorHandler )
+                  -- So now the EventClass must be a GROUP class!!! We check if it is still "Alive".
+                  if EventClass:IsAlive() or
+                     Event.id == EVENTS.PlayerEnterUnit or
+                     Event.id == EVENTS.Crash or
+                     Event.id == EVENTS.Dead or
+                     Event.id == EVENTS.RemoveUnit or
+                     Event.id == EVENTS.UnitLost then
+
+                    -- We can get the name of the EventClass, which is now always a GROUP object.
+                    local GroupName = EventClass:GetName()
+
+                    if ( EventMeta.Side == "I" and GroupName == Event.IniDCSGroupName ) or
+                       ( EventMeta.Side == "T" and GroupName == Event.TgtDCSGroupName ) then
+
+                      -- First test if a EventFunction is Set, otherwise search for the default function
+                      if EventData.EventFunction then
+
+                        local Result, Value = xpcall(
+                          function()
+                            return EventData.EventFunction( EventClass, Event, unpack( EventData.Params ) )
+                          end, ErrorHandler )
+
+                      else
+
+                        -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
+                        local EventFunction = EventClass[ EventMeta.Event ]
+                        if EventFunction and type( EventFunction ) == "function" then
+
+                          -- Now call the default event function.
+                          local Result, Value = xpcall(
+                            function()
+                              return EventFunction( EventClass, Event, unpack( EventData.Params ) )
+                            end, ErrorHandler )
+                        end
+                      end
+                    end
                   else
+                    -- The EventClass is not alive anymore, we remove it from the EventHandlers...
+                    --self:RemoveEvent( EventClass, Event.id )
+                  end
+                else
+              
+                  -- If the EventData is not bound to a specific unit, then call the EventClass EventFunction.
+                  -- Note that here the EventFunction will need to implement and determine the logic for the relevant source- or target unit, or weapon.
+                  if not EventData.EventUnit then
 
-                    -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
-                    local EventFunction = EventClass[ EventMeta.Event ]
-                    if EventFunction and type( EventFunction ) == "function" then
+                    -- First test if a EventFunction is Set, otherwise search for the default function
+                    if EventData.EventFunction then
 
-                      -- Now call the default event function.
+                      -- There is an EventFunction defined, so call the EventFunction.
                       local Result, Value = xpcall(
                         function()
-                          local Result, Value = EventFunction( EventClass, Event )
-                          return Result, Value
+                          return EventData.EventFunction( EventClass, Event )
                         end, ErrorHandler )
-                        
-                    end
-                    
-                  end
+                    else
 
+                      -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
+                      local EventFunction = EventClass[ EventMeta.Event ]
+                      if EventFunction and type( EventFunction ) == "function" then
+
+                        -- Now call the default event function.
+                        local Result, Value = xpcall(
+                          function()
+                            local Result, Value = EventFunction( EventClass, Event )
+                            return Result, Value
+                          end, ErrorHandler )
+                        
+                      end
+                    
+                    end
+
+                  end
                 end
               end
             end
@@ -1664,7 +1700,7 @@ function EVENT:onEvent( Event )
     end
   else
     if Event.id ~= 61 then --- TODO Event 61 is new, but seems to have no real data to be useable, something like option changed.
-      self:E(string.format("WARNING: Could not get EVENTMETA data for event ID=%d! Is this an unknown/new DCS event?", tostring(Event.id)))
+      self:E(string.format("WARNING: Could not get EVENTMETA data for event ID=%s! Is this an unknown/new DCS event?", tostring(Event.id)))
     end
   end
 
