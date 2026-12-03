@@ -15,13 +15,13 @@
 -- 
 -- ===
 -- 
--- ### Author : **applevangelist **
--- 
+-- ### Author : **applevangelist**
+--
 -- @module Functional.Shorad
 -- @image Functional.Shorad.jpg
 --
 -- Date: Nov 2021
--- Last Update: Jan 2026
+-- Last Update: Dec 2026
 
 -------------------------------------------------------------------------
 --- **SHORAD** class, extends Core.Base#BASE
@@ -49,8 +49,11 @@
 -- @field #number maxscootdist Max distance of the next zone
 -- @field #boolean scootrandomcoord If true, use a random coordinate in the zone and not the center
 -- @field #string scootformation Formation to take for scooting, e.g. "Vee" or "Cone" 
--- @field #boolean SmokeDecoy = false,
--- @field #number SmokeDecoyColor = SMOKECOLOR.White  
+-- @field #boolean SmokeDecoy Throw smoke decoys when activated, default false.
+-- @field #number SmokeDecoyColor Smoke color, default SMOKECOLOR.White.
+-- @field #number StaticTargetRadius Weapons targeting a static count as shot at the nearest SAM/SHORAD group within this radius (m), default 3000.
+-- @field #number GlideRatio AGM-154 without target data: assumed range = release height x this ratio, default 10.
+-- @field #string version Version string.
 -- @extends Core.Base#BASE
 
 
@@ -92,10 +95,27 @@
 --  * myshorad:SetActiveTimer(seconds)
 --  * myshorad:SetDefenseRadius(meters)
 --  * myshorad:AddScootZones(ZoneSet,Number,Random,Formation)
+--  * myshorad:SetUsingEmOnOff(switch)
+--
+-- ## How it works
+--
+--  * At start, all SHORAD groups go to sleep: emissions off (alarm state red), or alarm state green with `SetUsingEmOnOff(false)`.
+--  * An enemy HARM or AG missile (detected with a probability between `DefenseLowProb` and `DefenseHighProb`) aimed at a protected SAM or a
+--    SHORAD group wakes up all SHORAD groups within `Radius` around the target for `ActiveTimer` seconds (randomized 75-100%).
+--    Further wake-up calls restart this timer. AGM-88, AGM-45 and AGM-154 shots without target data (e.g. range known mode) are
+--    handled with a predicted hit zone, same calculation as @{Functional.Sead#SEAD}.
+--  * A SHORAD group that is itself the target evades (goes dark and relocates) **only** if a callback object (e.g. MANTIS via `AddCallBack()`)
+--    allows the suppression; without a callback it wakes up and fights. Groups without a working radar (MANTIS ammo data) never evade.
+--  * A weapon aimed at a static object counts as shot at the nearest SAM/SHORAD group within `StaticTargetRadius` (3000m).
+--  * Sleeping or evading groups have the group property `SHORAD_ACTIVE` = false, awake groups true (used by SEAD and MANTIS).
+--  * Groups spawned after `New()` are not put to sleep automatically.
 --
 -- @field #SHORAD
 SHORAD = {
   ClassName = "SHORAD",
+  version = "0.3.7",
+  StaticTargetRadius = 3000, -- a weapon targeting a static object is treated as shot at the nearest SAM/SHORAD group within this radius (m), same as SEAD
+  GlideRatio = 10, -- AGM-154 without target data: assumed range = release height x this ratio, same as SEAD
   name = "MyShorad",
   debug = false,
   Prefixes = "",
@@ -166,19 +186,24 @@ do
   -- @param #string Coalition Coalition, i.e. "blue", "red", or "neutral"
   -- @param #boolean UseEmOnOff Use Emissions On/Off rather than Alarm State Red/Green (default: use Emissions switch)
   -- @param #boolean SmokeDecoy (Optional) Throw smoke decoy when getting activated. Defaults to false.
-  -- @param #number SmokeDecoyColor (Optional) SMOLECOLOR to use. Defaults to SMOLECOLOR.White
+  -- @param #number SmokeDecoyColor (Optional) SMOKECOLOR to use. Defaults to SMOKECOLOR.White
   -- @return #SHORAD self
-  function SHORAD:New(Name, ShoradPrefix, Samset, Radius, ActiveTimer, Coalition, UseEmOnOff, SmokeDecoy, SmokeDecoyColor) 
+  function SHORAD:New(Name, ShoradPrefix, Samset, Radius, ActiveTimer, Coalition, UseEmOnOff, SmokeDecoy, SmokeDecoyColor)
     local self = BASE:Inherit( self, FSM:New() )
     self:T({Name, ShoradPrefix, Samset, Radius, ActiveTimer, Coalition})
-    
+
+    -- Defaults first: before, the set was built with nil prefix/coalition, i.e. it contained ALL ground groups of all coalitions,
+    -- and their emissions were switched off by _InitState().
+    if type(Coalition) == "number" then Coalition = UTILS.GetCoalitionName(Coalition) end
+    Coalition = string.lower(Coalition or "blue") -- "Red" did not match the lower case names in _CheckCoalition()
+    ShoradPrefix = ShoradPrefix or "SAM SHORAD"
+
     local GroupSet = SET_GROUP:New():FilterPrefixes(ShoradPrefix):FilterCoalitions(Coalition):FilterCategoryGround():FilterStart()
 
     self.name = Name or "MyShorad"
-    self.Prefixes = ShoradPrefix or "SAM SHORAD"
+    self.Prefixes = ShoradPrefix
     self.Radius = Radius or 20000
-    if type(Coalition) == "number" then Coalition = string.lower(UTILS.GetCoalitionName(Coalition)) end
-    self.Coalition = Coalition or "blue"
+    self.Coalition = Coalition
     self.Samset = Samset or GroupSet
     self.ActiveTimer = ActiveTimer or 600
     self.ActiveGroups = {}
@@ -196,7 +221,7 @@ do
       self.SmokeDecoyColor = SmokeDecoyColor or SMOKECOLOR.White
     end
     
-    self:I("*** SHORAD - Started Version 0.3.6")
+    self:I("*** SHORAD - Started Version "..SHORAD.version)
     -- Set the string id for output to DCS.log file.
     self.lid=string.format("SHORAD %s | ", self.name)
     self:_InitState()
@@ -290,23 +315,22 @@ do
   
   --- Switch defense for HARMs
   -- @param #SHORAD self
-  -- @param #boolean onoff
-  -- @return #SHORAD self 
+  -- @param #boolean onoff (Optional) false switches the defense off, defaults to true.
+  -- @return #SHORAD self
   function SHORAD:SwitchHARMDefense(onoff)
     self:T( { onoff } )
-    local onoff = onoff or true
-    self.DefendHarms = onoff
+    -- was `onoff or true`, i.e. false became true and the defense could not be switched off
+    self.DefendHarms = (onoff ~= false)
     return self
   end
-  
+
   --- Switch defense for AGMs
   -- @param #SHORAD self
-  -- @param #boolean onoff
-  -- @return #SHORAD self 
+  -- @param #boolean onoff (Optional) false switches the defense off, defaults to true.
+  -- @return #SHORAD self
   function SHORAD:SwitchAGMDefense(onoff)
     self:T( { onoff } )
-    local onoff = onoff or true
-    self.DefendMavs = onoff
+    self.DefendMavs = (onoff ~= false)
     return self
   end
   
@@ -358,13 +382,22 @@ do
     return self
   end
   
-  --- Set using Emission on/off instead of changing alarm state
+  --- Set using Emission on/off instead of changing alarm state. Re-initializes all (sleeping) SHORAD groups.
   -- @param #SHORAD self
-  -- @param #boolean switch Decide if we are changing alarm state or AI state
-  -- @return #SHORAD self 
+  -- @param #boolean switch If true, use emission on/off (alarm state stays red), else alarm state red/green.
+  -- @return #SHORAD self
   function SHORAD:SetUsingEmOnOff(switch)
   self:T(self.lid .. " SetUsingEmOnOff")
-    self.UseEmOnOff = switch or false
+    local new = switch or false
+    if new ~= self.UseEmOnOff then
+      self.UseEmOnOff = new
+      -- Before, groups initialized with emission OFF stayed silent forever after switching to alarm state mode
+      -- (WakeUp then only sets alarm red, it does not switch emissions on).
+      for _,_group in pairs(self.Groupset:GetAliveSet()) do
+        if new == false then _group:EnableEmission(true) end
+      end
+      self:_InitState()
+    end
     return self
   end
   
@@ -429,18 +462,9 @@ do
   -- @return #boolean Returns true for a match, else false
   function SHORAD:_CheckShotAtShorad(TargetGroupName)
     self:T(self.lid .. " _CheckShotAtShorad")
-    local tgtgrp = TargetGroupName
-    local shorad = self.Groupset
-    local shoradset = shorad:GetAliveSet() --#table
-    local returnname = false
-    --local TDiff = 1
-    for _,_groups in pairs (shoradset) do
-      local groupname = _groups:GetName()
-      if string.find(groupname, tgtgrp, 1, true) then
-        returnname = true
-      end
-    end
-    return returnname  
+    -- Exact name match. Before: substring match, i.e. a target "SAM-1" also matched a SHORAD group "SAM-1 SHORAD".
+    local grp = self.Groupset:FindGroup(TargetGroupName)
+    return (grp ~= nil and grp:IsAlive()) and true or false
   end
   
   --- Check if the missile is aimed at a SAM site
@@ -449,20 +473,9 @@ do
   -- @return #boolean Returns true for a match, else false
   function SHORAD:_CheckShotAtSams(TargetGroupName)
     self:T(self.lid .. " _CheckShotAtSams")
-    local tgtgrp = TargetGroupName
-    local shorad = self.Samset
-    --local shoradset = shorad:GetAliveSet() --#table
-    local shoradset = shorad:GetSet() --#table
-    local returnname = false
-    for _,_groups in pairs (shoradset) do
-      local groupname = _groups:GetName()
-      if string.find(groupname, tgtgrp, 1, true) then
-        if _groups:IsSAM() then
-          returnname = true
-        end
-      end
-    end
-    return returnname
+    -- Exact name match, see _CheckShotAtShorad()
+    local grp = self.Samset:FindGroup(TargetGroupName)
+    return (grp ~= nil and grp:IsSAM()) and true or false
   end
   
   --- Set an object to call back when going evasive.
@@ -489,11 +502,12 @@ do
           if unit and unit:IsAlive() then
             local coordinate = unit:GetCoordinate()
             if coordinate then
+              -- Duration/Name were undefined globals (nil), now explicit: default duration, no name
               coordinate:SwitchSmokeOffsetOn()
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,1,20)
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,180,20)
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,270,20)
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,90,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,1,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,180,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,270,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,90,20)
             end
           end
         end
@@ -539,12 +553,21 @@ do
     --self:T({TargetGroup, Radius, ActiveTimer, TargetCat})
     
     local TDiff = 4
-    
+
+    -- stop a running sleep timer of a group
+    local function StopTimer(groupname)
+      local active = self.ActiveGroups[groupname]
+      if active and active.Timer then
+        active.Timer:Stop()
+      end
+      self.ActiveGroups[groupname] = nil
+    end
+
     -- local function to switch off shorad again
     local function SleepShorad(group)
       if group and group:IsAlive() then
         local groupname = group:GetName()
-        self.ActiveGroups[groupname] = nil
+        self.ActiveGroups[groupname] = nil -- called by its own timer, no need to stop it
         if self.UseEmOnOff then
           group:EnableEmission(false)
         else
@@ -576,17 +599,19 @@ do
       _group:OptionAlarmStateRed()
       _group:SetProperty("SHORAD_ACTIVE",true)
       self:_SmokeUnits(_group)
-      if self.ActiveGroups[groupname] == nil then -- no timer yet for this group
-        self.ActiveGroups[groupname] = { Timing = ActiveTimer }
-        local endtime = timer.getTime() + (ActiveTimer * math.random(75,100) / 100 ) -- randomize wakeup a bit
-        self.ActiveGroups[groupname].Timer = TIMER:New(SleepShorad,_group):Start(endtime)
-        --Shoot and Scoot
-        if self.shootandscoot then
-          self:__ShootAndScoot(TDiff,_group)
-          TDiff=TDiff+1
-        end
+      local firstwake = (self.ActiveGroups[groupname] == nil)
+      -- (Re-)start the sleep timer. Before, a wake-up call for an active group did not extend its timer, i.e. under continued
+      -- attack (or MANTIS wake-up calls every cycle) the group went to sleep after the first ActiveTimer anyway.
+      -- Note: TIMER:Start() takes a delay in seconds - the old code passed timer.getTime() + ActiveTimer, i.e. the absolute mission time.
+      StopTimer(groupname)
+      local ontime = ActiveTimer * math.random(75,100) / 100 -- randomize sleep time a bit
+      self.ActiveGroups[groupname] = { Timing = ActiveTimer, Timer = TIMER:New(SleepShorad,_group):Start(ontime) }
+      --Shoot and Scoot, only on the first wake-up
+      if firstwake and self.shootandscoot then
+        self:__ShootAndScoot(TDiff,_group)
+        TDiff=TDiff+1
       end
-    end   
+    end
     
     local function EvadeShorad(_group)
       if _group and _group:IsAlive() then
@@ -597,7 +622,10 @@ do
           _group:EnableEmission(false)
         end
         _group:OptionAlarmStateGreen()
-        self.ActiveGroups[groupname] = nil
+        -- Back to the sleeping state. Before, the sleep timer kept running (it later switched the group off in the middle of a
+        -- new wake-up) and SHORAD_ACTIVE stayed true, so MANTIS treated the group as active SHORAD and never managed it again.
+        StopTimer(groupname)
+        _group:SetProperty("SHORAD_ACTIVE",false)
         local text = string.format("Shot at SHORAD %s! Evading!", groupname)
         self:T(text)
         local m = MESSAGE:New(text,10,"SHORAD"):ToAllIf(self.debug)
@@ -614,16 +642,23 @@ do
     local targetcat = TargetCat or Object.Category.UNIT
     local targetgroup = TargetGroup
     local targetvec2 = nil
+    -- Unknown or dead targets crashed here before (nil:GetVec2()).
     if targetcat == Object.Category.UNIT then
-      targetvec2 = GROUP:FindByName(targetgroup):GetVec2()
+      local grp = GROUP:FindByName(targetgroup)
+      targetvec2 = grp and grp:GetVec2() or nil
     elseif targetcat == Object.Category.STATIC then
-      targetvec2 = STATIC:FindByName(targetgroup,false):GetVec2()
+      local static = STATIC:FindByName(targetgroup,false)
+      targetvec2 = static and static:GetVec2() or nil
     else
-      local samset = self.Samset
-      local sam = samset:GetRandom()
-      targetvec2 = sam:GetVec2()
+      local sam = self.Samset:GetRandom()
+      targetvec2 = sam and sam:GetVec2() or nil
     end
-    local targetzone = ZONE_RADIUS:New("Shorad",targetvec2,Radius)  -- create a defense zone to check
+    if not targetvec2 then
+      self:T(self.lid.."WakeUpShorad - no position for target "..tostring(targetgroup))
+      return self
+    end
+    local targetzone = ZONE_RADIUS:New("Shorad",targetvec2,Radius or self.Radius,true)  -- create a defense zone to check, not registered in the database
+    ActiveTimer = ActiveTimer or self.ActiveTimer
     local groupset = self.Groupset --Core.Set#SET_GROUP
     local shoradset = groupset:GetAliveSet() --#table
     
@@ -646,8 +681,10 @@ do
           end
           if allow == true then
             if TargetedShot and ammo then
-              local targetskill = _group:GetUnit(1):GetSkill()
-              if targetskill == "Random" then
+              -- unit #1 can be dead (crash), skill can be unknown (crash on SEAD.TargetSkill[nil])
+              local unit = _group:GetFirstUnitAlive()
+              local targetskill = unit and unit:GetSkill() or "Random"
+              if targetskill == "Random" or SEAD.TargetSkill[targetskill] == nil then
                 local skills = { "Average", "Good", "High", "Excellent" }
                 targetskill = skills[math.random(1,4)]
               end
@@ -667,72 +704,61 @@ do
     return self
   end
   
-  --- (Internal) Calculate hit zone of an AGM-88
+  --- (Internal) Calculate hit zone of an AGM-88, AGM-45 or AGM-154 fired without target data. Uses the same prediction as SEAD.
   -- @param #SHORAD self
   -- @param #table SEADWeapon DCS.Weapon object
   -- @param Core.Point#COORDINATE pos0 Position of the plane when it fired
   -- @param #number height Height when the missile was fired
   -- @param Wrapper.Group#GROUP SEADGroup Attacker group
-  -- @return #SHORAD self 
-  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup)
-    self:T("**** Calculating hit zone")
-    if SEADWeapon and SEADWeapon:isExist() then
-      --local pos = SEADWeapon:getPoint()
-      
+  -- @param #string SEADWeaponName (Optional) Weapon type name, defaults to AGM-88 data.
+  -- @return #SHORAD self
+  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName)
+    self:T("**** Calculating hit zone for "..tostring(SEADWeaponName))
+    if SEADWeapon and SEADWeapon:isExist() and pos0 and height then
+
       -- postion and height
       local position = SEADWeapon:getPosition()
       local mheight = height
       -- heading
-      local wph = math.atan2(position.x.z, position.x.x)      
+      local wph = math.atan2(position.x.z, position.x.x)
       if wph < 0 then
         wph=wph+2*math.pi
-      end   
-      wph=math.deg(wph)
-      
-      -- velocity
-      local wpndata = SEAD.HarmData["AGM_88"]
-      local mveloc = math.floor(wpndata[2] * 340.29)
-      local c1 = (2*mheight*9.81)/(mveloc^2)
-      local c2 = (mveloc^2) / 9.81
-      local Ropt = c2 * math.sqrt(c1+1) 
-      if height <= 5000 then
-        Ropt = Ropt * 0.72
-      elseif height <= 7500 then
-        Ropt = Ropt * 0.82  
-      elseif height <= 10000 then
-        Ropt = Ropt * 0.87
-      elseif height <= 12500 then
-        Ropt = Ropt * 0.98
       end
-      
-      -- look at a couple of zones across the trajectory
+      wph=math.deg(wph)
+
+      -- Predicted range, velocity and zone radius - shared with SEAD. Before: always AGM-88 data and no cap at the max range.
+      local Ropt, mveloc, zoneradius = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
+
+      -- look at a couple of zones across the trajectory, only ahead of the launch point
+      -- Before: the nearest SHORAD to a RANDOM point in the zone was taken, without checking that it is inside the zone at all,
+      -- i.e. a SHORAD 200km away could be "shot at". The same group could also be triggered up to three times.
+      local done = {}
       for n=1,3 do
-        local dist = Ropt - ((n-1)*20000)
-        local predpos= pos0:Translate(dist,wph)
+        local dist = Ropt - ((n-1)*zoneradius)
+        local predpos = (dist > 0) and pos0:Translate(dist,wph) or nil
         if predpos then
-    
-          local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),20000)
-          
+
           if self.debug then
-            predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%ddeg | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
+            local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
+            predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
             targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
-          end  
-          
-          local seadset = self.Groupset
-          local tgtcoord = targetzone:GetRandomPointVec2()
-          local tgtgrp = seadset:FindNearestGroupFromPointVec2(tgtcoord)
-          local _targetgroup = nil
-          local _targetgroupname = "none"
-          local _targetskill = "Random"
-          if tgtgrp and tgtgrp:IsAlive() then
-            _targetgroup = tgtgrp
-            _targetgroupname = tgtgrp:GetName() -- group name
-            _targetskill = tgtgrp:GetUnit(1):GetSkill()
-            self:T("*** Found Target = ".. _targetgroupname)
-            self:WakeUpShorad(_targetgroupname, self.Radius, self.ActiveTimer, Object.Category.UNIT,true)
+          end
+
+          -- nearest SHORAD (evades or wakes up) and nearest protected SAM (SHORADs around it wake up) inside the zone
+          for _,set in pairs({self.Groupset, self.Samset}) do
+            local tgtgrp = set:FindNearestGroupFromPointVec2(predpos)
+            if tgtgrp and tgtgrp:IsAlive() then
+              local name = tgtgrp:GetName()
+              local tcoord = tgtgrp:GetCoordinate()
+              if (not done[name]) and tcoord and tcoord:Get2DDistance(predpos) <= zoneradius then
+                done[name] = true
+                self:T("*** Found Target = ".. name)
+                self:WakeUpShorad(name, self.Radius, self.ActiveTimer, Object.Category.UNIT, true)
+              end
+            end
           end
         end
-      end     
+      end
     end
     return self
   end
@@ -751,21 +777,25 @@ do
     local maxdist = self.maxscootdist or 3000
     if Shorad and Shorad:IsAlive() then
       local NowCoord = Shorad:GetCoordinate()
+      if not (NowCoord and self.SkateZones) then return self end
+      -- Collect all zones in range and take the SkateNumber CLOSEST ones (as documented). Before, the first ones found in
+      -- (random) table order were taken, and the random pick was skewed (first and last zone half as likely).
       for _,_zone in pairs(self.SkateZones.Set) do
         local zone = _zone -- Core.Zone#ZONE_RADIUS
         local dist = NowCoord:Get2DDistance(zone:GetCoordinate())
         if dist >= mindist and dist <= maxdist then
-          possibleZones[#possibleZones+1] = zone
-          if #possibleZones == self.SkateNumber then break end
+          possibleZones[#possibleZones+1] = { zone = zone, dist = dist }
         end
       end
-      if #possibleZones > 0 and Shorad:GetVelocityKMH() < 2 then
-        local rand = math.floor(math.random(1,#possibleZones*1000)/1000+0.5)
-        if rand == 0 then rand = 1 end
+      table.sort(possibleZones, function(a,b) return a.dist < b.dist end)
+      local n = math.min(#possibleZones, self.SkateNumber or 3)
+      if n > 0 and Shorad:GetVelocityKMH() < 2 then
+        local rand = math.random(1,n)
         self:T(self.lid .. " ShootAndScoot to zone "..rand)
-        local ToCoordinate = possibleZones[rand]:GetCoordinate()
+        local tozone = possibleZones[rand].zone
+        local ToCoordinate = tozone:GetCoordinate()
         if self.scootrandomcoord then
-          ToCoordinate = possibleZones[rand]:GetRandomCoordinate(nil,nil,{land.SurfaceType.LAND,land.SurfaceType.ROAD})         
+          ToCoordinate = tozone:GetRandomCoordinate(nil,nil,{land.SurfaceType.LAND,land.SurfaceType.ROAD})
         end
         local formation = self.scootformation or "Cone"
         Shorad:RouteGroundTo(ToCoordinate,20,formation,1)
@@ -800,15 +830,18 @@ do
       --
       if (self:_CheckHarms(ShootingWeaponName) or self:_CheckMavs(ShootingWeaponName)) and IsDetected then
         -- get target data
-        local targetdata = EventData.Weapon:getTarget() -- Identify target
-        -- Is there target data?
-        if not targetdata or self.debug then 
-          if string.find(ShootingWeaponName,"AGM_88",1,true) then
-            self:T("**** Tracking AGM-88 with no target data.")
-            local pos0 = EventData.IniUnit:GetCoordinate()
-            local fheight = EventData.IniUnit:GetHeight()
-            self:__CalculateHitZone(20,ShootingWeapon,pos0,fheight,EventData.IniGroup)
-          end  
+        local targetdata = ShootingWeapon and ShootingWeapon:getTarget() or nil -- Identify target
+        -- AGM-88, AGM-45 or AGM-154 without target data (e.g. range known mode): predict the hit zone, like SEAD.
+        -- Before: AGM-88 only, and debug mode also took this path for ALL shots and returned, i.e. the normal path never ran.
+        local ishitzone = string.find(ShootingWeaponName,"AGM_88",1,true) or string.find(ShootingWeaponName,"AGM_45",1,true)
+                          or string.find(ShootingWeaponName,"AGM_154",1,true)
+        if (not targetdata or self.debug) and ishitzone and EventData.IniUnit then
+          self:T("**** Tracking "..ShootingWeaponName.." with no target data.")
+          local pos0 = EventData.IniUnit:GetCoordinate()
+          local fheight = EventData.IniUnit:GetHeight()
+          self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName)
+        end
+        if not targetdata then
           return self
         end
         
@@ -819,17 +852,18 @@ do
         if targetcat == Object.Category.UNIT then -- UNIT
           targetunit = UNIT:Find(targetdata)
         elseif targetcat == Object.Category.STATIC then  -- STATIC
+          -- Static target (e.g. a static radar of a SAM site): take the nearest SAM or SHORAD group, but only if it is close.
+          -- Before, any static anywhere on the map (bunker, building) made the nearest SAM/SHORAD the target, regardless of distance.
           local tgtcoord = COORDINATE:NewFromVec3(targetdata:getPoint())
           local sam = self.Samset:FindNearestGroupFromPointVec2(tgtcoord)
           local shorad = self.Groupset:FindNearestGroupFromPointVec2(tgtcoord)
+          local samDistance = sam and sam:GetCoordinate() and tgtcoord:Get2DDistance(sam:GetCoordinate()) or math.huge
+          local shoradDistance = shorad and shorad:GetCoordinate() and tgtcoord:Get2DDistance(shorad:GetCoordinate()) or math.huge
+          local maxdist = self.StaticTargetRadius or 3000
 
-          targetunit = shorad or sam
-          if sam and shorad then
-            local samDistance = tgtcoord:Get2DDistance(sam:GetCoordinate())
-            local shoradDistance = tgtcoord:Get2DDistance(shorad:GetCoordinate())
-            if samDistance < shoradDistance then
-              targetunit = sam
-            end
+          targetunit = nil
+          if samDistance <= maxdist or shoradDistance <= maxdist then
+            targetunit = (samDistance < shoradDistance) and sam or shorad
           end
           if targetunit then
             targetcat = Object.Category.UNIT

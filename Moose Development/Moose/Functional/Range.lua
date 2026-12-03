@@ -3575,10 +3575,10 @@ function RANGE:_AddF10Commands( _unitName )
         local _StrPits = MENU_GROUP_COMMAND:New( group, "Strafe Pits", _infoPath, self._DisplayStrafePits, self, _unitName ):Refresh()
       end
     else
-      self:E( self.lid .. "Could not find group or group ID in AddF10Menu() function. Unit name: " .. _unitName or "N/A")
+      self:E( self.lid .. "Could not find group or group ID in AddF10Menu() function. Unit name: " .. tostring(_unitName or "N/A"))
     end
   else
-    self:E( self.lid .. "Player unit does not exist in AddF10Menu() function. Unit name: " .. _unitName or "N/A")
+    self:E( self.lid .. "Player unit does not exist in AddF10Menu() function. Unit name: " .. tostring(_unitName or "N/A"))
   end
 
 end
