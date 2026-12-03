@@ -37,7 +37,7 @@ local _ClassID = 0
 --- Base class of everything
 -- @type BASE
 -- @field #string ClassName The name of the class.
--- @field #number ClassID The ID number of the object. Each object created with @{#BASE.New}() gets the next number. Class tables have 0.
+-- @field #number ClassID The ID number of the object. Each object created with @{#BASE.New}() gets the next number.
 -- @field #table States States stored with @{#BASE.SetState}(), indexed by the class name and ID of the given object.
 -- @field #table Properties Properties stored with @{#BASE.SetProperty}().
 -- @field Core.Scheduler#SCHEDULER Scheduler The scheduler object used by @{#BASE.ScheduleOnce}() and @{#BASE.ScheduleRepeat}(). Created on first use.
@@ -68,10 +68,10 @@ local _ClassID = 0
 --
 --     local Object1 = "Object1"
 --     local Object2 = 3
---     local Object3 = { Object 1, Object 2 }
+--     local Object3 = { Object1, Object2 }
 --     self:E( { Object1, Object2, Object3 } )
 --
--- Results with the text [1]={[1]="Object",[2]=3,[3]={[1]="Object",[2]=3}} in the dcs.log.
+-- The log entry contains the two values and the nested table.
 --
 --     local SpawnObject = SPAWN:New( "Plane" )
 --     local GroupObject = GROUP:FindByName( "Group" )
@@ -87,8 +87,8 @@ local _ClassID = 0
 --
 --   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The log line is marked with "/F:" after the line numbers.
 --   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The log line is marked with "/T:".
---   * @{#BASE.E}: Used to always log an error or warning, independent of the trace settings. The log line is marked with "/E:".
---   * @{#BASE.I}: Used to always log information, independent of the trace settings. The log line is marked with "/I:".
+--   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry has an `E:` marker.
+--   * @{#BASE.I}() logs information independently of the trace settings. The entry has an `I:` marker.
 --
 -- ## 2.2 Tracing levels.
 --
@@ -108,8 +108,8 @@ local _ClassID = 0
 --
 --   * Switch tracing on or off through the @{#BASE.TraceOn}(), @{#BASE.TraceOff}() or @{#BASE.TraceOnOff}() methods.
 --   * Activate all tracing through the @{#BASE.TraceAll}() method.
---   * Activate only the tracing of a certain class (name) through the @{#BASE.TraceClass}() method.
---   * Activate only the tracing of a certain method of a certain class through the @{#BASE.TraceClassMethod}() method.
+--   * Select all methods of a class through @{#BASE.TraceClass}().
+--   * Select a method of a class through @{#BASE.TraceClassMethod}().
 --   * Set the highest trace level through the @{#BASE.TraceLevel}() method. Level 2 also enables level 1, level 3 enables all levels.
 --
 -- F and T methods only write to the log when tracing is switched on **and** @{#BASE.TraceAll}(), @{#BASE.TraceClass}() or
@@ -122,12 +122,13 @@ local _ClassID = 0
 --
 -- ## 2.4. Check if tracing is on.
 --
--- The method @{#BASE.IsTrace}() returns true if F and T methods of the object would write to the log.
+-- @{#BASE.IsTrace}() checks whether tracing is enabled and a filter selects the object's class or one of its methods.
+-- Individual F and T calls still follow the method filter and trace level.
 --
 -- ## 2.5. Debug flag of derived classes.
 --
--- BASE.Debug holds the Lua debug library and is only available on the BASE class itself. It is not copied into new objects.
--- A class that reads self.Debug as a debug switch must define its own Debug field, e.g. `Debug = false`, in its class table.
+-- The Lua debug library lives on `BASE.Debug`. When @{#BASE.New}() copies the BASE class itself, it leaves out that reference.
+-- Derived classes can define their own `Debug` flag, for example `Debug = false` in the class table.
 --
 -- # 3. DCS simulator Event Handling.
 --
@@ -202,8 +203,10 @@ local _ClassID = 0
 -- They are not removed when the given object is destroyed or garbage collected.
 --
 --     -- Keep a state per client in this object.
---     self:SetState( Client, "Taxi", true )
---     local Taxi = self:GetState( Client, "Taxi" )
+--     self:SetState( Client, "Taxi", false )
+--     local Taxi = self:GetState( Client, "Taxi" ) -- false
+--     self:ClearState( Client, "Taxi" )
+--     local ClearedTaxi = self:GetState( Client, "Taxi" ) -- nil
 --
 -- # 6. Properties.
 --
@@ -255,6 +258,7 @@ BASE._ = {
 --
 -- Creates a new object as a deep copy of the table the method is called on and assigns the next ClassID.
 -- When the BASE class itself is copied, its class-level fields Debug (the Lua debug library) and Scheduler are left out.
+-- When the method is called on a derived class or instance, its own Debug and Scheduler fields are copied along with its other fields.
 --
 -- This is an example how to use the BASE:New() constructor in a new class definition when inheriting from BASE.
 --
@@ -332,10 +336,11 @@ local function getParent( Child )
   return Parent
 end
 
---- This is the worker method to retrieve the Parent class.
--- Note that the Parent class must be passed to call the parent class method.
+--- Get the parent object from the inheritance chain.
+-- To run a parent method on the current instance, call the function with `self` as its first argument.
 --
---     self:GetParent(self):ParentMethod()
+--     local Parent = self:GetParent( self, MYCLASS )
+--     Parent.ParentMethod( self )
 --
 --
 -- @param #BASE self
@@ -459,20 +464,17 @@ do -- Event Handling
     return _EVENTDISPATCHER
   end
 
-  --- Get the Class @{Core.Event} processing Priority.
-  -- The Event processing Priority is a number from 1 to 10,
-  -- reflecting the order of the classes subscribed to the Event to be processed.
+  --- Get the object's configured event priority.
   -- @param #BASE self
-  -- @return #number The @{Core.Event} processing Priority.
+  -- @return #number The configured priority. Defaults to `5`.
   function BASE:GetEventPriority()
     return self._.EventPriority or 5
   end
 
-  --- Set the Class @{Core.Event} processing Priority.
-  -- The Event processing Priority is a number from 1 to 10,
-  -- reflecting the order of the classes subscribed to the Event to be processed.
+  --- Set the object's event priority for subsequent subscriptions.
+  -- The @{Core.Event} dispatcher processes priorities 1 through 5. Each subscription is stored under the priority in effect when it is registered.
   -- @param #BASE self
-  -- @param #number EventPriority The @{Core.Event} processing Priority.
+  -- @param #number EventPriority Priority used when registering events.
   -- @return #BASE self
   function BASE:SetEventPriority( EventPriority )
     self._.EventPriority = EventPriority
@@ -1073,7 +1075,8 @@ do -- Scheduling
   -- @param #number Start Delay in seconds before the first call.
   -- @param #number Repeat Interval in seconds between the calls.
   -- @param #number RandomizeFactor Randomization factor between 0 and 1 to randomize the Repeat interval.
-  -- @param #number Stop (Optional) Time in seconds after the start when the schedule is stopped.
+  -- @param #number Stop (Optional) Time limit in seconds from when the schedule starts. Omit it or use `0` for no time limit.
+  -- The dispatcher checks the limit after each call, so a call that was already scheduled can run after the limit expires.
   -- @param #function SchedulerFunction The function to be called. It receives the optional arguments given after it.
   -- @param ... (Optional) Arguments passed to the function.
   -- @return #string The Schedule ID of the planned schedule.
@@ -1215,13 +1218,10 @@ function BASE:TraceOff()
   self:TraceOnOff( false )
 end
 
---- Set trace on or off
--- Note that when trace is off, no BASE.Debug statement is performed, increasing performance!
--- When Moose is loaded statically, (as one file), tracing is switched off by default.
--- So tracing must be switched on manually in your mission if you are using Moose statically.
--- When moose is loading dynamically (for moose class development), tracing is switched on by default.
+--- Switch F and T tracing on or off. Tracing starts disabled in BASE.
+-- @{#BASE.E}() and @{#BASE.I}() log independently of this switch.
 -- @param #BASE self
--- @param #boolean TraceOnOff Switch the tracing on or off.
+-- @param #boolean TraceOnOff (Optional) Use `false` to disable tracing. Defaults to `true`.
 -- @usage
 --
 --   -- Switch the tracing On
@@ -1240,9 +1240,9 @@ function BASE:TraceOnOff( TraceOnOff )
   end
 end
 
---- Enquires if tracing is on for the object.
+--- Check whether tracing is enabled for the object.
 -- @param #BASE self
--- @return #boolean True if tracing is switched on and the object is selected by TraceAll, TraceClass or TraceClassMethod.
+-- @return #boolean `true` when the Lua debug library is available, tracing is on, and TraceAll, TraceClass, or TraceClassMethod selects the object.
 function BASE:IsTrace()
 
   -- Tracing needs the debug library, the global switch (TraceOn) and a class filter or TraceAll.
@@ -1255,7 +1255,7 @@ end
 
 --- Set the highest trace level. F and T methods up to this level write to the log.
 -- @param #BASE self
--- @param #number Level Trace level 1, 2 or 3. Default 1.
+-- @param #number Level (Optional) Trace level 1, 2, or 3. Defaults to `1`.
 function BASE:TraceLevel( Level )
   _TraceLevel = Level or 1
   self:I( "Tracing level " .. _TraceLevel )
