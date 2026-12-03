@@ -175,7 +175,7 @@ function SEAD:New( SEADGroupPrefixes, Padding )
   self:AddTransition("*",             "ManageEvasion",                "*")
   self:AddTransition("*",             "CalculateHitZone",             "*")
   
-  self:I("*** SEAD - Started Version 0.5.0")
+  self:I("*** SEAD - Started Version 0.5.1")
   return self
 end
 
@@ -295,7 +295,61 @@ function SEAD:_GetDistance(_point1, _point2)
   end
 end
 
---- (Internal) Calculate hit zone of an AGM-88
+--- [INTERNAL] Predict the impact range of an ARM/glide weapon fired without target data. Shared with SHORAD.
+-- AGM-88 (default) and AGM-45: ballistic estimate, corrected by height and **capped at the maximum range** of the weapon
+-- (before, the AGM-45 with 12km max range was predicted at ~37km from 5000m). AGM-154: glide, range = height x GlideRatio, capped.
+-- @param #string WeaponName DCS weapon type name.
+-- @param #number Height Release height in meters.
+-- @param #number GlideRatio (Optional) Glide ratio for AGM-154, defaults to SEAD.GlideRatio.
+-- @return #number Ropt Predicted range in meters.
+-- @return #number Velocity Weapon velocity in m/s.
+-- @return #number ZoneRadius Radius of the search zones around the predicted points, 20km or half the max range for short range weapons.
+function SEAD.PredictHitRange(WeaponName,Height,GlideRatio)
+  local name = WeaponName or ""
+  local wpndata = SEAD.HarmData["AGM_88"]
+  local isglide = false
+  if string.find(name,"AGM_154",1,true) then
+    wpndata = SEAD.HarmData["AGM_154"]
+    isglide = true
+  elseif string.find(name,"AGM_45",1,true) then -- was "45", i.e. any name containing 45
+    wpndata = SEAD.HarmData["AGM_45"]
+  end
+  local mheight = Height or 0
+  local maxrange = wpndata[1] * 1000
+  local mveloc = math.floor(wpndata[2] * 340.29)
+  local Ropt
+  if isglide then
+    -- Glide weapon (JSOW): no ballistic flight path, range roughly proportional to release height.
+    Ropt = mheight * (GlideRatio or SEAD.GlideRatio)
+  else
+    local c1 = (2*mheight*9.81)/(mveloc^2)
+    local c2 = (mveloc^2) / 9.81
+    Ropt = c2 * math.sqrt(c1+1)
+    if mheight <= 5000 then
+      Ropt = Ropt * 0.72
+    elseif mheight <= 7500 then
+      Ropt = Ropt * 0.82
+    elseif mheight <= 10000 then
+      Ropt = Ropt * 0.87
+    elseif mheight <= 12500 then
+      Ropt = Ropt * 0.98
+    end
+  end
+  Ropt = math.min(Ropt, maxrange)
+  local zoneradius = math.min(20000, maxrange * 0.5)
+  return Ropt, mveloc, zoneradius
+end
+
+--- [INTERNAL] Delay in seconds before the hit zone of a weapon without target data is calculated. The weapon needs some time to
+-- settle on its course; the AGM-45 (12km, ~18s flight time) was already gone after the former fixed 20 seconds.
+-- @param #string WeaponName DCS weapon type name.
+-- @return #number Delay in seconds.
+function SEAD.HitZoneDelay(WeaponName)
+  if string.find(WeaponName or "","AGM_45",1,true) then return 3 end
+  return 20
+end
+
+--- (Internal) Calculate hit zone of an AGM-88, AGM-45 or AGM-154 fired without target data
 -- @param #SEAD self
 -- @param #table SEADWeapon DCS.Weapon object
 -- @param Core.Point#COORDINATE pos0 Position of the plane when it fired
@@ -318,46 +372,19 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
     end   
     wph=math.deg(wph)
     
-    -- velocity
-    local wpndata = SEAD.HarmData["AGM_88"]
-    local isglide = false
-    if string.find(SEADWeaponName,"154",1,true) then
-      wpndata = SEAD.HarmData["AGM_154"]
-      isglide = true
-    end
-    if string.find(SEADWeaponName,"45",1,true) then
-      wpndata = SEAD.HarmData["AGM_45"]
-    end
-    local mveloc = math.floor(wpndata[2] * 340.29)
-    local Ropt
-    if isglide then
-      -- Glide weapon (JSOW): no ballistic flight path, range roughly proportional to release height, capped by max range.
-      Ropt = math.min(mheight * self.GlideRatio, wpndata[1] * 1000)
-    else
-      local c1 = (2*mheight*9.81)/(mveloc^2)
-      local c2 = (mveloc^2) / 9.81
-      Ropt = c2 * math.sqrt(c1+1)
-      if height <= 5000 then
-        Ropt = Ropt * 0.72
-      elseif height <= 7500 then
-        Ropt = Ropt * 0.82
-      elseif height <= 10000 then
-        Ropt = Ropt * 0.87
-      elseif height <= 12500 then
-        Ropt = Ropt * 0.98
-      end
-    end
+    -- predicted range (capped at max range), velocity, search zone radius
+    local Ropt, mveloc, zoneradius = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
     local WeaponWrapper = WEAPON:New(SEADWeapon)
     -- look at a couple of zones across the trajectory - only ahead of the launch point
     for n=1,3 do
-      local dist = Ropt - ((n-1)*20000)
+      local dist = Ropt - ((n-1)*zoneradius)
       local predpos = (dist > 0) and pos0:Translate(dist,wph) or nil
       if predpos then
 
-        local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),20000,true)
-        
+        local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
+
         if self.debug then
-          predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%ddeg | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
+          predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
           targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
         end  
         
@@ -369,7 +396,8 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
           if tgtgrp and tgtgrp:IsAlive() then
             _targetgroup = tgtgrp
             _targetgroupname = tgtgrp:GetName() -- group name
-            _targetskill = tgtgrp:GetUnit(1):GetSkill()
+            local unit = tgtgrp:GetFirstUnitAlive() -- unit #1 can be dead
+            _targetskill = unit and unit:GetSkill() or "Random"
             self:T("*** Found Target = ".. _targetgroupname)
             self:ManageEvasion(_targetskill,_targetgroup,pos0,SEADWeaponName,SEADGroup, 20, WeaponWrapper)
           end
@@ -699,7 +727,7 @@ function SEAD:HandleEventShot( EventData )
         self:T("**** Tracking AGM-45/88/154 with no target data.")
         local pos0 = SEADPlane:GetCoordinate()
         local fheight = SEADPlane:GetHeight()
-        self:__CalculateHitZone(20,SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
+        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
       end
       return self
     end

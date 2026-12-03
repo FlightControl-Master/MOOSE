@@ -17,7 +17,7 @@
 -- @module Functional.AmmoTruck
 -- @image Artillery.JPG
 --
--- Last update: July 2023
+-- Last update: December 2026
 
 -------------------------------------------------------------------------
 --- **AMMOTRUCK** class, extends Core.Fsm#FSM
@@ -69,16 +69,28 @@
 --            local ammotruck = AMMOTRUCK:New(truckset,ariset,coalition.side.BLUE,"Logistics",ZONE:FindByName("HomeZone") 
 --            
 -- ## 2 Options and their default values
--- 
---            ammotruck.ammothreshold = 5 -- send a truck when down to this many rounds
---            ammotruck.remunidist = 20000 -- 20km - send trucks max this far from home
+--
+--            ammotruck.ammothreshold = 5 -- send a truck when down to this many rounds (rockets + missiles + artillery shells)
+--            ammotruck.remunidist = 20000 -- 20km - send a truck only to artillery max this far from the truck's current position
 --            ammotruck.unloadtime = 600 -- 10 minutes - min time to unload ammunition
---            ammotruck.waitingtime = 1800 -- 30 mintes - wait max this long until remunition is done
+--            ammotruck.waitingtime = 1800 -- 30 minutes - artillery waits max this long for its truck before it requests a new one;
+--                                         -- also the max time a truck stays unloading if the artillery does not get re-armed
 --            ammotruck.monitor = -60 -- 1 minute - AMMOTRUCK checks run every one minute
 --            ammotruck.routeonroad = true -- Trucks will **try** to drive on roads
 --            ammotruck.usearmygroup = false -- If true, will make use of ARMYGROUP in the background (if used in DEV branch)
---            ammotruck.reloads = 5 -- Maxn re-arms a truck can do before he needs to go home and restock. Set to -1 for unlimited
--- 
+--            ammotruck.reloads = 5 -- Max re-arms a truck can do before he needs to go home and restock. Set to -1 for unlimited
+--
+-- ## 2a Flow
+--
+--  1. Every `monitor` seconds the ammo of all artillery groups is checked. Artillery at or below `ammothreshold` requests a truck.
+--  2. An idle truck (or a returning truck with reloads left) within `remunidist` is sent to the artillery ("RouteTruck").
+--     A truck that does not move for two checks is routed again.
+--  3. Within 150 m of the artillery the truck has arrived ("TruckArrived"), then unloads ("TruckUnloading", cosmetic ammo crates
+--     are placed behind it). DCS re-arms the artillery because the truck is close.
+--  4. After at least `unloadtime` and once the artillery is above `ammothreshold` - or at the latest after `waitingtime` - the truck
+--     returns home ("TruckReturning") and is idle again when inside the home zone ("TruckHome", reloads refilled).
+--  5. Artillery or truck destroyed: the other side is released (truck returns home / artillery may request a new truck).
+--
 -- ## 3 FSM Events to shape mission
 -- 
 -- Truck has been sent off:
@@ -115,7 +127,7 @@
 AMMOTRUCK = {
   ClassName = "AMMOTRUCK",
   lid = "",
-  version = "0.0.12",
+  version = "0.0.13",
   alias = "",
   debug = false,
   trucklist = {},
@@ -195,9 +207,13 @@ function AMMOTRUCK:New(Truckset,Targetset,Coalition,Alias,Homezone)
   self.waitingtime = 1800
   self.usearmygroup = false
   self.hasarmygroup = false
-  
+
   -- Log id.
-  self.lid=string.format("AMMOTRUCK %s | %s | ", self.version, self.alias)
+  self.lid=string.format("AMMOTRUCK %s | %s | ", self.version, tostring(self.alias))
+
+  if not (Truckset and Targetset and Homezone) then
+    self:E(self.lid.."Truckset, Targetset and Homezone are required - AMMOTRUCK will not work!")
+  end
   
   self:SetStartState("Stopped")
   self:AddTransition("Stopped",     "Start",               "Running")
@@ -251,14 +267,14 @@ function AMMOTRUCK:New(Truckset,Targetset,Coalition,Alias,Homezone)
   -- @param #string To To state.
   -- @param #AMMOTRUCK.data Truck
   
-    --- On after "RouteTruck" event.
-  -- @function [parent=#AMMOTRUCK] OnAfterRouteTruck
+    --- On after "TruckArrived" event. Truck is within 150 m of the artillery.
+  -- @function [parent=#AMMOTRUCK] OnAfterTruckArrived
   -- @param #AMMOTRUCK self
   -- @param #string From From state.
   -- @param #string Event Event.
   -- @param #string To To state.
   -- @param #AMMOTRUCK.data Truck
-  
+
     --- On after "TruckHome" event.
   -- @function [parent=#AMMOTRUCK] OnAfterTruckHome
   -- @param #AMMOTRUCK self
@@ -270,31 +286,38 @@ function AMMOTRUCK:New(Truckset,Targetset,Coalition,Alias,Homezone)
   return self
 end
 
----
+--- [Internal] Check trucks on their way to the artillery: arrival (150 m), target lost, and trucks that do not move.
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckDrivingTrucks(dataset)
   self:T(self.lid .. " CheckDrivingTrucks")
-  local data = dataset 
+  local data = dataset
   for _,_data in pairs (data) do
     local truck = _data -- #AMMOTRUCK.data
     -- see if we arrived at destination
     local coord = truck.group:GetCoordinate()
     local tgtcoord = truck.targetcoordinate
     local dist = coord:Get2DDistance(tgtcoord)
-    if dist <= 150 then
+    if not (truck.targetgroup and truck.targetgroup:IsAlive()) then
+      -- artillery destroyed while the truck was on its way: go home
+      self:T(self.lid..truck.name.." target lost, returning")
+      truck.statusquo = AMMOTRUCK.State.RETURNING
+      truck.timestamp = timer.getAbsTime()
+      self:__TruckReturning(1,truck)
+    elseif dist <= 150 then
       -- arrived
       truck.statusquo = AMMOTRUCK.State.ARRIVED
       truck.timestamp = timer.getAbsTime()
       truck.coordinate = coord
       self:__TruckArrived(1,truck)
     end
-    -- still driving?
+    -- still driving? (arrived trucks stand still - do not re-route them)
     local Tnow = timer.getAbsTime()
-    if Tnow - truck.timestamp > 30 then
+    if truck.statusquo == AMMOTRUCK.State.DRIVING and Tnow - truck.timestamp > 30 then
       local group = truck.group
-      if self.usearmygroup then
+      -- hasarmygroup, not usearmygroup: only then truck.group is an ARMYGROUP (usearmygroup without ARMYGROUP available => plain GROUP)
+      if self.hasarmygroup then
         group = truck.group:GetGroup()
       end
       local currspeed = group:GetVelocityKMH()
@@ -314,25 +337,27 @@ function AMMOTRUCK:CheckDrivingTrucks(dataset)
         truck.lastspeed = currspeed
         truck.timestamp = timer.getAbsTime()
       end
-      self:I({truck=truck.group:GetName(),currspeed=currspeed,lastspeed=truck.lastspeed})
+      self:T({truck=truck.group:GetName(),currspeed=currspeed,lastspeed=truck.lastspeed})
     end
   end
   return self
 end
 
----
+--- Get the relevant ammo count of an artillery group: rockets + missiles + artillery shells
+-- (plain shells are not counted, they include machine gun ammo).
 -- @param #AMMOTRUCK self
 -- @param Wrapper.Group#GROUP Group
--- @return #AMMOTRUCK self 
+-- @return #number Ammo count, 0 if the group is gone.
 function AMMOTRUCK:GetAmmoStatus(Group)
+  if not (Group and Group:IsAlive()) then return 0 end
   local ammotot, shells, rockets, bombs, missiles, narti = Group:GetAmmunition()
-  return rockets+missiles+narti
+  return (rockets or 0)+(missiles or 0)+(narti or 0)
 end
 
----
+--- [Internal] Check artillery waiting for its truck: after `waitingtime` request a new truck (or go idle if re-armed meanwhile).
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckWaitingTargets(dataset)
   self:T(self.lid .. " CheckWaitingTargets")
   local data = dataset 
@@ -353,22 +378,18 @@ function AMMOTRUCK:CheckWaitingTargets(dataset)
   return self
 end
 
----
+--- [Internal] Check returning trucks: inside the home zone => idle again, reloads refilled.
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckReturningTrucks(dataset)
   self:T(self.lid .. " CheckReturningTrucks")
   local data = dataset
-  local tgtcoord = self.homezone:GetCoordinate()
-  local radius = self.homezone:GetRadius()
   for _,_data in pairs (data) do
     local truck = _data -- #AMMOTRUCK.data
-    -- see if we arrived at destination
+    -- see if we arrived at destination (works for any zone type, polygon zones included)
     local coord = truck.group:GetCoordinate()
-    local dist = coord:Get2DDistance(tgtcoord)
-    self:T({name=truck.name,radius=radius,distance=dist})
-    if dist <= radius then
+    if coord and self.homezone:IsCoordinateInZone(coord) then
       -- arrived
       truck.statusquo = AMMOTRUCK.State.IDLE
       truck.timestamp = timer.getAbsTime()
@@ -380,7 +401,7 @@ function AMMOTRUCK:CheckReturningTrucks(dataset)
   return self
 end
 
----
+--- Find the data entry of an artillery group.
 -- @param #AMMOTRUCK self
 -- @param #string name Artillery group name to find
 -- @return #AMMOTRUCK.data Data
@@ -398,7 +419,7 @@ function AMMOTRUCK:FindTarget(name)
   return data
 end
 
----
+--- Find the data entry of a truck.
 -- @param #AMMOTRUCK self
 -- @param #string name Truck group name to find
 -- @return #AMMOTRUCK.data Data
@@ -416,10 +437,10 @@ function AMMOTRUCK:FindTruck(name)
   return data
 end
 
----
+--- [Internal] Arrived trucks start unloading, their artillery is set to reloading.
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckArrivedTrucks(dataset)
   self:T(self.lid .. " CheckArrivedTrucks")
   local data = dataset 
@@ -439,20 +460,23 @@ function AMMOTRUCK:CheckArrivedTrucks(dataset)
   return self
 end
 
----
+--- [Internal] Check unloading trucks: return home after `unloadtime` once the artillery is re-armed, at the latest after
+-- `waitingtime` (e.g. truck type cannot re-arm this artillery) or at once if the artillery is gone.
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckUnloadingTrucks(dataset)
   self:T(self.lid .. " CheckUnloadingTrucks")
-  local data = dataset 
+  local data = dataset
   for _,_data in pairs (data) do
     -- check timestamp
     local truck = _data -- #AMMOTRUCK.data
     local Tnow = timer.getAbsTime()
     local Tpassed = Tnow - truck.timestamp
+    local targetalive = truck.targetgroup and truck.targetgroup:IsAlive()
     local hasammo = self:GetAmmoStatus(truck.targetgroup)
-    if Tpassed > self.unloadtime and hasammo > self.ammothreshold then
+    -- Before, a truck waited forever if the artillery was destroyed or never got above the threshold.
+    if (not targetalive) or (Tpassed > self.unloadtime and hasammo > self.ammothreshold) or Tpassed > self.waitingtime then
       truck.statusquo = AMMOTRUCK.State.RETURNING
       truck.timestamp = timer.getAbsTime()
       self:__TruckReturning(2,truck)
@@ -467,9 +491,9 @@ function AMMOTRUCK:CheckUnloadingTrucks(dataset)
   return self
 end
 
----
+--- [Internal] Remove dead artillery from the list, add new artillery from the target set.
 -- @param #AMMOTRUCK self
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckTargetsAlive()
   self:T(self.lid .. " CheckTargetsAlive")
   local arilist = self.targetlist
@@ -503,9 +527,9 @@ function AMMOTRUCK:CheckTargetsAlive()
   return self
 end
 
----
+--- [Internal] Remove dead trucks (releasing their artillery), add new trucks from the truck set.
 -- @param #AMMOTRUCK self
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckTrucksAlive()
   self:T(self.lid .. " CheckTrucksAlive")
   local trucklist = self.trucklist
@@ -575,12 +599,23 @@ function AMMOTRUCK:onafterStart(From, Event, To)
   return self
 end
 
----
+--- [Internal] onbeforeMonitor: no monitoring once stopped (Monitor is a "*" transition and would keep running).
 -- @param #AMMOTRUCK self
 -- @param #string From
 -- @param #string Event
 -- @param #string To
--- @return #AMMOTRUCK self 
+-- @return #boolean
+function AMMOTRUCK:onbeforeMonitor(From, Event, To)
+  if self:Is("Stopped") then return false end
+  return true
+end
+
+--- [Internal] onafterMonitor: main loop - update ammo states, sort trucks by state, match idle trucks to artillery and run the checks.
+-- @param #AMMOTRUCK self
+-- @param #string From
+-- @param #string Event
+-- @param #string To
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:onafterMonitor(From, Event, To)
   self:T({From, Event, To})
   self:CheckTargetsAlive()
@@ -593,7 +628,8 @@ function AMMOTRUCK:onafterMonitor(From, Event, To)
     local data = _ari -- #AMMOTRUCK.data
     if data.group and data.group:IsAlive() then
       data.ammo = self:GetAmmoStatus(data.group)
-      data.timestamp = timer.getAbsTime()
+      -- NOTE: do not touch data.timestamp here - it marks the start of the current state (e.g. WAITING).
+      -- Overwriting it every cycle meant the waiting timeout in CheckWaitingTargets() never expired.
       local text = string.format("Ari %s | Ammo %d | State %s",data.name,data.ammo,data.statusquo)
       self:T(text)
       if data.ammo <= self.ammothreshold and (data.statusquo == AMMOTRUCK.State.IDLE or data.statusquo == AMMOTRUCK.State.OUTOFAMMO) then
@@ -632,13 +668,15 @@ function AMMOTRUCK:onafterMonitor(From, Event, To)
           unloadingtrucks[#unloadingtrucks+1] = data
         elseif data.statusquo == AMMOTRUCK.State.RETURNING then
           returningtrucks[#returningtrucks+1] = data
-        if data.reloads > 0 or data.reloads == -1 then
-          idletrucks[#idletrucks+1] = data
-          found = true
-        end         
+          -- a returning truck with reloads left can be sent to the next artillery directly
+          if data.reloads > 0 or data.reloads == -1 then
+            idletrucks[#idletrucks+1] = data
+            found = true
+          end
         end
     else
-      self.truckset[data.name] = nil
+      -- was self.truckset[...] = nil, i.e. a field written into the SET object instead of the truck list
+      self.trucklist[data.name] = nil
     end
   end
   -- see if we can/need route one
@@ -656,6 +694,8 @@ function AMMOTRUCK:onafterMonitor(From, Event, To)
         if distance <= self.remunidist and aridata.statusquo == AMMOTRUCK.State.OUTOFAMMO and n <= #idletrucks then
           n = n + 1
           aridata.statusquo = AMMOTRUCK.State.REQUESTED
+          -- mark the truck at once: RouteTruck is delayed by n*5 s and could otherwise be assigned twice
+          truckdata.statusquo = AMMOTRUCK.State.REQUESTED
           self:__RouteTruck(n*5,truckdata,aridata)
           break
         end
@@ -705,7 +745,13 @@ function AMMOTRUCK:onafterRouteTruck(From, Event, To, Truckdata, Aridata)
   local truckdata = Truckdata -- #AMMOTRUCK.data
   local aridata = Aridata -- #AMMOTRUCK.data
   local tgtgrp = aridata.group
-  local tgtzone = ZONE_GROUP:New(aridata.name,tgtgrp,30)
+  if not (tgtgrp and tgtgrp:IsAlive()) then
+    -- artillery lost between matching and routing: release the truck
+    if truckdata.statusquo == AMMOTRUCK.State.REQUESTED then truckdata.statusquo = AMMOTRUCK.State.IDLE end
+    return self
+  end
+  -- temporary zone 15..30 m around the artillery, not registered in the database
+  local tgtzone = ZONE_RADIUS:New(aridata.name,tgtgrp:GetVec2(),30,true)
   local tgtcoord = tgtzone:GetRandomCoordinate(15)
   if self.hasarmygroup then
     local mission = AUFTRAG:NewONGUARD(tgtcoord)
@@ -720,6 +766,8 @@ function AMMOTRUCK:onafterRouteTruck(From, Event, To, Truckdata, Aridata)
     truckdata.group:RouteGroundTo(tgtcoord,30)
   end
   truckdata.statusquo = AMMOTRUCK.State.DRIVING
+  truckdata.timestamp = timer.getAbsTime() -- start of the drive (stuck detection)
+  truckdata.lastspeed = nil
   truckdata.targetgroup = tgtgrp
   truckdata.targetname = aridata.name
   truckdata.targetcoordinate = tgtcoord
@@ -728,19 +776,21 @@ function AMMOTRUCK:onafterRouteTruck(From, Event, To, Truckdata, Aridata)
   return self
 end
 
----
+--- [Internal] onafterTruckUnloading: place 5 cosmetic ammo crates behind the truck (removed after `waitingtime`)
+-- and count down the truck's reloads. The actual re-arming is done by DCS because the truck is close to the artillery.
 -- @param #AMMOTRUCK self
 -- @param #string From
 -- @param #string Event
 -- @param #string To
 -- @param #AMMOTRUCK.data Truckdata
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
  function AMMOTRUCK:onafterTruckUnloading(From, Event, To, Truckdata)
    local m = MESSAGE:New("Truck "..Truckdata.name.." unloading!",15,"AmmoTruck"):ToCoalitionIf(self.coalition,self.debug)
    local truck = Truckdata -- Functional.AmmoTruck#AMMOTRUCK.data
    local coord = truck.group:GetCoordinate()
-   local heading = truck.group:GetHeading()
-   heading = heading < 180 and (360-heading) or (heading - 180)
+   local heading = truck.group:GetHeading() or 0
+   -- crates behind the truck: reverse heading (was 360-heading for headings < 180, i.e. mirrored, not reversed)
+   heading = (heading + 180) % 360
    local cid = self.coalition == coalition.side.BLUE and country.id.USA or country.id.RUSSIA
    cid = self.coalition == coalition.side.NEUTRAL and country.id.UN_PEACEKEEPERS or cid
    
@@ -766,13 +816,13 @@ end
   return self
  end 
 
----
+--- [Internal] onafterTruckReturning: route the truck to a random point in the home zone.
 -- @param #AMMOTRUCK self
 -- @param #string From
 -- @param #string Event
 -- @param #string To
 -- @param #AMMOTRUCK.data Truck
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:onafterTruckReturning(From, Event, To, Truck)
   self:T({From, Event, To, Truck.name})
   -- route home
