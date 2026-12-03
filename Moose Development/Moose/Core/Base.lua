@@ -37,9 +37,10 @@ local _ClassID = 0
 --- Base class of everything
 -- @type BASE
 -- @field #string ClassName The name of the class.
--- @field #number ClassID The ID number of the class.
--- @field #string ClassNameAndID The name of the class concatenated with the ID number of the class.
--- @field Core.Scheduler#SCHEDULER Scheduler The scheduler object.
+-- @field #number ClassID The ID number of the object. Each object created with @{#BASE.New}() gets the next number.
+-- @field #table States States stored with @{#BASE.SetState}(), indexed by the class name and ID of the given object.
+-- @field #table Properties Properties stored with @{#BASE.SetProperty}().
+-- @field Core.Scheduler#SCHEDULER Scheduler The scheduler object used by @{#BASE.ScheduleOnce}() and @{#BASE.ScheduleRepeat}(). Created on first use.
 
 --- BASE class
 --
@@ -67,10 +68,10 @@ local _ClassID = 0
 --
 --     local Object1 = "Object1"
 --     local Object2 = 3
---     local Object3 = { Object 1, Object 2 }
+--     local Object3 = { Object1, Object2 }
 --     self:E( { Object1, Object2, Object3 } )
 --
--- Results with the text [1]={[1]="Object",[2]=3,[3]={[1]="Object",[2]=3}} in the dcs.log.
+-- The log entry contains the two values and the nested table.
 --
 --     local SpawnObject = SPAWN:New( "Plane" )
 --     local GroupObject = GROUP:FindByName( "Group" )
@@ -82,11 +83,12 @@ local _ClassID = 0
 --
 -- ## 2.1. Tracing methods categories.
 --
--- There are basically 3 types of tracing methods available:
+-- There are basically 4 types of tracing methods available:
 --
---   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. An F is indicated at column 44 in the DCS.log file.
---   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. A T is indicated at column 44 in the DCS.log file.
---   * @{#BASE.E}: Used to always trace information giving optional variables or parameters. An E is indicated at column 44 in the DCS.log file.
+--   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The log line is marked with "/F:" after the line numbers.
+--   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The log line is marked with "/T:".
+--   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry has an `E:` marker.
+--   * @{#BASE.I}() logs information independently of the trace settings. The entry has an `I:` marker.
 --
 -- ## 2.2 Tracing levels.
 --
@@ -104,15 +106,29 @@ local _ClassID = 0
 --
 -- Tracing can be activated in several ways:
 --
---   * Switch tracing on or off through the @{#BASE.TraceOnOff}() method.
+--   * Switch tracing on or off through the @{#BASE.TraceOn}(), @{#BASE.TraceOff}() or @{#BASE.TraceOnOff}() methods.
 --   * Activate all tracing through the @{#BASE.TraceAll}() method.
---   * Activate only the tracing of a certain class (name) through the @{#BASE.TraceClass}() method.
---   * Activate only the tracing of a certain method of a certain class through the @{#BASE.TraceClassMethod}() method.
---   * Activate only the tracing of a certain level through the @{#BASE.TraceLevel}() method.
+--   * Select all methods of a class through @{#BASE.TraceClass}().
+--   * Select a method of a class through @{#BASE.TraceClassMethod}().
+--   * Set the highest trace level through the @{#BASE.TraceLevel}() method. Level 2 also enables level 1, level 3 enables all levels.
+--
+-- F and T methods only write to the log when tracing is switched on **and** @{#BASE.TraceAll}(), @{#BASE.TraceClass}() or
+-- @{#BASE.TraceClassMethod}() selects the object. Tracing also needs the Lua debug library (BASE.Debug).
+-- E and I methods always write to the log.
+--
+--     BASE:TraceOn()
+--     BASE:TraceLevel( 2 )
+--     BASE:TraceClass( "SPAWN" )
 --
 -- ## 2.4. Check if tracing is on.
 --
--- The method @{#BASE.IsTrace}() will validate if tracing is activated or not.
+-- @{#BASE.IsTrace}() checks whether tracing is enabled and a filter selects the object's class or one of its methods.
+-- Individual F and T calls still follow the method filter and trace level.
+--
+-- ## 2.5. Debug flag of derived classes.
+--
+-- The Lua debug library lives on `BASE.Debug`. When @{#BASE.New}() copies the BASE class itself, it leaves out that reference.
+-- Derived classes can define their own `Debug` flag, for example `Debug = false` in the class table.
 --
 -- # 3. DCS simulator Event Handling.
 --
@@ -127,6 +143,9 @@ local _ClassID = 0
 --
 --   * @{#BASE.HandleEvent}(): Subscribe to a DCS Event.
 --   * @{#BASE.UnHandleEvent}(): Unsubscribe from a DCS Event.
+--   * @{#BASE.EventRemoveAll}(): Unsubscribe from all DCS Events.
+--
+-- If no event function is given to @{#BASE.HandleEvent}(), the event calls the method named after the event, e.g. `OnEventDead` for EVENTS.Dead.
 --
 -- ## 3.2. Event Handling of DCS Events.
 --
@@ -168,28 +187,51 @@ local _ClassID = 0
 --   * @{#BASE.GetClassID}(): Gets the ID (number) of the object. Each object created is assigned a number, that is incremented by one.
 --   * @{#BASE.GetClassName}(): Gets the name of the object, which is the name of the class the object was instantiated from.
 --   * @{#BASE.GetClassNameAndID}(): Gets the name and ID of the object.
+--   * @{#BASE.IsInstanceOf}(): Checks if the object is an instance of a class or of a class derived from it.
 --
 -- # 5. All objects derived from BASE can have "States".
 --
 -- A mechanism is in place in MOOSE, that allows to let the objects administer **states**.
--- States are essentially properties of objects, which are identified by a **Key** and a **Value**.
+-- States are values, which are identified by a **Key**, that one object keeps about another object.
 --
--- The method @{#BASE.SetState}() can be used to set a Value with a reference Key to the object.
--- To **read or retrieve** a state Value based on a Key, use the @{#BASE.GetState} method.
+-- The method @{#BASE.SetState}() can be used to set a Value with a reference Key for a given object.
+-- To **read or retrieve** a state Value based on a Key, use the @{#BASE.GetState} method. It returns nil if no value is stored.
+-- Use @{#BASE.ClearState}() to remove a value.
 --
--- These two methods provide a very handy way to keep state at long lasting processes.
--- Values can be stored within the objects, and later retrieved or changed when needed.
--- There is one other important thing to note, the @{#BASE.SetState}() and @{#BASE.GetState} methods
--- receive as the **first parameter the object for which the state needs to be set**.
--- Thus, if the state is to be set for the same object as the object for which the method is used, then provide the same
--- object name to the method.
+-- The @{#BASE.SetState}() and @{#BASE.GetState} methods receive as the **first parameter the object the state is about**.
+-- The values are stored in the object on which the method is called, indexed by the class name and ID of the given object.
+-- They are not removed when the given object is destroyed or garbage collected.
 --
--- # 6. Inheritance.
+--     -- Keep a state per client in this object.
+--     self:SetState( Client, "Taxi", false )
+--     local Taxi = self:GetState( Client, "Taxi" ) -- false
+--     self:ClearState( Client, "Taxi" )
+--     local ClearedTaxi = self:GetState( Client, "Taxi" ) -- nil
+--
+-- # 6. Properties.
+--
+-- Simple key/value properties of the object itself can be stored with @{#BASE.SetProperty}() and read with
+-- @{#BASE.GetProperty}() or @{#BASE.GetProperties}().
+--
+-- # 7. Scheduling.
+--
+--   * @{#BASE.ScheduleOnce}(): Calls a function once after a delay.
+--   * @{#BASE.ScheduleRepeat}(): Calls a function repeatedly.
+--   * @{#BASE.ScheduleStop}(): Stops a schedule of the object.
+--
+-- The schedules start immediately. The function is called **without** the object as first argument.
+-- Pass the object explicitly if needed:
+--
+--     self:ScheduleOnce( 5, MYCLASS.Stop, self )
+--
+-- # 8. Inheritance.
 --
 -- The following methods are available to implement inheritance
 --
+--   * @{#BASE.New}: Creates a new object as a deep copy of the class with a new ClassID.
 --   * @{#BASE.Inherit}: Inherits from a class.
 --   * @{#BASE.GetParent}: Returns the parent object from the object it is handling, or nil if there is no parent object.
+--   * @{#BASE.IsInstanceOf}: Checks if the object is an instance of a class.
 --
 -- ===
 --
@@ -214,6 +256,10 @@ BASE._ = {
 
 --- BASE constructor.
 --
+-- Creates a new object as a deep copy of the table the method is called on and assigns the next ClassID.
+-- When the BASE class itself is copied, its class-level fields Debug (the Lua debug library) and Scheduler are left out.
+-- When the method is called on a derived class or instance, its own Debug and Scheduler fields are copied along with its other fields.
+--
 -- This is an example how to use the BASE:New() constructor in a new class definition when inheriting from BASE.
 --
 --     function EVENT:New()
@@ -222,28 +268,37 @@ BASE._ = {
 --     end
 --
 -- @param #BASE self
--- @return #BASE
+-- @return #BASE The new object.
 function BASE:New()
-  --local self = UTILS.DeepCopy( self ) -- Create a new self instance
-  local self = UTILS.DeepCopy(self)
+
+  -- Copy the fields into the new instance. When copying the BASE class itself, Debug (the Lua debug library) and
+  -- Scheduler (set by a static BASE:ScheduleOnce() or BASE:ScheduleRepeat() call) are class-level references and
+  -- are not copied. Otherwise every object would carry its own copy and inherit a truthy self.Debug.
+  -- A derived class or instance that reaches this method keeps its own Debug and Scheduler fields.
+  local Fields = self
+  if rawequal( self, BASE ) then
+    Fields = {}
+    for Key, Value in pairs( self ) do
+      if Key ~= "Debug" and Key ~= "Scheduler" then
+        Fields[Key] = Value
+      end
+    end
+  end
+  local self = UTILS.DeepCopy( Fields )
 
   _ClassID = _ClassID + 1
   self.ClassID = _ClassID
-
-  -- This is for "private" methods...
-  -- When a __ is passed to a method as "self", the __index will search for the method on the public method list too!
-  --  if rawget( self, "__" ) then
-  -- setmetatable( self, { __index = self.__ } )
-  --  end
 
   return self
 end
 
 --- This is the worker method to inherit from a parent class.
+-- The Child class table is deep copied. The copy looks up missing fields and methods in Parent through its metatable.
+-- Parent is usually a new object of the parent class, e.g. `BASE:Inherit( self, BASE:New() )`.
 -- @param #BASE self
--- @param Child is the Child class that inherits.
--- @param #BASE Parent is the Parent class that the Child inherits from.
--- @return #BASE Child
+-- @param #table Child The Child class that inherits.
+-- @param #BASE Parent The Parent object that the Child inherits from.
+-- @return #BASE The new Child object.
 function BASE:Inherit( Child, Parent )
 
   -- Create child.
@@ -281,16 +336,18 @@ local function getParent( Child )
   return Parent
 end
 
---- This is the worker method to retrieve the Parent class.
--- Note that the Parent class must be passed to call the parent class method.
+--- Get the parent object from the inheritance chain.
+-- To run a parent method on the current instance, call the function with `self` as its first argument.
 --
---     self:GetParent(self):ParentMethod()
+--     local Parent = self:GetParent( self, MYCLASS )
+--     Parent.ParentMethod( self )
 --
 --
 -- @param #BASE self
 -- @param #BASE Child This is the Child class from which the Parent class needs to be retrieved.
--- @param #BASE FromClass (Optional) The class from which to get the parent.
--- @return #BASE
+-- @param #BASE FromClass (Optional) Walk up the chain of Child to this class first and return its parent.
+-- Use this to call a parent method from a method of an intermediate class.
+-- @return #BASE The parent, or nil if there is none.
 function BASE:GetParent( Child, FromClass )
 
   local Parent
@@ -329,8 +386,8 @@ end
 --    * ZONE:New( 'some zone' ):IsInstanceOf( 'GROUP' ) will return false
 --
 -- @param #BASE self
--- @param ClassName is the name of the class or the class itself to run the check against
--- @return #boolean
+-- @param ClassName The name of the class (#string, case insensitive) or the class itself to run the check against.
+-- @return #boolean True if the object is an instance of the class or of a class derived from it. False for an invalid parameter.
 function BASE:IsInstanceOf( ClassName )
 
   -- Is className NOT a string ?
@@ -392,7 +449,7 @@ end
 
 --- Get the ClassID of the class instance.
 -- @param #BASE self
--- @return #string The ClassID of the class instance.
+-- @return #number The ClassID of the class instance.
 function BASE:GetClassID()
   return self.ClassID
 end
@@ -407,23 +464,21 @@ do -- Event Handling
     return _EVENTDISPATCHER
   end
 
-  --- Get the Class @{Core.Event} processing Priority.
-  -- The Event processing Priority is a number from 1 to 10,
-  -- reflecting the order of the classes subscribed to the Event to be processed.
+  --- Get the object's configured event priority.
   -- @param #BASE self
-  -- @return #number The @{Core.Event} processing Priority.
+  -- @return #number The configured priority. Defaults to `5`.
   function BASE:GetEventPriority()
     return self._.EventPriority or 5
   end
 
-  --- Set the Class @{Core.Event} processing Priority.
-  -- The Event processing Priority is a number from 1 to 10,
-  -- reflecting the order of the classes subscribed to the Event to be processed.
+  --- Set the object's event priority for subsequent subscriptions.
+  -- The @{Core.Event} dispatcher processes priorities 1 through 5. Each subscription is stored under the priority in effect when it is registered.
   -- @param #BASE self
-  -- @param #number EventPriority The @{Core.Event} processing Priority.
+  -- @param #number EventPriority Priority used when registering events.
   -- @return #BASE self
   function BASE:SetEventPriority( EventPriority )
     self._.EventPriority = EventPriority
+    return self
   end
 
   --- Remove all subscribed events
@@ -439,8 +494,9 @@ do -- Event Handling
   --- Subscribe to a DCS Event.
   -- @param #BASE self
   -- @param Core.Event#EVENTS EventID Event ID.
-  -- @param #function EventFunction (optional) The function to be called when the event occurs for the unit.
-  -- @return #BASE
+  -- @param #function EventFunction (Optional) The function to be called as EventFunction( self, EventData ) when the event occurs.
+  -- If not given, the method named after the event is called, e.g. self:OnEventDead( EventData ).
+  -- @return #BASE self
   function BASE:HandleEvent( EventID, EventFunction )
 
     self:EventDispatcher():OnEventGeneric( EventFunction, self, EventID )
@@ -589,7 +645,7 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Occurs when any player assumes direct control of a unit. Note - not Mulitplayer safe. Use PlayerEnterAircraft.
+  --- Occurs when any player assumes direct control of a unit. Note - not multiplayer safe. Use PlayerEnterAircraft.
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
   -- initiator : The unit that is being taken control of. 
   -- @function [parent=#BASE] OnEventPlayerEnterUnit
@@ -665,13 +721,6 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Occurs when any modification to the "Score" as seen on the debrief menu would occur.
-  -- There is no information on what values the score was changed to. Event is likely similar to player_comment in this regard.
-  -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
-  -- @function [parent=#BASE] OnEventScore
-  -- @param #BASE self
-  -- @param Core.Event#EVENTDATA EventData The EventData structure.
-
   --- Occurs when the game thinks an object is destroyed.
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
   -- 
@@ -681,7 +730,7 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Occurs shortly after the landing animation of an ejected pilot touching the ground and standing up. Event does not occur if the pilot lands in the water and sub combs to Davey Jones Locker.
+  --- Occurs shortly after the landing animation of an ejected pilot touching the ground and standing up. Event does not occur if the pilot lands in the water and succumbs to Davy Jones' Locker.
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
   -- 
   -- * initiator: Static object representing the ejected pilot. Place : Aircraft that the pilot ejected from.
@@ -704,9 +753,9 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Weapon add. Fires when entering a mission per pylon with the name of the weapon (double pylons not counted, infinite wep reload not counted.
+  --- Weapon add. Fires when entering a mission per pylon with the name of the weapon (double pylons not counted, infinite weapon reload not counted).
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
-  -- @function [parent=#BASE] OnEventParatrooperLanding
+  -- @function [parent=#BASE] OnEventWeaponAdd
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
@@ -743,25 +792,25 @@ do -- Event Handling
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
   --- Occurs when a player creates a dynamic cargo object from the F8 ground crew menu.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventNewDynamicCargo
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
     --- Occurs when a player loads a dynamic cargo object with the F8 ground crew menu into a helo.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventDynamicCargoLoaded
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
   --- Occurs when a player unloads a dynamic cargo object with the F8 ground crew menu from a helo.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventDynamicCargoUnloaded
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
   --- Occurs when a dynamic cargo crate is removed.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventDynamicCargoRemoved
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
@@ -773,8 +822,8 @@ end
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
 -- @param #string IniUnitName The initiating unit name.
--- @param place
--- @param subplace
+-- @param DCS#Airbase place (Optional) The airbase, FARP or ship where the object was born.
+-- @param #number subplace (Optional) The subplace.
 function BASE:CreateEventBirth( EventTime, Initiator, IniUnitName, place, subplace )
   self:F( { EventTime, Initiator, IniUnitName, place, subplace } )
 
@@ -794,6 +843,7 @@ end
 -- @param #BASE self
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
+-- @param #number IniObjectCategory (Optional) The object category of the initiator.
 function BASE:CreateEventCrash( EventTime, Initiator, IniObjectCategory )
   self:F( { EventTime, Initiator } )
 
@@ -807,7 +857,7 @@ function BASE:CreateEventCrash( EventTime, Initiator, IniObjectCategory )
   world.onEvent( Event )
 end
 
---- Creation of a Crash Event.
+--- Creation of a Unit Lost Event.
 -- @param #BASE self
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
@@ -827,6 +877,7 @@ end
 -- @param #BASE self
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
+-- @param #number IniObjectCategory (Optional) The object category of the initiator.
 function BASE:CreateEventDead( EventTime, Initiator, IniObjectCategory )
   self:F( { EventTime, Initiator, IniObjectCategory } )
 
@@ -903,7 +954,7 @@ end
     world.onEvent( Event )
   end
   
-    --- Creation of a S_EVENT_NEW_DYNAMIC_CARGO event.
+  --- Creation of a S_EVENT_NEW_DYNAMIC_CARGO event.
   -- @param #BASE self
   -- @param Wrapper.DynamicCargo#DYNAMICCARGO DynamicCargo the dynamic cargo object
   function BASE:CreateEventNewDynamicCargo(DynamicCargo)
@@ -992,52 +1043,42 @@ end
 
 do -- Scheduling
 
-  --- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
+  --- Schedule a function call once after a delay. The schedule starts immediately.
+  -- The function is called without the object as first argument. Pass the object explicitly if needed, e.g. `self:ScheduleOnce( 5, MYCLASS.Stop, self )`.
   -- @param #BASE self
-  -- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
-  -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
-  -- @param ... Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
+  -- @param #number Start Delay in seconds before the function is called.
+  -- @param #function SchedulerFunction The function to be called. It receives the optional arguments given after it.
+  -- @param ... (Optional) Arguments passed to the function.
   -- @return #string The Schedule ID of the planned schedule.
   function BASE:ScheduleOnce( Start, SchedulerFunction, ... )
-  
+
     -- Object name.
-    local ObjectName = "-"
-    ObjectName = self.ClassName .. self.ClassID
-    
+    local ObjectName = self.ClassName .. self.ClassID
+
     -- Debug info.
-    self:F3( { "ScheduleOnce: ", ObjectName,  Start } )
-    
+    self:F3( { "ScheduleOnce: ", ObjectName, Start } )
+
     if not self.Scheduler then
       self.Scheduler = SCHEDULER:New( self )
     end
-  
-    -- FF this was wrong!
-    --[[
-    local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( 
-      self, 
-      SchedulerFunction,
-      { ... },
-      Start,
-      nil,
-      nil,
-      nil
-    )
-    ]]
-    
+
     -- NOTE: MasterObject (first parameter) needs to be nil or it will be the first argument passed to the SchedulerFunction!
-    local ScheduleID = self.Scheduler:Schedule(nil, SchedulerFunction, {...}, Start)
-    
+    -- Trace level 4 points the scheduler trace info to the caller of this method.
+    local ScheduleID = self.Scheduler:Schedule( nil, SchedulerFunction, { ... }, Start, nil, nil, nil, 4 )
+
     return ScheduleID
   end
 
-  --- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
+  --- Schedule a repeated function call. The schedule starts immediately.
+  -- The function is called without the object as first argument. Pass the object explicitly if needed.
   -- @param #BASE self
-  -- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
-  -- @param #number Repeat Specifies the interval in seconds when the scheduler will call the event function.
-  -- @param #number RandomizeFactor Specifies a randomization factor between 0 and 1 to randomize the Repeat.
-  -- @param #number Stop Specifies the amount of seconds when the scheduler will be stopped.
-  -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
-  -- @param #table ... Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
+  -- @param #number Start Delay in seconds before the first call.
+  -- @param #number Repeat Interval in seconds between the calls.
+  -- @param #number RandomizeFactor Randomization factor between 0 and 1 to randomize the Repeat interval.
+  -- @param #number Stop (Optional) Time limit in seconds from when the schedule starts. Omit it or use `0` for no time limit.
+  -- The dispatcher checks the limit after each call, so a call that was already scheduled can run after the limit expires.
+  -- @param #function SchedulerFunction The function to be called. It receives the optional arguments given after it.
+  -- @param ... (Optional) Arguments passed to the function.
   -- @return #string The Schedule ID of the planned schedule.
   function BASE:ScheduleRepeat( Start, Repeat, RandomizeFactor, Stop, SchedulerFunction, ... )
     self:F2( { Start } )
@@ -1082,11 +1123,12 @@ do -- Scheduling
 end
 
 --- Set a state or property of the Object given a Key and a Value.
--- Note that if the Object is destroyed, set to nil, or garbage collected, then the Values and Keys will also be gone.
+-- The values are stored in the calling object, keyed by the class name and ID of the given Object.
+-- They are not removed when the given Object is destroyed or garbage collected. Use @{#BASE.ClearState}() to remove a value.
 -- @param #BASE self
--- @param Object The object that will hold the Value set by the Key.
+-- @param Object The object the state is about. Its class name and ID are used as index.
 -- @param Key The key that is used as a reference of the value. Note that the key can be a #string, but it can also be any other type!
--- @param Value The value to is stored in the object.
+-- @param Value The value to be stored.
 -- @return The Value set. 
 function BASE:SetState( Object, Key, Value )
 
@@ -1099,27 +1141,27 @@ function BASE:SetState( Object, Key, Value )
 end
 
 --- Get a Value given a Key from the Object.
--- Note that if the Object is destroyed, set to nil, or garbage collected, then the Values and Keys will also be gone.
+-- The values are stored in the calling object, keyed by the class name and ID of the given Object.
+-- They are not removed when the given Object is destroyed or garbage collected. Use @{#BASE.ClearState}() to remove a value.
 -- @param #BASE self
--- @param Object The object that holds the Value set by the Key.
+-- @param Object The object the state is about.
 -- @param Key The key that is used to retrieve the value. Note that the key can be a #string, but it can also be any other type!
--- @return The Value retrieved or nil if the Key was not found and thus the Value could not be retrieved.
+-- @return The Value retrieved, or nil if no value is stored for the Key.
 function BASE:GetState( Object, Key )
 
   local ClassNameAndID = Object:GetClassNameAndID()
 
   if self.States[ClassNameAndID] then
-    local Value = self.States[ClassNameAndID][Key] or false
-    return Value
+    return self.States[ClassNameAndID][Key]
   end
 
   return nil
 end
 
---- Clear the state of an object.
+--- Clear a state value that was set for an object.
 -- @param #BASE self
--- @param Object The object that holds the Value set by the Key.
--- @param StateName The key that is should be cleared.
+-- @param Object The object the state is about.
+-- @param StateName The key that should be cleared.
 function BASE:ClearState( Object, StateName )
 
   local ClassNameAndID = Object:GetClassNameAndID()
@@ -1176,13 +1218,10 @@ function BASE:TraceOff()
   self:TraceOnOff( false )
 end
 
---- Set trace on or off
--- Note that when trace is off, no BASE.Debug statement is performed, increasing performance!
--- When Moose is loaded statically, (as one file), tracing is switched off by default.
--- So tracing must be switched on manually in your mission if you are using Moose statically.
--- When moose is loading dynamically (for moose class development), tracing is switched on by default.
+--- Switch F and T tracing on or off. Tracing starts disabled in BASE.
+-- @{#BASE.E}() and @{#BASE.I}() log independently of this switch.
 -- @param #BASE self
--- @param #boolean TraceOnOff Switch the tracing on or off.
+-- @param #boolean TraceOnOff (Optional) Use `false` to disable tracing. Defaults to `true`.
 -- @usage
 --
 --   -- Switch the tracing On
@@ -1201,21 +1240,22 @@ function BASE:TraceOnOff( TraceOnOff )
   end
 end
 
---- Enquires if tracing is on (for the class).
+--- Check whether tracing is enabled for the object.
 -- @param #BASE self
--- @return #boolean
+-- @return #boolean `true` when the Lua debug library is available, tracing is on, and TraceAll, TraceClass, or TraceClassMethod selects the object.
 function BASE:IsTrace()
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  -- Tracing needs the debug library, the global switch (TraceOn) and a class filter or TraceAll.
+  if BASE.Debug and _TraceOnOff == true and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
     return true
   else
     return false
   end
 end
 
---- Set trace level
+--- Set the highest trace level. F and T methods up to this level write to the log.
 -- @param #BASE self
--- @param #number Level
+-- @param #number Level (Optional) Trace level 1, 2, or 3. Defaults to `1`.
 function BASE:TraceLevel( Level )
   _TraceLevel = Level or 1
   self:I( "Tracing level " .. _TraceLevel )
@@ -1223,7 +1263,7 @@ end
 
 --- Trace all methods in MOOSE
 -- @param #BASE self
--- @param #boolean TraceAll true = trace all methods in MOOSE.
+-- @param #boolean TraceAll (Optional) true or nil = trace all methods in MOOSE, false = switch it off.
 function BASE:TraceAll( TraceAll )
 
   if TraceAll == false then
@@ -1239,24 +1279,20 @@ function BASE:TraceAll( TraceAll )
   end
 end
 
---- Set tracing for a class
+--- Set tracing for all methods of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
 -- @param #BASE self
 -- @param #string Class Class name.
 function BASE:TraceClass( Class )
   _TraceClass[Class] = true
-  _TraceClassMethod[Class] = {}
   self:I( "Tracing class " .. Class )
 end
 
---- Set tracing for a specific method of  class
+--- Set tracing for a specific method of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
 -- @param #BASE self
 -- @param #string Class Class name.
 -- @param #string Method Method.
 function BASE:TraceClassMethod( Class, Method )
-  if not _TraceClassMethod[Class] then
-    _TraceClassMethod[Class] = {}
-    _TraceClassMethod[Class].Method = {}
-  end
+  _TraceClassMethod[Class] = _TraceClassMethod[Class] or { Method = {} }
   _TraceClassMethod[Class].Method[Method] = true
   self:I( "Tracing method " .. Method .. " of class " .. Class )
 end
@@ -1274,21 +1310,12 @@ function BASE:_Serialize(Arguments)
   return text
 end
 
------ (Internal) Serialize arguments
----- @param #BASE self
----- @param #table Arguments
----- @return #string Text
---function BASE:_Serialize(Arguments)
---  local text=UTILS.BasicSerialize(Arguments)
---  return text
---end
-
 --- Trace a function call. This function is private.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:_F( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
 
     local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
@@ -1336,9 +1363,7 @@ function BASE:F2( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 2 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -1351,9 +1376,7 @@ function BASE:F3( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 3 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -1362,7 +1385,7 @@ end
 -- @param Arguments A #table or any field.
 function BASE:_T( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
 
     local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
@@ -1410,9 +1433,7 @@ function BASE:T2( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 2 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -1425,9 +1446,7 @@ function BASE:T3( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 3 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
