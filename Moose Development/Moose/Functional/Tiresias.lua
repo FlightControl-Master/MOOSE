@@ -1,77 +1,66 @@
------ **Functional** - TIRESIAS - manages AI behaviour (OPTIMIZED VERSION).
-
-----  ===
-
----  The @{#TIRESIAS} class is working in the back to keep your large-scale ground units in check.
---
--- -- Features:
---
--- * Designed to keep CPU and Network usage lower on missions with a lot of ground units.
--- * Does not affect ships to keep the Navy guys happy.
--- * Does not affect OpsGroup type groups.
--- * Distinguishes between SAM groups, AAA groups and other ground groups.
--- * Exceptions can be defined to keep certain actions going.
--- * Works coalition-independent in the back
--- * Easy setup.
+--- **Functional** - TIRESIAS - manages AI behaviour.
 --
 -- ===
 --
--- ## Optimizations Applied:
+-- The @{#TIRESIAS} class is working in the back to keep your large-scale ground units in check.
 --
--- * Cached frequently used functions and constants
--- * Reduced string concatenations and formatting
--- * Optimized loop structures and conditions
--- * Pre-allocated tables where possible
--- * Reduced function call overhead
--- * Improved memory management
+-- ## Features:
 --
-----  ===
+--   * Designed to keep CPU and Network usage lower on missions with a lot of ground units.
+--   * Does not affect ships to keep the Navy guys happy.
+--   * Does not affect OpsGroup type groups.
+--   * Distinguishes between SAM groups, AAA groups and other ground groups.
+--   * Exceptions can be defined to keep certain actions going.
+--   * Works coalition-independent in the back
+--   * Easy setup.
 --
-----  #-- Author : **applevangelist ** (Optimized by AI)
-
----
+-- ===
+--
+-- ### Author : **applevangelist**
+--
 -- @module Functional.Tiresias
 -- @image Functional.Tiresias.jpg
+--
+-- Last Update: December 2026
 
---- Last Update: Oct 2025
+--- **TIRESIAS** class, extends Core.Fsm#FSM
+-- @type TIRESIAS
+-- @field #string ClassName
+-- @field #boolean debug
+-- @field #string version
+-- @field #number Interval Status interval in seconds.
+-- @field Core.Set#SET_GROUP GroundSet
+-- @field #number Coalition
+-- @field Core.Set#SET_GROUP VehicleSet Ground groups that are neither AAA nor SAM.
+-- @field Core.Set#SET_GROUP AAASet
+-- @field Core.Set#SET_GROUP SAMSet
+-- @field Core.Set#SET_GROUP ExceptionSet Groups TIRESIAS does not touch.
+-- @field Core.Set#SET_OPSGROUP OpsGroupSet OpsGroups, added to the exceptions automatically.
+-- @field Core.Set#SET_GROUP FlightSet All planes and helicopters (AI and players) around which ground groups are switched on.
+-- @field #number AAARange
+-- @field #number HeloSwitchRange
+-- @field #number PlaneSwitchRange
+-- @field #boolean SwitchAAA
+-- @field #string lid
+-- @field #number _cycle Status cycle counter, used to keep groups near flights switched on.
+-- @field #table _cached_zones Cache of {zone, group} entries per flight group and radius.
+-- @extends Core.Fsm#FSM
 
---- **TIRESIAS** class, extends Core.Base#BASE
---  @type TIRESIAS
---  @field #string ClassName
---  @field #boolean debug
---  @field #string version
---  @field #number Interval
---  @field Core.Set#SET_GROUP GroundSet
---  @field #number Coalition
---  @field Core.Set#SET_GROUP VehicleSet
---  @field Core.Set#SET_GROUP AAASet
---  @field Core.Set#SET_GROUP SAMSet
---  @field Core.Set#SET_GROUP ExceptionSet
---  @field Core.Set#SET_OPSGROUP OpsGroupSet
---  @field #number AAARange
---  @field #number HeloSwitchRange
---  @field #number PlaneSwitchRange
---  @field Core.Set#SET_GROUP FlightSet
---  @field #boolean SwitchAAA
---  @field #string lid
---  @field #table _cached_zones
---  @field #table _cached_groupsets
---  @extends Core.Fsm#FSM
-
----
---  @type TIRESIAS.Data
---  @field #string type
---  @field #number range
---  @field #boolean invisible
---  @field #boolean AIOff
---  @field #boolean exception
+--- Per-group data, stored as `GROUP.Tiresias`. Every group gets its **own** table.
+-- @type TIRESIAS.Data
+-- @field #string type "Vehicle", "AAA", "SAM" or "Exception".
+-- @field #number range Engagement range (AAA).
+-- @field #boolean invisible Group is set invisible.
+-- @field #boolean AIOff AI of the group is switched off.
+-- @field #boolean exception Group is an exception and not managed.
+-- @field #number cycle Status cycle in which the group was last switched on near a flight.
 
 ---
 -- *Tiresias, Greek demi-god and shapeshifter, blinded by the Gods, works as oracle for you.* (Wiki)
 --
---  ===
+-- ===
 --
---  ## TIRESIAS Concept
+-- ## TIRESIAS Concept
 --
 --   * Designed to keep CPU and Network usage lower on missions with a lot of ground units.
 --   * Does not affect ships to keep the Navy guys happy.
@@ -81,326 +70,327 @@
 --   * Works coalition-independent in the back
 --   * Easy setup.
 --
--- ## Setup  
--- --  Setup is a one-liner:
+-- ## How it works
+--
+--   * All ground groups (except ships, OpsGroups and exceptions) are set **invisible** for AI. Vehicles get their **AI switched off**,
+--     AAA too (if `SwitchAAA`), and AAA gets a reduced engagement range. SAM groups stay active, only invisible.
+--   * Every `Interval` seconds (default 20) and when a player enters an aircraft: ground groups of the **other** coalition within
+--     `HeloSwitchRange` (10 NM) of a helicopter or `PlaneSwitchRange` (25 NM) of an airplane are made visible and their AI is switched on.
+--   * Groups that are no longer near any flight are switched off again in the next cycle. Groups that stay near a flight stay on
+--     (they are not toggled every cycle, so they keep their tasks).
+--   * Stopping TIRESIAS restores all managed groups (visible, AI on).
+--
+-- ## Setup
+--
+-- Setup is a one-liner:
 --
 --            local blinder = TIRESIAS:New()
 --
--- --  Optionally you can set up exceptions, e.g. for convoys driving around
+-- Optionally you can set up exceptions, e.g. for convoys driving around:
 --
---           local exceptionset = SET_GROUP:New():FilterCoalitions(" red" ):FilterPrefixes(" Convoy" ):FilterStart()
+--           local exceptionset = SET_GROUP:New():FilterCoalitions("red"):FilterPrefixes("Convoy"):FilterStart()
 --           local blinder = TIRESIAS:New()
 --           blinder:AddExceptionSet(exceptionset)
 --
--- --  Options
+-- Options:
 --
---           --  Setup different radius for activation around helo and airplane groups (applies to AI and humans)
---           blinder:SetActivationRanges(10,25) --  defaults are 10, and 25
+--           -- Setup different radius for activation around helo and airplane groups (applies to AI and humans)
+--           blinder:SetActivationRanges(10,25) -- defaults are 10, and 25
 --
---           --  Setup engagement ranges for AAA (non-advanced SAM units like Flaks etc) and if you want them to be AIOff
---           blinder:SetAAARanges(60,true) --  defaults are 60, and true
+--           -- Setup engagement ranges for AAA (non-advanced SAM units like Flaks etc) and if you want them to be AIOff
+--           blinder:SetAAARanges(60,true) -- defaults are 60, and true
 --
----
---  @field #TIRESIAS
+-- @field #TIRESIAS
 TIRESIAS = {
   ClassName         = "TIRESIAS",
   debug             = false,
-  version           = " 0.0.8" ,
+  version           = "0.0.9",
   Interval          = 20,
   GroundSet         = nil,
   VehicleSet        = nil,
   AAASet            = nil,
   SAMSet            = nil,
   ExceptionSet      = nil,
-  AAARange          = 60, --  60%
-  HeloSwitchRange   = 10, --  NM
-  PlaneSwitchRange  = 25, --  NM
+  AAARange          = 60, -- 60%
+  HeloSwitchRange   = 10, -- NM
+  PlaneSwitchRange  = 25, -- NM
   SwitchAAA         = true,
-  _cached_zones     = {}, --  Cache for zone objects
-  _cached_groupsets = {}, --  Cache for group_set objects
-  }
+  _cycle            = 0,
+  _cached_zones     = {}, -- Cache for zone objects
+}
 
----
--- [USER] Create a new Tiresias object and start it up.
---  @param #TIRESIAS self
---  @return #TIRESIAS self
+--- [USER] Create a new Tiresias object and start it up.
+-- @param #TIRESIAS self
+-- @return #TIRESIAS self
 function TIRESIAS:New()
-  
+
   -- Inherit everything from FSM class.
   local self = BASE:Inherit(self, FSM:New()) -- #TIRESIAS
-  
+
   --- FSM Functions ---
-  
+
   -- Start State.
   self:SetStartState("Stopped")
-  
+
   -- Add FSM transitions.
   --                 From State  -->   Event            -->     To State
   self:AddTransition("Stopped",       "Start",                   "Running")     -- Start FSM.
   self:AddTransition("*",             "Status",                  "*")           -- TIRESIAS status update.
   self:AddTransition("*",             "Stop",                    "Stopped")     -- Stop FSM.
-  
-  self.ExceptionSet = SET_GROUP:New() --:Clear(false)
-  self._cached_zones = {} -- Initialize zone cache
-  
-  self:HandleEvent(EVENTS.PlayerEnterAircraft, self._EventHandler)
-  
-  -- Cache the log identifier to avoid string concatenation in loops
+
+  self.ExceptionSet = SET_GROUP:New()
+  self._cached_zones = {}
+  self._cycle = 0
+
   self.lid = "TIRESIAS " .. self.version .. " | "
-  
+
   self:I(self.lid .. "Managing ground groups!")
-  
-  --- Triggers the FSM event "Stop". Stops TIRESIAS and all its event handlers.
+
+  --- Triggers the FSM event "Stop". Stops TIRESIAS and all its event handlers. Managed groups are restored (visible, AI on).
   -- @function [parent=#TIRESIAS] Stop
   -- @param #TIRESIAS self
-  
-  --- Triggers the FSM event "Stop" after a delay. Stops TIRESIAS and all its event handlers.
+
+  --- Triggers the FSM event "Stop" after a delay. Stops TIRESIAS and all its event handlers. Managed groups are restored (visible, AI on).
   -- @function [parent=#TIRESIAS] __Stop
   -- @param #TIRESIAS self
   -- @param #number delay Delay in seconds.
-  
+
   --- Triggers the FSM event "Start". Starts TIRESIAS and all its event handlers. Note - `:New()` already starts the instance.
   -- @function [parent=#TIRESIAS] Start
   -- @param #TIRESIAS self
-  
+
   --- Triggers the FSM event "Start" after a delay. Starts TIRESIAS and all its event handlers. Note - `:New()` already starts the instance.
   -- @function [parent=#TIRESIAS] __Start
   -- @param #TIRESIAS self
-  -- @param #number delay Delay in seconds.  
-  
+  -- @param #number delay Delay in seconds.
+
   self:__Start(1)
-  
+
   return self
 end
 
------
-
---- 
---  Helper Functions
+---
+-- Helper Functions
 ---
 
+--- [INTERNAL] Create a new per-group data table. Each group needs its own table: a shared table would make
+-- switching one group on/off change the state of all groups of that type.
+-- @param #string Type "Vehicle", "AAA", "SAM" or "Exception".
+-- @param #boolean AIOff AI switched off.
+-- @param #number Range (Optional) Engagement range (AAA).
+-- @return #TIRESIAS.Data Data
+function TIRESIAS._NewData(Type, AIOff, Range)
+  local isexception = (Type == "Exception")
+  return {
+    type = Type,
+    invisible = not isexception,
+    AIOff = AIOff and true or false,
+    range = Range,
+    exception = isexception,
+    cycle = -1,
+  }
+end
+
+--- [INTERNAL] Is this group an exception (not managed by TIRESIAS)?
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean
+function TIRESIAS._IsException(Group)
+  return Group and Group.Tiresias and Group.Tiresias.exception == true or false
+end
+
 --- [USER] Set activation radius for Helos and Planes in Nautical Miles.
---  @param #TIRESIAS self
---  @param #number HeloMiles (Optional) Radius around a Helicopter in which AI ground units will be activated. Defaults to 10NM.
---  @param #number PlaneMiles (Optional) Radius around an Airplane in which AI ground units will be activated. Defaults to 25NM.
---  @return #TIRESIAS self
+-- @param #TIRESIAS self
+-- @param #number HeloMiles (Optional) Radius around a Helicopter in which AI ground units will be activated. Defaults to 10NM.
+-- @param #number PlaneMiles (Optional) Radius around an Airplane in which AI ground units will be activated. Defaults to 25NM.
+-- @return #TIRESIAS self
 function TIRESIAS:SetActivationRanges(HeloMiles, PlaneMiles)
   self.HeloSwitchRange = HeloMiles or 10
   self.PlaneSwitchRange = PlaneMiles or 25
-  --  Clear zone cache when ranges change
+  -- Clear zone cache when ranges change
   self._cached_zones = {}
   return self
 end
 
----[USER] Set AAA Ranges - AAA equals non-SAM systems which qualify as AAA in DCS world.
---  @param #TIRESIAS self
---  @param #number FiringRange (Optional) The engagement range that AAA units will be set to. Can be 0 to 100 (percent). Defaults to 60.
---  @param #boolean SwitchAAA (Optional) Decide if these system will have their AI switched off, too. Defaults to true.
---  @return #TIRESIAS self
+--- [USER] Set AAA Ranges - AAA equals non-SAM systems which qualify as AAA in DCS world.
+-- @param #TIRESIAS self
+-- @param #number FiringRange (Optional) The engagement range that AAA units will be set to. Can be 0 to 100 (percent). Defaults to 60.
+-- @param #boolean SwitchAAA (Optional) Decide if these system will have their AI switched off, too. Defaults to true.
+-- @return #TIRESIAS self
 function TIRESIAS:SetAAARanges(FiringRange, SwitchAAA)
   self.AAARange = FiringRange or 60
   self.SwitchAAA = (SwitchAAA == false) and false or true
   return self
 end
 
---- [USER] Add a SET_GROUP of GROUP objects as exceptions. Can be done multiple times. Does **not** work work for GROUP objects spawned into the SET after start, i.e. the groups need to exist in the game already.
---  @param #TIRESIAS self
---  @param Core.Set#SET_GROUP Set to add to the exception list.
---  @return #TIRESIAS self
+--- [USER] Add a SET_GROUP of GROUP objects as exceptions. Can be done multiple times, before or after start. Groups already managed by
+-- TIRESIAS are restored (visible, AI on). Does **not** work for GROUP objects spawned into the SET later, i.e. the groups need to exist in the game already.
+-- @param #TIRESIAS self
+-- @param Core.Set#SET_GROUP Set to add to the exception list.
+-- @return #TIRESIAS self
 function TIRESIAS:AddExceptionSet(Set)
-  self:T(self.lid .. " AddExceptionSet" )
-  
-  if not self.ExceptionSet then
-   self.ExceptionSet = SET_GROUP:New()
-  end
-  
-  local exceptions = self.ExceptionSet
+  self:T(self.lid .. "AddExceptionSet")
 
-  --  Cache the exception data structure for reuse
-  local exception_data = {
-    type = " Exception" ,
-    exception = true,
-    }
+  if not self.ExceptionSet then
+    self.ExceptionSet = SET_GROUP:New()
+  end
+
+  local exceptions = self.ExceptionSet
 
   Set:ForEachGroupAlive(
     function(grp)
-      --local inAAASet = self.AAASet:IsIncludeObject(grp)
-      --local inVehSet = self.VehicleSet:IsIncludeObject(grp)
-      --local inSAMSet = self.SAMSet:IsIncludeObject(grp)
-      if grp:IsGround() and (not grp.Tiresias) then --and (not inAAASet) and (not inVehSet) and (not inSAMSet) then
-        grp.Tiresias = exception_data
+      -- Also convert groups already managed (before: groups with any Tiresias data were skipped and stayed switched off)
+      if grp:IsGround() and not TIRESIAS._IsException(grp) then
+        if grp.Tiresias then
+          -- restore a managed group
+          grp:SetCommandInvisible(false)
+          grp:SetAIOn()
+          grp:EnableEmission(true)
+        end
+        grp.Tiresias = TIRESIAS._NewData("Exception", false)
         exceptions:AddGroup(grp, true)
-        BASE:T(" TIRESIAS: Added exception group: "  .. grp:GetName())
+        BASE:T("TIRESIAS: Added exception group: " .. grp:GetName())
       end
     end
-    )  
+  )
   return self
 end
 
---- [INTERNAL] Filter Function - Optimized with cached calls
---  @param Wrapper.Group#GROUP Group
---  @return #boolean isin
+--- [INTERNAL] Filter Function - keep air, ships and ground groups that are not AAA.
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean isin
 function TIRESIAS._FilterNotAAA(Group)
-  local grp = Group --  Wrapper.Group#GROUP
-  --  Cache method calls to reduce overhead
-  local is_air = grp:IsAir()
-  local is_ship = grp:IsShip()
-  local is_AAA = grp:IsAAA()
-  if is_air or grp:IsShip() then --  air or ship - no AAA
-    return true --  keep in SET
+  local grp = Group -- Wrapper.Group#GROUP
+  if grp:IsAir() or grp:IsShip() then -- air or ship - no AAA
+    return true -- keep in SET
   end
-  return not is_AAA --  remove AAA, keep others
+  return not grp:IsAAA() -- remove AAA, keep others
 end
 
---- [INTERNAL] Filter Function - Optimized with cached calls
---  @param Wrapper.Group#GROUP Group
---  @return #boolean isin
+--- [INTERNAL] Filter Function - keep air, ships and ground groups that are not SAM.
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean isin
 function TIRESIAS._FilterNotSAM(Group)
-  local grp = Group --  Wrapper.Group#GROUP
-  --  Cache method calls to reduce overhead
-  local is_air = grp:IsGround()
-  local is_ship = grp:IsShip()
-  local is_SAM = grp:IsSAM()
-  if is_air or grp:IsShip() then
-    return true --  keep in SET
+  local grp = Group -- Wrapper.Group#GROUP
+  -- was grp:IsGround() here, i.e. every ground group was kept and SAM groups ended up in the VehicleSet (AI switched off!)
+  if grp:IsAir() or grp:IsShip() then
+    return true -- keep in SET
   end
-  return not is_SAM --  remove SAM, keep others
+  return not grp:IsSAM() -- remove SAM, keep others
 end
 
---- [INTERNAL] Filter Function - Optimized with cached calls
---  @param Wrapper.Group#GROUP Group
---  @return #boolean isin
+--- [INTERNAL] Filter Function - only ground AAA groups.
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean isin
 function TIRESIAS._FilterAAA(Group)
-  local grp = Group --  Wrapper.Group#GROUP
-  --  Cache method calls to reduce overhead
-  local is_ground = grp:IsGround()
-  if (not is_ground) or grp:IsShip() then
-    return false --  not AAA
+  local grp = Group -- Wrapper.Group#GROUP
+  if (not grp:IsGround()) or grp:IsShip() then
+    return false -- not AAA
   end
-  return grp:IsAAA() --  only AAA
+  return grp:IsAAA() -- only AAA
 end
 
---- [INTERNAL] Filter Function - Optimized with cached calls
---  @param Wrapper.Group#GROUP Group
---  @return #boolean isin
+--- [INTERNAL] Filter Function - only ground SAM groups.
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean isin
 function TIRESIAS._FilterSAM(Group)
-  local grp = Group --  Wrapper.Group#GROUP
-  --  Cache method calls to reduce overhead
-  local is_ground = grp:IsGround()
-  if (not is_ground) or grp:IsShip() then
-    return false --  not SAM
+  local grp = Group -- Wrapper.Group#GROUP
+  if (not grp:IsGround()) or grp:IsShip() then
+    return false -- not SAM
   end
-  return grp:IsSAM() --  only SAM
+  return grp:IsSAM() -- only SAM
 end
 
---- [INTERNAL] Init Groups - Optimized with reduced function calls
---  @param #TIRESIAS self
---  @return #TIRESIAS self
+--- [INTERNAL] Switch a managed group off: invisible, AI off (vehicles, AAA if SwitchAAA), emission off (AAA).
+-- @param #TIRESIAS self
+-- @param Wrapper.Group#GROUP grp
+-- @return #TIRESIAS self
+function TIRESIAS:_SwitchOffGroup(grp)
+  local data = grp.Tiresias -- #TIRESIAS.Data
+  if not data.invisible then
+    grp:SetCommandInvisible(true)
+    data.invisible = true
+  end
+  if data.type == "Vehicle" and not data.AIOff then
+    grp:SetAIOff()
+    data.AIOff = true
+  elseif data.type == "AAA" and self.SwitchAAA and not data.AIOff then
+    grp:SetAIOff()
+    grp:EnableEmission(false)
+    data.AIOff = true
+  end
+  return self
+end
+
+--- [INTERNAL] Init Groups: initialize new ground groups (switched off) and switch off managed groups that are no longer near any flight,
+-- i.e. were not switched on in the current status cycle.
+-- @param #TIRESIAS self
+-- @return #TIRESIAS self
 function TIRESIAS:_InitGroups()
-self:T(self.lid .. " _InitGroups" )
+  self:T(self.lid .. "_InitGroups")
 
---  Cache frequently used values
-local EngageRange = self.AAARange
-local SwitchAAA = self.SwitchAAA
+  local EngageRange = self.AAARange
+  local SwitchAAA = self.SwitchAAA
+  local cycle = self._cycle
 
---  Pre-create data structures to avoid repeated table creation
-local aaa_data_template = {
-  type = " AAA" ,
-  invisible = true,
-  range = EngageRange,
-  exception = false,
-  AIOff = SwitchAAA,
-  }
-
-local vehicle_data_template = {
-  type = " Vehicle" ,
-  invisible = true,
-  AIOff = true,
-  exception = false,
-  }
-
-local sam_data_template = {
-  type = " SAM" ,
-  invisible = true,
-  exception = false,
-  }
-
---- AAA - Optimized loop
-self.AAASet:ForEachGroupAlive(
-  function(grp)
-    local tiresias_data = grp.Tiresias
-    if not tiresias_data then
-      grp:OptionEngageRange(EngageRange)
-      grp:SetCommandInvisible(true)
-      if SwitchAAA then
-        grp:SetAIOff()
-        grp:EnableEmission(false)
-      end
-      grp.Tiresias = aaa_data_template
-    elseif not tiresias_data.exception == true then
-      if not tiresias_data.invisible == true then
+  --- AAA
+  self.AAASet:ForEachGroupAlive(
+    function(grp)
+      local data = grp.Tiresias
+      if not data then
+        grp:OptionEngageRange(EngageRange)
         grp:SetCommandInvisible(true)
-        tiresias_data.invisible = true
-        if SwitchAAA == true then
+        if SwitchAAA then
           grp:SetAIOff()
           grp:EnableEmission(false)
-          tiresias_data.AIOff = true
         end
+        grp.Tiresias = TIRESIAS._NewData("AAA", SwitchAAA, EngageRange)
+      elseif data.exception ~= true and data.cycle ~= cycle then
+        self:_SwitchOffGroup(grp)
       end
     end
-  end
   )
 
---- Vehicles - Optimized loop
-self.VehicleSet:ForEachGroupAlive(
-  function(grp)
-    local tiresias_data = grp.Tiresias
-    if not tiresias_data then
-      grp:SetAIOff()
-      grp:SetCommandInvisible(true)
-      grp.Tiresias = vehicle_data_template
-    elseif not tiresias_data.exception == true then
-      if not tiresias_data.invisible then
-        grp:SetCommandInvisible(true)
+  --- Vehicles
+  self.VehicleSet:ForEachGroupAlive(
+    function(grp)
+      local data = grp.Tiresias
+      if not data then
         grp:SetAIOff()
-        tiresias_data.invisible = true
-        tiresias_data.AIOff = true
-      end
-    end  
-  end
-  )
-
---- SAM - Optimized loop
-self.SAMSet:ForEachGroupAlive(
-  function(grp)
-    local tiresias_data = grp.Tiresias
-    if not tiresias_data then
-      grp:SetCommandInvisible(true)
-      grp.Tiresias = sam_data_template
-    elseif not tiresias_data.exception == true then
-      if not tiresias_data.invisible then
         grp:SetCommandInvisible(true)
-        tiresias_data.invisible = true
+        grp.Tiresias = TIRESIAS._NewData("Vehicle", true)
+      elseif data.exception ~= true and data.cycle ~= cycle then
+        self:_SwitchOffGroup(grp)
       end
     end
-  end
   )
 
-return self
+  --- SAM
+  self.SAMSet:ForEachGroupAlive(
+    function(grp)
+      local data = grp.Tiresias
+      if not data then
+        grp:SetCommandInvisible(true)
+        grp.Tiresias = TIRESIAS._NewData("SAM", false)
+      elseif data.exception ~= true and data.cycle ~= cycle then
+        self:_SwitchOffGroup(grp)
+      end
+    end
+  )
+
+  return self
 end
 
---- [INTERNAL] Event handler function - Optimized
---  @param #TIRESIAS self
---  @param Core.Event#EVENTDATA EventData
---  @return #TIRESIAS self
+--- [INTERNAL] Event handler function
+-- @param #TIRESIAS self
+-- @param Core.Event#EVENTDATA EventData
+-- @return #TIRESIAS self
 function TIRESIAS:_EventHandler(EventData)
-  self:T(string.format(" %s Event = %d" , self.lid, EventData.id))
-  
-  local event = EventData --  Core.Event#EVENTDATA
+  self:T(string.format("%sEvent = %d", self.lid, EventData.id))
+
+  local event = EventData -- Core.Event#EVENTDATA
   if event.id == EVENTS.PlayerEnterAircraft or event.id == EVENTS.PlayerEnterUnit then
     local _group = event.IniGroup
-    if _group and _group:IsAlive() then
-      --  Cache the radius calculation
+    if _group and _group:IsAlive() and self:Is("Running") then
       local radius = _group:IsHelicopter() and self.HeloSwitchRange or self.PlaneSwitchRange
       self:_SwitchOnGroups(_group, radius)
     end
@@ -408,270 +398,271 @@ function TIRESIAS:_EventHandler(EventData)
   return self
 end
 
---- [INTERNAL] Switch Groups Behaviour - Optimized with zone caching
---  @param #TIRESIAS self
---  @param Wrapper.Group#GROUP group
---  @param #number radius Radius in NM
---  @return #TIRESIAS self
+--- [INTERNAL] Switch on (visible, AI on) the managed ground groups of the other coalition around a flight group.
+-- The groups are stamped with the current cycle, so `_InitGroups()` does not switch them off again in this cycle.
+-- @param #TIRESIAS self
+-- @param Wrapper.Group#GROUP group The flight group.
+-- @param #number radius Radius in NM
+-- @return #TIRESIAS self
 function TIRESIAS:_SwitchOnGroups(group, radius)
-  self:T(self.lid .. " _SwitchOnGroups "  .. group:GetName() .. "  Radius "  .. radius .. "  NM" )
-  
-  --  Use cached zones to reduce object creation
+  self:T(self.lid .. "_SwitchOnGroups " .. group:GetName() .. " Radius " .. radius .. " NM")
+
+  -- Cached zone per flight group and radius; ZONE_GROUP follows the group position by itself.
   local group_name = group:GetName()
-  local cache_key = group_name .. " _"  .. radius
-  local zone = self._cached_zones[cache_key] -- Core.Zone#ZONE_RADIUS
-  --local ground = self._cached_groupsets[cache_key] -- Core.Set#SET_GROUP
-  
-  if not zone then
-    zone = ZONE_GROUP:New(" Zone-"  .. group_name, group, UTILS.NMToMeters(radius))
-    self._cached_zones[cache_key] = zone
+  local cache_key = group_name .. "_" .. radius
+  local entry = self._cached_zones[cache_key]
+
+  if not entry then
+    entry = { zone = ZONE_GROUP:New("Zone-" .. group_name, group, UTILS.NMToMeters(radius)), group = group }
+    self._cached_zones[cache_key] = entry
   else
-    --  Update zone center to current group position
-    zone:UpdateFromGroup(group)
+    entry.zone:UpdateFromGroup(group)
   end
-  
-  --if not ground then
-    --ground = SET_GROUP:New():FilterCategoryGround():FilterZones({zone}):FilterOnce()
-    --self._cached_groupsets[cache_key] = ground
-  --else
-    --ground:FilterZones({zone},true):FilterOnce()
+  local zone = entry.zone -- Core.Zone#ZONE_GROUP
+
   zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT})
   local ground = zone:GetScannedSetGroup()
-  --end
-  
+
   local count = ground:CountAlive()
-  
+
   if self.debug then
-    self:I(string.format(" There are %d groups around this plane or helo!" , count))
+    self:I(string.format("There are %d groups around %s!", count, group_name))
   end
-  
+
   if count > 0 then
-  --  Cache values outside the loop
-  local SwitchAAA = self.SwitchAAA
-  local group_coalition = group:GetCoalition()
-  
-  ground:ForEachGroupAlive(
-    function(grp)
-      local tiresias_data = grp.Tiresias
-      if grp:GetCoalition() ~= group_coalition 
-         and tiresias_data 
-         and tiresias_data.type 
-         and not tiresias_data.exception == true then
-        
-        -- Make group visible if invisible
-        if tiresias_data.invisible == true then
-          grp:SetCommandInvisible(false)
-          tiresias_data.invisible = false
+    local SwitchAAA = self.SwitchAAA
+    local group_coalition = group:GetCoalition()
+    local cycle = self._cycle
+
+    ground:ForEachGroupAlive(
+      function(grp)
+        local data = grp.Tiresias -- #TIRESIAS.Data
+        if grp:GetCoalition() ~= group_coalition
+           and data
+           and data.type
+           and data.exception ~= true then
+
+          -- keep on for this cycle
+          data.cycle = cycle
+
+          -- Make group visible if invisible
+          if data.invisible == true then
+            grp:SetCommandInvisible(false)
+            data.invisible = false
+          end
+
+          -- Handle AI activation based on type
+          if data.type == "Vehicle" and data.AIOff == true then
+            grp:SetAIOn()
+            data.AIOff = false
+          elseif SwitchAAA == true and data.type == "AAA" and data.AIOff == true then
+            grp:SetAIOn()
+            grp:EnableEmission(true)
+            data.AIOff = false
+          end
+        else
+          BASE:T("TIRESIAS - This group " .. tostring(grp:GetName()) .. " has not been initialized, is own coalition or is an exception!")
         end
-        
-        -- Handle AI activation based on type
-        local grp_type = tiresias_data.type
-        if grp_type == "Vehicle" and tiresias_data.AIOff == true then
-          grp:SetAIOn()
-          tiresias_data.AIOff = false
-        elseif SwitchAAA == true and grp_type == "AAA" and tiresias_data.AIOff == true then
-          grp:SetAIOn()
-          grp:EnableEmission(true)
-          tiresias_data.AIOff = false
-        end
-      else
-        BASE:T("TIRESIAS - This group " .. tostring(grp:GetName()) .. " has not been initialized or is an exception!")
       end
-    end
-  )
-  
+    )
   end
   return self
 end
 
------
+---
+-- FSM Functions
+---
 
---- 
---  FSM Functions
-----
-
---- [INTERNAL] FSM Function - Optimized initialization
---  @param #TIRESIAS self
---  @param #string From
---  @param #string Event
---  @param #string To
---  @return #TIRESIAS self
+--- [INTERNAL] FSM Function onafterStart - create the sets and their handlers, initialize all groups.
+-- @param #TIRESIAS self
+-- @param #string From
+-- @param #string Event
+-- @param #string To
+-- @return #TIRESIAS self
 function TIRESIAS:onafterStart(From, Event, To)
-self:T({From, Event, To})
+  self:T({From, Event, To})
 
---  Create sets with optimized filters
-local VehicleSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterNotAAA):FilterFunction(TIRESIAS._FilterNotSAM):FilterStart()
-local AAASet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterAAA):FilterStart()
-local SAMSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterSAM):FilterStart()
-local OpsGroupSet = SET_OPSGROUP:New():FilterActive(true):FilterStart()
-self.FlightSet = SET_GROUP:New():FilterCategories({" plane" ," helicopter" }):FilterStart()
+  local VehicleSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterNotAAA):FilterFunction(TIRESIAS._FilterNotSAM):FilterStart()
+  local AAASet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterAAA):FilterStart()
+  local SAMSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterSAM):FilterStart()
+  local OpsGroupSet = SET_OPSGROUP:New():FilterActive(true):FilterStart()
+  self.FlightSet = SET_GROUP:New():FilterCategories({"plane","helicopter"}):FilterStart()
 
---  Cache frequently used values
-local EngageRange = self.AAARange
-local SwitchAAA = self.SwitchAAA
-local ExceptionSet = self.ExceptionSet
+  local EngageRange = self.AAARange
+  local SwitchAAA = self.SwitchAAA
+  local ExceptionSet = self.ExceptionSet
 
---  Pre-create data templates to reduce object creation
-local exception_data = {
-  type = " Exception" ,
-  exception = true,
-  }
-
-local vehicle_data = {
-  type = " Vehicle" ,
-  invisible = true,
-  AIOff = true,
-  exception = false,
-  }
-
-local aaa_data = {
-  type = " AAA" ,
-  invisible = true,
-  range = EngageRange,
-  exception = false,
-  AIOff = SwitchAAA,
-  }
-
-local sam_data = {
-  type = " SAM" ,
-  invisible = true,
-  exception = false,
-  }
-
-if ExceptionSet then  
   function ExceptionSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-    BASE:I(" TIRESIAS: EXCEPTION Object Added: "  .. Object:GetName())
+    BASE:I("TIRESIAS: EXCEPTION Object Added: " .. Object:GetName())
     if Object and Object:IsAlive() then
-      Object.Tiresias = exception_data
+      Object.Tiresias = TIRESIAS._NewData("Exception", false)
       Object:SetAIOn()
       Object:SetCommandInvisible(false)
       Object:EnableEmission(true)
     end
   end
 
-  -- Process existing OpsGroups more efficiently
+  -- OpsGroups are exceptions
   local OGS = OpsGroupSet:GetAliveSet()
   for _, _OG in pairs(OGS or {}) do
     local OG = _OG -- Ops.OpsGroup#OPSGROUP
-    local grp = OG:GetGroup()  
-    ExceptionSet:AddGroup(grp, true)
+    local grp = OG:GetGroup()
+    if grp then
+      ExceptionSet:AddGroup(grp, true)
+    end
   end
-  
+
   function OpsGroupSet:OnAfterAdded(From, Event, To, ObjectName, Object)
     local grp = Object:GetGroup()
-    ExceptionSet:AddGroup(grp, true)
-  end
-end
-
---  Optimized event handlers with pre-created data objects
-function VehicleSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-  BASE:T(" TIRESIAS: VEHICLE Object Added: "  .. Object:GetName())
-  if Object and Object:IsAlive() then
-    Object:SetAIOff()
-    Object:SetCommandInvisible(true)
-    Object.Tiresias = vehicle_data
-  end
-end
-  
-function AAASet:OnAfterAdded(From, Event, To, ObjectName, Object)
-  if Object and Object:IsAlive() then
-    BASE:I(" TIRESIAS: AAA Object Added: "  .. Object:GetName())
-    Object:OptionEngageRange(EngageRange)
-    Object:SetCommandInvisible(true)
-    if SwitchAAA then
-      Object:SetAIOff()
-      Object:EnableEmission(false)
+    if grp then
+      ExceptionSet:AddGroup(grp, true)
     end
-    Object.Tiresias = aaa_data
   end
-end
-  
-function SAMSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-  if Object and Object:IsAlive() then
-    BASE:T(" TIRESIAS: SAM Object Added: "  .. Object:GetName())
-    Object:SetCommandInvisible(true)
-    Object.Tiresias = sam_data
+
+  -- New groups. Exceptions are skipped (an OpsGroup may be added to the exceptions before the type set sees it).
+  function VehicleSet:OnAfterAdded(From, Event, To, ObjectName, Object)
+    BASE:T("TIRESIAS: VEHICLE Object Added: " .. Object:GetName())
+    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
+      Object:SetAIOff()
+      Object:SetCommandInvisible(true)
+      Object.Tiresias = TIRESIAS._NewData("Vehicle", true)
+    end
   end
-end
-  
-  --  Store references
+
+  function AAASet:OnAfterAdded(From, Event, To, ObjectName, Object)
+    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
+      BASE:T("TIRESIAS: AAA Object Added: " .. Object:GetName())
+      Object:OptionEngageRange(EngageRange)
+      Object:SetCommandInvisible(true)
+      if SwitchAAA then
+        Object:SetAIOff()
+        Object:EnableEmission(false)
+      end
+      Object.Tiresias = TIRESIAS._NewData("AAA", SwitchAAA, EngageRange)
+    end
+  end
+
+  function SAMSet:OnAfterAdded(From, Event, To, ObjectName, Object)
+    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
+      BASE:T("TIRESIAS: SAM Object Added: " .. Object:GetName())
+      Object:SetCommandInvisible(true)
+      Object.Tiresias = TIRESIAS._NewData("SAM", false)
+    end
+  end
+
+  -- Store references
   self.VehicleSet = VehicleSet
   self.AAASet = AAASet
   self.SAMSet = SAMSet
   self.OpsGroupSet = OpsGroupSet
-  
+
+  -- Registered here (not in New) so a Start after Stop (which unhandles it) works again.
+  self:HandleEvent(EVENTS.PlayerEnterAircraft, self._EventHandler)
+
   self:_InitGroups()
-  
-  self:__Status(1)  
+
+  self:__Status(1)
   return self
 end
 
---- [INTERNAL] FSM Function
---  @param #TIRESIAS self
---  @param #string From
---  @param #string Event
---  @param #string To
---  @return #TIRESIAS self
+--- [INTERNAL] FSM Function onbeforeStatus - no status once stopped.
+-- @param #TIRESIAS self
+-- @param #string From
+-- @param #string Event
+-- @param #string To
+-- @return #boolean
 function TIRESIAS:onbeforeStatus(From, Event, To)
   self:T({From, Event, To})
-  return self:GetState() ~= " Stopped" 
+  -- was compared with " Stopped" (leading blank), i.e. always true: Status kept running after Stop
+  return self:GetState() ~= "Stopped"
 end
 
---- [INTERNAL] FSM Function - Optimized status processing
---  @param #TIRESIAS self
---  @param #string From
---  @param #string Event
---  @param #string To
---  @return #TIRESIAS self
+--- [INTERNAL] FSM Function onafterStatus - switch on groups near flights, then switch off the rest.
+-- @param #TIRESIAS self
+-- @param #string From
+-- @param #string Event
+-- @param #string To
+-- @return #TIRESIAS self
 function TIRESIAS:onafterStatus(From, Event, To)
   self:T({From, Event, To})
-  
+
   if self.debug then
     local count = self.VehicleSet:CountAlive()
     local AAAcount = self.AAASet:CountAlive()
     local SAMcount = self.SAMSet:CountAlive()
-    self:I(string.format(" Overall: %d | Vehicles: %d | AAA: %d | SAM: %d" ,
-    count + AAAcount + SAMcount, count, AAAcount, SAMcount))
+    self:I(string.format("Overall: %d | Vehicles: %d | AAA: %d | SAM: %d", count + AAAcount + SAMcount, count, AAAcount, SAMcount))
   end
-  
-  self:_InitGroups()
-  
-  --  Process flight groups more efficiently
+
+  -- New cycle: first switch on (and stamp) everything near flights, then switch off what was not stamped.
+  -- Before, all groups were switched off first and the ones near flights on again right after, i.e. units in
+  -- combat had their AI toggled off/on every cycle and lost their tasks.
+  self._cycle = self._cycle + 1
+
   local flight_count = self.FlightSet:CountAlive()
   if flight_count > 0 then
     local Set = self.FlightSet:GetAliveSet()
-    --  Cache range values outside loop
     local helo_range = self.HeloSwitchRange
     local plane_range = self.PlaneSwitchRange
-    
+
     for _, _plane in pairs(Set or {}) do
       local plane = _plane -- Wrapper.Group#GROUP
       local radius = plane:IsHelicopter() and helo_range or plane_range
       self:_SwitchOnGroups(plane, radius)
     end
   end
-  
-  if self:GetState() ~= " Stopped"  then
+
+  self:_InitGroups()
+
+  -- drop cached zones of flights that are gone
+  for key, entry in pairs(self._cached_zones) do
+    if not (entry.group and entry.group:IsAlive()) then
+      self._cached_zones[key] = nil
+    end
+  end
+
+  if self:GetState() ~= "Stopped" then
     self:__Status(self.Interval)
   end
-  
+
   return self
 end
 
---- [INTERNAL] FSM Function
---  @param #TIRESIAS self
---  @param #string From
---  @param #string Event
---  @param #string To
---  @return #TIRESIAS self
+--- [INTERNAL] FSM Function onafterStop - stop sets and event handlers, restore all managed groups (visible, AI on).
+-- @param #TIRESIAS self
+-- @param #string From
+-- @param #string Event
+-- @param #string To
+-- @return #TIRESIAS self
 function TIRESIAS:onafterStop(From, Event, To)
   self:T({From, Event, To})
   self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
-  --  Clear zone cache on stop to free memory
+
+  -- Restore managed groups; before, they stayed invisible / AI off after Stop.
+  local function restore(grp)
+    local data = grp.Tiresias -- #TIRESIAS.Data
+    if data and data.exception ~= true then
+      grp:SetCommandInvisible(false)
+      if data.AIOff then
+        grp:SetAIOn()
+        if data.type == "AAA" then grp:EnableEmission(true) end
+      end
+      grp.Tiresias = nil -- re-initialized on a restart
+    end
+  end
+  for _, set in pairs({self.VehicleSet, self.AAASet, self.SAMSet}) do
+    set:ForEachGroupAlive(restore)
+  end
+
+  -- Stop the sets, otherwise their OnAfterAdded handlers keep switching new groups off.
+  for _, set in pairs({self.VehicleSet, self.AAASet, self.SAMSet, self.OpsGroupSet, self.FlightSet}) do
+    if set then set:FilterStop() end
+  end
+
+  -- Clear zone cache on stop to free memory
   self._cached_zones = {}
   return self
 end
 
 -----
-----  End
+---- End
 -----
