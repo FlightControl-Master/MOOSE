@@ -225,13 +225,17 @@ BASE._ = {
 -- @return #BASE
 function BASE:New()
 
-  -- Copy the class fields into the new instance. Debug (the Lua debug library) and Scheduler (set by a static
-  -- BASE:ScheduleOnce() or BASE:ScheduleRepeat() call) are class-level references and are not copied.
-  -- Otherwise every object would carry its own copy and inherit a truthy self.Debug.
-  local Fields = setmetatable( {}, getmetatable( self ) )
-  for Key, Value in pairs( self ) do
-    if Key ~= "Debug" and Key ~= "Scheduler" then
-      Fields[Key] = Value
+  -- Copy the fields into the new instance. When copying the BASE class itself, Debug (the Lua debug library) and
+  -- Scheduler (set by a static BASE:ScheduleOnce() or BASE:ScheduleRepeat() call) are class-level references and
+  -- are not copied. Otherwise every object would carry its own copy and inherit a truthy self.Debug.
+  -- A derived class or instance that reaches this method keeps its own Debug and Scheduler fields.
+  local Fields = self
+  if rawequal( self, BASE ) then
+    Fields = {}
+    for Key, Value in pairs( self ) do
+      if Key ~= "Debug" and Key ~= "Scheduler" then
+        Fields[Key] = Value
+      end
     end
   end
   local self = UTILS.DeepCopy( Fields )
