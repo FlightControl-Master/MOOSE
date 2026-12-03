@@ -49,7 +49,6 @@
 -- @field #string InitStaticShape Shape of the static.
 -- @field #string InitStaticType Type of the static.
 -- @field #string InitStaticCategory Categrory of the static.
--- @field #string InitStaticName Name of the static.
 -- @field Core.Point#COORDINATE InitStaticCoordinate Coordinate where to spawn the static.
 -- @field #boolean InitStaticDead Set static to be dead if true.
 -- @field #boolean InitStaticCargo If true, static can act as cargo.
@@ -62,10 +61,10 @@
 -- Through creating a copy of an existing static object template as defined in the Mission Editor (ME), SPAWNSTATIC can retireve the properties of the defined static object template (like type, category etc),
 -- and "copy" these properties to create a new static object and place it at the desired coordinate.
 --
--- New spawned @{Wrapper.Static}s get **the same name** as the name of the template Static, or gets the given name when a new name is provided at the Spawn method.
+-- New spawned @{Wrapper.Static}s get the given name when a new name is provided at the Spawn method. The name is only used for this spawn.
 -- By default, spawned @{Wrapper.Static}s will follow a naming convention at run-time:
 --
---   * Spawned @{Wrapper.Static}s will have the name _StaticName_#_nnn_, where _StaticName_ is the name of the **Template Static**, and _nnn_ is a **counter from 0 to 99999**.
+--   * Spawned @{Wrapper.Static}s will have the name _StaticName_#_nnnnn_, where _StaticName_ is the name of the **Template Static**, and _nnnnn_ is a **counter from 00001 to 99999**.
 --
 -- # SPAWNSTATIC Constructors
 --
@@ -224,36 +223,41 @@ end
 -- @param #string Type Type of cargo. Known types are: STORAGE.Type.WEAPONS, STORAGE.Type.LIQUIDS, STORAGE.Type.AIRCRAFT. Liquids are fuel.
 -- @param #string Name Name of the cargo type. Liquids can be STORAGE.LiquidName.JETFUEL, STORAGE.LiquidName.GASOLINE, STORAGE.LiquidName.MW50 and STORAGE.LiquidName.DIESEL. The currently available weapon items are available in the `ENUMS.Storage.weapons`, e.g. `ENUMS.Storage.weapons.bombs.Mk_82Y`. Aircraft go by their typename.
 -- @param #number Amount of tons (liquids) or number (everything else) to add.
--- @param #number CombinedWeight Combined weight to be set to this static cargo object. NOTE - some static cargo objects have fixed weights!
+-- @param #number CombinedWeight (Optional) Combined weight in kg to be set to this static cargo object. NOTE - some static cargo objects have fixed weights! Default is the weight set before, or 1 kg.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:AddCargoResource(Type,Name,Amount,CombinedWeight)
   if not self.TemplateStaticUnit.resourcePayload then
     self:_InitResourceTable(CombinedWeight)
   end
+
+  -- Add the item. Items of the same type that were added before are kept.
+  local payload = self.TemplateStaticUnit.resourcePayload
   if Type == STORAGE.Type.LIQUIDS and type(Name) == "string" then
-    self.TemplateStaticUnit.resourcePayload[Name] = Amount
+    payload[Name] = Amount
   else
-  self.TemplateStaticUnit.resourcePayload[Type] = {
-    [Name] = {
-      ["amount"] = Amount,
-      }
-  }
+    payload[Type] = payload[Type] or {}
+    payload[Type][Name] = { ["amount"] = Amount }
   end
-  UTILS.PrintTableToLog(self.TemplateStaticUnit)
+
+  if CombinedWeight then
+    self:InitCargoMass(CombinedWeight)
+  end
+
+  self:T2({resourcePayload=payload})
   return self
 end
 
 --- (User/Cargo) Resets resource table to zero for STATIC object that should be spawned containing storage objects. Inits the object table if necessary and sets it to be cargo for helicopters.
--- Handy if you spawn from cargo statics which have resources already set.
+-- Handy if you spawn from cargo statics which have resources already set. A cargo mass set before is kept, otherwise it is set to 1 kg.
 -- @param #SPAWNSTATIC self
 -- @return #SPAWNSTATIC self 
 function SPAWNSTATIC:ResetCargoResources()
   self.TemplateStaticUnit.resourcePayload = nil
-  self:_InitResourceTable()
+  self:_InitResourceTable(self.InitStaticCargoMass)
   return self
 end
 
---- Initialize heading of the spawned static.
+--- Initialize coordinate of the spawned static.
 -- @param #SPAWNSTATIC self
 -- @param Core.Point#COORDINATE Coordinate Position where the static is spawned.
 -- @return #SPAWNSTATIC self
@@ -335,25 +339,25 @@ function SPAWNSTATIC:InitCargo(IsCargo)
 end
 
 --- Hide the static on the map view (visible to game master slots!).
--- @param #SPAWN self
+-- @param #SPAWNSTATIC self
 -- @param #boolean OnOff Defaults to true
--- @return #SPAWN The SPAWN object
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitHiddenOnMap(OnOff)
   self.SpawnHiddenOnMap = OnOff == false and false or true
   return self
 end
 
 --- Hide the static on MFDs (visible to game master slots!).
--- @param #SPAWN self
--- @return #SPAWN The SPAWN object
+-- @param #SPAWNSTATIC self
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitHiddenOnMFD()
   self.SpawnHiddenOnMFD = true
   return self
 end
 
 --- Hide the static on planner (visible to game master slots!).
--- @param #SPAWN self
--- @return #SPAWN The SPAWN object
+-- @param #SPAWNSTATIC self
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitHiddenOnPlanner()
   self.SpawnHiddenOnPlanner = true
   return self
@@ -377,9 +381,9 @@ function SPAWNSTATIC:InitCountry(CountryID)
   return self
 end
 
---- Initialize name prefix statics get. This will be appended by "#0001", "#0002" etc.
+--- Initialize name prefix statics get. This will be appended by "#00001", "#00002" etc.
 -- @param #SPAWNSTATIC self
--- @param #string NamePrefix Name prefix of statics spawned. Will append #0001, etc to the name.
+-- @param #string NamePrefix Name prefix of statics spawned. Will append #00001, etc to the name.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitNamePrefix(NamePrefix)
   self.SpawnTemplatePrefix=NamePrefix
@@ -439,33 +443,28 @@ end
 --- Spawn a new STATIC object.
 -- @param #SPAWNSTATIC self
 -- @param #number Heading (Optional) The heading of the static, which is a number in degrees from 0 to 360. Default is the heading of the template.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The static spawned.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn. Default is the name prefix with a running number.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:Spawn(Heading, NewName)
 
   if Heading then
     self.InitStaticHeading=Heading
   end
 
-  if NewName then
-    self.InitStaticName=NewName
-  end
-
-  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID)
+  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID, NewName)
 
 end
 
 --- Creates a new @{Wrapper.Static} from a COORDINATE.
 -- @param #SPAWNSTATIC self
 -- @param Core.Point#COORDINATE PointVec2 The 2D coordinate where to spawn the static.
--- @param #number Heading The heading of the static, which is a number in degrees from 0 to 360.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The static spawned.
+-- @param #number Heading (Optional) The heading of the static in degrees. Default is the heading set before or the heading of the template.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:SpawnFromPointVec2(PointVec2, Heading, NewName)
 
-  local vec2={x=PointVec2:GetX(), y=PointVec2:GetY()}
-
-  local Coordinate=COORDINATE:NewFromVec2(vec2)
+  -- Spawn on the ground at the 2D position.
+  local Coordinate=COORDINATE:NewFromVec2(PointVec2:GetVec2())
 
   return self:SpawnFromCoordinate(Coordinate, Heading, NewName)
 end
@@ -474,9 +473,9 @@ end
 --- Creates a new @{Wrapper.Static} from a COORDINATE.
 -- @param #SPAWNSTATIC self
 -- @param Core.Point#COORDINATE Coordinate The 3D coordinate where to spawn the static.
--- @param #number Heading (Optional) Heading The heading of the static in degrees. Default is 0 degrees.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The spawned STATIC object.
+-- @param #number Heading (Optional) The heading of the static in degrees. Default is the heading set before or the heading of the template.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn.
+-- @return Wrapper.Static#STATIC The spawned STATIC object or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:SpawnFromCoordinate(Coordinate, Heading, NewName)
 
   -- Set up coordinate.
@@ -486,20 +485,16 @@ function SPAWNSTATIC:SpawnFromCoordinate(Coordinate, Heading, NewName)
     self.InitStaticHeading=Heading
   end
 
-  if NewName then
-    self.InitStaticName=NewName
-  end
-
-  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID)
+  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID, NewName)
 end
 
 
 --- Creates a new @{Wrapper.Static} from a @{Core.Zone}.
 -- @param #SPAWNSTATIC self
 -- @param Core.Zone#ZONE_BASE Zone The Zone where to spawn the static.
--- @param #number Heading (Optional)The heading of the static in degrees. Default is the heading of the template.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The static spawned.
+-- @param #number Heading (Optional) The heading of the static in degrees. Default is the heading set before or the heading of the template.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:SpawnFromZone(Zone, Heading, NewName)
 
   -- Spawn the new static at the center of the zone.
@@ -513,8 +508,9 @@ end
 -- @param #SPAWNSTATIC self
 -- @param #SPAWNSTATIC.TemplateData Template Spawn unit template.
 -- @param #number CountryID The country ID.
--- @return Wrapper.Static#STATIC The static spawned.
-function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
+-- @param #string NewName (Optional) Name of the new static. Default is the name prefix with a running number.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
+function SPAWNSTATIC:_SpawnStatic(Template, CountryID, NewName)
 
   Template=Template or {}
 
@@ -591,7 +587,7 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
   self.SpawnIndex = self.SpawnIndex + 1
 
   -- Name of the spawned static.
-  Template.name = self.InitStaticName or string.format("%s#%05d", self.SpawnTemplatePrefix, self.SpawnIndex)
+  Template.name = NewName or string.format("%s#%05d", self.SpawnTemplatePrefix, self.SpawnIndex)
 
   -- Add static to the game.
   local Static=nil  --DCS#StaticObject
@@ -630,7 +626,12 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
     -- ED's dirty way to spawn FARPS.
     Static=coalition.addGroup(CountryID, -1, TemplateGroup)
     --Static=coalition.addStaticObject(CountryID, Template)
-    
+
+    if not Static then
+      self:E(string.format("ERROR: DCS FARP \"%s\" could not be spawned!", tostring(Template.name)))
+      return nil
+    end
+
     -- Currently DCS 2.8 does not trigger birth events if FARPS are spawned!
     -- We create such an event. The airbase is registered in Core.Event
     local Event = {
@@ -656,7 +657,9 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
         env.error(string.format("FF error did NOT get static from StaticObject.getByName"))
       end ]]      
     else
-      self:E(string.format("ERROR: DCS static object \"%s\" is nil!", tostring(Template.name)))
+      -- Do not register a static that does not exist.
+      self:E(string.format("ERROR: DCS static object \"%s\" could not be spawned!", tostring(Template.name)))
+      return nil
     end
   end
   
