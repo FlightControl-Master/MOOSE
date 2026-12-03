@@ -224,8 +224,17 @@ BASE._ = {
 -- @param #BASE self
 -- @return #BASE
 function BASE:New()
-  --local self = UTILS.DeepCopy( self ) -- Create a new self instance
-  local self = UTILS.DeepCopy(self)
+
+  -- Copy the class fields into the new instance. Debug (the Lua debug library) and Scheduler (set by a static
+  -- BASE:ScheduleOnce() or BASE:ScheduleRepeat() call) are class-level references and are not copied.
+  -- Otherwise every object would carry its own copy and inherit a truthy self.Debug.
+  local Fields = setmetatable( {}, getmetatable( self ) )
+  for Key, Value in pairs( self ) do
+    if Key ~= "Debug" and Key ~= "Scheduler" then
+      Fields[Key] = Value
+    end
+  end
+  local self = UTILS.DeepCopy( Fields )
 
   _ClassID = _ClassID + 1
   self.ClassID = _ClassID
@@ -424,6 +433,7 @@ do -- Event Handling
   -- @return #BASE self
   function BASE:SetEventPriority( EventPriority )
     self._.EventPriority = EventPriority
+    return self
   end
 
   --- Remove all subscribed events
@@ -992,52 +1002,41 @@ end
 
 do -- Scheduling
 
-  --- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
+  --- Schedule a function call once after a delay. The schedule starts immediately.
+  -- The function is called without the object as first argument. Pass the object explicitly if needed, e.g. `self:ScheduleOnce( 5, MYCLASS.Stop, self )`.
   -- @param #BASE self
-  -- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
-  -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
-  -- @param ... Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
+  -- @param #number Start Delay in seconds before the function is called.
+  -- @param #function SchedulerFunction The function to be called. It receives the optional arguments given after it.
+  -- @param ... (Optional) Arguments passed to the function.
   -- @return #string The Schedule ID of the planned schedule.
   function BASE:ScheduleOnce( Start, SchedulerFunction, ... )
-  
+
     -- Object name.
-    local ObjectName = "-"
-    ObjectName = self.ClassName .. self.ClassID
-    
+    local ObjectName = self.ClassName .. self.ClassID
+
     -- Debug info.
-    self:F3( { "ScheduleOnce: ", ObjectName,  Start } )
-    
+    self:F3( { "ScheduleOnce: ", ObjectName, Start } )
+
     if not self.Scheduler then
       self.Scheduler = SCHEDULER:New( self )
     end
-  
-    -- FF this was wrong!
-    --[[
-    local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( 
-      self, 
-      SchedulerFunction,
-      { ... },
-      Start,
-      nil,
-      nil,
-      nil
-    )
-    ]]
-    
+
     -- NOTE: MasterObject (first parameter) needs to be nil or it will be the first argument passed to the SchedulerFunction!
-    local ScheduleID = self.Scheduler:Schedule(nil, SchedulerFunction, {...}, Start)
-    
+    -- Trace level 4 points the scheduler trace info to the caller of this method.
+    local ScheduleID = self.Scheduler:Schedule( nil, SchedulerFunction, { ... }, Start, nil, nil, nil, 4 )
+
     return ScheduleID
   end
 
-  --- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
+  --- Schedule a repeated function call. The schedule starts immediately.
+  -- The function is called without the object as first argument. Pass the object explicitly if needed.
   -- @param #BASE self
-  -- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
-  -- @param #number Repeat Specifies the interval in seconds when the scheduler will call the event function.
-  -- @param #number RandomizeFactor Specifies a randomization factor between 0 and 1 to randomize the Repeat.
-  -- @param #number Stop Specifies the amount of seconds when the scheduler will be stopped.
-  -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
-  -- @param #table ... Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
+  -- @param #number Start Delay in seconds before the first call.
+  -- @param #number Repeat Interval in seconds between the calls.
+  -- @param #number RandomizeFactor Randomization factor between 0 and 1 to randomize the Repeat interval.
+  -- @param #number Stop (Optional) Time in seconds after the start when the schedule is stopped.
+  -- @param #function SchedulerFunction The function to be called. It receives the optional arguments given after it.
+  -- @param ... (Optional) Arguments passed to the function.
   -- @return #string The Schedule ID of the planned schedule.
   function BASE:ScheduleRepeat( Start, Repeat, RandomizeFactor, Stop, SchedulerFunction, ... )
     self:F2( { Start } )
@@ -1082,7 +1081,8 @@ do -- Scheduling
 end
 
 --- Set a state or property of the Object given a Key and a Value.
--- Note that if the Object is destroyed, set to nil, or garbage collected, then the Values and Keys will also be gone.
+-- The values are stored in the calling object, keyed by the class name and ID of the given Object.
+-- They are not removed when the given Object is destroyed or garbage collected. Use @{#BASE.ClearState}() to remove a value.
 -- @param #BASE self
 -- @param Object The object that will hold the Value set by the Key.
 -- @param Key The key that is used as a reference of the value. Note that the key can be a #string, but it can also be any other type!
@@ -1099,18 +1099,18 @@ function BASE:SetState( Object, Key, Value )
 end
 
 --- Get a Value given a Key from the Object.
--- Note that if the Object is destroyed, set to nil, or garbage collected, then the Values and Keys will also be gone.
+-- The values are stored in the calling object, keyed by the class name and ID of the given Object.
+-- They are not removed when the given Object is destroyed or garbage collected. Use @{#BASE.ClearState}() to remove a value.
 -- @param #BASE self
 -- @param Object The object that holds the Value set by the Key.
 -- @param Key The key that is used to retrieve the value. Note that the key can be a #string, but it can also be any other type!
--- @return The Value retrieved or nil if the Key was not found and thus the Value could not be retrieved.
+-- @return The Value retrieved, or nil if no value is stored for the Key.
 function BASE:GetState( Object, Key )
 
   local ClassNameAndID = Object:GetClassNameAndID()
 
   if self.States[ClassNameAndID] then
-    local Value = self.States[ClassNameAndID][Key] or false
-    return Value
+    return self.States[ClassNameAndID][Key]
   end
 
   return nil
@@ -1206,7 +1206,8 @@ end
 -- @return #boolean
 function BASE:IsTrace()
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  -- Tracing needs the debug library, the global switch (TraceOn) and a class filter or TraceAll.
+  if BASE.Debug and _TraceOnOff == true and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
     return true
   else
     return false
@@ -1244,7 +1245,6 @@ end
 -- @param #string Class Class name.
 function BASE:TraceClass( Class )
   _TraceClass[Class] = true
-  _TraceClassMethod[Class] = {}
   self:I( "Tracing class " .. Class )
 end
 
@@ -1253,10 +1253,7 @@ end
 -- @param #string Class Class name.
 -- @param #string Method Method.
 function BASE:TraceClassMethod( Class, Method )
-  if not _TraceClassMethod[Class] then
-    _TraceClassMethod[Class] = {}
-    _TraceClassMethod[Class].Method = {}
-  end
+  _TraceClassMethod[Class] = _TraceClassMethod[Class] or { Method = {} }
   _TraceClassMethod[Class].Method[Method] = true
   self:I( "Tracing method " .. Method .. " of class " .. Class )
 end
@@ -1288,7 +1285,7 @@ end
 -- @param Arguments A #table or any field.
 function BASE:_F( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
 
     local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
@@ -1336,9 +1333,7 @@ function BASE:F2( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 2 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -1351,9 +1346,7 @@ function BASE:F3( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 3 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -1362,7 +1355,7 @@ end
 -- @param Arguments A #table or any field.
 function BASE:_T( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
 
     local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
@@ -1410,9 +1403,7 @@ function BASE:T2( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 2 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -1425,9 +1416,7 @@ function BASE:T3( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 3 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
