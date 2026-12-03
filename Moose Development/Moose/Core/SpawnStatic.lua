@@ -340,10 +340,10 @@ end
 
 --- Hide the static on the map view (visible to game master slots!).
 -- @param #SPAWNSTATIC self
--- @param #boolean OnOff Defaults to true
+-- @param #boolean OnOff (Optional) If `false`, the static is shown on the map, even if the template hides it. Default `true`.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitHiddenOnMap(OnOff)
-  self.SpawnHiddenOnMap = OnOff == false and false or true
+  self.SpawnHiddenOnMap = OnOff ~= false
   return self
 end
 
@@ -563,7 +563,7 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID, NewName)
       Template.hiddenOnMFD=true
     end
 
-    if self.SpawnHiddenOnMap then
+    if self.SpawnHiddenOnMap ~= nil then
       Template.hidden=self.SpawnHiddenOnMap
     end
 
