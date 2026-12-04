@@ -31,18 +31,30 @@ do -- COORDINATE
   -- @field #number z Component of the 3D vector.
   -- @field #number Heading Heading in degrees. Needs to be set first.
   -- @field #number Velocity Velocity in meters per second. Needs to be set first.
+  -- @field #boolean SmokeOffset If true, smoke is placed with an offset. See @{#COORDINATE.SwitchSmokeOffsetOn}().
+  -- @field #number SmokeOffsetDirection Direction of the smoke offset in degrees.
+  -- @field #number SmokeOffsetDistance Distance of the smoke offset in meters.
+  -- @field #string firename Name of the last smoke or fire started at this coordinate.
   -- @extends Core.Base#BASE
 
 
   --- Defines a 3D point in the simulator and with its methods, you can use or manipulate the point in 3D space.
   --
+  -- A COORDINATE uses the DCS coordinate system in meters: `x` points north, `z` points east, and `y` is the altitude above sea level.
+  -- Note that a @{DCS#Vec2} uses `x` (north) and `y` (east), so the `y` of a Vec2 corresponds to the `z` of a COORDINATE.
+  --
   -- # 1) Create a COORDINATE object.
   --
-  -- A new COORDINATE object can be created with 3 various methods:
+  -- A new COORDINATE object can be created with these methods:
   --
-  --  * @{#COORDINATE.New}(): from a 3D point.
-  --  * @{#COORDINATE.NewFromVec2}(): from a @{DCS#Vec2} and possible altitude.
+  --  * @{#COORDINATE.New}(): from x, y and z components.
+  --  * @{#COORDINATE.NewFromVec2}(): from a @{DCS#Vec2} at land height, optionally with an extra height.
   --  * @{#COORDINATE.NewFromVec3}(): from a @{DCS#Vec3}.
+  --  * @{#COORDINATE.NewFromCoordinate}(): copy of another COORDINATE.
+  --  * @{#COORDINATE.NewFromWaypoint}(): from a DCS waypoint.
+  --  * @{#COORDINATE.NewFromLLDD}(): from latitude and longitude in decimal degrees.
+  --  * @{#COORDINATE.NewFromMGRS}() and @{#COORDINATE.NewFromMGRSString}(): from an MGRS grid coordinate.
+  --  * @{#COORDINATE.GetBullseyeCoordinate}(): the bullseye of a coalition.
   --
   --
   -- # 2) Smoke, flare, explode, illuminate at the coordinate.
@@ -57,10 +69,18 @@ do -- COORDINATE
   --   * @{#COORDINATE.SmokeOrange}(): To smoke the point in orange.
   --   * @{#COORDINATE.SmokeWhite}(): To smoke the point in white.
   --   * @{#COORDINATE.SmokeGreen}(): To smoke the point in green.
+  --   * @{#COORDINATE.StopSmoke}(): To stop the smoke before DCS stops it after 5 minutes.
   --   * @{#COORDINATE.SetSmokeOffsetDirection}(): To set an offset point direction for smoke.
   --   * @{#COORDINATE.SetSmokeOffsetDistance}(): To set an offset point distance for smoke.
   --   * @{#COORDINATE.SwitchSmokeOffsetOn}(): To set an offset point for smoke to on.
   --   * @{#COORDINATE.SwitchSmokeOffsetOff}(): To set an offset point for smoke to off.
+  --
+  -- Big smoke and fire effects:
+  --
+  --   * @{#COORDINATE.BigSmokeAndFire}(): Big smoke and fire with a given preset.
+  --   * @{#COORDINATE.BigSmokeAndFireSmall}(), @{#COORDINATE.BigSmokeAndFireMedium}(), @{#COORDINATE.BigSmokeAndFireLarge}(), @{#COORDINATE.BigSmokeAndFireHuge}(): Smoke and fire.
+  --   * @{#COORDINATE.BigSmokeSmall}(), @{#COORDINATE.BigSmokeMedium}(), @{#COORDINATE.BigSmokeLarge}(), @{#COORDINATE.BigSmokeHuge}(): Smoke only.
+  --   * @{#COORDINATE.StopBigSmokeAndFire}(): To stop the effect.
   --
   -- ## 2.2) Flare
   --
@@ -102,39 +122,56 @@ do -- COORDINATE
   --
   -- ## 4.2) Get the angle.
   --
+  -- Angles are measured from north clockwise, i.e. 90° is east.
+  --
   --   * @{#COORDINATE.GetAngleDegrees}(): Obtain the angle in degrees from the current 3D point with the provided 3D direction vector.
   --   * @{#COORDINATE.GetAngleRadians}(): Obtain the angle in radians from the current 3D point with the provided 3D direction vector.
   --   * @{#COORDINATE.GetDirectionVec3}(): Obtain the 3D direction vector from the current 3D point to the provided 3D point.
+  --   * @{#COORDINATE.HeadingTo}(): Obtain the heading in degrees from the current 3D point to another one.
   --
   -- ## 4.3) Coordinate translation.
   --
   --   * @{#COORDINATE.Translate}(): Translate the current 3D point towards an other 3D point using the given Distance and Angle.
+  --   * @{#COORDINATE.Rotate2D}(): Rotate the current 3D point around the origin of the map in the horizontal plane.
+  --   * @{#COORDINATE.GetIntermediateCoordinate}(): Get a point between the current 3D point and another one.
   --
   -- ## 4.4) Get the North correction of the current location.
   --
   --   * @{#COORDINATE.GetNorthCorrectionRadians}(): Obtains the north correction at the current 3D point.
+  --   * @{#COORDINATE.GetMagneticDeclination}(): Obtains the magnetic declination at the current 3D point.
   --
   -- ## 4.5) Point Randomization
   --
   -- Various methods exist to calculate random locations around a given 3D point.
   --
   --   * @{#COORDINATE.GetRandomVec2InRadius}(): Provides a random 2D vector around the current 3D point, in the given inner to outer band.
-  --   * @{#COORDINATE.GetRandomVec3InRadius}(): Provides a random 3D vector around the current 3D point, in the given inner to outer band.
+  --   * @{#COORDINATE.GetRandomVec3InRadius}(): Provides a random 3D vector around the current 3D point, in the given inner to outer band, at the same altitude.
+  --   * @{#COORDINATE.GetRandomCoordinateInRadius}(): Provides a random COORDINATE at land height around the current 3D point, in the given inner to outer band.
   --
   -- ## 4.6) LOS between coordinates.
   --
   -- Calculate if the coordinate has Line of Sight (LOS) with the other given coordinate.
-  -- Mountains, trees and other objects can be positioned between the two 3D points, preventing visibilty in a straight continuous line.
+  -- Mountains, trees and other objects can be positioned between the two 3D points, preventing visibility in a straight continuous line.
   -- The method @{#COORDINATE.IsLOS}() returns if the two coordinates have LOS.
   --
   -- ## 4.7) Check the coordinate position.
   --
   -- Various methods are available that allow to check if a coordinate is:
   --
-  --   * @{#COORDINATE.IsInRadius}(): in a give radius.
+  --   * @{#COORDINATE.IsInRadius}(): in a given radius.
   --   * @{#COORDINATE.IsInSphere}(): is in a given sphere.
   --   * @{#COORDINATE.IsAtCoordinate2D}(): is in a given coordinate within a specific precision.
+  --   * @{#COORDINATE.IsInSteepArea}() and @{#COORDINATE.IsInFlatArea}(): in a steep or flat area.
   --
+  -- ## 4.8) Search objects around the coordinate.
+  --
+  --   * @{#COORDINATE.ScanObjects}(): Find units, statics and scenery in a sphere.
+  --   * @{#COORDINATE.ScanObjectsSquare}(): Find units, statics and scenery in a cube.
+  --   * @{#COORDINATE.ScanUnits}(), @{#COORDINATE.ScanStatics}(), @{#COORDINATE.ScanScenery}(): Find objects of one category.
+  --   * @{#COORDINATE.FindClosestUnit}(), @{#COORDINATE.FindClosestStatic}(), @{#COORDINATE.FindClosestScenery}(): Find the closest object.
+  --   * @{#COORDINATE.GetClosestAirbase}(): Find the closest airbase.
+  --   * @{#COORDINATE.GetClosestParkingSpot}(), @{#COORDINATE.GetClosestFreeParkingSpot}(), @{#COORDINATE.GetClosestOccupiedParkingSpot}(): Find the closest parking spot.
+  --   * @{#COORDINATE.GetSimpleZones}(): Find positions clear of map objects for spawning ground units.
   --
   --
   -- # 5) Measure the simulation environment at the coordinate.
@@ -143,7 +180,8 @@ do -- COORDINATE
   --
   -- Within the DCS simulator, a coordinate has specific environmental properties, like wind, temperature, humidity etc.
   --
-  --   * @{#COORDINATE.GetWind}(): Retrieve the wind at the specific coordinate within the DCS simulator.
+  --   * @{#COORDINATE.GetWind}(): Retrieve the wind direction and strength at the specific coordinate within the DCS simulator.
+  --   * @{#COORDINATE.GetWindVec3}(): Retrieve the wind vector at the specific coordinate within the DCS simulator.
   --   * @{#COORDINATE.GetTemperature}(): Retrieve the temperature at the specific height within the DCS simulator.
   --   * @{#COORDINATE.GetPressure}(): Retrieve the pressure at the specific height within the DCS simulator.
   --
@@ -153,12 +191,25 @@ do -- COORDINATE
   --
   --   * @{#COORDINATE.GetLandHeight}(): Retrieve the height of the surface (on the ground) within the DCS simulator.
   --   * @{#COORDINATE.GetSurfaceType}(): Retrieve the surface type (on the ground) within the DCS simulator.
+  --   * @{#COORDINATE.GetLandProfileCoordinates}(): Retrieve the terrain profile between the coordinate and another one.
+  --
+  -- ## 5.3) Sun rise and sun set.
+  --
+  -- Times are local mission times. In polar night or polar day, the methods return "N/R" (no sun rise) or "N/S" (no sun set) instead of a time.
+  --
+  --   * @{#COORDINATE.GetSunrise}() and @{#COORDINATE.GetSunset}(): Sun rise and set of the current mission day.
+  --   * @{#COORDINATE.GetSunriseAtDate}(), @{#COORDINATE.GetSunsetAtDate}() and @{#COORDINATE.GetSunriseAtDayOfYear}(): Sun rise and set of another day.
+  --   * @{#COORDINATE.GetMinutesToSunrise}() and @{#COORDINATE.GetMinutesToSunset}(): Minutes to the next sun rise or set.
+  --   * @{#COORDINATE.IsDay}() and @{#COORDINATE.IsNight}(): Check if the sun is above the horizon.
   --
   -- # 6) Create waypoints for routes.
   --
   -- A COORDINATE can prepare waypoints for Ground and Air groups to be embedded into a Route.
   --
   --   * @{#COORDINATE.WaypointAir}(): Build an air route point.
+  --   * @{#COORDINATE.WaypointAirTurningPoint}(), @{#COORDINATE.WaypointAirFlyOverPoint}(): Build an air route point to fly by or over.
+  --   * @{#COORDINATE.WaypointAirTakeOffParking}(), @{#COORDINATE.WaypointAirTakeOffParkingHot}(), @{#COORDINATE.WaypointAirTakeOffRunway}(): Build an air take off point.
+  --   * @{#COORDINATE.WaypointAirLanding}(), @{#COORDINATE.WaypointAirLandingReFu}(): Build an air landing point.
   --   * @{#COORDINATE.WaypointGround}(): Build a ground route point.
   --   * @{#COORDINATE.WaypointNaval}(): Build a naval route point.
   --
@@ -169,31 +220,41 @@ do -- COORDINATE
   -- Important for ground vehicle transportation and movement, the method @{#COORDINATE.GetClosestPointToRoad}() will calculate
   -- the closest point on the nearest road.
   --
-  -- In order to use the most optimal road system to transport vehicles, the method @{#COORDINATE.GetPathOnRoad}() will calculate
+  -- In order to use the most optimal road system to transport vehicles, the methods @{#COORDINATE.GetPathOnRoad}() and @{#COORDINATE.GetPathlineOnRoad}() will calculate
   -- the most optimal path following the road between two coordinates.
   --
   -- ## 8) Metric or imperial system
   --
   -- Texts use the measurement system and locale of @{Core.Settings#SETTINGS}. Pass a SETTINGS object to the text methods
   -- or a controllable to use the settings of its player. Otherwise, the default settings `_SETTINGS` are used.
+  -- Only the locales "en" and "ru" have their own texts. All other locales use English.
   --
   --
   -- ## 9) Coordinate text generation
   --
   --   * @{#COORDINATE.ToStringBR}(): Generates a Bearing & Range text in the format of DDD for DI where DDD is degrees and DI is distance.
   --   * @{#COORDINATE.ToStringBRA}(): Generates a Bearing, Range & Altitude text.
-  --   * @{#COORDINATE.ToStringBRAANATO}(): Generates a Generates a Bearing, Range, Aspect & Altitude text in NATOPS.
+  --   * @{#COORDINATE.ToStringBRAANATO}(): Generates a Bearing, Range, Altitude & Aspect text in NATO brevity format.
+  --   * @{#COORDINATE.ToStringBULLS}(): Generates a Bearing & Range text from the bullseye of a coalition.
+  --   * @{#COORDINATE.ToStringAspect}(): Generates the aspect (Hot, Flanking, Cold) relative to a target.
   --   * @{#COORDINATE.ToStringLL}(): Generates a Latitude & Longitude text.
   --   * @{#COORDINATE.ToStringLLDMS}(): Generates a Lat, Lon, Degree, Minute, Second text.
   --   * @{#COORDINATE.ToStringLLDDM}(): Generates a Lat, Lon, Degree, decimal Minute text.
   --   * @{#COORDINATE.ToStringMGRS}(): Generates a MGRS grid coordinate text.
+  --   * @{#COORDINATE.ToStringFromRP}(): Generates a Bearing & Range text from a reference point.
+  --   * @{#COORDINATE.ToStringA2G}(), @{#COORDINATE.ToStringA2A}() and @{#COORDINATE.ToString}(): Generate a text in the coordinate system of the settings.
+  --     BR, BRAA and BULLS need a controllable with a position and coalition. Without one, e.g. if the unit is no longer alive, MGRS is used.
+  --   * @{#COORDINATE.ToStringPressure}(), @{#COORDINATE.ToStringWind}() and @{#COORDINATE.ToStringTemperature}(): Weather texts in the measurement system of the settings.
   --
   -- ## 10) Drawings on F10 map
+  --
+  -- Colors are RGB tables {r, g, b} with values in [0,1]. The transparency is given separately. The tables passed are not changed.
   --
   --   * @{#COORDINATE.CircleToAll}(): Draw a circle on the F10 map.
   --   * @{#COORDINATE.LineToAll}(): Draw a line on the F10 map.
   --   * @{#COORDINATE.RectToAll}(): Draw a rectangle on the F10 map.
   --   * @{#COORDINATE.QuadToAll}(): Draw a shape with four points on the F10 map.
+  --   * @{#COORDINATE.MarkupToAllFreeForm}(): Draw a polygon with any number of points on the F10 map.
   --   * @{#COORDINATE.TextToAll}(): Write some text on the F10 map.
   --   * @{#COORDINATE.ArrowToAll}(): Draw an arrow on the F10 map.
   --
@@ -236,10 +297,10 @@ do -- COORDINATE
 
   --- Waypoint types.
   -- @type COORDINATE.WaypointType
-  -- @field #string TakeOffParking Take of parking.
-  -- @field #string TakeOffParkingHot Take of parking hot.
+  -- @field #string TakeOffParking Take off from parking.
+  -- @field #string TakeOffParkingHot Take off from parking hot.
   -- @field #string TakeOff Take off parking hot.
-  -- @field #string TakeOffGroundHot Take of from ground hot.
+  -- @field #string TakeOffGroundHot Take off from ground hot.
   -- @field #string TurningPoint Turning point.
   -- @field #string Land Landing point.
   -- @field #string LandingReFuAr Landing and refuel and rearm.
@@ -274,7 +335,7 @@ do -- COORDINATE
 
   --- COORDINATE constructor.
   -- @param #COORDINATE self
-  -- @param #COORDINATE Coordinate.
+  -- @param #COORDINATE Coordinate The coordinate to copy. Can also be a DCS#Vec3.
   -- @return #COORDINATE self
   function COORDINATE:NewFromCoordinate( Coordinate )
 
@@ -395,7 +456,7 @@ do -- COORDINATE
 
   --- Returns the magnetic declination at the given coordinate.
   -- NOTE that this needs `require` to be available so you need to desanitize the `MissionScripting.lua` file in your DCS/Scrips folder.
-  -- If `require` is not available, a constant value for the whole map.
+  -- If `require` is not available, a constant value for the whole map is returned.
   -- @param #COORDINATE self
   -- @param #number Month (Optional) The month at which the declination is calculated. Default is the mission month.
   -- @param #number Year (Optional) The year at which the declination is calculated. Default is the mission year.
@@ -778,7 +839,7 @@ do -- COORDINATE
   --- Scan/find SCENERY objects within a certain radius around the coordinate using the world.searchObjects() DCS API function.
   -- @param #COORDINATE self
   -- @param #number radius (Optional) Scan radius in meters. Default 100 m.
-  -- @return table Table of SCENERY objects.
+  -- @return #table Table of @{Wrapper.Scenery#SCENERY} objects.
   function COORDINATE:ScanScenery(radius)
 
     local _,_,_,_,_,scenerys=self:ScanObjects(radius, false, false, true)
@@ -891,8 +952,8 @@ do -- COORDINATE
 
   --- Return a random Vec2 within an Outer Radius and optionally NOT within an Inner Radius of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param DCS#Distance OuterRadius
-  -- @param DCS#Distance InnerRadius
+  -- @param DCS#Distance OuterRadius Outer radius in meters.
+  -- @param DCS#Distance InnerRadius (Optional) Inner radius in meters. Ignored if larger than the outer radius. Default 0.
   -- @return DCS#Vec2 Vec2
   function COORDINATE:GetRandomVec2InRadius( OuterRadius, InnerRadius )
     self:F2( { OuterRadius, InnerRadius } )
@@ -926,8 +987,8 @@ do -- COORDINATE
   --- Return a random Coordinate within an Outer Radius and optionally NOT within an Inner Radius of the COORDINATE.
   -- @param #COORDINATE self
   -- @param DCS#Distance OuterRadius Outer radius in meters.
-  -- @param DCS#Distance InnerRadius Inner radius in meters.
-  -- @return #COORDINATE self
+  -- @param DCS#Distance InnerRadius (Optional) Inner radius in meters. Default 0.
+  -- @return #COORDINATE New coordinate at land height.
   function COORDINATE:GetRandomCoordinateInRadius( OuterRadius, InnerRadius )
     self:F2( { OuterRadius, InnerRadius } )
 
@@ -960,7 +1021,7 @@ do -- COORDINATE
 
   --- Returns a table of DCS#Vec3 points representing the terrain profile between two points.
   -- @param #COORDINATE self
-  -- @param Destination DCS#Vec3 Ending point of the profile.
+  -- @param DCS#Vec3 Destination Ending point of the profile.
   -- @return #table DCS#Vec3 table of the profile
   function COORDINATE:GetLandProfileVec3(Destination)
     return land.profile(self:GetVec3(), Destination)
@@ -968,8 +1029,8 @@ do -- COORDINATE
 
   --- Returns a table of #COORDINATE representing the terrain profile between two points.
   -- @param #COORDINATE self
-  -- @param Destination #COORDINATE Ending coordinate of the profile.
-  -- @return #table #COORDINATE table of the profile
+  -- @param #COORDINATE Destination Ending coordinate of the profile.
+  -- @return #table Table of #COORDINATE objects of the profile.
   function COORDINATE:GetLandProfileCoordinates(Destination)
     local points = self:GetLandProfileVec3(Destination:GetVec3())
     local coords = {}
@@ -980,7 +1041,9 @@ do -- COORDINATE
   end
 
   --- Set the heading of the coordinate, if applicable.
+  -- Used by @{#COORDINATE.ToStringAspect}(), @{#COORDINATE.ToStringBRAANATO}() and the heading text.
   -- @param #COORDINATE self
+  -- @param #number Heading Heading in degrees.
   function COORDINATE:SetHeading( Heading )
     self.Heading = Heading
   end
@@ -1018,9 +1081,10 @@ do -- COORDINATE
     return name
   end
 
-  --- Return velocity text of the COORDINATE.
+  --- Return the velocity and heading text of the COORDINATE.
   -- @param #COORDINATE self
-  -- @return #string
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
+  -- @return #string Velocity and heading text.
   function COORDINATE:GetMovingText( Settings )
 
     return self:GetVelocityText( Settings ) .. ", " .. self:GetHeadingText( Settings )
@@ -1052,9 +1116,10 @@ do -- COORDINATE
 
 
   --- Return an angle in radians from the COORDINATE using a **direction vector in Vec3 format**.
+  -- The angle is measured from north (x axis) clockwise towards east (z axis).
   -- @param #COORDINATE self
   -- @param DCS#Vec3 DirectionVec3 The direction vector in Vec3 format.
-  -- @return #number DirectionRadians The angle in radians.
+  -- @return #number DirectionRadians The angle in radians in the interval [0, 2*pi).
   function COORDINATE:GetAngleRadians( DirectionVec3 )
     local DirectionRadians = math.atan2( DirectionVec3.z, DirectionVec3.x )
     --DirectionRadians = DirectionRadians + self:GetNorthCorrectionRadians()
@@ -1065,9 +1130,10 @@ do -- COORDINATE
   end
 
   --- Return an angle in degrees from the COORDINATE using a **direction vector in Vec3 format**.
+  -- The angle is measured from north (x axis) clockwise towards east (z axis).
   -- @param #COORDINATE self
   -- @param DCS#Vec3 DirectionVec3 The direction vector in Vec3 format.
-  -- @return #number DirectionRadians The angle in degrees.
+  -- @return #number DirectionDegrees The angle in degrees in the interval [0, 360).
   -- @usage
   --         local directionAngle = currentCoordinate:GetAngleDegrees(currentCoordinate:GetDirectionVec3(sourceCoordinate:GetVec3()))
   function COORDINATE:GetAngleDegrees( DirectionVec3 )
@@ -1101,7 +1167,7 @@ do -- COORDINATE
     -- Move the vector to start at the end of A.
     vec=UTILS.VecAdd(self, vec)
 
-    -- Create a new coordiante object.
+    -- Create a new coordinate object.
     local coord=COORDINATE:New(vec.x,vec.y,vec.z)
     
     return coord
@@ -1110,7 +1176,7 @@ do -- COORDINATE
   --- Return the 2D distance in meters between the target COORDINATE and the COORDINATE.
   -- @param #COORDINATE self
   -- @param #COORDINATE TargetCoordinate The target COORDINATE. Can also be a DCS#Vec3.
-  -- @return DCS#Distance Distance The distance in meters.
+  -- @return DCS#Distance Distance The distance in meters. 1000000 if no target is given.
   function COORDINATE:Get2DDistance(TargetCoordinate)
     if not TargetCoordinate then return 1000000 end
     --local a={x=TargetCoordinate.x-self.x, y=0, z=TargetCoordinate.z-self.z}
@@ -1125,8 +1191,8 @@ do -- COORDINATE
 
   --- Returns the temperature in Degrees Celsius.
   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL.
-  -- @return Temperature in Degrees Celsius.
+  -- @param #number height (Optional) Height ASL in meters. Default is the altitude of the coordinate.
+  -- @return #number Temperature in Degrees Celsius.
   function COORDINATE:GetTemperature(height)
     self:F2(height)
     local point={x=self.x, y=height or self.y, z=self.z}
@@ -1139,13 +1205,13 @@ do -- COORDINATE
   --- Returns a text of the temperature according the measurement system @{Core.Settings}.
   -- The text will reflect the temperature like this:
   --
-  --   - For Russian and European aircraft using the metric system - Degrees Celcius (°C)
-  --   - For American aircraft we link to the imperial system - Degrees Fahrenheit (°F)
+  --   - For Russian and European aircraft using the metric system - Degrees Celsius (°C)
+  --   - For American aircraft using the imperial system - Degrees Fahrenheit (°F)
   --
-  -- A text containing a pressure will look like this:
+  -- The text will look like this, with two decimals:
   --
-  --   - `Temperature: %n.d °C`
-  --   - `Temperature: %n.d °F`
+  --   - ` 15.00 °C`
+  --   - ` 59.00 °F`
   --
   -- @param #COORDINATE self
   -- @param #number height (Optional) Height ASL in meters.
@@ -1173,8 +1239,8 @@ do -- COORDINATE
 
   --- Returns the pressure in hPa.
   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL. E.g. set height=0 for QNH.
-  -- @return Pressure in hPa.
+  -- @param #number height (Optional) Height ASL in meters. E.g. set height=0 for QNH. Default is the altitude of the coordinate.
+  -- @return #number Pressure in hPa.
   function COORDINATE:GetPressure(height)
     local point={x=self.x, y=height or self.y, z=self.z}
     -- get temperature [K] and pressure [Pa] at point
@@ -1187,12 +1253,12 @@ do -- COORDINATE
   -- The text will contain always the pressure in hPa and:
   --
   --   - For Russian and European aircraft using the metric system - hPa and mmHg
-  --   - For American and European aircraft we link to the imperial system - hPa and inHg
+  --   - For American aircraft using the imperial system - hPa and inHg
   --
-  -- A text containing a pressure will look like this:
+  -- The text will look like this:
   --
-  --   - `QFE: x hPa (y mmHg)`
-  --   - `QFE: x hPa (y inHg)`
+  --   - ` 1013.2 hPa (760.0 mmHg)`
+  --   - ` 1013.2 hPa (29.92 inHg)`
   --
   -- @param #COORDINATE self
   -- @param #number height (Optional) Height ASL in meters. E.g. set height=0 for QNH.
@@ -1279,10 +1345,10 @@ do -- COORDINATE
     return direction, strength
   end
 
-  --- Returns the wind direction (from) and strength.
+  --- Returns the 3D wind vector including turbulence. Note that the vector points into the direction the wind is blowing to.
   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL. The minimum height will be always be the land height since the wind is zero below the ground.
-  -- @return Direction the wind is blowing from in degrees.
+  -- @param #number height (Optional) Height ASL in meters. The minimum height will always be the land height since the wind is zero below the ground.
+  -- @return DCS#Vec3 Wind 3D vector. Components in m/s.
   function COORDINATE:GetWindWithTurbulenceVec3(height)
 
     -- AGL height if
@@ -1397,7 +1463,7 @@ do -- COORDINATE
 
   --- Set the altitude of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param #number Altitude The land altitude. If nothing (nil) is given, then the current land altitude is set.
+  -- @param #number Altitude (Optional) Altitude above sea level in meters. Default is the land height at the coordinate.
   -- @return #COORDINATE
   function COORDINATE:SetAlt( Altitude )
     self.y = Altitude or land.getHeight( { x = self.x, y = self.z } )
@@ -1416,8 +1482,9 @@ do -- COORDINATE
 
   --- Return a random COORDINATE within an Outer Radius and optionally NOT within an Inner Radius of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param DCS#Distance OuterRadius
-  -- @param DCS#Distance InnerRadius
+  -- The altitude of the new coordinate is the land height.
+  -- @param DCS#Distance OuterRadius Outer radius in meters.
+  -- @param DCS#Distance InnerRadius (Optional) Inner radius in meters. Default 0.
   -- @return #COORDINATE
   function COORDINATE:GetRandomPointVec2InRadius( OuterRadius, InnerRadius )
     self:F2( { OuterRadius, InnerRadius } )
@@ -1448,7 +1515,7 @@ do -- COORDINATE
   -- The text will reflect the wind like this:
   --
   --   - For Russian and European aircraft using the metric system - Wind direction in degrees (°) and wind speed in meters per second (mps).
-  --   - For American aircraft we link to the imperial system - Wind direction in degrees (°) and wind speed in knots (kts).
+  --   - For American aircraft using the imperial system - Wind direction in degrees (°) and wind speed in knots (kts).
   --
   -- A text containing the wind will look like this:
   --
@@ -1494,10 +1561,10 @@ do -- COORDINATE
 
   --- Provides a bearing text in degrees.
   -- @param #COORDINATE self
-  -- @param #number AngleRadians The angle in randians.
+  -- @param #number AngleRadians The angle in radians.
   -- @param #number Precision The precision.
   -- @param Core.Settings#SETTINGS Settings
-  -- @param #boolean MagVar If true, include magentic degrees
+  -- @param #boolean MagVar If true, include magnetic degrees
   -- @return #string The bearing text in degrees.
   function COORDINATE:GetBearingText( AngleRadians, Precision, Settings, MagVar )
 
@@ -1520,10 +1587,10 @@ do -- COORDINATE
     return s
   end
 
-  --- Provides a distance text expressed in the units of measurement.
+  --- Provides a distance text expressed in the units of measurement: km (metric) or nautical miles (imperial, shown as "miles").
   -- @param #COORDINATE self
   -- @param #number Distance The distance in meters.
-  -- @param Core.Settings#SETTINGS Settings
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
   -- @param #string Language (Optional) "EN" or "RU". Other languages use English. Default is the locale of the settings.
   -- @param #number Precision (Optional) Round to this many decimal places. Default 0.
   -- @return #string The distance text expressed in the units of measurement.
@@ -1555,6 +1622,7 @@ do -- COORDINATE
   end
 
   --- Return the altitude text of the COORDINATE.
+  -- The altitude is rounded to 1000 meters (metric) or 1000 feet (imperial).
   -- @param #COORDINATE self
   -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
   -- @param #string Language (Optional) "EN" or "RU". Other languages use English. Default is the locale of the settings.
@@ -1609,7 +1677,8 @@ do -- COORDINATE
 
   --- Return the heading text of the COORDINATE.
   -- @param #COORDINATE self
-  -- @return #string Heading text.
+  -- @param Core.Settings#SETTINGS Settings Not used.
+  -- @return #string Heading text, or " bearing unknown" if no heading is set.
   function COORDINATE:GetHeadingText( Settings )
     local Heading = self:GetHeading()
     if Heading then
@@ -1622,7 +1691,7 @@ do -- COORDINATE
 
   --- Provides a Bearing / Range string
   -- @param #COORDINATE self
-  -- @param #number AngleRadians The angle in randians
+  -- @param #number AngleRadians The angle in radians
   -- @param #number Distance The distance
   -- @param Core.Settings#SETTINGS Settings
   -- @param #string Language (Optional) Language "en" or "ru"
@@ -1645,7 +1714,7 @@ do -- COORDINATE
 
   --- Provides a Bearing / Range / Altitude string
   -- @param #COORDINATE self
-  -- @param #number AngleRadians The angle in randians
+  -- @param #number AngleRadians The angle in radians
   -- @param #number Distance The distance
   -- @param Core.Settings#SETTINGS Settings
   -- @param #string Language (Optional) Language "en" or "ru"
@@ -1683,6 +1752,7 @@ do -- COORDINATE
   
   --- Set altitude to be at land height (i.e. on the ground!)
   -- @param #COORDINATE self
+  -- @return #COORDINATE self
   function COORDINATE:SetAtLandheight()
     local alt=self:GetLandHeight()
     self.y=alt
@@ -1691,15 +1761,15 @@ do -- COORDINATE
   
   --- Build an air type route point.
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param #COORDINATE.WaypointType Type The route point type.
-  -- @param #COORDINATE.WaypointAction Action The route point action.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param #COORDINATE.WaypointType Type (Optional) The route point type.
+  -- @param #COORDINATE.WaypointAction Action (Optional) The route point action.
   -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default is 500 km/h.
-  -- @param #boolean SpeedLocked true means the speed is locked.
-  -- @param Wrapper.Airbase#AIRBASE airbase The airbase for takeoff and landing points.
-  -- @param #table DCSTasks A table of @{DCS#Task} items which are executed at the waypoint.
-  -- @param #string description A text description of the waypoint, which will be shown on the F10 map.
-  -- @param #number timeReFuAr Time in minutes the aircraft stays at the airport for ReFueling and ReArming.
+  -- @param #boolean SpeedLocked (Optional) If true, the speed is locked. Default true.
+  -- @param Wrapper.Airbase#AIRBASE airbase (Optional) The airbase for takeoff and landing points.
+  -- @param #table DCSTasks (Optional) A table of @{DCS#Task} items which are executed at the waypoint.
+  -- @param #string description (Optional) A text description of the waypoint, which will be shown on the F10 map.
+  -- @param #number timeReFuAr (Optional) Time in minutes the aircraft stays at the airport for ReFueling and ReArming. Only for type LandingReFuAr. Default 10 min.
   -- @return #table The route point.
   function COORDINATE:WaypointAir( AltType, Type, Action, Speed, SpeedLocked, airbase, DCSTasks, description, timeReFuAr )
     self:F2( { AltType, Type, Action, Speed, SpeedLocked } )
@@ -1782,8 +1852,8 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Turning Point".
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param DCS#Speed Speed Airspeed in km/h.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
   -- @param #table DCSTasks (Optional) A table of @{DCS#Task} items which are executed at the waypoint.
   -- @param #string description (Optional) A text description of the waypoint, which will be shown on the F10 map.
   -- @return #table The route point.
@@ -1794,8 +1864,8 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Fly Over Point".
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param DCS#Speed Speed Airspeed in km/h.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
   -- @return #table The route point.
   function COORDINATE:WaypointAirFlyOverPoint( AltType, Speed )
     return self:WaypointAir( AltType, COORDINATE.WaypointType.TurningPoint, COORDINATE.WaypointAction.FlyoverPoint, Speed )
@@ -1804,8 +1874,8 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Take Off Parking Hot".
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param DCS#Speed Speed Airspeed in km/h.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
   -- @return #table The route point.
   function COORDINATE:WaypointAirTakeOffParkingHot( AltType, Speed )
     return self:WaypointAir( AltType, COORDINATE.WaypointType.TakeOffParkingHot, COORDINATE.WaypointAction.FromParkingAreaHot, Speed )
@@ -1814,8 +1884,8 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Take Off Parking".
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param DCS#Speed Speed Airspeed in km/h.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
   -- @return #table The route point.
   function COORDINATE:WaypointAirTakeOffParking( AltType, Speed )
     return self:WaypointAir( AltType, COORDINATE.WaypointType.TakeOffParking, COORDINATE.WaypointAction.FromParkingArea, Speed )
@@ -1824,8 +1894,8 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Take Off Runway".
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param DCS#Speed Speed Airspeed in km/h.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
   -- @return #table The route point.
   function COORDINATE:WaypointAirTakeOffRunway( AltType, Speed )
     return self:WaypointAir( AltType, COORDINATE.WaypointType.TakeOff, COORDINATE.WaypointAction.FromRunway, Speed )
@@ -1834,10 +1904,10 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Landing".
   -- @param #COORDINATE self
-  -- @param DCS#Speed Speed Airspeed in km/h.
-  -- @param Wrapper.Airbase#AIRBASE airbase The airbase for takeoff and landing points.
-  -- @param #table DCSTasks A table of @{DCS#Task} items which are executed at the waypoint.
-  -- @param #string description A text description of the waypoint, which will be shown on the F10 map.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
+  -- @param Wrapper.Airbase#AIRBASE airbase (Optional) The airbase for takeoff and landing points.
+  -- @param #table DCSTasks (Optional) A table of @{DCS#Task} items which are executed at the waypoint.
+  -- @param #string description (Optional) A text description of the waypoint, which will be shown on the F10 map.
   -- @return #table The route point.
   -- @usage
   --
@@ -1852,11 +1922,11 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "LandingReFuAr". Mimics the aircraft ReFueling and ReArming.
   -- @param #COORDINATE self
-  -- @param DCS#Speed Speed Airspeed in km/h.
-  -- @param Wrapper.Airbase#AIRBASE airbase The airbase for takeoff and landing points.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
+  -- @param Wrapper.Airbase#AIRBASE airbase (Optional) The airbase for takeoff and landing points.
   -- @param #number timeReFuAr (Optional) Time in minutes, the aircraft stays at the airbase. Default 10 min.
-  -- @param #table DCSTasks A table of @{DCS#Task} items which are executed at the waypoint.
-  -- @param #string description A text description of the waypoint, which will be shown on the F10 map.
+  -- @param #table DCSTasks (Optional) A table of @{DCS#Task} items which are executed at the waypoint.
+  -- @param #string description (Optional) A text description of the waypoint, which will be shown on the F10 map.
   -- @return #table The route point.
   function COORDINATE:WaypointAirLandingReFu( Speed, airbase, timeReFuAr, DCSTasks, description )
     return self:WaypointAir(nil, COORDINATE.WaypointType.LandingReFuAr, COORDINATE.WaypointAction.LandingReFuAr, Speed, false, airbase, DCSTasks, description, timeReFuAr or 10)
@@ -1902,7 +1972,7 @@ do -- COORDINATE
   --- Build route waypoint point for Naval units.
   -- @param #COORDINATE self
   -- @param #number Speed (Optional) Speed in km/h. The default speed is 20 km/h.
-  -- @param #string Depth (Optional) Dive depth in meters. Only for submarines. Default is COORDINATE.y component.
+  -- @param #number Depth (Optional) Dive depth in meters. Only for submarines. Default is COORDINATE.y component.
   -- @param #table DCSTasks (Optional) A table of DCS tasks that are executed at the waypoints. Mind the curly brackets {}!
   -- @return #table The route point.
   function COORDINATE:WaypointNaval( Speed, Depth, DCSTasks )
@@ -1993,7 +2063,7 @@ do -- COORDINATE
   -- @return Core.Point#COORDINATE Coordinate of the nearest parking spot.
   -- @return #number Terminal ID.
   -- @return #number Distance to closest parking spot in meters.
-  -- @return Wrapper.Airbase#AIRBASE#ParkingSpot Parking spot table.
+  -- @return Wrapper.Airbase#AIRBASE.ParkingSpot Parking spot table.
   function COORDINATE:GetClosestParkingSpot(airbase, terminaltype, free)
 
     -- Get airbase table.
@@ -2094,9 +2164,9 @@ do -- COORDINATE
   -- @param #boolean IncludeEndpoints (Optional) Include the coordinate itself and the ToCoordinate in the path.
   -- @param #boolean Railroad (Optional) If true, path on railroad is returned. Default false.
   -- @param #boolean MarkPath (Optional) If true, place markers on F10 map along the path.
-  -- @param #boolean SmokePath (Optional) If true, put (green) smoke along the
+  -- @param #boolean SmokePath (Optional) If true, put smoke along the path: blue at the first and last point, green in between.
   -- @return #table Table of coordinates on road. If no path on road can be found, nil is returned or just the endpoints.
-  -- @return #number Tonal length of path.
+  -- @return #number Total length of the path in meters.
   -- @return #boolean If true a valid path on road/rail was found. If false, only the direct way is possible.
   function COORDINATE:GetPathOnRoad(ToCoord, IncludeEndpoints, Railroad, MarkPath, SmokePath)
 
@@ -2286,10 +2356,10 @@ do -- COORDINATE
   --- Create colored smoke the point. The smoke we last up to 5 min (DCS limitation) but you can optionally specify a shorter duration or stop it manually.
   -- @param #COORDINATE self
   -- @param #number SmokeColor Color of smoke, e.g. `SMOKECOLOR.Green` for green smoke.
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @param #string Name (Optional) Name if you want to stop the smoke early (normal duration: 5mins)
-  -- @param #boolean Offset (Optional) If true, offset the smokle a bit.
+  -- @param #boolean Offset (Optional) If true, offset the smoke a bit.
   -- @param #number Direction (Optional) If Offset is true this is the direction of the offset, 1-359 (degrees). Default random.
   -- @param #number Distance (Optional) If Offset is true this is the distance of the offset in meters. Default random 10-20.
   -- @return #COORDINATE self
@@ -2393,14 +2463,14 @@ do -- COORDINATE
 
   --- Stops smoking the point in a color.
   -- @param #COORDINATE self
-  -- @param #string name (Optional) Name if you want to stop the smoke early (normal duration: 5mins)
+  -- @param #string name (Optional) Name of the smoke to stop it early (normal duration: 5 min). Default is the name of the last smoke or fire started at this COORDINATE object.
   function COORDINATE:StopSmoke( name )
     self:StopBigSmokeAndFire( name )
   end
 
   --- Smoke the COORDINATE Green.
   -- @param #COORDINATE self
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @return #COORDINATE self
   function COORDINATE:SmokeGreen(Duration, Delay)
@@ -2410,7 +2480,7 @@ do -- COORDINATE
 
   --- Smoke the COORDINATE Red.
   -- @param #COORDINATE self
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @return #COORDINATE self
   function COORDINATE:SmokeRed(Duration, Delay)
@@ -2420,7 +2490,7 @@ do -- COORDINATE
 
   --- Smoke the COORDINATE White.
   -- @param #COORDINATE self
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @return #COORDINATE self 
   function COORDINATE:SmokeWhite(Duration, Delay)
@@ -2430,7 +2500,7 @@ do -- COORDINATE
 
   --- Smoke the COORDINATE Orange.
   -- @param #COORDINATE self
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @return #COORDINATE self
   function COORDINATE:SmokeOrange(Duration, Delay)
@@ -2440,7 +2510,7 @@ do -- COORDINATE
 
   --- Smoke the COORDINATE Blue.
   -- @param #COORDINATE self
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @return #COORDINATE self
   function COORDINATE:SmokeBlue(Duration, Delay)
@@ -2454,7 +2524,7 @@ do -- COORDINATE
   -- @param #number Density (Optional) Smoke density. Number in [0,...,1]. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeAndFire( Preset, Density, Duration, Delay, Name )
     self:F2( { preset=Preset, density=Density } )
@@ -2481,7 +2551,7 @@ do -- COORDINATE
   
   --- Stop big smoke and fire at the coordinate.
   -- @param #COORDINATE self
-  -- @param #string name (Optional) Name of the fire to stop it, if not using the same COORDINATE object.
+  -- @param #string name (Optional) Name of the fire to stop it, if not using the same COORDINATE object. Default is the name of the last smoke or fire started at this COORDINATE object.
   function COORDINATE:StopBigSmokeAndFire( name )
     name = name or self.firename
     trigger.action.effectSmokeStop( name )
@@ -2492,7 +2562,7 @@ do -- COORDINATE
   -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeAndFireSmall( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.SmallSmokeAndFire, Density, Duration, Delay, Name)
@@ -2501,10 +2571,10 @@ do -- COORDINATE
 
   --- Medium smoke and fire at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeAndFireMedium( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.MediumSmokeAndFire, Density, Duration, Delay, Name)
@@ -2513,10 +2583,10 @@ do -- COORDINATE
 
   --- Large smoke and fire at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeAndFireLarge( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.LargeSmokeAndFire, Density, Duration, Delay, Name)
@@ -2525,10 +2595,10 @@ do -- COORDINATE
 
   --- Huge smoke and fire at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeAndFireHuge( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.HugeSmokeAndFire, Density, Duration, Delay, Name)
@@ -2537,10 +2607,10 @@ do -- COORDINATE
 
   --- Small smoke at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeSmall( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.SmallSmoke, Density, Duration, Delay, Name)
@@ -2549,10 +2619,10 @@ do -- COORDINATE
 
   --- Medium smoke at the coordinate.
   -- @param #COORDINATE self
-  -- @param number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeMedium( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.MediumSmoke, Density, Duration, Delay, Name)
@@ -2561,10 +2631,10 @@ do -- COORDINATE
 
   --- Large smoke at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeLarge( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.LargeSmoke, Density, Duration, Delay, Name)
@@ -2573,10 +2643,10 @@ do -- COORDINATE
 
   --- Huge smoke at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeHuge( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.HugeSmoke, Density, Duration, Delay, Name)
@@ -2585,8 +2655,8 @@ do -- COORDINATE
 
   --- Flares the point in a color.
   -- @param #COORDINATE self
-  -- @param Utilities.Utils#FLARECOLOR FlareColor
-  -- @param DCS#Azimuth Azimuth (optional) The azimuth of the flare direction. The default azimuth is 0.
+  -- @param Utilities.Utils#FLARECOLOR FlareColor Color of the flare, e.g. `FLARECOLOR.Red`.
+  -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction. The default azimuth is 0.
   function COORDINATE:Flare( FlareColor, Azimuth )
     self:F2( { FlareColor } )
     trigger.action.signalFlare( self:GetVec3(), FlareColor, Azimuth and Azimuth or 0 )
@@ -2594,7 +2664,7 @@ do -- COORDINATE
 
   --- Flare the COORDINATE White.
   -- @param #COORDINATE self
-  -- @param DCS#Azimuth Azimuth (optional) The azimuth of the flare direction. The default azimuth is 0.
+  -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction. The default azimuth is 0.
   function COORDINATE:FlareWhite( Azimuth )
     self:F2( Azimuth )
     self:Flare( FLARECOLOR.White, Azimuth )
@@ -2602,7 +2672,7 @@ do -- COORDINATE
 
   --- Flare the COORDINATE Yellow.
   -- @param #COORDINATE self
-  -- @param DCS#Azimuth Azimuth (optional) The azimuth of the flare direction. The default azimuth is 0.
+  -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction. The default azimuth is 0.
   function COORDINATE:FlareYellow( Azimuth )
     self:F2( Azimuth )
     self:Flare( FLARECOLOR.Yellow, Azimuth )
@@ -2610,7 +2680,7 @@ do -- COORDINATE
 
   --- Flare the COORDINATE Green.
   -- @param #COORDINATE self
-  -- @param DCS#Azimuth Azimuth (optional) The azimuth of the flare direction. The default azimuth is 0.
+  -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction. The default azimuth is 0.
   function COORDINATE:FlareGreen( Azimuth )
     self:F2( Azimuth )
     self:Flare( FLARECOLOR.Green, Azimuth )
@@ -2618,6 +2688,7 @@ do -- COORDINATE
 
   --- Flare the COORDINATE Red.
   -- @param #COORDINATE self
+  -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction. The default azimuth is 0.
   function COORDINATE:FlareRed( Azimuth )
     self:F2( Azimuth )
     self:Flare( FLARECOLOR.Red, Azimuth )
@@ -2655,7 +2726,7 @@ do -- COORDINATE
     --- Mark to Coalition
     -- @param #COORDINATE self
     -- @param #string MarkText Free format text that shows the marking clarification.
-    -- @param Coalition
+    -- @param #number Coalition Coalition of the mark, e.g. `coalition.side.BLUE`.
     -- @param #boolean ReadOnly (Optional) Mark is readonly and cannot be removed by users. Default false.
     -- @param #string Text (Optional) Text displayed when mark is added. Default none.
     -- @return #number The resulting Mark ID which is a number.
@@ -2708,7 +2779,7 @@ do -- COORDINATE
     -- @usage
     --   local TargetCoord = TargetGroup:GetCoordinate()
     --   local MarkGroup = GROUP:FindByName( "AttackGroup" )
-    --   local MarkID = TargetCoord:MarkToGroup( "This is a target for the attack group", AttackGroup )
+    --   local MarkID = TargetCoord:MarkToGroup( "This is a target for the attack group", MarkGroup )
     function COORDINATE:MarkToGroup( MarkText, MarkGroup, ReadOnly, Text )
       local MarkID = UTILS.GetMarkID()
       if ReadOnly==nil then
@@ -2725,7 +2796,7 @@ do -- COORDINATE
     -- @usage
     --   local TargetCoord = TargetGroup:GetCoordinate()
     --   local MarkGroup = GROUP:FindByName( "AttackGroup" )
-    --   local MarkID = TargetCoord:MarkToGroup( "This is a target for the attack group", AttackGroup )
+    --   local MarkID = TargetCoord:MarkToGroup( "This is a target for the attack group", MarkGroup )
     --   <<< logic >>>
     --   TargetCoord:RemoveMark( MarkID ) -- The mark is now removed
     function COORDINATE:RemoveMark( MarkID )
@@ -2969,7 +3040,7 @@ do -- COORDINATE
 
     --- Text to all. Creates a text imposed on the map at the COORDINATE. Text scales with the map.
     -- @param #COORDINATE self
-    -- @param #string Text Text displayed on the F10 map.
+    -- @param #string Text (Optional) Text displayed on the F10 map. Default "Hello World".
     -- @param #number Coalition (Optional) Coalition: All=-1, Neutral=0, Red=1, Blue=2. Default -1=All.
     -- @param #table Color (Optional) RGB color table {r, g, b}, e.g. {1,0,0} for red (default).
     -- @param #number Alpha (Optional) Transparency [0,1]. Default 1.
@@ -3069,7 +3140,7 @@ do -- COORDINATE
   --- Returns if a Coordinate is in a certain radius of this Coordinate in 3D space using the X, Y and Z axis.
   -- So Radius defines the radius of the a Sphere in 3D space around this coordinate.
   -- @param #COORDINATE self
-  -- @param #COORDINATE ToCoordinate The coordinate that will be tested if it is in the radius of this coordinate.
+  -- @param #COORDINATE Coordinate The coordinate that will be tested if it is in the radius of this coordinate.
   -- @param #number Radius The radius of the sphere in the 3D space around this coordinate.
   -- @return #boolean true if in the Sphere.
   function COORDINATE:IsInSphere( Coordinate, Radius )
@@ -3088,7 +3159,7 @@ do -- COORDINATE
   -- @param #number Month The month.
   -- @param #number Year The year.
   -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunrise time, e.g. "05:41". "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
+  -- @return #string Sunrise time, e.g. "05:41". A number of seconds of the day if `InSeconds` is true. "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunriseAtDate(Day, Month, Year, InSeconds)
 
     -- Day of the year.
@@ -3113,7 +3184,7 @@ do -- COORDINATE
   -- @param #COORDINATE self
   -- @param #number DayOfYear The day of the year.
   -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunrise time, e.g. "05:41". "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
+  -- @return #string Sunrise time, e.g. "05:41". A number of seconds of the day if `InSeconds` is true. "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunriseAtDayOfYear(DayOfYear, InSeconds)
 
     local Latitude, Longitude=self:GetLLDDM()
@@ -3134,7 +3205,7 @@ do -- COORDINATE
   --- Get todays sun rise time.
   -- @param #COORDINATE self
   -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunrise time, e.g. "05:41".
+  -- @return #string Sunrise time, e.g. "05:41". A number of seconds of the day if `InSeconds` is true. "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunrise(InSeconds)
 
     -- Get current day of the year.
@@ -3273,8 +3344,8 @@ do -- COORDINATE
   -- @param #number Day The day.
   -- @param #number Month The month.
   -- @param #number Year The year.
-  -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunset time, e.g. "20:41". "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
+  -- @param #boolean InSeconds If true, return the sun set time in seconds.
+  -- @return #string Sunset time, e.g. "20:41". A number of seconds of the day if `InSeconds` is true. "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunsetAtDate(Day, Month, Year, InSeconds)
 
     -- Day of the year.
@@ -3298,7 +3369,7 @@ do -- COORDINATE
   --- Get todays sun set time.
   -- @param #COORDINATE self
   -- @param #boolean InSeconds If true, return the sun set time in seconds.
-  -- @return #string Sunset time, e.g. "20:41".
+  -- @return #string Sunset time, e.g. "20:41". A number of seconds of the day if `InSeconds` is true. "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunset(InSeconds)
 
     -- Get current day of the year.
@@ -3366,7 +3437,7 @@ do -- COORDINATE
   -- @param #COORDINATE FromCoordinate The coordinate to measure the distance and the bearing from.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
   -- @param #boolean MagVar If true, also get angle in MagVar for BR/BRA
-  -- @param #number Precision (Optional) Rounding precision, currently full km as default (=0)
+  -- @param #number Precision (Optional) Number of decimals of the distance in km or NM. Default 0.
   -- @return #string The BR text.
   function COORDINATE:ToStringBR( FromCoordinate, Settings, MagVar, Precision )
     local DirectionVec3 = FromCoordinate:GetDirectionVec3( self )
@@ -3380,8 +3451,8 @@ do -- COORDINATE
   -- @param #COORDINATE FromCoordinate The coordinate to measure the distance and the bearing from.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
   -- @param #boolean MagVar If true, also get angle in MagVar for BR/BRA
-  -- @param #number Precision (Optional) Rounding precision, currently full km as default (=0)
-  -- @return #string The BR text.
+  -- @param #number Precision (Optional) Number of decimals of the bearing. Default 0.
+  -- @return #string The bearing text.
   function COORDINATE:ToStringBearing( FromCoordinate, Settings, MagVar, Precision )
     local DirectionVec3 = FromCoordinate:GetDirectionVec3( self )
     local AngleRadians =  self:GetAngleRadians( DirectionVec3 )
@@ -3394,7 +3465,7 @@ do -- COORDINATE
   -- @param #COORDINATE FromCoordinate The coordinate to measure the distance and the bearing from.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
   -- @param #boolean MagVar If true, also get angle in MagVar for BR/BRA
-  -- @return #string The BR text.
+  -- @return #string The BRA text.
   function COORDINATE:ToStringBRA( FromCoordinate, Settings, MagVar )
     local DirectionVec3 = FromCoordinate:GetDirectionVec3( self )
     local AngleRadians =  self:GetAngleRadians( DirectionVec3 )
@@ -3511,8 +3582,8 @@ do -- COORDINATE
   -- @param #COORDINATE self
   -- @param DCS#coalition.side Coalition The coalition.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
-  -- @param #boolean MagVar If true, als get angle in magnetic
-  -- @return #string The BR text.
+  -- @param #boolean MagVar If true, also get angle in magnetic
+  -- @return #string The BULLS text.
   function COORDINATE:ToStringBULLS( Coalition, Settings, MagVar )
     local BullsCoordinate = COORDINATE:NewFromVec3( coalition.getMainRefPoint( Coalition ) )
     local DirectionVec3 = BullsCoordinate:GetDirectionVec3( self )
@@ -3521,10 +3592,11 @@ do -- COORDINATE
     return "BULLS, " .. self:GetBRText( AngleRadians, Distance, Settings, nil, MagVar )
   end
 
-  --- Return an aspect string from a COORDINATE to the Angle of the object.
+  --- Return the aspect of this COORDINATE relative to a target, based on the heading set with @{#COORDINATE.SetHeading}().
+  -- The aspect is "Hot" if the heading points towards the target (within 45°), "Flanking" up to 135° and "Cold" beyond.
   -- @param #COORDINATE self
-  -- @param #COORDINATE TargetCoordinate The target COORDINATE.
-  -- @return #string The Aspect string, which is Hot, Cold or Flanking.
+  -- @param #COORDINATE TargetCoordinate The target COORDINATE, e.g. the position of the observer.
+  -- @return #string The aspect string, which is "Hot", "Cold" or "Flanking". Empty string if no heading is set.
   function COORDINATE:ToStringAspect( TargetCoordinate )
     local Heading = self.Heading
     local DirectionVec3 = self:GetDirectionVec3( TargetCoordinate )
@@ -3549,10 +3621,11 @@ do -- COORDINATE
     return ""
   end
 
-  --- Get Latitude and Longitude in Degrees Decimal Minutes (DDM).
+  --- Get latitude and longitude in decimal degrees. Despite the name, the values are not in Degrees Decimal Minutes (DDM).
   -- @param #COORDINATE self
-  -- @return #number Latitude in DDM.
-  -- @return #number Lontitude in DDM.
+  -- @return #number Latitude in decimal degrees. Positive north of the equator.
+  -- @return #number Longitude in decimal degrees. Positive east of Greenwich.
+  -- @return #number Altitude in meters.
   function COORDINATE:GetLLDDM()
     return coord.LOtoLL( self:GetVec3() )
   end
@@ -3603,9 +3676,9 @@ do -- COORDINATE
     return "MGRS " .. UTILS.tostringMGRS( MGRS, MGRS_Accuracy )
   end
   
-  --- Provides a COORDINATE from an MGRS String
+  --- Provides a COORDINATE from an MGRS String. The altitude is the land height.
   -- @param #COORDINATE self
-  -- @param #string MGRSString MGRS String, e.g. "MGRS 37T DK 12345 12345"
+  -- @param #string MGRSString MGRS String, e.g. "MGRS 37T DK 12345 12345". Easting and northing with fewer than 5 digits are padded with zeros. Missing ones are treated as zero.
   -- @return #COORDINATE self
   function COORDINATE:NewFromMGRSString( MGRSString )
     local myparts = UTILS.Split(MGRSString," ")
@@ -3625,12 +3698,12 @@ do -- COORDINATE
     return coord
   end
   
-  --- Provides a COORDINATE from an MGRS Coordinate
+  --- Provides a COORDINATE from an MGRS Coordinate. The altitude is the land height.
   -- @param #COORDINATE self
   -- @param #string UTMZone UTM Zone, e.g. "37T"
   -- @param #string MGRSDigraph Digraph, e.g. "DK"
-  -- @param #string Easting Meters easting - string in order to allow for leading zeros, e.g. "01234". Should be 5 digits.
-  -- @param #string Northing Meters northing - string in order to allow for leading zeros, e.g. "12340". Should be 5 digits.
+  -- @param #string Easting Meters easting - string in order to allow for leading zeros, e.g. "01234". Fewer than 5 digits are padded with zeros.
+  -- @param #string Northing Meters northing - string in order to allow for leading zeros, e.g. "12340". Fewer than 5 digits are padded with zeros.
   -- @return #COORDINATE self
   function COORDINATE:NewFromMGRS( UTMZone, MGRSDigraph, Easting, Northing )
     if string.len(Easting) < 5 then Easting = tostring(Easting..string.rep("0",5-string.len(Easting) )) end  
@@ -3868,8 +3941,8 @@ do -- COORDINATE
   --   * Uses default settings in COORDINATE.
   --   * Can be overridden if for a GROUP containing x clients, a menu was selected to override the default.
   -- @param #COORDINATE self
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable
-  -- @param Core.Settings#SETTINGS
+  -- @param Wrapper.Controllable#CONTROLLABLE Controllable (Optional) The controllable to retrieve the player settings from.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default are the player settings or `_SETTINGS`.
   -- @return #string The temperature text in the configured measurement system.
   function COORDINATE:ToStringTemperature( Controllable, Settings )
 
@@ -3934,11 +4007,12 @@ do -- COORDINATE
   end
 
 
---- Search for clear zones in a given area. A powerful and efficient function using Disposition to find clear areas for spawning ground units avoiding trees, water and map scenery.
--- @param #number SearchRadius Radius of the search area.
--- @param #number PosRadius Required clear radius around each position.
--- @param #number NumPositions Number of positions to find.
--- @return #table A table of Core.Point#COORDINATE that are clear of map objects within the given PosRadius. nil if no positions are found.
+  --- Search for clear zones in a given area. A powerful and efficient function using Disposition to find clear areas for spawning ground units avoiding trees, water and map scenery.
+  -- @param #COORDINATE self
+  -- @param #number SearchRadius Radius of the search area in meters.
+  -- @param #number PosRadius Required clear radius around each position in meters.
+  -- @param #number NumPositions Number of positions to find.
+  -- @return #table A table of Core.Point#COORDINATE that are clear of map objects within the given PosRadius. nil if no positions are found.
   function COORDINATE:GetSimpleZones(SearchRadius, PosRadius, NumPositions)
     local clearPositions = UTILS.GetSimpleZones(self:GetVec3(), SearchRadius, PosRadius, NumPositions)
     if clearPositions and #clearPositions > 0 then
