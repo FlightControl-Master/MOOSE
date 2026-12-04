@@ -28,147 +28,31 @@
 -- @extends Core.Fsm#FSM
 
 ---
--- # RedGCI — Soviet GCI Doctrine & Player Guide
+-- # REDGCI2v2 — Two-ship Soviet-style GCI
 --
--- ## Philosophy: Централизованное управление (Centralized Control)
--- 
--- The fundamental difference between Soviet and NATO GCI is **who makes the tactical decision**.
--- 
--- In NATO doctrine, the GCI controller provides situational awareness — bearing, range, altitude, aspect — and the pilot decides how to prosecute the intercept. The pilot is an autonomous tactician. GCI is an advisor.
--- 
--- In Soviet doctrine, the GCI controller **directs**. The pilot executes. The controller selects the intercept geometry, assigns the heading, manages the radar, calls weapons free, and coordinates multi-ship tactics. The pilot's job is to fly the numbers and shoot when told. This is not a flaw — it is the system working as designed. Soviet fighter pilots were trained to be precise executors of GCI instructions, not independent tacticians. The ground radar network (PVO) was the brain; the aircraft was the weapon.
--- 
--- RedGCI models this philosophy faithfully.
--- 
--- ---
--- 
--- ## What to Expect as a Player
--- 
--- ### You will not be asked what you want to do.
--- 
--- There are no "recommend a vector" calls, no "at your discretion" callouts. The controller tells you your heading, your altitude, and your task. Your acknowledgement is assumed.
--- 
--- ### The controller manages your radar.
--- 
--- You do not decide when to turn your radar on. The GCI will tell you when to switch on (`локатор` / `Radar on`). Before that call, you fly cold and silent. This preserves your emissions discipline and prevents the target from getting an early RWR spike.
--- 
--- ### Weapons free is a controlled event.
--- 
--- You do not engage until the controller clears you (`цель разрешена` / `WEAPONS FREE`). The controller determines when geometry, range, and aspect are favorable. Shooting early breaks the coordinated intercept and may compromise your wingman's attack.
--- 
--- ### Radio calls are short and military.
--- 
--- Soviet GCI brevity is terse by design. Expect calls like:
--- 
--- - `"Сокол, курс 170, высота 4500."` — vector, altitude
--- - `"Сокол, цель, пара, истребитель. Локатор."` — picture call on commit: count, type, radar on
--- - `"Сокол, захват. Дальность 20. Цель разрешена."` — lock confirmed, range, weapons free
--- - `"Сокол, молодец. Домой."` — good kill, RTB
--- 
--- There are no "BOGEY DOPE" requests, no "BRAA" calls, no "DECLARE" queries. The controller has already done that work. You fly the vector.
--- 
--- ---
--- 
--- ## State Flow — What the GCI is Doing Behind the Scenes
--- 
--- RedGCI manages a state machine that progresses through six phases. Understanding these phases helps you anticipate what call is coming next.
--- 
--- ```
--- VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → (SPLASH / ABORT / RTB)
--- ```
--- 
--- ### VECTOR
--- The controller has a track. You are being vectored onto an intercept geometry. Your radar is off. The controller is solving a collision course and updating your heading every tick. Altitude calls reflect the intercept geometry — you may be sent below the target (classic Soviet shoot-up doctrine for radar-limited types) or level/above (MiG-29/Su-27 lookdown geometry). Expect heading updates every 10–15 seconds.
--- 
--- **What you should do:** Fly the heading. Don't deviate. Don't turn your radar on yet. Speed is expected at 900kph TAS (depending on airframe)
--- 
--- ### COMMIT
--- Range has closed to approximately 30km. The controller calls the picture: count and type. Your radar comes on. You are now committed to the intercept — turning away is no longer the default option. The controller is building your radar geometry toward a lock.
--- 
--- **What you should do:** Activate your radar. Acquire the target. Do not fire yet.
--- 
--- ### RADAR_CONTACT
--- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable, weapons free follows immediately. If not — for example if aspect angle is unfavorable for a stern conversion — the controller holds fire and waits for better geometry.
--- 
--- **What you should do:** Maintain lock. Track the target. Wait for the weapons free call.
--- 
--- ### VISUAL
--- Range has closed to approximately 5km — visual conditions. Weapons free is automatic at this point. You are now in the merge envelope.
--- 
--- **What you should do:** Engage.
--- 
--- ### MERGE
--- Inside 2km. The GCI transitions to merge control: bearing to target, overshoot calls, separation instructions, reattack vectors. At this range the controller cannot see fine-grained geometry — merge calls are based on relative bearing and closure.
--- 
--- **What you should do:** Fight. Listen for overshoot, separation, and reattack calls.
--- 
--- ### SPLASH / ABORT / RTB
--- - `SPLASH` — kill confirmed, RTB
--- - `ABORT (THREAT)` — your RWR is spiked or a threat geometry has developed; break off immediately on the given heading
--- - `ABORT (BINGO)` — fuel state critical; break off and return
--- 
--- ---
--- 
--- ## Multi-Ship (2v2) Tactics (REDGCI2v2)
--- 
--- When two fighters are dispatched against a threat, the GCI selects a tactic automatically based on the tactical situation. The tactic is applied at COMMIT — until then, both fighters are vectored together toward the intercept midpoint.
--- 
---           | Tactic       | Description                                                                                                                                                    |   
---           |--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|   
---           | **PINCER**   | Classic bracket. F1 and F2 split left and right, attacking from opposite angles simultaneously. Forces the target to choose which threat to react to.          |   
---           | **HIGH-LOW** | Vertical split. One fighter attacks from below (radar up, clean sky background), one from above. Degrades the target's ability to acquire both simultaneously. |  
---           | **STAGGER**  | BVR timing offset. F1 fires first at long range, F2 follows 8–13km behind to engage a maneuvering or defending target.                                         |  
---           | **TRAIL**    | Close trail. F1 is the shooter, F2 is support — ready to engage if F1 overshoots or is defeated.                                                               |   
---           | **GIRAFFE**  | *(Historical — Iraq/Iran War, Mirage F1 vs F-14A)* F1 attacks at normal altitude, binding the AWG-9 radar. F2 flies nap-of-earth                               |    
---           |              |                         (300–600m AGL) using ground clutter to degrade radar detection, then pulls up and fires from close range.                              | 
--- 
--- During a tactic split, you may receive a heading that seems unusual — a large lateral offset or an unexpected altitude change. **Trust the vector.** The controller is positioning you for the tactic geometry. The merge point will bring you back onto the target.
--- 
--- ---
--- 
--- ## Dispatcher & CAP Flow (REDGCI_DISPATCHER)
--- 
--- When using the dispatcher layer, the full operational flow is:
--- 
--- ```
--- Spawn at homeplate
---     → Taxi and takeoff (template-controlled)   
---     → Transit to CAP zone   
---     → Orbit in assigned zone (radar cold, weapons safe)   
---         ↓ INTEL detects threat cluster   
---     → "Attention, radar contact. Pair, fighter, 45 kilometers." (all CAP fighters)   
---         ↓ Dispatcher assigns pair   
---     → "101 102, intercept. Pair, fighter." (dispatched pair)   
---     → VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → SPLASH   
---         ↓ Engagement complete   
---     → AI: RTB waypoint → land → despawn → respawn after delay   
---     → Human: "101, mission complete. RTB, refuel and rearm."   
---         ↓ After RespawnDelay   
---     → New AI pair spawns into same CAP zone   
--- ```
--- 
--- Human players are dispatched first when available. If a human and AI are both in the CAP pool, the human is always assigned to the next intercept. AI fills gaps. The dispatcher does not send a single fighter if a pair is available — pairing is always preferred.
--- 
--- ---
--- 
--- ## Key Differences from NATO GCI at a Glance
--- 
---           |                    | Soviet (RedGCI)                      |  NATO                              |   
---           |--------------------|--------------------------------------|------------------------------------|   
---           | Tactical decision  | Controller                           | Pilot                              |   
---           | Radar management   | Controller-commanded                 | Pilot-initiated                    |  
---           | Weapons free       | Controller-called                    | Pilot-discretion (after WF)        |   
---           | Heading calls      | Prescriptive                         | Advisory                           |   
---           | Brevity style      | Terse, military, positional          | Standardized (BRAA, DECLARE, etc.) |   
---           | Multi-ship tactics | Centrally planned, applied at COMMIT | Mutually briefed, pilot-executed   |   
---           | Pilot autonomy     | Low (by design)                      | High                               |   
--- 
--- **The Soviet system is not inferior** — it is optimized for a different kind of pilot and a different operational context. Mass interception of large NATO strike packages over defended Soviet airspace demanded centralized, efficient, high-throughput GCI control. RedGCI brings that experience to DCS.
--- 
+-- Coordinates two fighters (lead and wingman) against one or two target groups. Each fighter is guided by its own
+-- @{Functional.RedGCI#REDGCI} instance on its own frequency (lead on the base frequency, wingman 0.5 MHz above).
+-- REDGCI2v2 adds the flight level logic on top:
+--
+--    * Target assignment (2v2: minimum total range, re-evaluated during VECTOR; reassignment when a target dies).
+--    * Tactic selection by weight (PINCER, HIGH-LOW, STAGGER, TRAIL, GIRAFFE), applied at 60 km before COMMIT.
+--    * Weapons free deconfliction: the wingman is only cleared when he is clear of the lead's shot line (> 30°).
+--    * The flight stops when both fighters' GCIs have stopped (splash, target escaped, abort, fighter lost) or all targets are dead.
+--
+-- For the doctrine, the state flow, the tactics and the player guide see @{Functional.RedGCI}.
+--
+-- ## Usage
+--
+--      local flight = REDGCI2v2:New("MiG-29 Lead", "MiG-29 Wing", "F-15 #1", "F-15 #2", "Sokol", coalition.side.RED)
+--      flight:SetAIMode(true, AIRBASE.Caucasus.Mozdok)
+--      flight:SetSRS(nil, 125, radio.modulation.AM)  -- lead on 125, wingman on 125.5
+--      flight:SetChannelCallFrequency(251)            -- announce "switch to channel X" on 251
+--      flight:Start()
+--
 -- @field #REDGCI2v2
 REDGCI2v2 = {}
 REDGCI2v2.ClassName = "REDGCI2v2"
-REDGCI2v2.version   = "1.0.0"
+REDGCI2v2.version   = "1.0.1"
 
 -- ─────────────────────────────────────────────────────────────
 --  Tactic weights (sum must equal 100)
@@ -265,11 +149,13 @@ function REDGCI2v2:New(Fighter1Group, Fighter2Group,
 
     -- Callsigns for each aircraft (appended -1 / -2)
     
-    local Unit1 = GROUP:FindByName(self.Fighter1Group):GetUnit(1)
-    local Unit2 = GROUP:FindByName(self.Fighter2Group):GetUnit(1)
-    
-    local Callsign1 = (Unit1 and Unit1:IsAlive()) and Unit1:GetCallsign() or FlightCallsign .. "-1"
-    local Callsign2 = (Unit2 and Unit2:IsAlive()) and Unit2:GetCallsign() or FlightCallsign .. "-2"
+    local Group1 = GROUP:FindByName(self.Fighter1Group)
+    local Group2 = GROUP:FindByName(self.Fighter2Group)
+    local Unit1 = Group1 and Group1:GetUnit(1) or nil
+    local Unit2 = Group2 and Group2:GetUnit(1) or nil
+
+    local Callsign1 = (Unit1 and Unit1:IsAlive()) and Unit1:GetCallsign() or self.FlightCallsign .. "-1"
+    local Callsign2 = (Unit2 and Unit2:IsAlive()) and Unit2:GetCallsign() or self.FlightCallsign .. "-2"
     
     self.Callsign1 = Callsign1
     self.Callsign2 = Callsign2
@@ -295,7 +181,7 @@ function REDGCI2v2:New(Fighter1Group, Fighter2Group,
 
     -- ── Tactic state ──────────────────────────────────────────
     self._tactic          = nil    -- chosen at COMMIT
-    self._variation       = 0.0   -- 0.0–1.0 random variation seed
+    self._variation       = 0.0   -- 0.0–1.0 random variation (kernel clamps to [0,1])
     self._tactic_applied  = false  -- split WPs already pushed?
     self._assignment      = nil    -- { [1]=targetGroupName, [2]=targetGroupName }
 
@@ -473,6 +359,29 @@ function REDGCI2v2:SetTxRepeatInterval(Seconds)
     return self
 end
 
+--- Set the frequency on which each GCI announces its channel at start (see REDGCI:SetChannelCallFrequency).
+-- Use a frequency the pilots already monitor, e.g. the dispatcher frequency. Default: no channel call.
+-- @param #REDGCI2v2 self
+-- @param #number Frequency  MHz
+-- @param #number Modulation (Optional) radio.modulation.AM or FM
+-- @return #REDGCI2v2 self
+function REDGCI2v2:SetChannelCallFrequency(Frequency, Modulation)
+    self.ChannelCallFreq = Frequency
+    self.ChannelCallMod  = Modulation
+    return self
+end
+
+--- Set when a target counts as escaped (see REDGCI:SetEscapeCriteria).
+-- @param #REDGCI2v2 self
+-- @param #number MaxRange     Metres (default 150000).
+-- @param #number OpeningTicks Ticks (default 18).
+-- @return #REDGCI2v2 self
+function REDGCI2v2:SetEscapeCriteria(MaxRange, OpeningTicks)
+    self.MaxPursuitRange = MaxRange
+    self.EscapeTicks     = OpeningTicks
+    return self
+end
+
 --- Set Debug
 --@param #REDGCI2v2 self
 --@param #boolean 
@@ -490,8 +399,9 @@ function REDGCI2v2:SetAltOffset(Meters)
 end
 
 --- Override tactic selection weights.
+-- Weights are relative, they do not need to sum up to 100. Missing tactics get weight 0.
 -- @param #REDGCI2v2 self
--- @param #table Weights  { PINCER=N, HIGH_LOW=N, STAGGER=N, TRAIL=N } (sum = 100)
+-- @param #table Weights  { PINCER=N, HIGH_LOW=N, STAGGER=N, TRAIL=N, GIRAFFE=N }
 -- @return #REDGCI2v2 self
 function REDGCI2v2:SetTacticWeights(Weights)
     self.TacticWeights = Weights
@@ -544,8 +454,8 @@ function REDGCI2v2:_MakeGCI(FighterGroup, TargetGroup, Callsign, FreqOffSet)
     if self.SRSProvider then
       gci:SetSRSProvider(self.SRSProvider)
     end
-    if self.translateEnabled == true then 
-      self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
+    if self.translateEnabled == true then
+      gci:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)
     end
     if self.WFRange then
       gci:SetWFRange(self.WFRange)
@@ -556,6 +466,12 @@ function REDGCI2v2:_MakeGCI(FighterGroup, TargetGroup, Callsign, FreqOffSet)
     gci:SetDebug(self.Debug)
     gci:SetMissileFiringFlag(self._missilerangeflag)
     gci:SetRadioChannelList(self.RadioChannels)
+    if self.ChannelCallFreq then
+      gci:SetChannelCallFrequency(self.ChannelCallFreq, self.ChannelCallMod)
+    end
+    if self.MaxPursuitRange or self.EscapeTicks then
+      gci:SetEscapeCriteria(self.MaxPursuitRange, self.EscapeTicks)
+    end
     return gci
 end
 
@@ -579,14 +495,20 @@ function REDGCI2v2:_PickTactic()
     if UTILS.lcg == nil then
       UTILS.LCGRandomSeed(timer.getTime()*math.random())
     end
-    --local roll  = UTILS.LCGRandomSeed(timer.getTime())
-    local roll = math.floor(UTILS.LCGRandom()*100)
+    -- Use instance weights (SetTacticWeights) if set, else the class defaults
+    local weights = self.TacticWeights or REDGCI2v2.TacticWeights
+    local total = 0
+    for _,tactic in ipairs(order) do
+      total = total + (weights[tactic] or 0)
+    end
+    if total <= 0 then return "PINCER" end
+    local roll = UTILS.LCGRandom()*total  -- [0,total)
     local accum = 0
     for _,tactic in ipairs(order) do
-      local weight = REDGCI2v2.TacticWeights[tactic] or 0
+      local weight = weights[tactic] or 0
       accum = accum + weight
-      self:T(self.lid.."_PickTactic "..string.format("Roll %d | Tactic %s | Weight %s | Chosen %s",roll,tactic,weight,tostring(roll <= accum)))
-      if roll <= accum then
+      self:T(self.lid.."_PickTactic "..string.format("Roll %.1f | Tactic %s | Weight %s | Chosen %s",roll,tactic,weight,tostring(roll < accum)))
+      if weight > 0 and roll < accum then
           return tactic
       end
     end
@@ -798,13 +720,13 @@ function REDGCI2v2:onafterStart(From, Event, To)
 
     -- Create and start the two REDGCI sub-instances.
     -- They manage their own FSM ticks; we drive formation/tactic logic here.
-    self._gci1 = self:_MakeGCI(self.Fighter1Group, self._assignment[1], self.Callsign1) -- Functional.RedGCI#RedGCI
+    self._gci1 = self:_MakeGCI(self.Fighter1Group, self._assignment[1], self.Callsign1) -- Functional.RedGCI#REDGCI
     local FreqOffset = self.FreqOffset or 0.5
     --if self.IsAIPlane == true then FreqOffset = 0.5 end
     self._gci2 = self:_MakeGCI(self.Fighter2Group, self._assignment[2], self.Callsign2, FreqOffset)
     
     if self.PilotOneCallsign then
-      self._gci1:SetPilotSRS(self.Callsign1, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)-- Functional.RedGCI#RedGCI
+      self._gci1:SetPilotSRS(self.Callsign1, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
     end
     
     if self.PilotTwoCallsign then
@@ -887,6 +809,13 @@ end
 -- Does NOT push waypoints during VECTOR — sub-instances handle their own WPs.
 -- @param #REDGCI2v2 self
 function REDGCI2v2:onafterStatus(From, Event, To)
+
+    -- ── Both sub-GCIs finished (splash, escape, abort, fighter lost) → flight done ──
+    if self._gci1:Is("Stopped") and self._gci2:Is("Stopped") then
+        self:T(self.lid .. "Both sub-GCIs stopped — stopping.")
+        self:Stop()
+        return
+    end
 
     -- ── Get unit data ─────────────────────────────────────────
     local F1 = self._gci1:_GetUnitData(self.Fighter1Group)
@@ -992,8 +921,8 @@ function REDGCI2v2:onafterStatus(From, Event, To)
 
         if min_range <= REDGCI2v2.SPLIT_RANGE then
             self._tactic    = self:_PickTactic()
-            --local roll  = UTILS.LCGRandomSeed(timer.getTime())
-            self._variation = math.ceil(UTILS.LCGRandom()*100)
+            -- Kernel expects 0..1 (values > 1 were clamped, i.e. always max spread)
+            self._variation = UTILS.LCGRandom()
 
             self:T(self.lid .. string.format(
                 "Split at %.0fm — tactic=%s variation=%.2f",

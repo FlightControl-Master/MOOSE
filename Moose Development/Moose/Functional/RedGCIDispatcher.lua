@@ -11,7 +11,7 @@
 -- ### Author: **Applevangelist**
 --
 -- ===
--- @module Functional.REDGCIDISPATCHER
+-- @module Functional.RedGCIDispatcher
 -- @image Func_RedGCI.png
 
 
@@ -24,147 +24,36 @@
 
 
 ---
--- # RedGCI — Soviet GCI Doctrine & Player Guide
+-- # REDGCIDISPATCHER — Soviet-style CAP and GCI dispatcher
 --
--- ## Philosophy: Централизованное управление (Centralized Control)
--- 
--- The fundamental difference between Soviet and NATO GCI is **who makes the tactical decision**.
--- 
--- In NATO doctrine, the GCI controller provides situational awareness — bearing, range, altitude, aspect — and the pilot decides how to prosecute the intercept. The pilot is an autonomous tactician. GCI is an advisor.
--- 
--- In Soviet doctrine, the GCI controller **directs**. The pilot executes. The controller selects the intercept geometry, assigns the heading, manages the radar, calls weapons free, and coordinates multi-ship tactics. The pilot's job is to fly the numbers and shoot when told. This is not a flaw — it is the system working as designed. Soviet fighter pilots were trained to be precise executors of GCI instructions, not independent tacticians. The ground radar network (PVO) was the brain; the aircraft was the weapon.
--- 
--- RedGCI models this philosophy faithfully.
--- 
--- ---
--- 
--- ## What to Expect as a Player
--- 
--- ### You will not be asked what you want to do.
--- 
--- There are no "recommend a vector" calls, no "at your discretion" callouts. The controller tells you your heading, your altitude, and your task. Your acknowledgement is assumed.
--- 
--- ### The controller manages your radar.
--- 
--- You do not decide when to turn your radar on. The GCI will tell you when to switch on (`локатор` / `Radar on`). Before that call, you fly cold and silent. This preserves your emissions discipline and prevents the target from getting an early RWR spike.
--- 
--- ### Weapons free is a controlled event.
--- 
--- You do not engage until the controller clears you (`цель разрешена` / `WEAPONS FREE`). The controller determines when geometry, range, and aspect are favorable. Shooting early breaks the coordinated intercept and may compromise your wingman's attack.
--- 
--- ### Radio calls are short and military.
--- 
--- Soviet GCI brevity is terse by design. Expect calls like:
--- 
--- - `"Сокол, курс 170, высота 4500."` — vector, altitude
--- - `"Сокол, цель, пара, истребитель. Локатор."` — picture call on commit: count, type, radar on
--- - `"Сокол, захват. Дальность 20. Цель разрешена."` — lock confirmed, range, weapons free
--- - `"Сокол, молодец. Домой."` — good kill, RTB
--- 
--- There are no "BOGEY DOPE" requests, no "BRAA" calls, no "DECLARE" queries. The controller has already done that work. You fly the vector.
--- 
--- ---
--- 
--- ## State Flow — What the GCI is Doing Behind the Scenes
--- 
--- RedGCI manages a state machine that progresses through six phases. Understanding these phases helps you anticipate what call is coming next.
--- 
--- ```
--- VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → (SPLASH / ABORT / RTB)
--- ```
--- 
--- ### VECTOR
--- The controller has a track. You are being vectored onto an intercept geometry. Your radar is off. The controller is solving a collision course and updating your heading every tick. Altitude calls reflect the intercept geometry — you may be sent below the target (classic Soviet shoot-up doctrine for radar-limited types) or level/above (MiG-29/Su-27 lookdown geometry). Expect heading updates every 10–15 seconds.
--- 
--- **What you should do:** Fly the heading. Don't deviate. Don't turn your radar on yet. Speed is expected at 900kph TAS (depending on airframe)
--- 
--- ### COMMIT
--- Range has closed to approximately 30km. The controller calls the picture: count and type. Your radar comes on. You are now committed to the intercept — turning away is no longer the default option. The controller is building your radar geometry toward a lock.
--- 
--- **What you should do:** Activate your radar. Acquire the target. Do not fire yet.
--- 
--- ### RADAR_CONTACT
--- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable, weapons free follows immediately. If not — for example if aspect angle is unfavorable for a stern conversion — the controller holds fire and waits for better geometry.
--- 
--- **What you should do:** Maintain lock. Track the target. Wait for the weapons free call.
--- 
--- ### VISUAL
--- Range has closed to approximately 5km — visual conditions. Weapons free is automatic at this point. You are now in the merge envelope.
--- 
--- **What you should do:** Engage.
--- 
--- ### MERGE
--- Inside 2km. The GCI transitions to merge control: bearing to target, overshoot calls, separation instructions, reattack vectors. At this range the controller cannot see fine-grained geometry — merge calls are based on relative bearing and closure.
--- 
--- **What you should do:** Fight. Listen for overshoot, separation, and reattack calls.
--- 
--- ### SPLASH / ABORT / RTB
--- - `SPLASH` — kill confirmed, RTB
--- - `ABORT (THREAT)` — your RWR is spiked or a threat geometry has developed; break off immediately on the given heading
--- - `ABORT (BINGO)` — fuel state critical; break off and return
--- 
--- ---
--- 
--- ## Multi-Ship (2v2) Tactics (REDGCI2v2)
--- 
--- When two fighters are dispatched against a threat, the GCI selects a tactic automatically based on the tactical situation. The tactic is applied at COMMIT — until then, both fighters are vectored together toward the intercept midpoint.
--- 
---           | Tactic       | Description                                                                                                                                                    |   
---           |--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|   
---           | **PINCER**   | Classic bracket. F1 and F2 split left and right, attacking from opposite angles simultaneously. Forces the target to choose which threat to react to.          |   
---           | **HIGH-LOW** | Vertical split. One fighter attacks from below (radar up, clean sky background), one from above. Degrades the target's ability to acquire both simultaneously. |  
---           | **STAGGER**  | BVR timing offset. F1 fires first at long range, F2 follows 8–13km behind to engage a maneuvering or defending target.                                         |  
---           | **TRAIL**    | Close trail. F1 is the shooter, F2 is support — ready to engage if F1 overshoots or is defeated.                                                               |   
---           | **GIRAFFE**  | *(Historical — Iraq/Iran War, Mirage F1 vs F-14A)* F1 attacks at normal altitude, binding the AWG-9 radar. F2 flies nap-of-earth                               |    
---           |              |                         (300–600m AGL) using ground clutter to degrade radar detection, then pulls up and fires from close range.                              | 
--- 
--- During a tactic split, you may receive a heading that seems unusual — a large lateral offset or an unexpected altitude change. **Trust the vector.** The controller is positioning you for the tactic geometry. The merge point will bring you back onto the target.
--- 
--- ---
--- 
--- ## Dispatcher & CAP Flow (REDGCIDISPATCHER)
--- 
--- When using the dispatcher layer, the full operational flow is:
--- 
--- ```
--- Spawn at homeplate
---     → Taxi and takeoff (template-controlled)   
---     → Transit to CAP zone   
---     → Orbit in assigned zone (radar cold, weapons safe)   
---         ↓ INTEL detects threat cluster   
---     → "Attention, radar contact. Pair, fighter, 45 kilometers." (all CAP fighters)   
---         ↓ Dispatcher assigns pair   
---     → "101 102, intercept. Pair, fighter." (dispatched pair)   
---     → VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → SPLASH   
---         ↓ Engagement complete   
---     → AI: RTB waypoint → land → despawn → respawn after delay   
---     → Human: "101, mission complete. RTB, refuel and rearm."   
---         ↓ After RespawnDelay   
---     → New AI pair spawns into same CAP zone   
--- ```
--- 
--- Human players are dispatched first when available. If a human and AI are both in the CAP pool, the human is always assigned to the next intercept. AI fills gaps. The dispatcher does not send a single fighter if a pair is available — pairing is always preferred.
--- 
--- ---
--- 
--- ## Key Differences from NATO GCI at a Glance
--- 
---           |                    | Soviet (RedGCI)                      |  NATO                              |   
---           |--------------------|--------------------------------------|------------------------------------|   
---           | Tactical decision  | Controller                           | Pilot                              |   
---           | Radar management   | Controller-commanded                 | Pilot-initiated                    |  
---           | Weapons free       | Controller-called                    | Pilot-discretion (after WF)        |   
---           | Heading calls      | Prescriptive                         | Advisory                           |   
---           | Brevity style      | Terse, military, positional          | Standardized (BRAA, DECLARE, etc.) |   
---           | Multi-ship tactics | Centrally planned, applied at COMMIT | Mutually briefed, pilot-executed   |   
---           | Pilot autonomy     | Low (by design)                      | High                               |   
--- 
--- **The Soviet system is not inferior** — it is optimized for a different kind of pilot and a different operational context. Mass interception of large NATO strike packages over defended Soviet airspace demanded centralized, efficient, high-throughput GCI control. RedGCI brings that experience to DCS.
--- 
+-- Spawns AI fighters from a late-activated template into CAP zones, watches the @{Ops.Intel#INTEL} cluster picture,
+-- announces new contacts on the dispatcher frequency and dispatches pairs (humans first) against each cluster.
+-- Every engagement is run by a @{Functional.RedGCI2v2#REDGCI2v2} (or a single @{Functional.RedGCI#REDGCI} for a lone
+-- fighter) on its own GCI channel; each GCI announces its channel on the dispatcher frequency. After the engagement
+-- AI fighters RTB and are replaced after RespawnDelay, human pilots are released back to the pool.
+--
+-- For the doctrine, the state flow, the tactics and the player guide see @{Functional.RedGCI}.
+--
+-- ## Usage
+--
+--      -- INTEL with cluster analysis is required
+--      local ewr   = SET_GROUP:New():FilterCoalitions("red"):FilterPrefixes("EWR"):FilterStart()
+--      local intel = INTEL:New(ewr, "red", "PVO")
+--      intel:SetClusterAnalysis(true, false, false)
+--      intel:Start()
+--
+--      local capzones   = SET_ZONE:New():FilterPrefixes("CAP"):FilterOnce()
+--      local dispatcher = REDGCIDISPATCHER:New("MiG-29 Template", capzones, intel, coalition.side.RED)
+--      dispatcher:SetHomeBase(AIRBASE.Caucasus.Mozdok)
+--      dispatcher:SetSRS(nil, 251, radio.modulation.AM)  -- dispatcher frequency
+--      dispatcher:SetSRSGCIDetails(125)                   -- GCI channels start at 125 (see SetRadioChannelList)
+--      dispatcher:SetClientSet(SET_CLIENT:New():FilterCoalitions("red"):FilterActive():FilterStart())
+--      dispatcher:Start()
+--
 -- @field #REDGCIDISPATCHER 
 REDGCIDISPATCHER = {
   ClassName = "REDGCIDISPATCHER",
-  version   = "2.0.0",
+  version   = "2.0.1",
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -254,9 +143,10 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
     self.HomeBaseName  = nil
     self.HomeBase      = nil
     self.Locale        = "ru"
-    self.Debug         = true
+    self.Debug         = false
     self.AltOffset     = -700
     self.WFRange       = 20000
+    self._missilerangeflag = 2
     self.OrbitAlt      = REDGCIDISPATCHER.ORBIT_ALT_M
     self.OrbitSpeed    = REDGCIDISPATCHER.ORBIT_SPEED_KMPH
     self.AiPerZone     = REDGCIDISPATCHER.AI_PER_ZONE
@@ -271,6 +161,9 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
     self.SRSSpeed    = 1
     self.SRSProvider = nil
     self.SRSFreqPilotsStart = self.SRSFreq + 1
+    -- GCI (engagement) radio defaults, see SetSRSGCIDetails()
+    self.SRSGCIFrequency = 125
+    self.SRSGCIVoice     = nil   -- nil = use SRSVoice
 
     self.ClientSet    = nil
 
@@ -281,6 +174,7 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
 
     self._pool        = {}
     self._engagements = {}
+    self._engagement_counter = 0  -- unique engagement key suffix
     self._known_clusters = {}   -- clusterKey -> true, tracks known vs. new clusters
     self._callsign_counter = self.StartCallsign
     self._msrs        = nil
@@ -420,8 +314,10 @@ end
 
 --- Configure GCI SRS (the one that guides the pilots during the engagement).
 -- @param #REDGCIDISPATCHER self
--- @param #number StartFrequency Single Frequency, e.g. 125 - this is the start frequency for channel 1 of the radio channel list. 
--- @param #string Voice The SRS Voice to be used.
+-- Each engagement uses two consecutive channels (lead on StartFrequency + n MHz, wingman 0.5 MHz above),
+-- so the radio channel list should be spaced 0.5 MHz apart, starting at StartFrequency.
+-- @param #number StartFrequency Single Frequency, e.g. 125 (default) - this is the start frequency for channel 1 of the radio channel list.
+-- @param #string Voice The SRS Voice to be used (default: the dispatcher voice).
 -- @return #REDGCIDISPATCHER self 
 function REDGCIDISPATCHER:SetSRSGCIDetails(StartFrequency,Voice)
   self:T({F=StartFrequency,V=Voice})
@@ -503,6 +399,16 @@ function REDGCIDISPATCHER:SetRespawn(Enabled, Delay, Count)
     self.RespawnEnabled = Enabled ~= false
     self.RespawnDelay   = Delay or 300
     self.RespawnCount   = Count or 2
+    return self
+end
+
+--- Set range on which AI will prefer to fire missiles (passed on to the GCI instances).
+-- MAX_RANGE = 0, NEZ_RANGE = 1, HALF_WAY_RMAX_NEZ = 2, TARGET_THREAT_EST = 3, RANDOM_RANGE = 4. Defaults to 2.
+-- @param #REDGCIDISPATCHER self
+-- @param #number Flag The behavior to set.
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetMissileFiringFlag(Flag)
+    self._missilerangeflag = Flag or 2
     return self
 end
 
@@ -938,10 +844,15 @@ function REDGCIDISPATCHER:_AvailableFighters(Centroid)
 end
 
 --- [INTERNAL] Stable cluster key.
+-- Uses the unique INTEL cluster index. The old position-based key changed whenever the
+-- cluster moved by ~1 km, which re-announced the contact and dispatched new pairs every tick.
 -- @param #REDGCIDISPATCHER self
 -- @param #table Cluster
 -- @return #string
 function REDGCIDISPATCHER:_ClusterKey(Cluster)
+    if Cluster.index then
+        return string.format("C_%d", Cluster.index)
+    end
     local c  = Cluster.coordinate or {}
     local cz = c.z or c.y or 0
     return string.format("C_%.0f_%.0f", (c.x or 0)/1000, cz/1000)
@@ -1080,19 +991,48 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         F2entry.engagement = ClusterKey
     end
 
-    local gci2v2 = REDGCI2v2:New(-- Functional.RedGCI2v2#REDGCI2v2
-        f1, f2 or f1, t1, t2 or t1, cs1, cs2, self.Coalition)
+    local gcivoice = self.SRSGCIVoice or self.SRSVoice
+    local gcifreq  = self.SRSGCIFrequency + self.dispatchcount
+    local gci2v2 -- Functional.RedGCI2v2#REDGCI2v2 or Functional.RedGCI#REDGCI (solo)
+
+    if f2 then
+        -- Pair: 2v2 / 2v1 controller
+        -- t2 may be nil → REDGCI2v2 runs in 2v1 mode (passing t1 twice double-counted the picture)
+        gci2v2 = REDGCI2v2:New(f1, f2, t1, t2, cs1, self.Coalition)
+        gci2v2:SetAIMode(true, self.HomeBaseName)
+        gci2v2:SetMissileFiringFlag(self._missilerangeflag)
+        if self.PilotOneCallsign then
+            gci2v2:SetPilotOneSRS(self.PilotOneCallsign, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
+        end
+        if self.PilotTwoCallsign then
+            gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign, self.PilotTwoSRSCulture, self.PilotTwoSRSVoice, self.PilotTwoSRSSpeaker)
+        end
+    else
+        -- Solo: a single REDGCI. (Previously a REDGCI2v2 with f1 as both fighters,
+        -- i.e. two GCI instances fighting over the waypoints of the same group.)
+        local grp = GROUP:FindByName(f1)
+        local isAI = not (grp and grp:GetPlayerName() ~= nil)
+        gci2v2 = REDGCI:New(f1, t1, cs1, self.Coalition)
+        gci2v2:SetAIMode(isAI, self.HomeBaseName)
+        gci2v2:SetMissileFiringFlag(self._missilerangeflag)
+        if self.PilotOneCallsign then
+            gci2v2:SetPilotSRS(cs1, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
+        end
+    end
 
     gci2v2:SetLocale(self.Locale)
-    gci2v2:SetAIMode(true, self.HomeBaseName)
-    gci2v2:SetSRS(self.SRSPath, self.SRSGCIFrequency+self.dispatchcount, self.SRSMod,
-                  self.SRSCulture, self.SRSGCIVoice, self.SRSPort, self.SRSSpeed)
+    gci2v2:SetSRS(self.SRSPath, gcifreq, self.SRSMod,
+                  self.SRSCulture, gcivoice, self.SRSPort, self.SRSSpeed)
     if self.SRSProvider then gci2v2:SetSRSProvider(self.SRSProvider) end
+    if self.translateEnabled == true then
+        gci2v2:EnableSRSAutoTranslate(self.translateLanguage, self.translateProvider)
+    end
     gci2v2:SetAltOffset(self.AltOffset)
     gci2v2:SetWFRange(self.WFRange)
     gci2v2:SetDebug(self.Debug)
-    gci2v2.Coalition = self.Coalition
     gci2v2:SetRadioChannelList(self.RadioChannels)
+    -- The "switch to channel X" call goes out on the dispatcher frequency the CAP pilots monitor
+    gci2v2:SetChannelCallFrequency(self.SRSFreq, self.SRSMod)
 
     -- Stop-Hook: release fighters back to pool
     local dr   = self
@@ -1119,6 +1059,7 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
     local sz = self:_ClusterSize(Cluster)
     if gci2v2._gci1 then gci2v2._gci1._target_count = sz end
     if gci2v2._gci2 then gci2v2._gci2._target_count = sz end
+    if not f2 then gci2v2._target_count = sz end
 
     self._engagements[ClusterKey] = {
         gci2v2     = gci2v2,
@@ -1128,7 +1069,13 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         startTime  = timer.getTime(),
     }
     
-    self.dispatchcount = (self.dispatchcount+1)%11
+    -- Each engagement uses two channels (base and base+0.5 MHz, see REDGCI2v2.FreqOffset),
+    -- so with a 0.5 MHz spaced channel list only #channels/2 engagements fit before
+    -- the announced channel would no longer exist in the list.
+    local nchannels = 0
+    for _ in pairs(self.RadioChannels or {}) do nchannels = nchannels + 1 end
+    local slots = math.max(1, math.floor(nchannels / 2))
+    self.dispatchcount = (self.dispatchcount+1) % slots
     return self
 end
 
@@ -1144,6 +1091,7 @@ function REDGCIDISPATCHER:_OnEngagementEnd(ClusterKey, F1entry, F2entry)
     self._engagements[ClusterKey] = nil
 
     local entries = F2entry and { F1entry, F2entry } or { F1entry }
+    local respawn_zone = nil  -- respawn once per engagement (not once per AI fighter)
     for _, entry in ipairs(entries) do
         entry.pairedWith = nil
         entry.engagement = nil
@@ -1168,18 +1116,24 @@ function REDGCIDISPATCHER:_OnEngagementEnd(ClusterKey, F1entry, F2entry)
                 self._pool[name] = nil
                 self:T(self.lid .. name .. " [AI] removed from pool")
             end)
-            -- Respawn: spawn new AI into same zone after delay
-            if self.RespawnEnabled and entry.zone then
-                local zone = entry.zone
-                self:ScheduleOnce(self.RespawnDelay, function()
-                    self:T(self.lid .. "Respawn: " .. self.RespawnCount ..
-                           "× AI → " .. zone:GetName())
-                    for i = 1, self.RespawnCount do
-                        self:_SpawnAI(zone)
-                    end
-                end)
+            if entry.zone and not respawn_zone then
+                respawn_zone = entry.zone
             end
         end
+    end
+
+    -- Respawn: spawn new AI into the same zone after delay.
+    -- Previously this ran per AI entry, so an AI pair respawned 2×RespawnCount fighters.
+    if self.RespawnEnabled and respawn_zone then
+        local zone = respawn_zone
+        self:ScheduleOnce(self.RespawnDelay, function()
+            if self:Is("Stopped") then return end
+            self:T(self.lid .. "Respawn: " .. self.RespawnCount ..
+                   "× AI → " .. zone:GetName())
+            for i = 1, self.RespawnCount do
+                self:_SpawnAI(zone)
+            end
+        end)
     end
 end
 
@@ -1298,9 +1252,11 @@ function REDGCIDISPATCHER:onafterStatus(From, Event, To)
                 self:T(self.lid .. "Neuer Cluster " .. key ..
                        " → INTEL_CONTACT gesendet")
             end
+            -- Count active engagements on this cluster (prefix match, so "C_1_P" does not match "C_12_P3")
             local active = 0
+            local prefix = key .. "_P"
             for ek in pairs(self._engagements) do
-                if string.find(ek, key, 1, true) then active = active + 1 end
+                if string.sub(ek, 1, #prefix) == prefix then active = active + 1 end
             end
 
             local needed  = math.ceil(size / REDGCIDISPATCHER.UNITS_PER_PAIR)
@@ -1316,17 +1272,21 @@ function REDGCIDISPATCHER:onafterStatus(From, Event, To)
 
                 if #available > 0 then
                     local idx, dispatched = 1, 0
+                    -- Engagement keys use a running counter: "active + n" could re-use the key of a
+                    -- still running engagement after an earlier one on the same cluster had ended.
                     while dispatched < to_send and idx + 1 <= #available do
+                        self._engagement_counter = self._engagement_counter + 1
                         self:_DispatchPair(
                             available[idx], available[idx+1],
-                            cluster, key .. "_P" .. (active + dispatched + 1))
+                            cluster, prefix .. self._engagement_counter)
                         idx        = idx + 2
                         dispatched = dispatched + 1
                     end
 
                     if dispatched == 0 and #available >= 1 and size <= 1 then
+                        self._engagement_counter = self._engagement_counter + 1
                         self:_DispatchPair(available[1], nil, cluster,
-                            key .. "_P" .. (active + 1))
+                            prefix .. self._engagement_counter)
                     end
                 end
             end

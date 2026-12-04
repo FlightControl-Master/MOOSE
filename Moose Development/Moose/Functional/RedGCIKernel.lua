@@ -11,9 +11,9 @@
 -- ### Author: **Applevangelist**
 --
 -- ===
--- @module Functional.REDGCI_KERNEL
+-- @module Functional.RedGCIKernel
 -- @image Func_RedGCI.png
--- @version 1.0.0
+-- @version 1.0.1
 
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -22,146 +22,23 @@
 
 
 ---
--- # RedGCI — Soviet GCI Doctrine & Player Guide
+-- # REDGCI_KERNEL — geometry and radio token functions for RedGCI
 --
--- ## Philosophy: Централизованное управление (Centralized Control)
--- 
--- The fundamental difference between Soviet and NATO GCI is **who makes the tactical decision**.
--- 
--- In NATO doctrine, the GCI controller provides situational awareness — bearing, range, altitude, aspect — and the pilot decides how to prosecute the intercept. The pilot is an autonomous tactician. GCI is an advisor.
--- 
--- In Soviet doctrine, the GCI controller **directs**. The pilot executes. The controller selects the intercept geometry, assigns the heading, manages the radar, calls weapons free, and coordinates multi-ship tactics. The pilot's job is to fly the numbers and shoot when told. This is not a flaw — it is the system working as designed. Soviet fighter pilots were trained to be precise executors of GCI instructions, not independent tacticians. The ground radar network (PVO) was the brain; the aircraft was the weapon.
--- 
--- RedGCI models this philosophy faithfully.
--- 
--- ---
--- 
--- ## What to Expect as a Player
--- 
--- ### You will not be asked what you want to do.
--- 
--- There are no "recommend a vector" calls, no "at your discretion" callouts. The controller tells you your heading, your altitude, and your task. Your acknowledgement is assumed.
--- 
--- ### The controller manages your radar.
--- 
--- You do not decide when to turn your radar on. The GCI will tell you when to switch on (`локатор` / `Radar on`). Before that call, you fly cold and silent. This preserves your emissions discipline and prevents the target from getting an early RWR spike.
--- 
--- ### Weapons free is a controlled event.
--- 
--- You do not engage until the controller clears you (`цель разрешена` / `WEAPONS FREE`). The controller determines when geometry, range, and aspect are favorable. Shooting early breaks the coordinated intercept and may compromise your wingman's attack.
--- 
--- ### Radio calls are short and military.
--- 
--- Soviet GCI brevity is terse by design. Expect calls like:
--- 
--- - `"Сокол, курс 170, высота 4500."` — vector, altitude
--- - `"Сокол, цель, пара, истребитель. Локатор."` — picture call on commit: count, type, radar on
--- - `"Сокол, захват. Дальность 20. Цель разрешена."` — lock confirmed, range, weapons free
--- - `"Сокол, молодец. Домой."` — good kill, RTB
--- 
--- There are no "BOGEY DOPE" requests, no "BRAA" calls, no "DECLARE" queries. The controller has already done that work. You fly the vector.
--- 
--- ---
--- 
--- ## State Flow — What the GCI is Doing Behind the Scenes
--- 
--- RedGCI manages a state machine that progresses through six phases. Understanding these phases helps you anticipate what call is coming next.
--- 
--- ```
--- VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → (SPLASH / ABORT / RTB)
--- ```
--- 
--- ### VECTOR
--- The controller has a track. You are being vectored onto an intercept geometry. Your radar is off. The controller is solving a collision course and updating your heading every tick. Altitude calls reflect the intercept geometry — you may be sent below the target (classic Soviet shoot-up doctrine for radar-limited types) or level/above (MiG-29/Su-27 lookdown geometry). Expect heading updates every 10–15 seconds.
--- 
--- **What you should do:** Fly the heading. Don't deviate. Don't turn your radar on yet. Speed is expected at 900kph TAS (depending on airframe)
--- 
--- ### COMMIT
--- Range has closed to approximately 30km. The controller calls the picture: count and type. Your radar comes on. You are now committed to the intercept — turning away is no longer the default option. The controller is building your radar geometry toward a lock.
--- 
--- **What you should do:** Activate your radar. Acquire the target. Do not fire yet.
--- 
--- ### RADAR_CONTACT
--- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable, weapons free follows immediately. If not — for example if aspect angle is unfavorable for a stern conversion — the controller holds fire and waits for better geometry.
--- 
--- **What you should do:** Maintain lock. Track the target. Wait for the weapons free call.
--- 
--- ### VISUAL
--- Range has closed to approximately 5km — visual conditions. Weapons free is automatic at this point. You are now in the merge envelope.
--- 
--- **What you should do:** Engage.
--- 
--- ### MERGE
--- Inside 2km. The GCI transitions to merge control: bearing to target, overshoot calls, separation instructions, reattack vectors. At this range the controller cannot see fine-grained geometry — merge calls are based on relative bearing and closure.
--- 
--- **What you should do:** Fight. Listen for overshoot, separation, and reattack calls.
--- 
--- ### SPLASH / ABORT / RTB
--- - `SPLASH` — kill confirmed, RTB
--- - `ABORT (THREAT)` — your RWR is spiked or a threat geometry has developed; break off immediately on the given heading
--- - `ABORT (BINGO)` — fuel state critical; break off and return
--- 
--- ---
--- 
--- ## Multi-Ship (2v2) Tactics (REDGCI2v2)
--- 
--- When two fighters are dispatched against a threat, the GCI selects a tactic automatically based on the tactical situation. The tactic is applied at COMMIT — until then, both fighters are vectored together toward the intercept midpoint.
--- 
---           | Tactic       | Description                                                                                                                                                    |   
---           |--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|   
---           | **PINCER**   | Classic bracket. F1 and F2 split left and right, attacking from opposite angles simultaneously. Forces the target to choose which threat to react to.          |   
---           | **HIGH-LOW** | Vertical split. One fighter attacks from below (radar up, clean sky background), one from above. Degrades the target's ability to acquire both simultaneously. |  
---           | **STAGGER**  | BVR timing offset. F1 fires first at long range, F2 follows 8–13km behind to engage a maneuvering or defending target.                                         |  
---           | **TRAIL**    | Close trail. F1 is the shooter, F2 is support — ready to engage if F1 overshoots or is defeated.                                                               |   
---           | **GIRAFFE**  | *(Historical — Iraq/Iran War, Mirage F1 vs F-14A)* F1 attacks at normal altitude, binding the AWG-9 radar. F2 flies nap-of-earth                               |    
---           |              |                         (300–600m AGL) using ground clutter to degrade radar detection, then pulls up and fires from close range.                              | 
--- 
--- During a tactic split, you may receive a heading that seems unusual — a large lateral offset or an unexpected altitude change. **Trust the vector.** The controller is positioning you for the tactic geometry. The merge point will bring you back onto the target.
--- 
--- ---
--- 
--- ## Dispatcher & CAP Flow (REDGCI_DISPATCHER)
--- 
--- When using the dispatcher layer, the full operational flow is:
--- 
--- ```
--- Spawn at homeplate
---     → Taxi and takeoff (template-controlled)   
---     → Transit to CAP zone   
---     → Orbit in assigned zone (radar cold, weapons safe)   
---         ↓ INTEL detects threat cluster   
---     → "Attention, radar contact. Pair, fighter, 45 kilometers." (all CAP fighters)   
---         ↓ Dispatcher assigns pair   
---     → "101 102, intercept. Pair, fighter." (dispatched pair)   
---     → VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → SPLASH   
---         ↓ Engagement complete   
---     → AI: RTB waypoint → land → despawn → respawn after delay   
---     → Human: "101, mission complete. RTB, refuel and rearm."   
---         ↓ After RespawnDelay   
---     → New AI pair spawns into same CAP zone   
--- ```
--- 
--- Human players are dispatched first when available. If a human and AI are both in the CAP pool, the human is always assigned to the next intercept. AI fills gaps. The dispatcher does not send a single fighter if a pair is available — pairing is always preferred.
--- 
--- ---
--- 
--- ## Key Differences from NATO GCI at a Glance
--- 
---           |                    | Soviet (RedGCI)                      |  NATO                              |   
---           |--------------------|--------------------------------------|------------------------------------|   
---           | Tactical decision  | Controller                           | Pilot                              |   
---           | Radar management   | Controller-commanded                 | Pilot-initiated                    |  
---           | Weapons free       | Controller-called                    | Pilot-discretion (after WF)        |   
---           | Heading calls      | Prescriptive                         | Advisory                           |   
---           | Brevity style      | Terse, military, positional          | Standardized (BRAA, DECLARE, etc.) |   
---           | Multi-ship tactics | Centrally planned, applied at COMMIT | Mutually briefed, pilot-executed   |   
---           | Pilot autonomy     | Low (by design)                      | High                               |   
--- 
--- **The Soviet system is not inferior** — it is optimized for a different kind of pilot and a different operational context. Mass interception of large NATO strike packages over defended Soviet airspace demanded centralized, efficient, high-throughput GCI control. RedGCI brings that experience to DCS.
--- 
+-- Stateless functions used by @{Functional.RedGCI#REDGCI} and @{Functional.RedGCI2v2#REDGCI2v2}:
+--
+--    * Intercept solution (collision course, lead pursuit fallback), aspect angle and closure rate.
+--    * Weapons free geometry (front or rear quarter, no beam shots).
+--    * 2v2 split geometry for the tactics.
+--    * Radio token strings for the intercept and merge state machines, e.g. "VECTOR|hdg=165|alt=4500|rng=40|delay=3.2".
+--
+-- Internally the kernel uses GCI coordinates (x = East, z = North); the *DCS() wrappers convert from and to
+-- DCS coordinates (x = North, z = East).
+--
+-- For the doctrine, the state flow, the tactics and the player guide see @{Functional.RedGCI}.
+--
 -- @field #REDGCI_KERNEL
 REDGCI_KERNEL = {}
-REDGCI_KERNEL.version = "1.0.0"
+REDGCI_KERNEL.version = "1.0.1"
 
 -- ─────────────────────────────────────────────────────────────
 --  Konstanten (aus gci_types.h)
@@ -177,7 +54,8 @@ REDGCI_KERNEL.C = {
     ALT_OFFSET_LOOKDOWN =    0.0,
     ASPECT_NOTCH_MIN    =   80.0,
     ASPECT_NOTCH_MAX    =  100.0,
-    ASPECT_REAR_ATTACK  =  120.0,
+    ASPECT_FRONT_MAX    =   60.0,  -- WF: front quarter (head-on shot) up to this aspect
+    ASPECT_REAR_ATTACK  =  120.0,  -- WF: rear quarter from this aspect; in between (beam) = hold fire
     MAX_TTI             =  600.0,
     TICK_INTERVAL       =   15.0,
     FUEL_BINGO          =    0.25,
@@ -217,6 +95,16 @@ end
 
 function REDGCI_KERNEL.randDelay(lo, hi)
     return lo + UTILS.LCGRandom() * (hi - lo)
+end
+
+--- Weapons free geometry: front quarter (head-on) or rear quarter. Beam aspect = hold fire
+-- (poor Pk, target in the Doppler notch / crossing).
+-- @param #number aspect Aspect angle in degrees (0 = nose-on, 180 = tail)
+-- @return #boolean
+function REDGCI_KERNEL.aspectAllowsWF(aspect)
+    local C = REDGCI_KERNEL.C
+    aspect = aspect or 0
+    return aspect <= C.ASPECT_FRONT_MAX or aspect >= C.ASPECT_REAR_ATTACK
 end
 
 -- ─────────────────────────────────────────────────────────────
@@ -344,8 +232,9 @@ function REDGCI_KERNEL.computeIntercept(fighter, target)
     }
     local closure         = REDGCI_KERNEL.closureRate(fighter, target)
     local projected_range = sol.range - closure * C.TICK_INTERVAL
-    sol.weapons_free = (sol.range < C.WF_RANGE_MAX) or
-                       (closure > 0.0 and projected_range < C.WF_RANGE_MAX)
+    sol.weapons_free = ((sol.range < C.WF_RANGE_MAX) or
+                        (closure > 0.0 and projected_range < C.WF_RANGE_MAX))
+                       and REDGCI_KERNEL.aspectAllowsWF(sol.aspect_angle)
     local ok, hdg, tti, ip = REDGCI_KERNEL._solveCollision(fighter, target)
     if ok then
         sol.heading_deg       = hdg
@@ -421,11 +310,8 @@ function REDGCI_KERNEL.computeSplit(f1, f2, tgt, tactic, variation)
         if pt.y < 300.0 then pt.y = 300.0 end
     end
     
-    local function clamp_alt_noe(pt)
-      if pt.y < 150.0 then pt.y = 150.0 end
-    end
-    
-    -- GIRAFFE F2 fliegt NOE — separater clamp mit niedrigerer Mindesthöhe
+    -- GIRAFFE F2 fliegt NOE — separater clamp mit niedrigerer Mindesthöhe.
+    -- REDGCI:_PushWaypoint() enforces an additional 300 m terrain clearance.
     local function clamp_alt_noe(pt)
         if pt.y < 150.0 then pt.y = 150.0 end
     end
@@ -482,8 +368,9 @@ function REDGCI_KERNEL.computeSplit(f1, f2, tgt, tactic, variation)
         --  Look-Down-Fähigkeit bei sehr tiefen Zielen über unebenen Terrain
         --  (Zagros-Berge, Khuzestan-Ebene) erhöhte Clutter-Probleme.
         --
-        --  Höhen: neutral (0.0) — Lua addiert AltOffset + terrain-awareness.
-        --  Mindesthöhe 300m MSL wird am Ende geclampt.
+        --  Höhen: F2 absolut (absolute_alt=true, kein AltOffset).
+        --  Mindesthöhe 150m MSL wird am Ende geclampt; REDGCI:_PushWaypoint()
+        --  hebt zusätzlich auf mindestens 300m über Grund an.
  
         local noe_alt   = 300.0 + variation * 300.0    -- 300-600m MSL (Nap-of-Earth)
         local side_off  = 8000.0 + variation * 4000.0  -- 8-12km seitlich (aus AWG-9 Sektor)
@@ -539,9 +426,10 @@ end
 --
 --  ctx/prev Felder: state, prev_state, ticks_in_state, range,
 --    aspect_angle, closure_rate, altitude_delta, fuel_fraction
+--  prev Felder: state, last_heading, last_alt, weapons_free
 --  sol Felder: heading_deg, time_to_intercept, target_alt,
 --    range, aspect_angle, weapons_free
---  Rückgabe: { token_str, delay_sec, weapons_free, silence }
+--  Rückgabe: { token_str, delay_sec, weapons_free, wf_called, silence, priority }
 -- ─────────────────────────────────────────────────────────────
 
 function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
@@ -550,7 +438,10 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
         token_str    = "",
         delay_sec    = REDGCI_KERNEL.clamp(
             REDGCI_KERNEL.randDelay(C.DELAY_MIN, C.DELAY_MAX), 3.0, 8.0),
-        weapons_free = sol.weapons_free,
+        -- WF is only ever given from RADAR_CONTACT/VISUAL on (never during VECTOR/COMMIT),
+        -- and once given it stays (prev.weapons_free).
+        weapons_free = false,
+        wf_called    = false,  -- true if token_str itself contains the WEAPONS FREE call
         silence      = false,
         priority     = 50,
     }
@@ -580,8 +471,15 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
                     hdg_i, alt_i, rng_km, delay)
             end
         else
-            local hdg_delta = math.abs((sol.heading_deg or 0) - (ctx.aspect_angle or 0))
-            if hdg_delta < 5.0 and ticks > 3 then
+            -- Only repeat the vector when heading (>=5°) or altitude (>=500 m) changed
+            -- versus the last vector actually sent (prev.last_heading/prev.last_alt),
+            -- plus a periodic refresh every 6 ticks.
+            local hdg_delta = 360.0
+            if prev.last_heading then
+                hdg_delta = math.abs(((sol.heading_deg or 0) - prev.last_heading + 540.0) % 360.0 - 180.0)
+            end
+            local alt_delta = prev.last_alt and math.abs(alt_i - prev.last_alt) or 0
+            if hdg_delta < 5.0 and alt_delta < 500 and ticks % 6 ~= 0 then
                 tx.silence = true
             else
                 emit("VECTOR|hdg=%d|alt=%d|rng=%d|delay=%.1f",
@@ -610,24 +508,29 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
                 tx.priority = 100
                 emit("RADAR_LOCK_WF|rng=%d|delay=%.1f", rng_km, delay)
                 tx.weapons_free = true
+                tx.wf_called    = true
             else
                 emit("RADAR_LOCK_HOLD|rng=%d|delay=%.1f", rng_km, delay)
             end
-        elseif not sol.weapons_free
-            and (ctx.range or 0)        < C.WF_RANGE_MAX
-            and (ctx.aspect_angle or 0) > C.ASPECT_REAR_ATTACK
-            and prev_state              == "RADAR_CONTACT" then
-            emit("RADAR_WF_NOW|rng=%d|delay=%.1f", rng_km, delay)
-            tx.priority = 100
+        elseif prev.weapons_free then
+            -- already cleared
             tx.weapons_free = true
+            tx.silence      = true
+        elseif sol.weapons_free then
+            -- held so far, geometry/range now favourable
+            emit("RADAR_WF_NOW|rng=%d|delay=%.1f", rng_km, delay)
+            tx.priority     = 100
+            tx.weapons_free = true
+            tx.wf_called    = true
         else
             tx.silence = true
         end
 
     elseif state == "VISUAL" then
+        tx.weapons_free = true
         if prev_state ~= "VISUAL" then
             emit("VISUAL_CONFIRM|rng=%d|delay=%.1f", rng_km, delay)
-            tx.weapons_free = true
+            tx.wf_called = true
         else
             tx.silence = true
         end
@@ -643,8 +546,12 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
         end
 
     elseif state == "ABORT" then
+        -- sol.heading_deg is expected to be the egress/RTB heading here (set by REDGCI).
         tx.delay_sec = 1.5
-        if (ctx.fuel_fraction or 1.0) < C.FUEL_BINGO then
+        tx.priority  = 100
+        if prev_state == "ABORT" then
+            tx.silence = true
+        elseif (ctx.fuel_fraction or 1.0) < C.FUEL_BINGO then
             emit("ABORT_BINGO|hdg=%d|delay=1.5", hdg_i)
         else
             emit("ABORT_THREAT|hdg=%d|delay=1.5", hdg_i)
@@ -674,6 +581,10 @@ function REDGCI_KERNEL.mergeTransition(ctx, prev)
     local brg = ctx.bearing_to_target or 0
     if brg > 100.0 and brg < 260.0 and (ctx.range or 0) < 5000.0 then
         return "OVERSHOOT"
+    end
+    -- Target back in front (or opened beyond 5 km) after an overshoot → reattack
+    if ctx.phase == "OVERSHOOT" then
+        return "REATTACK"
     end
     if ctx.phase == "SEPARATION" and (ctx.pass_count or 0) < 3 then
         return "REATTACK"
@@ -715,18 +626,29 @@ function REDGCI_KERNEL.buildMergeTransmission(ctx, prev)
     end
 
     if phase == "ENTRY" then
-        tx.priority = 100
-        emit("MERGE_ENTRY|brg=%d|dir_rl=%s|delay=%.1f", brg, dir_rl, delay)
+        -- Called once on merge entry, then silent until the phase changes
+        if ticks == 0 then
+            tx.priority = 100
+            emit("MERGE_ENTRY|brg=%d|dir_rl=%s|delay=%.1f", brg, dir_rl, delay)
+        else
+            tx.silence = true
+        end
 
     elseif phase == "OVERSHOOT" then
-        emit("MERGE_OVERSHOOT|brg=%d|dir_rl=%s|alt_rel=%s|delay=%.1f",
-            brg, dir_rl, alt_rel, delay)
+        if ticks % 3 == 0 then
+            emit("MERGE_OVERSHOOT|brg=%d|dir_rl=%s|alt_rel=%s|delay=%.1f",
+                brg, dir_rl, alt_rel, delay)
+        else
+            tx.silence = true
+        end
 
     elseif phase == "SEPARATION" then
         if (ctx.pass_count or 0) < 3 then
             emit("MERGE_REATTACK|brg=%d|rng=%d|delay=%.1f", brg, rng_km, delay)
         else
-            emit("ABORT_THREAT|hdg=%d|delay=%.1f", brg, delay)
+            -- Pass limit reached: disengage ("separate, climb and reset").
+            -- brg is a relative bearing, so it must not be sent as a course.
+            emit("MERGE_SEPARATION|rng=%d|delay=%.1f", rng_km, delay)
         end
 
     elseif phase == "REATTACK" then

@@ -20,6 +20,13 @@
 -- @module Functional.RedGCI
 -- @image Func_RedGCI.png
 
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+--- REDGCI class
+-- @type REDGCI
+-- @field #string ClassName
+-- @field #string version
+-- @extends Core.Fsm#FSM
+
 ---
 -- # RedGCI — Soviet GCI Doctrine & Player Guide
 --
@@ -89,8 +96,9 @@
 -- **What you should do:** Activate your radar. Acquire the target. Do not fire yet.
 -- 
 -- ### RADAR_CONTACT
--- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable, weapons free follows immediately. If not — for example 
--- if aspect angle is unfavorable for a stern conversion — the controller holds fire and waits for better geometry.
+-- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable (inside ~25km, target in the front quarter
+-- or rear quarter), weapons free follows immediately. If not — for example the target is beaming (aspect 60–120°) — the controller holds fire and calls weapons free
+-- as soon as the geometry improves.
 -- 
 -- **What you should do:** Maintain lock. Track the target. Wait for the weapons free call.
 -- 
@@ -109,19 +117,20 @@
 -- - `SPLASH` — kill confirmed, RTB
 -- - `ABORT (THREAT)` — your RWR is spiked or a threat geometry has developed; break off immediately on the given heading
 -- - `ABORT (BINGO)` — fuel state critical; break off and return
--- 
+-- - `TARGET ESCAPED` — the target keeps opening (about 3 minutes) or is out of pursuit range; RTB
+--
 -- ---
 -- 
 -- ## Multi-Ship (2v2) Tactics (REDGCI2v2)
 -- 
--- When two fighters are dispatched against a threat, the GCI selects a tactic automatically based on the tactical situation. The tactic is applied at COMMIT — until then, both 
--- fighters are vectored together toward the intercept midpoint.
+-- When two fighters are dispatched against a threat, the GCI selects a tactic automatically based on the tactical situation. The tactic is applied about 60km out, before COMMIT — until
+-- then, both fighters are vectored toward the intercept.
 -- 
 --           | Tactic       | Description                                                                                                                                                    |   
 --           |--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|   
 --           | **PINCER**   | Classic bracket. F1 and F2 split left and right, attacking from opposite angles simultaneously. Forces the target to choose which threat to react to.          |   
 --           | **HIGH-LOW** | Vertical split. One fighter attacks from below (radar up, clean sky background), one from above. Degrades the target's ability to acquire both simultaneously. |  
---           | **STAGGER**  | BVR timing offset. F1 fires first at long range, F2 follows 8–13km behind to engage a maneuvering or defending target.                                         |  
+--           | **STAGGER**  | BVR timing offset. F1 fires first at long range, F2 follows 8–11km behind to engage a maneuvering or defending target.                                 |  
 --           | **TRAIL**    | Close trail. F1 is the shooter, F2 is support — ready to engage if F1 overshoots or is defeated.                                                               |   
 --           | **GIRAFFE**  | *(Historical — Iraq/Iran War, Mirage F1 vs F-14A)* F1 attacks at normal altitude, binding the AWG-9 radar. F2 flies nap-of-earth                               |    
 --           |              |                         (300–600m AGL) using ground clutter to degrade radar detection, then pulls up and fires from close range.                              | 
@@ -131,7 +140,7 @@
 -- 
 -- ---
 -- 
--- ## Dispatcher & CAP Flow (REDGCI_DISPATCHER)
+-- ## Dispatcher & CAP Flow (REDGCIDISPATCHER)
 -- 
 -- When using the dispatcher layer, the full operational flow is:
 -- 
@@ -143,8 +152,9 @@
 --         ↓ INTEL detects threat cluster   
 --     → "Attention, radar contact. Two, fighter, 45 kilometers." (all CAP fighters)   
 --         ↓ Dispatcher assigns pair   
---     → "101 102, intercept. Pair, fighter." (dispatched pair)   
---     → VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → SPLASH   
+--     → "101 102, intercept. Pair, fighter." (dispatched pair)
+--     → "101, switch to channel 1 for GCI." / "102, ... channel 2 ..." (on the dispatcher frequency)
+--     → VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → SPLASH (or TARGET ESCAPED / ABORT)
 --         ↓ Engagement complete   
 --     → AI: RTB waypoint → land → despawn → respawn after delay   
 --     → Human: "101, mission complete. RTB, refuel and rearm."   
@@ -166,12 +176,29 @@
 --           | Weapons free       | Controller-called                    | Pilot-discretion (after WF)        |   
 --           | Heading calls      | Prescriptive                         | Advisory                           |   
 --           | Brevity style      | Terse, military, positional          | Standardized (BRAA, DECLARE, etc.) |   
---           | Multi-ship tactics | Centrally planned, applied at COMMIT | Mutually briefed, pilot-executed   |   
+--           | Multi-ship tactics | Centrally planned, applied pre-COMMIT| Mutually briefed, pilot-executed   |
 --           | Pilot autonomy     | Low (by design)                      | High                               |   
 -- 
 -- **The Soviet system is not inferior** — it is optimized for a different kind of pilot and a different operational context. Mass interception of large NATO strike packages over defended 
 -- Soviet airspace demanded centralized, efficient, high-throughput GCI control. RedGCI brings that experience to DCS.
--- 
+--
+-- ---
+--
+-- ## Usage (single fighter)
+--
+--      local gci = REDGCI:New("MiG-21 Interceptor", "B-52 Strike", "Sokol 1", coalition.side.RED)
+--      gci:SetLocale("en")                          -- "ru" (default), "de", "en"
+--      gci:SetAIMode(true, AIRBASE.Caucasus.Mozdok) -- AI: waypoints, radar and ROE are controlled; home plate for RTB
+--      gci:SetSRS(nil, 125, radio.modulation.AM)    -- GCI frequency
+--      gci:SetAltOffset(-700)                       -- shoot-up from below (MiG-21); 0 for look-down types
+--      gci:Start()
+--
+-- Instead of a fixed target group, an @{Ops.Intel#INTEL} can be the target source (highest threat aircraft contact):
+--
+--      gci:SetIntelSource(myIntel)
+--
+-- See @{Functional.RedGCI2v2} for two-ship flights and @{Functional.RedGCIDispatcher} for the full CAP/dispatch layer.
+--
 -- @field #REDGCI
 REDGCI = {}
 
@@ -179,7 +206,7 @@ REDGCI = {}
 REDGCI.ClassName = "REDGCI"
 
 --- Version
-REDGCI.version = "2.0.0"
+REDGCI.version = "2.0.1"
 
 --- Waypoint lookahead: WP is clamped to this factor × speed × tick_interval (minimum 15 km)
 -- @field #number WP_DISTANCE_FACTOR
@@ -232,6 +259,7 @@ REDGCI.Messages = {
         MERGE_REATTACK      = "{CALLSIGN}, reattack. Target {DIR_RL}.",
         MERGE_LOST          = "{CALLSIGN}, blind. Heading {HDG}.",
         MERGE_SPLASH        = "{CALLSIGN}, good kill. RTB.",
+        TARGET_ESCAPED      = "{CALLSIGN}, target escaped. RTB.",
         RADAR_ON            = "{CALLSIGN}, radar on.",
         WEAPONS_FREE        = "{CALLSIGN}, WEAPONS FREE.",
         RADIO_SWITCH_CHANNEL = "{CALLSIGN}, switch to channel {CHNL} for GCI.",
@@ -265,6 +293,7 @@ REDGCI.Messages = {
         MERGE_REATTACK      = "{CALLSIGN}, neu angreifen. Ziel {DIR_RL}.",
         MERGE_LOST          = "{CALLSIGN}, BLIND. Kurs {HDG}.",
         MERGE_SPLASH        = "{CALLSIGN}, Treffer. Heimkurs.",
+        TARGET_ESCAPED      = "{CALLSIGN}, Ziel entkommen. Heimkurs.",
         RADAR_ON            = "{CALLSIGN}, Radar an.",
         WEAPONS_FREE        = "{CALLSIGN}, Feuer frei.",
         RADIO_SWITCH_CHANNEL = "{CALLSIGN}, umschalten auf Kanal {CHNL} für Anweisungen.",
@@ -298,6 +327,7 @@ REDGCI.Messages = {
         MERGE_REATTACK      = "{CALLSIGN}, повтори. Цель {DIR_RL}.",
         MERGE_LOST          = "{CALLSIGN}, потеря. Курс {HDG}.",
         MERGE_SPLASH        = "{CALLSIGN}, молодец. Домой.",
+        TARGET_ESCAPED      = "{CALLSIGN}, цель ушла. Домой.",
         RADAR_ON            = "{CALLSIGN}, локатор.",
         WEAPONS_FREE        = "{CALLSIGN}, цель разрешена.",
         RADIO_SWITCH_CHANNEL = "{CALLSIGN}, переключись на канал {CHNL} для указаний.",
@@ -388,12 +418,18 @@ function REDGCI:New(FighterGroupName, TargetGroupName, Callsign, Coalition)
     self.Debug                = false
     self.WFRange              = 20000  -- metres: AI weapons-free range (C kernel wf=false workaround)
     self.AltOffset            = -700   -- metres relative to target altitude for intercept waypoint.
+                                       -- Negative = below target (Shootup geometry, classic Soviet doctrine
+                                       -- for radar-limited types like MiG-21/early MiG-23).
+                                       -- Zero or positive = Lookdown/Shoot-Down geometry (MiG-29, Su-27).
+                                       -- Use SetAltOffset() to override.
+    self.InterceptSpeed       = 900    -- km/h TAS: minimum AI speed during VECTOR/COMMIT. Use SetInterceptSpeed() to override.
     self.ContactLostTimeout   = 3      -- ticks without contact before declaring target gone
-    self._contact_lost_ticks  = 0     -- internal counter
-                                   -- Negative = below target (Shootup geometry, classic Soviet doctrine
-                                   -- for radar-limited types like MiG-21/early MiG-23).
-                                   -- Zero or positive = Lookdown/Shoot-Down geometry (MiG-29, Su-27).
-                                   -- Use SetAltOffset() to override.
+    self._contact_lost_ticks  = 0      -- internal counter
+    self.MaxPursuitRange      = 150000 -- metres: beyond this range with opening closure the target counts as escaped
+    self.EscapeTicks          = 18     -- consecutive ticks with opening closure before the target counts as escaped
+    self._opening_ticks       = 0      -- internal counter
+    self.ChannelCallFreq      = nil    -- MHz: frequency the "switch to channel X" call goes out on (nil = no call)
+    self.ChannelCallMod       = nil    -- modulation for the channel call (nil = SRSMod)
     self._target_count        = 1
     self._target_type         = "FIGHTER"
 
@@ -422,8 +458,12 @@ function REDGCI:New(FighterGroupName, TargetGroupName, Callsign, Coalition)
     self._srs_queue   = nil
     self._gettext     = nil
     self._wp_override = nil   -- { x, z, y, ticks } set by REDGCI2v2 for tactic geometry
-    self._missilerangeflag = 2  -- 1, HALF_WAY_RMAX_NEZ = 2, TARGET_THREAT_EST = 3, RANDOM_RANGE = 4. Defaults to 2.
-    
+    self._missilerangeflag = 2  -- MAX_RANGE = 0, NEZ_RANGE = 1, HALF_WAY_RMAX_NEZ = 2, TARGET_THREAT_EST = 3, RANDOM_RANGE = 4. Defaults to 2.
+    self._wf_requested = false  -- weapons free requested by the GCI logic
+    self._wf_applied   = false  -- weapons free actually set on the group (may be blocked by _wf_gate)
+    self._last_vector_hdg = nil -- last VECTOR heading actually transmitted
+    self._last_vector_alt = nil -- last VECTOR altitude actually transmitted
+
     -- FSM state tracking for REDGCI_KERNEL (no C DLL needed)
     self._ticks_in_state    = 0
     self._merge_phase       = "ENTRY"
@@ -610,9 +650,10 @@ function REDGCI:SetTxRepeatInterval(Seconds)
 end
 
 --- Set the AI weapons-free range threshold in metres.
--- Weapons free is declared when the C kernel wf flag is true OR (AI mode AND
--- state is RADAR_CONTACT AND range <= WFRange). Set to 0 to disable the
--- Lua-side override and rely solely on the C kernel.
+-- Weapons free is only given from RADAR_CONTACT on, and only outside beam aspect
+-- (aspect <= 60° head-on or >= 120° rear quarter, see REDGCI_KERNEL.aspectAllowsWF).
+-- Range condition: kernel WF range (25 km) OR (AI mode AND range <= WFRange).
+-- Set to 0 to disable the Lua-side override and rely solely on the kernel.
 -- @param #REDGCI self
 -- @param #number Meters  Default 20000
 -- @return #REDGCI self
@@ -652,6 +693,43 @@ end
 -- @return #REDGCI self
 function REDGCI:SetAltOffset(Meters)
     self.AltOffset = Meters or -700
+    return self
+end
+
+--- Set the minimum true airspeed the AI is ordered to fly during VECTOR and COMMIT.
+-- If the fighter is already faster, its current speed is kept.
+-- @param #REDGCI self
+-- @param #number Kmph Speed in km/h TAS (default 900).
+-- @return #REDGCI self
+function REDGCI:SetInterceptSpeed(Kmph)
+    self.InterceptSpeed = Kmph or 900
+    return self
+end
+
+--- Set when a target counts as escaped. The GCI then calls "target escaped", sends the AI home and stops.
+-- Escaped = closure has been opening (< -10 m/s) for OpeningTicks consecutive ticks,
+-- or range > MaxRange while opening. Not checked once in MERGE.
+-- @param #REDGCI self
+-- @param #number MaxRange     Metres (default 150000).
+-- @param #number OpeningTicks Ticks (default 18, i.e. 3 minutes at 10 s ticks).
+-- @return #REDGCI self
+function REDGCI:SetEscapeCriteria(MaxRange, OpeningTicks)
+    self.MaxPursuitRange = MaxRange or 150000
+    self.EscapeTicks     = OpeningTicks or 18
+    return self
+end
+
+--- Set the frequency on which the GCI announces its channel ("switch to channel X for GCI") at start.
+-- This must be a frequency the pilot is already monitoring (e.g. the dispatcher frequency) -
+-- announcing it on the GCI frequency itself is pointless. If not set, no channel call is made.
+-- The channel number is looked up in the radio channel list (see SetRadioChannelList).
+-- @param #REDGCI self
+-- @param #number Frequency  MHz, e.g. 251
+-- @param #number Modulation (Optional) radio.modulation.AM or FM, defaults to the GCI modulation.
+-- @return #REDGCI self
+function REDGCI:SetChannelCallFrequency(Frequency, Modulation)
+    self.ChannelCallFreq = Frequency
+    self.ChannelCallMod  = Modulation
     return self
 end
 
@@ -723,7 +801,14 @@ function REDGCI:Reset()
     self._last_tx            = { text="", time=0 }
     self._contact_lost_ticks = 0
     self._wp_override = nil   -- { x, z, y, ticks } set by REDGCI2v2 for tactic geometry
-    RedGCI.reset(self.Callsign)
+    self._ticks_in_state     = 0
+    self._opening_ticks      = 0
+    self._merge_phase        = "ENTRY"
+    self._merge_phase_prev   = "ENTRY"
+    self._merge_ticks        = 0
+    self._merge_pass_count   = 0
+    self._last_vector_hdg    = nil
+    self._last_vector_alt    = nil
     self:_SetRadar(false)
     self:_SetWeaponsFree(false)
     self:T(self.lid .. "Reset.")
@@ -786,7 +871,7 @@ function REDGCI:_InitSRS()
         if self.SRSProvider then
             self._pilot_msrs:SetProvider(self.SRSProvider)
         end
-        if self.SRSSpeaker then
+        if self.PilotSRSSpeaker then
             self._pilot_msrs:SetSpeakerPiper(self.PilotSRSSpeaker)
         end
         if self.translateEnabled == true then 
@@ -832,8 +917,8 @@ end
 -- Output: { key="VECTOR", hdg=165, alt=4500, tti_m=8, wf=false }
 -- @param #REDGCI self
 function REDGCI:_ParseTokens(TokenStr)
-  self:T("_ParseTokens "..TokenStr)
     if not TokenStr or TokenStr == "" then return nil end
+    self:T("_ParseTokens "..TokenStr)
     local parts = {}
     for part in string.gmatch(TokenStr, "[^|]+") do
         parts[#parts + 1] = part
@@ -849,7 +934,9 @@ function REDGCI:_ParseTokens(TokenStr)
             end
         end
     end
-    UTILS.PrintTableToLog(result)
+    if self.Debug then
+        UTILS.PrintTableToLog(result)
+    end
     return result
 end
 
@@ -940,10 +1027,25 @@ function REDGCI:_DirToken(Key)
     return t[Key] or Key
 end
 
---- [INTERNAL] Derive "left"/"right" turn instruction from aspect angle.
+--- [INTERNAL] Relative bearing from the fighter's velocity vector to the target.
+-- DCS coordinates: x = North, z = East. Result is clockwise, 0 = ahead, 90 = right.
 -- @param #REDGCI self
-function REDGCI:_DeriveDirLR(AspectAngle)
-    return (AspectAngle > 5.0) and "right" or "left"
+-- @param #table Fighter  unit data
+-- @param #table Target   unit data
+-- @return #number Relative bearing in degrees [0,360)
+function REDGCI:_RelBearing(Fighter, Target)
+    local f_hdg  = math.atan2(Fighter.vz or 0, Fighter.vx or 0)
+    local to_tgt = math.atan2(Target.z - Fighter.z, Target.x - Fighter.x)
+    return math.deg(to_tgt - f_hdg) % 360
+end
+
+--- [INTERNAL] Derive "left"/"right" turn instruction: turn towards the side the target is on.
+-- @param #REDGCI self
+-- @param #table Fighter  unit data
+-- @param #table Target   unit data
+-- @return #string "left" or "right"
+function REDGCI:_DeriveDirLR(Fighter, Target)
+    return (self:_RelBearing(Fighter, Target) < 180) and "right" or "left"
 end
 
 --- [INTERNAL] Derive target position relative to fighter ("ahead"/"behind"/"left"/"right").
@@ -952,11 +1054,7 @@ end
 -- @param #table Target   unit data
 -- @return #string
 function REDGCI:_DeriveDirRL(Fighter, Target)
-    local dx     = Target.x - Fighter.x
-    local dz     = Target.z - Fighter.z
-    local f_hdg  = math.atan2(Fighter.vx, Fighter.vz)
-    local to_tgt = math.atan2(dx, dz)
-    local rel    = math.deg(to_tgt - f_hdg) % 360
+    local rel    = self:_RelBearing(Fighter, Target)
     if     rel < 45  or rel > 315 then return "ahead"
     elseif rel < 135              then return "right"
     elseif rel < 225              then return "behind"
@@ -970,7 +1068,9 @@ end
 -- @param #string DirLR      "left"/"right" for manoeuvre cues
 -- @param #string DirRL      "ahead"/"behind"/"left"/"right" for target position
 -- @param #number Priority
-function REDGCI:_Transmit(TokenStr, DirLR, DirRL, Priority)
+-- @param #number Frequency  (Optional) MHz, transmit on this frequency instead of the GCI frequency
+-- @param #number Modulation (Optional) modulation for Frequency
+function REDGCI:_Transmit(TokenStr, DirLR, DirRL, Priority, Frequency, Modulation)
     local tok = self:_ParseTokens(TokenStr)
     if not tok then
         self:_Log("_Transmit: empty token string")
@@ -1029,10 +1129,11 @@ function REDGCI:_Transmit(TokenStr, DirLR, DirRL, Priority)
             self._msrs,       -- MSRS instance
             delay,            -- start delay
             2,                -- interval
-            {GROUP:FindByName(RedGCI.FIGHTER_GROUP)},            -- Subgroups (Subtitle)
+            {GROUP:FindByName(self.FighterGroupName)},            -- Subgroups (Subtitle)
             text,             -- subtitle
             self.SubtitleTime,-- subtitle duration
-            nil, nil,         -- channel/mod (from msrs)
+            Frequency,        -- frequency (nil = from msrs)
+            Frequency and (Modulation or self.SRSMod) or nil, -- modulation
             nil, nil, nil,    -- gender/culture/voice (from msrs)
             nil,              -- volume
             "GCI",            -- label
@@ -1108,22 +1209,24 @@ end
 -- @param #number wx       DCS x coord (North)
 -- @param #number wz       DCS z coord (East)
 -- @param #number wy       altitude MSL metres
--- @param #number SpeedMps airspeed in m/s
+-- @param #number SpeedMps true airspeed in m/s (measured unit speed is already TAS, so no IAS→TAS conversion)
 -- @param #boolean LandHome  true = set waypoint type to LAND at HomeBase
 function REDGCI:_PushWaypoint(wx, wz, wy, SpeedMps, LandHome)
     if not self.IsAIPlane then return end
 
     local grp = GROUP:FindByName(self.FighterGroupName)
-    if not grp then return end
+    if not grp or not grp:IsAlive() then return end
 
     -- Terrain floor + 300 m minimum clearance
     local terrain_floor = land.getHeight({ x=wx, y=wz }) + 300
     local safe_alt      = math.max(wy, terrain_floor)
     local kmph          = UTILS.MpsToKmph(SpeedMps)
-    local speed_tas = UTILS.IasToTas(kmph,math.max(wy, safe_alt))
-    
+    -- NOTE: SpeedMps comes from unit velocity (TAS). Converting it again via IasToTas
+    -- fed back every tick and made the AI accelerate continuously.
+    local speed_tas     = kmph
+
     local tsk = grp:TaskAerobatics()
-    tsk = grp:TaskAerobaticsStraightFlight(tsk,1,math.max(wy, safe_alt),speed_tas,UseSmoke,StartImmediately,10)
+    tsk = grp:TaskAerobaticsStraightFlight(tsk, 1, safe_alt, speed_tas, false, false, 10)
     
     local startpoint = grp:GetCoordinate()
     local wp0 = startpoint:WaypointAir(
@@ -1148,7 +1251,7 @@ function REDGCI:_PushWaypoint(wx, wz, wy, SpeedMps, LandHome)
             COORDINATE.WaypointAltType.BARO,
             COORDINATE.WaypointType.TurningPoint,
             COORDINATE.WaypointAction.FlyoverPoint,
-            speed_tas, true, nil, tsk, "VECTOR")
+            speed_tas, true, nil, { tsk }, "VECTOR")  -- DCSTasks must be a list of tasks
     end
 
     grp:Route({ wp0, wp1 }, 2)
@@ -1162,8 +1265,10 @@ end
 -- @param #REDGCI self
 -- @param #number ip_x  Normal intercept x (DCS North, AltOffset already applied)
 -- @param #number ip_z  Normal intercept z (DCS East)
--- @param #number ip_y  Normal intercept altitude
+-- @param #number ip_y  Normal intercept altitude (AltOffset already applied)
 -- @return #number tx, tz, ty
+-- @return #boolean absolute_alt (override altitude is absolute, e.g. GIRAFFE NOE)
+-- @return #boolean overridden (true if a tactic override point was returned)
 function REDGCI:_ResolveTarget(ip_x, ip_z, ip_y)
     local ov = self._wp_override
     if ov and ov.ticks > 0 then
@@ -1175,9 +1280,9 @@ function REDGCI:_ResolveTarget(ip_x, ip_z, ip_y)
             self._wp_override = nil
             self:_Log("Override expired — resuming normal intercept")
         end
-        return ov.x, ov.z, ov.y, ov.absolute_alt
+        return ov.x, ov.z, ov.y, ov.absolute_alt, true
     end
-    return ip_x, ip_z, ip_y, false
+    return ip_x, ip_z, ip_y, false, false
 end
 
 --- [INTERNAL] Clamp an intercept point to max_dist from the fighter.
@@ -1247,13 +1352,16 @@ function REDGCI:_SetWeaponsFree(On,Delay)
       self:ScheduleOnce(Delay,REDGCI._SetWeaponsFree,self,On)
       return
     end
-    -- Externer Gate-Check — REDGCI2v2 kann das überschreiben
+    self._wf_requested = (On == true)
+    -- Externer Gate-Check — REDGCI2v2 kann das überschreiben.
+    -- If blocked, onafterStatus retries every tick while _wf_requested is set.
     if On and self._wf_gate and not self._wf_gate(self) then
         self:_Log("WF geblockt — Gate nicht offen")
         return
     end
     local grp = GROUP:FindByName(self.FighterGroupName)
-    if not grp then return end
+    if not grp or not grp:IsAlive() then return end
+    self._wf_applied = (On == true)
     if On == true then
       --grp:SetOptionRadarUsingForContinousSearch()
       grp:OptionROEWeaponFree()
@@ -1274,7 +1382,7 @@ end
 --- [INTERNAL] Register F10 coalition menu entries.
 -- @param #REDGCI self
 function REDGCI:_SetupF10Menu()
-    local root = missionCommands.addSubMenuForCoalition(self.Coalition, "GCI")
+    local root = missionCommands.addSubMenuForCoalition(self.Coalition, "GCI " .. tostring(self.Callsign))
 
     missionCommands.addCommandForCoalition(self.Coalition, "Radar Lock", root,
         function()
@@ -1360,6 +1468,7 @@ end
 -- @param #table FighterData  Fighter unit data (for proximity tie-break).
 -- @return #table or nil
 function REDGCI:_GetTargetFromIntel(FighterData)
+    if not FighterData then return nil end
     if not self.Intel or not self.Intel:Is("Running") then return nil end
 
     local contacts = self.Intel:GetContactTable()
@@ -1370,30 +1479,25 @@ function REDGCI:_GetTargetFromIntel(FighterData)
 
     for _, contact in pairs(contacts) do --#INTEL.Contact
 
-        -- Aircraft contacts only
-        if contact.ctype == INTEL.Ctype.AIRCRAFT then
+        -- Aircraft contacts only, optional name filter, valid position required
+        local passfilter = (not self.IntelTargetFilter) or
+            (string.find(contact.groupname or "", self.IntelTargetFilter, 1, true) ~= nil)
 
-        -- Optional name filter
-        if self.IntelTargetFilter and
-           not string.find(contact.groupname, self.IntelTargetFilter, 1, true) then
-           -- goto continue
+        if contact.ctype == INTEL.Ctype.AIRCRAFT and passfilter and contact.position then
+
+            local pos = contact.position
+            local dx  = pos.x - FighterData.x
+            local dz  = pos.z - FighterData.z
+            local rng = math.sqrt(dx * dx + dz * dz)
+
+            -- Score: threat level primary; range as tie-break (closer = higher)
+            local score = (contact.threatlevel or 0) * 100000 - rng
+
+            if score > bestScore then
+                bestScore = score
+                best = contact
+            end
         end
-
-        if not contact.position then end --goto continue end
-
-        local pos = contact.position
-        local dx  = pos.x - FighterData.x
-        local dz  = pos.z - FighterData.z
-        local rng = math.sqrt(dx * dx + dz * dz)
-
-        -- Score: threat level primary; range as tie-break (closer = higher)
-        local score = (contact.threatlevel or 0) * 100000 - rng
-
-        if score > bestScore then
-            bestScore = score
-            best = contact
-        end
-      end
     end
 
     if not best then return nil end
@@ -1483,50 +1587,77 @@ function REDGCI:onafterStart(From, Event, To)
     self:_InitSRS()
     self:_SetRadar(false)
     self:_SetWeaponsFree(false)
-    
-    RedGCI.getCtxId(self.Callsign)
-    if self.Debug == true and self.Callsign == "101" then
-      self:_SetupF10Menu()
-    end
 
-    local mode_str = self.IsAIPlane and " [AI]" or " [Human]"
-    trigger.action.outTextForCoalition(
-        self.Coalition,
-        "[GCI] Системы готовы. Жду цель." .. mode_str, 5)
+    if self.Debug == true then
+      self:_SetupF10Menu()
+      local mode_str = self.IsAIPlane and " [AI]" or " [Human]"
+      trigger.action.outTextForCoalition(
+          self.Coalition,
+          "[GCI] Системы готовы. Жду цель." .. mode_str, 5)
+    end
 
     self:T(self.lid .. "Ready. Fighter='" .. self.FighterGroupName ..
            "' Target='" .. self.TargetGroupName ..
            "' Mode=" .. (self.IsAIPlane and "AI" or "Human"))
     
-    local function GetChannel(Freq)
-      for key,val in pairs(self.RadioChannels) do
-        if tonumber(val)==tonumber(Freq) then
-          return key
+    -- Channel call: only on a frequency the pilot already monitors (e.g. the dispatcher's).
+    -- Transmitting it on the GCI frequency itself (old behaviour) could never be heard.
+    if self.ChannelCallFreq then
+      local channel = nil
+      for key,val in pairs(self.RadioChannels or {}) do
+        if tonumber(val)==tonumber(self.SRSFreq) then
+          channel = key
+          break
         end
       end
-      return 1
+      if channel then
+        self:_Transmit("RADIO_SWITCH_CHANNEL|channel="..channel,nil,nil,100,self.ChannelCallFreq,self.ChannelCallMod)
+      else
+        self:E(self.lid.."GCI frequency "..tostring(self.SRSFreq).." is not in the radio channel list - no channel call!")
+      end
     end
-    
-    local channel = 1
-    if self.RadioChannels then channel = GetChannel(self.SRSFreq) end
-    
-    self:_Transmit("RADIO_SWITCH_CHANNEL|channel="..channel,nil,nil,100)
-    
+
     -- Schedule first tick after short delay
     self:__Status(-2)
+end
+
+--- [INTERNAL] End the intercept: radar off, optional radio call, AI RTB, stop this GCI.
+-- @param #REDGCI self
+-- @param #table Fighter Fighter unit data (may be nil).
+-- @param #string MessageKey (Optional) Message key to transmit, e.g. "MERGE_SPLASH" or "TARGET_ESCAPED".
+function REDGCI:_EndIntercept(Fighter, MessageKey)
+    if self._prev_radar then
+        self:_SetRadar(false)
+        self._prev_radar = false
+    end
+    if MessageKey then
+        self:_Transmit(MessageKey .. "|delay=1.5", nil, nil, 100)
+    end
+    if self.IsAIPlane and self.HomeBase and Fighter then
+        self:_PushWaypoint(
+            self.HomeBase.x, self.HomeBase.y,
+            1000, Fighter.spd * 0.8, true)
+    end
+    self:Stop()
 end
 
 --- [INTERNAL] Main tick — called every TickInterval seconds while Running.
 -- @param #REDGCI self
 function REDGCI:onafterStatus(From, Event, To)
     local f = self:_GetUnitData(self.FighterGroupName)
-    local t = self.Intel and self:_GetTargetFromIntel(f)
-           or self:_GetUnitData(self.TargetGroupName)
 
     if not f then
         self:T(self.lid .. "Fighter '" .. self.FighterGroupName .. "' not found — stopping.")
         self:Stop()
         return
+    end
+
+    local t = self.Intel and self:_GetTargetFromIntel(f)
+           or self:_GetUnitData(self.TargetGroupName)
+
+    -- Retry weapons free if it was requested but blocked (e.g. by the 2v2 WF gate)
+    if self._wf_requested and not self._wf_applied then
+        self:_SetWeaponsFree(true)
     end
 
     if not t then
@@ -1540,16 +1671,7 @@ function REDGCI:onafterStatus(From, Event, To)
         elseif self._contact_lost_ticks >= self.ContactLostTimeout then
             -- Timeout expired: target is genuinely gone (destroyed or escaped)
             self:T(self.lid .. "Contact timeout — declaring target gone.")
-            if self._prev_radar then
-                self:_SetRadar(false)
-            end
-            self:_Transmit("MERGE_SPLASH|delay=1.5", nil, nil)
-            if self.IsAIPlane and self.HomeBase then
-                self:_PushWaypoint(
-                    self.HomeBase.x, self.HomeBase.y,
-                    1000, f.spd * 0.8, true)
-            end
-            self:Stop()
+            self:_EndIntercept(f, "MERGE_SPLASH")
             return
         end
         -- Ticks 2…(timeout-1): stay silent, hold course
@@ -1574,7 +1696,7 @@ function REDGCI:onafterStatus(From, Event, To)
             hdg, tti, mode, tostring(wf), range, aspect, ip_x, ip_z, ip_y))
     end
 
-    if mode == "NONE" then
+    if mode == REDGCI_KERNEL.C.PURSUIT_NO_SOLUTION then
         self:_Log("No intercept solution (fighter too slow?)")
         self:__Status(-self.TickInterval)
         return
@@ -1587,6 +1709,24 @@ function REDGCI:onafterStatus(From, Event, To)
     local closure = 0
     if dist > 1 then
         closure = -((t.vx - f.vx) * dx/dist + (t.vz - f.vz) * dz/dist)
+    end
+
+    -- ── 2b. Escape check (not in MERGE/ABORT) ────────────────
+    -- Without this, a fleeing (still alive) target was chased forever and a 2v2/dispatcher
+    -- engagement never ended.
+    if self._prev_state ~= "MERGE" and self._prev_state ~= "ABORT" then
+        if closure < -10 then
+            self._opening_ticks = self._opening_ticks + 1
+        else
+            self._opening_ticks = 0
+        end
+        if self._opening_ticks >= self.EscapeTicks or
+           (range > self.MaxPursuitRange and closure < 0) then
+            self:T(self.lid .. string.format("Target escaped (range %.0fm, opening for %d ticks).",
+                range, self._opening_ticks))
+            self:_EndIntercept(f, "TARGET_ESCAPED")
+            return
+        end
     end
 
     -- ── 3. AI radar lock at COMMIT range ─────────────────────
@@ -1622,6 +1762,12 @@ function REDGCI:onafterStatus(From, Event, To)
                 self:_PushWaypoint(
                     self.HomeBase.x, self.HomeBase.y,
                     1000, f.spd * 0.8, true)
+            else
+                -- No home base: egress 30 km directly away from the target
+                local egress = math.atan2(t.z - f.z, t.x - f.x) + math.pi
+                self:_PushWaypoint(f.x + math.cos(egress) * 30000,
+                                   f.z + math.sin(egress) * 30000,
+                                   f.y, f.spd)
             end
             -- Pilot ACK for abort includes RTB heading
             local rtb_hdg = ""
@@ -1635,38 +1781,49 @@ function REDGCI:onafterStatus(From, Event, To)
     end
 
     -- ── 6. Waypoint + radar per state (every tick) ────────────
-    if state == "VECTOR" then
-        self:_SetRadar(false)
-        local cruise_spd    = math.max(f.spd, 200)
-        local tx, tz, ty, abs_alt = self:_ResolveTarget(ip_x, ip_z, ip_y + self.AltOffset)
-        local final_ty = abs_alt and ty or (ty + self.AltOffset)
-        local wx, wz, wy    = self:_ComputeRollingWaypoint(f, tx, tz, final_ty)
+    -- AltOffset is applied exactly once here (it used to be added twice for the AI waypoint,
+    -- so the AI flew 2×AltOffset while the radio call reported 1×AltOffset).
+    local min_spd = UTILS.KmphToMps(self.InterceptSpeed or 900)
+    local vector_alt = ip_y + self.AltOffset  -- altitude flown/reported during VECTOR
+    if state == "VECTOR" or state == "NOTCH" then
+        -- NOTCH: keep vectoring with radar off instead of holding a stale waypoint
+        if self._prev_radar then
+           self:_SetRadar(false)
+           self._prev_radar = false
+        end
+        local cruise_spd = math.max(f.spd, min_spd)
+        local tx, tz, ty, _, overridden = self:_ResolveTarget(ip_x, ip_z, ip_y + self.AltOffset)
+        vector_alt = ty
+        if overridden then
+            -- Report the heading towards the tactic point, not the collision heading
+            hdg = math.deg(math.atan2(tz - f.z, tx - f.x)) % 360
+        end
+        local wx, wz, wy = self:_ComputeRollingWaypoint(f, tx, tz, ty)
         self:_PushWaypoint(wx, wz, wy, cruise_spd)
 
     elseif state == "COMMIT" or state == "RADAR_CONTACT" then
         if self._prev_radar == false then
+           -- Radar only. Weapons free is a separate, controller-called event (WF edge below).
            self:_SetRadar(true,2)
-           self:_SetWeaponsFree(true,2)
-           self._prev_radar = true        
+           self._prev_radar = true
         end
-        local tx, tz, ty, abs_alt = self:_ResolveTarget(ip_x, ip_z, ip_y + self.AltOffset)
-        local final_ty = abs_alt and ty or (ty + self.AltOffset)
-        local wx, wz, wy = self:_ComputeRollingWaypoint(f, tx, tz, final_ty)
-        self:_PushWaypoint(wx, wz, wy, f.spd)
-
-    elseif state == "NOTCH" then
-        if self._prev_radar == true then
-           self:_SetRadar(false)
-           self._prev_radar = false       
-        end
+        local tx, tz, ty = self:_ResolveTarget(ip_x, ip_z, ip_y + self.AltOffset)
+        local wx, wz, wy = self:_ComputeRollingWaypoint(f, tx, tz, ty)
+        self:_PushWaypoint(wx, wz, wy, math.max(f.spd, min_spd))
     end
- 
+
     -- ── 7. Merge phase (Lua kernel) ───────────────────────────
     if state == "MERGE" then
-        local f_hdg   = math.atan2(f.vx, f.vz)
-        local to_tgt  = math.atan2(t.x - f.x, t.z - f.z)
-        local rel_brg = math.deg(to_tgt - f_hdg) % 360
- 
+        local rel_brg = self:_RelBearing(f, t)
+
+        -- Fresh merge: start in ENTRY with tick 0 (ticks are incremented below)
+        if self._prev_state ~= "MERGE" then
+            self._merge_phase      = "ENTRY"
+            self._merge_phase_prev = "ENTRY"
+            self._merge_ticks      = -1
+            self._merge_pass_count = 0
+        end
+
         -- Build merge context
         local merge_ctx = {
             phase             = self._merge_phase,
@@ -1698,7 +1855,7 @@ function REDGCI:onafterStatus(From, Event, To)
         local tx_merge = REDGCI_KERNEL.buildMergeTransmission(merge_ctx, merge_prev)
  
         if not tx_merge.silence then
-            local dir_lr = self:_DeriveDirLR(aspect)
+            local dir_lr = self:_DeriveDirLR(f, t)
             local dir_rl = self:_DeriveDirRL(f, t)
             self:_Transmit(tx_merge.token_str, dir_lr, dir_rl,tx_merge.priority)
         end
@@ -1720,13 +1877,15 @@ function REDGCI:onafterStatus(From, Event, To)
     end
 
     -- ── 8. Build and send transmission ────────────────────────
-    -- Effective WF: C kernel flag OR Lua-side override when AI has lock inside WEZ.
-    -- (C kernel currently always returns wf=false; remove override once fixed.)
+    -- Effective WF: kernel flag (range < WF_RANGE_MAX or projected inside it next tick,
+    -- and no beam aspect) OR Lua-side override when the AI has lock inside WFRange
+    -- (same aspect rule). The kernel only acts on it in RADAR_CONTACT/VISUAL.
     local effective_wf = wf or (
         self.IsAIPlane           and
         self.WFRange > 0         and
         state == "RADAR_CONTACT" and
-        range <= self.WFRange)
+        range <= self.WFRange    and
+        REDGCI_KERNEL.aspectAllowsWF(aspect))
  
     -- ctx/prev for buildTransmission
     local ctx = {
@@ -1737,20 +1896,31 @@ function REDGCI:onafterStatus(From, Event, To)
         ticks_in_state = self._ticks_in_state,
         fuel_fraction  = f.fuel,
     }
-    local prev_ctx = { state = self._prev_state or "VECTOR" }
- 
-    -- sol: VECTOR reports ip_y (intercept geometry), others report t.y (real target alt)
+    local prev_ctx = {
+        state        = self._prev_state or "VECTOR",
+        last_heading = self._last_vector_hdg,
+        last_alt     = self._last_vector_alt,
+        weapons_free = self._prev_wf,
+    }
+
+    -- sol: VECTOR reports the altitude actually flown (intercept geometry or tactic override),
+    -- others report t.y (real target alt)
     local report_alt
     if state == "VECTOR" then
-        local ov = self._wp_override
-        if ov and ov.ticks > 0 then
-            report_alt = ov.y   -- taktische Override-Höhe direkt
-        else
-            report_alt = ip_y + self.AltOffset
-        end
+        report_alt = vector_alt
     else
         report_alt = t.y
     end
+
+    -- ABORT: the course to give is the egress course, not the intercept heading
+    if state == "ABORT" then
+        if self.HomeBase then
+            hdg = math.deg(math.atan2(self.HomeBase.y - f.z, self.HomeBase.x - f.x)) % 360
+        else
+            hdg = (math.deg(math.atan2(t.z - f.z, t.x - f.x)) + 180) % 360
+        end
+    end
+
     local sol = {
         heading_deg       = hdg,
         time_to_intercept = tti,
@@ -1763,9 +1933,14 @@ function REDGCI:onafterStatus(From, Event, To)
     local tx = REDGCI_KERNEL.buildTransmission(ctx, prev_ctx, sol)
  
     if not tx.silence then
-        local dir_lr = self:_DeriveDirLR(aspect)
+        local dir_lr = self:_DeriveDirLR(f, t)
         local dir_rl = self:_DeriveDirRL(f, t)
         self:_Transmit(tx.token_str, dir_lr, dir_rl,tx.priority)
+        if state == "VECTOR" then
+            -- Remember what was actually sent, so the kernel only repeats on change
+            self._last_vector_hdg = hdg
+            self._last_vector_alt = math.floor((report_alt or 0) / 100.0 + 0.5) * 100
+        end
     end
  
     -- Weapons free edge: fire once on first transition
@@ -1773,8 +1948,12 @@ function REDGCI:onafterStatus(From, Event, To)
         if not self._prev_radar == true then
             self:_Transmit("RADAR_ON|delay=1.5", nil, nil)
         end
-        self:_Transmit("WEAPONS_FREE|delay=1.5", nil, nil,75)
-        self:_TransmitPilot("ACK_WEAPONS_FREE", {}, 1.0,100)
+        -- Only a separate WF call if the kernel token did not already contain it
+        -- (RADAR_LOCK_WF / RADAR_WF_NOW / VISUAL_CONFIRM) - avoids a double call.
+        if tx.silence or not tx.wf_called then
+            self:_Transmit("WEAPONS_FREE|delay=1.5", nil, nil,75)
+        end
+        self:_TransmitPilot("ACK_WEAPONS_FREE", {}, 1.0)
         self:_SetRadar(true, 2)
         self:_SetWeaponsFree(true, 2)
         self._prev_radar = true
@@ -1787,8 +1966,17 @@ function REDGCI:onafterStatus(From, Event, To)
         state, math.floor(hdg), math.floor(tti or 0), mode,
         tostring(tx.weapons_free), range, aspect,
         tx.silence and "SILENCE" or tostring(tx.token_str)))
- 
+
     self._prev_state = state
+
+    -- ABORT is terminal: RTB/egress was ordered on the transition. Give the radio calls
+    -- two ticks, then stop this GCI (so 2v2/dispatcher get the fighter back).
+    if state == "ABORT" and self._ticks_in_state >= 2 then
+        self:T(self.lid .. "Abort complete — stopping.")
+        self:Stop()
+        return
+    end
+
     self:__Status(-self.TickInterval)
 end
 
