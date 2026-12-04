@@ -67,12 +67,16 @@
 --
 --      local PlayerSettings = SETTINGS:Set( "Pilot" )
 --      PlayerSettings:SetImperial():SetA2G_MGRS()
+--      _SETTINGS:SetLocale( "de" )
+--      local Locale = PlayerSettings:GetLocale() -- "de" if the player has no locale override.
 --
 -- # 2) SETTINGS Menu
 --
 -- Settings can be adapted by the Players through **radio menus, which are automatically available in the mission**.
--- The menu can be found **on level F10 as "Settings "<player name>"**.
+-- The F10 menu is named `Settings "<player name>"`.
 -- The **Default settings** can only be changed by the mission script, using the \_SETTINGS object.
+-- To migrate from `SetSystemMenu()`, configure the default settings directly on `_SETTINGS` in the mission script.
+-- Use setters such as @{#SETTINGS.SetMetric}() and @{#SETTINGS.SetMessageTime}().
 --
 -- ## 2.1) Player settings menu
 --
@@ -82,16 +86,13 @@
 --
 -- ## 2.2) Show or Hide the Player Setting menus
 --
--- Of course, it may be required not to show any setting menus. In this case, a method is available on the **\_SETTINGS object**.
--- Use @{#SETTINGS.SetPlayerMenuOff}() to hide the player menus, and use @{#SETTINGS.SetPlayerMenuOn}() show the player menus.
--- Note that when this method is used, any player already in a slot will not have its menus visibility changed.
--- The option will only have effect when a player enters a new slot or changes a slot.
+-- Call @{#SETTINGS.SetPlayerMenuOff}() or @{#SETTINGS.SetPlayerMenuOn}() on `_SETTINGS` to control player menu visibility.
+-- MOOSE checks this setting when creating or rebuilding a player settings menu, for example after a slot change.
 --
 -- Example:
 --
---      _SETTINGS:SetPlayerMenuOff() -- will disable the player menus.
---      _SETTINGS:SetPlayerMenuOn() -- will enable the player menus.
---      -- But only when a player exits and reenters the slot these settings will have effect!
+--      _SETTINGS:SetPlayerMenuOff() -- Hide player settings menus on creation or rebuild.
+--      _SETTINGS:SetPlayerMenuOn() -- Show player settings menus on creation or rebuild.
 --
 -- ## 2.3) Menu layout
 --
@@ -135,8 +136,8 @@
 --
 -- ### 3.1.4) A2G coordinates setting - additional notes
 --
--- One additional note on BR. In a situation when a BR coordinate should be given,
--- but there isn't any player context (no player unit to reference from), the MGRS formatting will be applied!
+-- With BR selected, @{Core.Point#COORDINATE.ToStringA2G}() uses the supplied reference object, such as a player or AI unit.
+-- When the reference is omitted, the method formats the coordinates as MGRS.
 --
 -- ## 3.2) **A2A coordinates** formatting
 --
@@ -168,8 +169,8 @@
 --
 -- ### 3.2.4) A2A coordinates settings - additional notes
 --
--- One additional note on BRAA. In a situation when a BRAA coordinate should be given,
--- but there isn't any player context (no player unit to reference from), the MGRS formatting will be applied!
+-- With BRAA selected, @{Core.Point#COORDINATE.ToStringA2A}() uses the supplied reference object, such as a player or AI unit.
+-- When the reference is omitted, the method formats the coordinates as MGRS.
 --
 -- ## 3.3) **Coordinate accuracy**
 --
@@ -215,7 +216,9 @@
 --   - **Detailed report**: Provides a complete report.
 --
 -- A display time of 0 seconds suppresses the messages of this type.
--- For a message type without a display time, MESSAGE uses the display time of **Information** messages.
+-- Pass `nil` to @{#SETTINGS.SetMessageTime}() on a player profile to clear its override and use the current mission default.
+-- If the selected settings and `_SETTINGS` have no duration for the requested type, @{Core.Message#MESSAGE} uses the
+-- duration for `MESSAGE.Type.Information`. If that duration is also undefined, MESSAGE logs an error and skips the message.
 --
 -- ### 3.5.2) Message setting **menu**
 --
@@ -280,7 +283,8 @@ do -- SETTINGS
 
   --- SETTINGS constructor.
   -- Without a player name, a new default settings object is created. MOOSE uses this to create `_SETTINGS`.
-  -- With a player name, the existing settings of this player are returned. They are created if they do not exist yet.
+  -- With a player name, returns or creates the profile stored under that name for the mission.
+  -- Unset profile values follow the current `_SETTINGS`.
   -- @param #SETTINGS self
   -- @param #string PlayerName (Optional) Get or create the settings of this player.
   -- @return #SETTINGS The settings object.
@@ -443,7 +447,7 @@ do -- SETTINGS
   --- Sets the SETTINGS Message Display Timing of a MessageType
   -- @param #SETTINGS self
   -- @param Core.Message#MESSAGE.Type MessageType The type of the message.
-  -- @param #number MessageTime The display time duration in seconds of the MessageType. 0 suppresses messages of this type.
+  -- @param #number MessageTime (Optional) Display time in seconds. Use `0` to suppress the message type or `nil` to clear the entry for this settings object.
   -- @return #SETTINGS self
   function SETTINGS:SetMessageTime( MessageType, MessageTime )
     self.MessageTypeTimings = self.MessageTypeTimings or {}
@@ -623,9 +627,8 @@ do -- SETTINGS
     return self:_IsA2ASystem( "MGRS" )
   end
 
-  --- Sets the player menus on, so that the **Player setting menus** show up for the players.
-  -- But only when a player exits and reenters the slot these settings will have effect!
-  -- It is advised to use this method at the start of the mission.
+  --- Enables player settings menus.
+  -- Call this on `_SETTINGS`. The setting applies the next time MOOSE creates or rebuilds a player settings menu.
   -- @param #SETTINGS self
   -- @return #SETTINGS self
   -- @usage
@@ -635,9 +638,8 @@ do -- SETTINGS
     return self
   end
 
-  --- Sets the player menus off, so that the **Player setting menus** won't show up for the players.
-  -- But only when a player exits and reenters the slot these settings will have effect!
-  -- It is advised to use this method at the start of the mission.
+  --- Disables player settings menus.
+  -- Call this on `_SETTINGS`. The setting applies the next time MOOSE creates or rebuilds a player settings menu.
   -- @param #SETTINGS self
   -- @return #SETTINGS self
   -- @usage
