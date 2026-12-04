@@ -68,8 +68,13 @@ MESSAGE = {
   MessageID = 0,
 }
 
---- Message Types
+--- Message types for @{#MESSAGE.NewType}. The display time of each type is defined in the @{Core.Settings} and can be changed per player.
 -- @type MESSAGE.Type
+-- @field #string Update Short status update. Default display time 15 seconds.
+-- @field #string Information General information. Default display time 30 seconds.
+-- @field #string Briefing Briefing report. Default display time 180 seconds.
+-- @field #string Overview Overview report. Default display time 60 seconds.
+-- @field #string Detailed Detailed report. Default display time 60 seconds.
 MESSAGE.Type = {
   Update = "Update",
   Information = "Information",
@@ -79,23 +84,22 @@ MESSAGE.Type = {
 }
 
 --- Creates a new MESSAGE object. Note that these MESSAGE objects are not yet displayed on the display panel. You must use the functions @{#MESSAGE.ToClient} or @{#MESSAGE.ToCoalition} or @{#MESSAGE.ToAll} to send these Messages to the respective recipients.
--- @param self
+-- @param #MESSAGE self
 -- @param #string Text is the text of the Message. Other values, such as numbers, are converted to a string.
 -- @param #number Duration (Optional) Duration in seconds how long the message text is shown. Default 5 seconds. A message with a duration of 0 seconds is not displayed.
 -- @param #string Category (Optional) String expressing the "category" of the Message. The category will be shown as the first text in the message followed by a ": ".
--- @param #boolean ClearScreen (optional) Clear all previous messages if true.
+-- @param #boolean ClearScreen (Optional) Clear all previous messages if true.
 -- @return #MESSAGE self
 -- @usage
 --
---   -- Create a series of new Messages.
---   -- MessageAll is meant to be sent to all players, for 25 seconds, and is classified as "Score".
---   -- MessageRED is meant to be sent to the RED players only, for 10 seconds, and is classified as "End of Mission", with ID "Win".
---   -- MessageClient1 is meant to be sent to a Client, for 25 seconds, and is classified as "Score", with ID "Score".
---   -- MessageClient1 is meant to be sent to a Client, for 25 seconds, and is classified as "Score", with ID "Score".
---   MessageAll = MESSAGE:New( "To all Players: BLUE has won! Each player of BLUE wins 50 points!",  25, "End of Mission" )
---   MessageRED = MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 25, "Penalty" )
---   MessageClient1 = MESSAGE:New( "Congratulations, you've just hit a target",  25, "Score" )
---   MessageClient2 = MESSAGE:New( "Congratulations, you've just killed a target", 25, "Score")
+--   -- Create a series of new Messages. They are displayed only when one of the To functions is called.
+--   -- MessageAll is meant to be sent to all players, for 25 seconds, and is classified as "End of Mission".
+--   -- MessageRED is meant to be sent to the RED players only, for 10 seconds, and is classified as "Penalty".
+--   -- MessageClient1 and MessageClient2 are meant to be sent to a Client, for 25 seconds, and are classified as "Score".
+--   local MessageAll = MESSAGE:New( "To all Players: BLUE has won! Each player of BLUE wins 50 points!", 25, "End of Mission" )
+--   local MessageRED = MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 10, "Penalty" )
+--   local MessageClient1 = MESSAGE:New( "Congratulations, you've just hit a target", 25, "Score" )
+--   local MessageClient2 = MESSAGE:New( "Congratulations, you've just killed a target", 25, "Score" )
 --
 function MESSAGE:New( Text, Duration, Category, ClearScreen )
 
@@ -136,12 +140,15 @@ end
 --- Creates a new MESSAGE object of a certain type.
 -- Note that these MESSAGE objects are not yet displayed on the display panel.
 -- You must use the functions @{#MESSAGE.ToClient} or @{#MESSAGE.ToCoalition} or @{#MESSAGE.ToAll} to send these Messages to the respective recipients.
--- The message display times are automatically defined based on the timing settings in the @{Core.Settings} menu.
--- @param self
+-- The display time is determined when the message is sent, from the display time of the message type in the @{Core.Settings}.
+-- @{#MESSAGE.ToGroup} and @{#MESSAGE.ToUnit} use the settings of the player in the group or unit, if no settings are given.
+-- The other To functions use the given settings, otherwise the default settings `_SETTINGS`.
+-- A typed message has no category, so the text is displayed without a title.
+-- @param #MESSAGE self
 -- @param #string MessageText is the text of the Message. Other values, such as numbers, are converted to a string.
 -- @param #MESSAGE.Type MessageType The type of the message.
--- @param #boolean ClearScreen (optional) Clear all previous messages.
--- @return #MESSAGE
+-- @param #boolean ClearScreen (Optional) Clear all previous messages if true.
+-- @return #MESSAGE self
 -- @usage
 --
 --   MessageAll = MESSAGE:NewType( "To all Players: BLUE has won! Each player of BLUE wins 50 points!", MESSAGE.Type.Information )
@@ -184,7 +191,7 @@ end
 
 --- Clears all previous messages from the screen before the new message is displayed. Note that this must come before all functions starting with ToX(), e.g. ToAll(), ToGroup() etc.
 -- @param #MESSAGE self
--- @return #MESSAGE
+-- @return #MESSAGE self
 function MESSAGE:Clear()
   self:F()
   self.ClearScreen = true
@@ -218,7 +225,7 @@ end
 -- @param #MESSAGE self
 -- @param Wrapper.Client#CLIENT Client The client to which the message is displayed.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE
+-- @return #MESSAGE self
 -- @usage
 --
 --   -- Send two messages to the Client.
@@ -257,7 +264,7 @@ end
 --- Sends a MESSAGE to a SET_GROUP, SET_UNIT, or SET_CLIENT if a condition is true.
 -- @param #MESSAGE self
 -- @param Core.Set#SET_BASE Set The SET_GROUP, SET_UNIT or SET_CLIENT to send to.
--- @param #boolean Condition The condition which needs to be true.
+-- @param #boolean Condition Sends the message only if the condition is `true`. Other values, such as `1` or an object, do not send it.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
 -- @return #MESSAGE self
 function MESSAGE:ToSetIf( Set, Condition, Settings )
@@ -271,7 +278,7 @@ end
 -- @param #MESSAGE self
 -- @param Wrapper.Group#GROUP Group to which the message is displayed.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display. Default are the settings of the player in the group, otherwise `_SETTINGS`.
--- @return #MESSAGE Message object.
+-- @return #MESSAGE self
 function MESSAGE:ToGroup( Group, Settings )
 
   if Group and Group:IsAlive() then
@@ -294,7 +301,7 @@ end
 -- @param #MESSAGE self
 -- @param Wrapper.Unit#UNIT Unit to which the message is displayed.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display. Default are the settings of the player in the unit, otherwise `_SETTINGS`.
--- @return #MESSAGE Message object.
+-- @return #MESSAGE self
 function MESSAGE:ToUnit( Unit, Settings )
 
   if Unit and Unit:IsAlive() then
@@ -317,7 +324,7 @@ end
 -- @param #MESSAGE self
 -- @param #number Country to which the message is displayed, e.g. country.id.GERMANY. For all country numbers see here: [Hoggit Wiki](https://wiki.hoggitworld.com/view/DCS_enum_country)
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE Message object.
+-- @return #MESSAGE self
 function MESSAGE:ToCountry( Country, Settings )
   self:F( Country )
 
@@ -334,9 +341,9 @@ end
 --- Sends a MESSAGE to a Country if the given Condition is true.
 -- @param #MESSAGE self
 -- @param #number Country to which the message is displayed, e.g. country.id.GERMANY. For all country numbers see here: [Hoggit Wiki](https://wiki.hoggitworld.com/view/DCS_enum_country)
--- @param #boolean Condition Sends the message only if the condition is true.
+-- @param #boolean Condition Sends the message only if the condition is `true`. Other values, such as `1` or an object, do not send it.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE Message object.
+-- @return #MESSAGE self
 function MESSAGE:ToCountryIf( Country, Condition, Settings )
   self:F( Country )
   if Country and Condition == true then
@@ -348,7 +355,7 @@ end
 --- Sends a MESSAGE to the Blue coalition.
 -- @param #MESSAGE self
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE
+-- @return #MESSAGE self
 -- @usage
 --
 --   -- Send a message created with the @{#MESSAGE.New} method to the BLUE coalition.
@@ -365,7 +372,7 @@ end
 --- Sends a MESSAGE to the Red Coalition.
 -- @param #MESSAGE self
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE
+-- @return #MESSAGE self
 -- @usage
 --
 --   -- Send a message created with the @{#MESSAGE.New} method to the RED coalition.
@@ -383,7 +390,7 @@ end
 -- @param #MESSAGE self
 -- @param DCS#coalition.side CoalitionSide @{DCS#coalition.side} to which the message is displayed.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE Message object.
+-- @return #MESSAGE self
 -- @usage
 --
 --   -- Send a message created with the @{#MESSAGE.New} method to the RED coalition.
@@ -407,7 +414,7 @@ end
 --- Sends a MESSAGE to a Coalition if the given Condition is true.
 -- @param #MESSAGE self
 -- @param DCS#coalition.side CoalitionSide @{DCS#coalition.side} to which the message is displayed.
--- @param #boolean Condition Sends the message only if the condition is true.
+-- @param #boolean Condition Sends the message only if the condition is `true`. Other values, such as `1` or an object, do not send it.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
 -- @return #MESSAGE self
 function MESSAGE:ToCoalitionIf( CoalitionSide, Condition, Settings )
@@ -423,7 +430,7 @@ end
 --- Sends a MESSAGE to all players. 
 -- @param #MESSAGE self
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @param #number Delay (Optional) Delay in seconds before the message is send. Default instantly (`nil`).
+-- @param #number Delay (Optional) Delay in seconds before the message is sent. Default instantly (`nil`).
 -- @return #MESSAGE self
 -- @usage
 --
@@ -447,10 +454,10 @@ end
 
 --- Sends a MESSAGE to all players if the given Condition is true.
 -- @param #MESSAGE self
--- @param #boolean Condition Sends the message only if the condition is true.
+-- @param #boolean Condition Sends the message only if the condition is `true`. Other values, such as `1` or an object, do not send it.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @param #number Delay (Optional) Delay in seconds before the message is send. Default instantly (`nil`).
--- @return #MESSAGE
+-- @param #number Delay (Optional) Delay in seconds before the message is sent. Default instantly (`nil`).
+-- @return #MESSAGE self
 function MESSAGE:ToAllIf( Condition, Settings, Delay )
 
   if Condition == true then
@@ -472,7 +479,7 @@ end
 
 --- Sends a MESSAGE to DCS log file if the given Condition is true.
 -- @param #MESSAGE self
--- @param #boolean Condition Sends the message only if the condition is true.
+-- @param #boolean Condition Sends the message only if the condition is `true`. Other values, such as `1` or an object, do not send it.
 -- @return #MESSAGE self
 function MESSAGE:ToLogIf( Condition )
   
