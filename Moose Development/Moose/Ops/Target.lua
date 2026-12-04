@@ -153,7 +153,7 @@ _TARGETID=0
 
 --- TARGET class version.
 -- @field #string version
-TARGET.version="0.7.1"
+TARGET.version="0.7.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -631,6 +631,19 @@ function TARGET:onafterStart(From, Event, To)
   return self
 end
 
+--- On after "Stop" event. Removes the event handlers and ends the status loop (on its next run).
+-- @param #TARGET self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+function TARGET:onafterStop(From, Event, To)
+  self:T({From, Event, To})
+  self:UnHandleEvent(EVENTS.Dead)
+  self:UnHandleEvent(EVENTS.UnitLost)
+  self:UnHandleEvent(EVENTS.RemoveUnit)
+  return self
+end
+
 --- On after "Status" event.
 -- @param #TARGET self
 -- @param Wrapper.Group#GROUP Group Flight group.
@@ -639,7 +652,10 @@ end
 -- @param #string To To state.
 function TARGET:onafterStatus(From, Event, To)
   --self:T({From, Event, To})
-  
+
+  -- No more status updates after Stop().
+  if self:Is("Stopped") then return self end
+
   -- FSM state.
   local fsmstate=self:GetState()
     
