@@ -1471,7 +1471,9 @@ function SPAWN:InitArray( SpawnAngle, SpawnWidth, SpawnDeltaX, SpawnDeltaY )
 
     self.SpawnGroups[SpawnGroupID].Group = _DATABASE:Spawn( self.SpawnGroups[SpawnGroupID].SpawnTemplate )
     if not self.SpawnGroups[SpawnGroupID].Group then
+      -- Without a group, a later spawn of this index must spawn the group instead of activating it.
       self:E( string.format( "ERROR: Spawning group %s of the array failed!", tostring( self.SpawnGroups[SpawnGroupID].SpawnTemplate.name ) ) )
+      self.SpawnGroups[SpawnGroupID].Visible = false
     end
 
     SpawnX = SpawnXIndex * SpawnDeltaX
@@ -1942,6 +1944,12 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
       -- DCS did not spawn the group.
       if not SpawnGroup then
         self:E( string.format( "ERROR: Spawning group %s failed!", tostring( SpawnTemplate.name ) ) )
+        -- Release the index if this attempt reserved it, so the failed attempt does not count for InitLimit().
+        if self.SpawnIndex == self.SpawnCount and not self.SpawnGroups[self.SpawnIndex].Spawned then
+          self.SpawnGroups[self.SpawnIndex] = nil
+          self.SpawnCount = self.SpawnCount - 1
+          self.SpawnIndex = self.SpawnCount
+        end
         return nil
       end
 
@@ -2497,7 +2505,7 @@ function SPAWN:SpawnAtAirbase( SpawnAirbase, Takeoff, TakeoffAltitude, TerminalT
       local GroupSpawned = self:SpawnWithIndex( self.SpawnIndex )
 
       -- When spawned in the air, we need to generate a Takeoff Event.
-      if Takeoff == GROUP.Takeoff.Air then
+      if GroupSpawned and Takeoff == GROUP.Takeoff.Air then
         for UnitID, UnitSpawned in pairs( GroupSpawned:GetUnits() ) do
           --SCHEDULER:New( nil, BASE.CreateEventTakeoff, { GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject() }, 5 )  --No need to create a new SCHEDULER instance every time!
           self:ScheduleOnce(5, BASE.CreateEventTakeoff, GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject())
@@ -2928,14 +2936,14 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
     local GroupSpawned = self:SpawnWithIndex( SpawnIndex, true )
 
     -- When spawned in the air, we need to generate a Takeoff Event.
-    if Takeoff == GROUP.Takeoff.Air then
+    if GroupSpawned and Takeoff == GROUP.Takeoff.Air then
       for UnitID, UnitSpawned in pairs( GroupSpawned:GetUnits() ) do
         SCHEDULER:New( nil, BASE.CreateEventTakeoff, { GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject() }, 5 )
       end
     end
 
     -- Check if we accidentally spawned on the runway. Needs to be schedules, because group is not immidiately alive.
-    if Takeoff ~= SPAWN.Takeoff.Runway and Takeoff ~= SPAWN.Takeoff.Air and spawnonairport then
+    if GroupSpawned and Takeoff ~= SPAWN.Takeoff.Runway and Takeoff ~= SPAWN.Takeoff.Air and spawnonairport then
       SCHEDULER:New( nil, AIRBASE.CheckOnRunWay, { SpawnAirbase, GroupSpawned, 75, true }, 1.0 )
     end
 

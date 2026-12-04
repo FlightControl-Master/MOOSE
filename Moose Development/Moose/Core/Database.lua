@@ -997,11 +997,10 @@ function DATABASE:_BackupGroupTemplate( GroupTemplate, GroupName )
   -- Unit and client templates of the current units, which are removed when the group template is replaced.
   for _, UnitName in pairs( GroupEntry and GroupEntry.UnitNames or {} ) do
     Save( self.Templates.Units, UnitName )
-    local ClientTemplate = self.Templates.ClientsByName[UnitName]
-    Save( self.Templates.ClientsByName, UnitName )
-    if ClientTemplate then
-      Save( self.Templates.ClientsByID, ClientTemplate.unitId )
-    end
+  end
+  for _, UnitTemplate in pairs( GroupEntry and GroupEntry.Units or {} ) do
+    Save( self.Templates.ClientsByName, UnitTemplate.name )
+    Save( self.Templates.ClientsByID, UnitTemplate.unitId )
   end
 
   -- Unit, client, STN and SADL entries of the new units.
@@ -1076,18 +1075,23 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
     self.Templates.Groups[GroupTemplateName] = {}
     self.Templates.Groups[GroupTemplateName].Status = nil
   else
-    -- Remove the unit and client templates of the replaced group template, unless another group template uses the unit name now.
-    for _, UnitName in pairs( self.Templates.Groups[GroupTemplateName].UnitNames or {} ) do
-      local UnitTemplate = self.Templates.Units[UnitName]
-      if UnitTemplate and UnitTemplate.GroupName == GroupTemplateName then
-        local ClientTemplate = self.Templates.ClientsByName[UnitName]
-        if ClientTemplate and ClientTemplate == UnitTemplate.Template then
-          self.Templates.ClientsByName[UnitName] = nil
-          if ClientTemplate.unitId and self.Templates.ClientsByID[ClientTemplate.unitId] == ClientTemplate then
-            self.Templates.ClientsByID[ClientTemplate.unitId] = nil
-          end
-        end
+    local GroupEntry = self.Templates.Groups[GroupTemplateName]
+
+    -- Remove the unit templates of the replaced group template, unless another group template uses the unit name now.
+    for _, UnitName in pairs( GroupEntry.UnitNames or {} ) do
+      local UnitEntry = self.Templates.Units[UnitName]
+      if UnitEntry and UnitEntry.GroupName == GroupTemplateName then
         self.Templates.Units[UnitName] = nil
+      end
+    end
+
+    -- Remove the client templates of the replaced group template. Entries that point to the template of another group stay.
+    for _, UnitTemplate in pairs( GroupEntry.Units or {} ) do
+      if self.Templates.ClientsByName[UnitTemplate.name] == UnitTemplate then
+        self.Templates.ClientsByName[UnitTemplate.name] = nil
+      end
+      if UnitTemplate.unitId and self.Templates.ClientsByID[UnitTemplate.unitId] == UnitTemplate then
+        self.Templates.ClientsByID[UnitTemplate.unitId] = nil
       end
     end
   end
