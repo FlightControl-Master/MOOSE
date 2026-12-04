@@ -8106,18 +8106,19 @@ do -- SET_SCENERY
     
     return self
   end
-  
+ 
   --- Creates a new SET_SCENERY object. Scenery is **not** auto-registered in the Moose database, there are too many objects on each map. Hence we need to find them first. For this we scan the zone. 
   -- @param #SET_SCENERY self
   -- @param Core.Zone#ZONE Zone The zone to be scanned. Can be a ZONE_RADIUS (round) or a ZONE_POLYGON (e.g. Quad-Point)
+  -- @param #boolean HasKey If true, the zone has a property name "SKey" which "Value" part will be searched in the Scenery type name.
   -- @return #SET_SCENERY
-  function SET_SCENERY:NewFromZone(Zone)
+  function SET_SCENERY:NewFromZone(Zone,HasKey)
     local zone = Zone -- Core.Zone#ZONE_RADIUS
     if type(Zone) == "string" then
       zone = ZONE:FindByName(Zone)
     end
     zone:Scan({Object.Category.SCENERY})
-    return zone:GetScannedSetScenery()
+    return zone:GetScannedSetScenery(HasKey)
   end
   
   --- Add SCENERY(s) to SET_SCENERY.
