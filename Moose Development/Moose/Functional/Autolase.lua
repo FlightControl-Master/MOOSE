@@ -79,7 +79,8 @@
 -- * A spot ends when the target is destroyed, the Recce is killed, the target is out of sight/range (`TargetLost`) or after
 --   `LaseDuration` (300s, `LaserTimeout`). With cooldown on (default, 60s), a laser timeout ends **all** spots of that Recce and
 --   it does not lase again until the cooldown is over. Losing sight does not start a cooldown.
--- * Statics detected by INTEL are reported, but not lased.
+-- * Statics detected by INTEL are ignored (not lased).
+-- * The laser code belongs to the Recce group: if the lasing unit dies, the next unit takes over with the same code.
 -- * `Cancel()` switches all lasers off, removes the menus and stops the monitoring.
 --
 -- ### Author: **applevangelist**
@@ -140,7 +141,7 @@ AUTOLASE = {
 
 --- AUTOLASE class version.
 -- @field #string version
-AUTOLASE.version = "0.1.32"
+AUTOLASE.version = "0.1.33"
 
 -------------------------------------------------------------------
 -- Begin Functional.Autolase.lua
@@ -399,7 +400,7 @@ function AUTOLASE:SetPilotMenu()
           if self.smokemenu then
             local smoke = (self.smoketargets == true) and "off" or "on"
             local smoketext = string.format("Switch smoke targets to %s",smoke)
-            local smokemenu = MENU_GROUP_COMMAND:New(Group,smoketext,lasetopm,self.SetSmokeTargets,self,(not self.smoketargets))
+            local smokemenu = MENU_GROUP_COMMAND:New(Group,smoketext,lasetopm,self.SetSmokeTargets,self,(not self.smoketargets),nil,true)
           end -- smokement
          if self.threatmenu then
              local threatmenutop = MENU_GROUP:New(Group,"Set min lasing threat",lasetopm)
@@ -577,7 +578,7 @@ function AUTOLASE:SetMaxLasingTargets(Number)
   return self
 end
 
---- (Internal) Function set notify pilots on events
+--- (User) Function set notify pilots on events
 -- @param #AUTOLASE self
 -- @param #boolean OnOff Switch messaging on (true) or off (false)
 -- @return #AUTOLASE self 
@@ -624,7 +625,7 @@ end
 -- @param #number Seconds (Optional) Number of seconds for cooldown - dafaults to 60 seconds
 -- @return #AUTOLASE self 
 function AUTOLASE:SetLaserCoolDown(OnOff, Seconds)
-  self.forcecooldown = OnOff and true
+  self.forcecooldown = (OnOff ~= false) -- was `OnOff and true`, i.e. nil (off) when omitted, contrary to the doc
   self.cooldowntime = Seconds or 60
   return self
 end
@@ -655,14 +656,17 @@ end
 -- @param #AUTOLASE self
 -- @param #boolean OnOff Switch smoking on or off
 -- @param #number Color (Optional) Smokecolor, e.g. SMOKECOLOR.Red. Defaults to the current color (red initially).
+-- @param #boolean Refresh (Optional) If true, refresh the menu entries (used by the F10 menu).
 -- @return #AUTOLASE self
-function AUTOLASE:SetSmokeTargets(OnOff,Color)
+function AUTOLASE:SetSmokeTargets(OnOff,Color,Refresh)
   self.smoketargets = OnOff
   -- was `Color or SMOKECOLOR.Red`: the F10 menu toggle reset a custom color to red
   self.smokecolor = Color or self.smokecolor or SMOKECOLOR.Red
   local smktxt = OnOff == true and "on" or "off"
   local Message = "Smoking targets is now "..smktxt.."!"
   self:NotifyPilots(Message,10)
+  -- Before, the menu text and toggle value were only updated with the next Monitor cycle (30s); a second click in between did the same again.
+  if Refresh then self:SetPilotMenu() end
   return self
 end
 
@@ -782,8 +786,18 @@ function AUTOLASE:CleanCurrentLasing()
     if unit then
       local name = unit:GetName()
       if not self.RecceUnits[name] then
+        local gname = _recce:GetName()
+        -- The lasing unit is the first alive unit: when it dies, the next unit takes over. Keep the group's laser code and smoke color,
+        -- else the new unit would draw a random code and the pilots' code would change silently.
+        -- (The dead unit's entry is still here, it is removed at the end of this function.)
+        for _,_old in pairs(self.RecceUnits) do
+          if _old.groupname == gname then
+            if self.RecceLaserCode[name] == nil then self.RecceLaserCode[name] = self.RecceLaserCode[_old.name] end
+            if self.RecceSmokeColor[name] == nil then self.RecceSmokeColor[name] = self.RecceSmokeColor[_old.name] end
+          end
+        end
         local isground = (unit.IsGround and unit:IsGround()) or false
-        self.RecceUnits[name] = { name=name, unit=unit, cooldown = false, timestamp = Tnow, isground=isground, scantime = 0 }
+        self.RecceUnits[name] = { name=name, unit=unit, groupname=gname, cooldown = false, timestamp = Tnow, isground=isground, scantime = 0 }
       end
     end
   end
@@ -791,7 +805,8 @@ function AUTOLASE:CleanCurrentLasing()
   -- Pass 1: a timed-out spot puts its Recce into cooldown, which ends ALL spots of that Recce.
   -- Before, the other spots then failed CanLase() (cooldown) in the same loop and were reported as "lost sight".
   -- Also, losing sight no longer starts a cooldown - only a laser timeout does.
-  for _,_entry in pairs(lasingtable) do
+  -- Only with cooldown on: else the flag stayed set forever (and was stale if the cooldown was switched on later).
+  for _,_entry in pairs(self.forcecooldown and lasingtable or {}) do
     local entry = _entry -- #AUTOLASE.LaserSpot
     local data = self.RecceUnits[entry.reccename]
     if data and (not data.cooldown) and Tnow - entry.timestamp >= self.LaseDuration then
@@ -1154,7 +1169,7 @@ function AUTOLASE:onafterMonitor(From, Event, To)
       -- sort out groups beyond sight
       local lasedistance = self:GetLosFromUnit(reccegrp)
       if grp:IsGround() and lasedistance >= distance and threat >= self.minthreatlevel then
-        table.insert(groupsbythreat,{contact.group,contact.threatlevel})
+        table.insert(groupsbythreat,{contact.group,threat}) -- was contact.threatlevel, nil breaks table.sort
         self.RecceNames[contact.groupname] = contact.recce
       end
     end
@@ -1224,16 +1239,17 @@ function AUTOLASE:onafterMonitor(From, Event, To)
   end
   
   for _,_detectingunit in pairs(self.RecceUnits) do
-    
+
     local reccename = _detectingunit.name
     local recce = _detectingunit.unit
     local reccecount = self.targetsperrecce[reccename] or 0
     local targets = 0
-    for _,_entry in pairs(self.UnitsByThreat) do
+    for _,_entry in ipairs(self.UnitsByThreat) do
+      -- Recce full: stop here. Before, CanLase() (LOS check) ran for every Recce x unit pair, also for Recces lasing max targets already.
+      if targets+reccecount >= self.maxlasing then break end
       local unit = _entry[1] -- Wrapper.Unit#UNIT
       local unitname = unit:GetName()
-      local canlase = self:CanLase(recce,unit)
-      if targets+reccecount < self.maxlasing and not self:CheckIsLased(unitname) and unit:IsAlive() and canlase then
+      if unit:IsAlive() and not self:CheckIsLased(unitname) and self:CanLase(recce,unit) then
         targets = targets + 1
         local code = self:GetLaserCode(reccename)
         local spot = SPOT:New(recce)
