@@ -1235,7 +1235,8 @@ end
 -- @param #DATABASE self
 -- @param #number octal Starting STN as octal number or string.
 -- @param #string unitname Name of the unit.
--- @return #number Free STN as octal number, the starting STN if it is registered for the unit, or 77777 if no free STN was found.
+-- @return #number The allocated STN as an octal number, the numeric starting STN if already assigned to this unit, or `77777` if no free STN is found.
+-- @return #string The original `octal` string if the starting STN is already assigned to this unit.
 function DATABASE:GetNextSTN(octal,unitname)
   local first = UTILS.OctalToDecimal(octal) or 0
   if self.STNS[first] == unitname then return octal end
@@ -1273,7 +1274,8 @@ end
 -- @param #DATABASE self
 -- @param #number octal Starting TN as octal number or string.
 -- @param #string unitname Name of the unit.
--- @return #number Free TN as octal number, the starting TN if it is registered for the unit, or 7777 if no free TN was found.
+-- @return #number The allocated TN as an octal number, the numeric starting TN if already assigned to this unit, or `7777` if no free TN is found.
+-- @return #string The original `octal` string if the starting TN is already assigned to this unit.
 function DATABASE:GetNextSADL(octal,unitname)
   local first = UTILS.OctalToDecimal(octal) or 0
   if self.SADL[first] == unitname then return octal end

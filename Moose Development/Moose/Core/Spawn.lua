@@ -802,8 +802,9 @@ function SPAWN:InitSkill( Skill )
   return self
 end
 
---- [Airplane - F15/16/18/AWACS/B1B/Tanker only] Set the STN Link16 starting number of the Group; each unit of the spawned group will have a consecutive STN set.
--- The following units get the next free STNs. A warning is logged if the STN is already used.
+--- [Airplane - F15/16/18/AWACS/B1B/Tanker only] Sets the starting Link 16 STN for the group.
+-- The first unit uses the requested STN. Subsequent units receive the next available STNs.
+-- A warning is logged if the requested STN is already assigned.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 5 digits, i.e. 1..77777, cannot be zero) to set the STN to. Every STN needs to be unique!
 -- @return #SPAWN self
@@ -822,8 +823,9 @@ function SPAWN:InitSTN(Octal)
   return self
 end
 
---- [Airplane - A10-C II only] Set the SADL TN starting number of the Group; each unit of the spawned group will have a consecutive SADL set.
--- The following units get the next free TNs. A warning is logged if the TN is already used.
+--- [Airplane - A10-C II only] Sets the starting SADL TN for the group.
+-- The first unit uses the requested TN. Subsequent units receive the next available TNs.
+-- A warning is logged if the requested TN is already assigned.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 4 digits, i.e. 1..7777, cannot be zero) to set the SADL to. Every SADL needs to be unique!
 -- @return #SPAWN self
@@ -1411,7 +1413,8 @@ end
 --- Makes the groups visible before start (like a battalion).
 -- The method will take the position of the group as the first position in the array.
 -- CAUTION: this directive will NOT work with OnSpawnGroup function.
--- If DCS does not spawn a group of the array, a later spawn of its index spawns the group active instead of activating it.
+-- If DCS fails to spawn an array group, a later spawn at that index creates the group directly.
+-- The group starts active by default and respects @{#SPAWN.InitLateActivated}().
 -- @param #SPAWN self
 -- @param #number SpawnAngle The angle in degrees how the groups and each unit of the group will be positioned.
 -- @param #number SpawnWidth The amount of Groups that will be positioned on the X axis.
@@ -1666,7 +1669,7 @@ end
 -- A failed spawn of an existing index keeps its previous group.
 -- @param #SPAWN self
 -- @param #number SpawnIndex The index of the group to be spawned.
--- @param #boolean NoBirth (Optional) If `true`, the birth event is not handled by this SPAWN object.
+-- @param #boolean NoBirth (Optional) If `true`, skips registering the `Birth` handler for this call. Any existing subscription remains active.
 -- @return Wrapper.Group#GROUP The group that was spawned, or `nil` if a limit prevents the spawn or DCS could not spawn the group.
 function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
   --[[
