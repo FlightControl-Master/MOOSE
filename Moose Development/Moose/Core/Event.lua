@@ -1600,6 +1600,12 @@ function EVENT:onEvent( Event )
         Event.ZoneName = Event.zone.ZoneName
       end
 
+      -- A UNIT that is born again (e.g. respawned with the same name) gets back the subscriptions that the dispatcher removed
+      -- because it was not alive. They are restored before the Birth event is dispatched, so they also get this Birth event.
+      if Event.id == EVENTS.Birth and Event.IniUnit and self.EventsDead then
+        self:Reset( Event.IniUnit )
+      end
+
       -- Priority order. Priorities run from 1 to 10 (see BASE:SetEventPriority), reversed for events with Order -1.
       local PriorityOrder = EventMeta.Order
       local PriorityBegin = PriorityOrder == -1 and 10 or 1
