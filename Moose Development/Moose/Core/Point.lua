@@ -1504,13 +1504,15 @@ do -- COORDINATE
     local Settings = Settings or _SETTINGS -- Core.Settings#SETTINGS
 
     -- Bearings are given in the interval [0, 360).
-    local AngleDegrees = UTILS.Round( UTILS.ToDegree( AngleRadians ), Precision ) % 360
+    local AngleTrue = UTILS.ToDegree( AngleRadians )
+    local AngleDegrees = UTILS.Round( AngleTrue, Precision ) % 360
 
     local s = string.format( '%03d°', AngleDegrees )
     
     if MagVar then
       local variation = self:GetMagneticDeclination() or 0
-      local AngleMagnetic = UTILS.Round( AngleDegrees - variation, Precision ) % 360
+      -- Subtract the declination before rounding.
+      local AngleMagnetic = UTILS.Round( AngleTrue - variation, Precision ) % 360
       
       s = string.format( '%03d°M|%03d°', AngleMagnetic,AngleDegrees )
     end
@@ -1589,11 +1591,11 @@ do -- COORDINATE
   --- Return the velocity text of the COORDINATE in km/h (metric) or knots (imperial).
   -- @param #COORDINATE self
   -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
-  -- @return #string Velocity text.
+  -- @return #string Velocity text, or " stationary" if the velocity is zero or not set.
   function COORDINATE:GetVelocityText( Settings )
     local Velocity = self:GetVelocity()
     local Settings = Settings or _SETTINGS
-    if Velocity then
+    if Velocity > 0 then
       if Settings:IsMetric() then
         return string.format( " moving at %d km/h", UTILS.MpsToKmph( Velocity ) )
       else
@@ -2947,7 +2949,8 @@ do -- COORDINATE
         s=s..string.format("%d,", LineType or 1)
         s=s..string.format("%s", tostring(ReadOnly))
         if Text and type(Text)=="string" and string.len(Text)>0 then
-          s=s..string.format(", \"%s\"", tostring(Text))
+          -- Quote the text as a Lua string literal so that quotes and line breaks are kept.
+          s=s..string.format(", %q", Text)
         end
         s=s..")"
         
@@ -3168,7 +3171,7 @@ do -- COORDINATE
     -- Sun rise of today in seconds of the day. A string means the sun does not rise today.
     local sunrise=self:GetSunrise(true)
 
-    if type(sunrise)=="number" and (OnlyToday or sunrise>time) then
+    if type(sunrise)=="number" and (OnlyToday or sunrise>=time) then
       return (sunrise-time)/60
     end
 
@@ -3331,7 +3334,7 @@ do -- COORDINATE
     -- Sun set of today in seconds of the day. A string means the sun does not set today.
     local sunset=self:GetSunset(true)
 
-    if type(sunset)=="number" and (OnlyToday or sunset>time) then
+    if type(sunset)=="number" and (OnlyToday or sunset>=time) then
       return (sunset-time)/60
     end
 
@@ -3414,9 +3417,9 @@ do -- COORDINATE
     local DirectionVec3 = FromCoordinate:GetDirectionVec3( self )
     local AngleRadians =  self:GetAngleRadians( DirectionVec3 )
     
-    local bearing = UTILS.Round( UTILS.ToDegree( AngleRadians ),0 )
+    -- Magnetic bearing, rounded after subtracting the declination.
     local magnetic = self:GetMagneticDeclination() or 0
-    bearing = UTILS.Round( bearing - magnetic, 0 ) % 360
+    local bearing = UTILS.Round( UTILS.ToDegree( AngleRadians ) - magnetic, 0 ) % 360
     
     local rangeMetres = self:Get2DDistance(currentCoord)
     local rangeNM = UTILS.Round( UTILS.MetersToNM(rangeMetres), 0)
@@ -3710,8 +3713,9 @@ do -- COORDINATE
   end
   
   --- Provides a coordinate string of the point, based on the A2G coordinate format system.
+  -- BR needs the position of a Controllable. Without one, MGRS is returned.
   -- @param #COORDINATE self
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable
+  -- @param Wrapper.Controllable#CONTROLLABLE Controllable (Optional) The controllable for BR, and to retrieve the player settings.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
   -- @param #boolean MagVar If true, also get angle in MagVar for BR/BRA
   -- @return #string The coordinate Text in the configured coordinate system.
@@ -3722,10 +3726,10 @@ do -- COORDINATE
     local Settings = Settings or ( Controllable and _DATABASE:GetPlayerSettings( Controllable:GetPlayerName() ) ) or _SETTINGS
 
     if Settings:IsA2G_BR()  then
-      -- If no Controllable is given to calculate the BR from, then MGRS will be used!!!
-      if Controllable then
-        local Coordinate = Controllable:GetCoordinate()
-        return Controllable and self:ToStringBR( Coordinate, Settings, MagVar ) or self:ToStringMGRS( Settings )
+      -- Without a position of the Controllable, e.g. if it is no longer alive, MGRS is used.
+      local Coordinate = Controllable and Controllable:GetCoordinate()
+      if Coordinate then
+        return self:ToStringBR( Coordinate, Settings, MagVar )
       else
         return self:ToStringMGRS( Settings )
       end
@@ -3746,7 +3750,7 @@ do -- COORDINATE
 
 
   --- Provides a coordinate string of the point, based on the A2A coordinate format system.
-  -- BRAA and BULLS need a Controllable to determine the reference point. Without one, MGRS is returned.
+  -- BRAA and BULLS need the position or coalition of a Controllable. Without them, MGRS is returned.
   -- @param #COORDINATE self
   -- @param Wrapper.Controllable#CONTROLLABLE Controllable (Optional) The controllable for BRAA and BULLS, and to retrieve the player settings.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
@@ -3759,17 +3763,18 @@ do -- COORDINATE
     local Settings = Settings or ( Controllable and _DATABASE:GetPlayerSettings( Controllable:GetPlayerName() ) ) or _SETTINGS
 
     if Settings:IsA2A_BRAA() then
-      if Controllable then
-        local Coordinate = Controllable:GetCoordinate()
+      -- Without a position of the Controllable, e.g. if it is no longer alive, MGRS is used.
+      local Coordinate = Controllable and Controllable:GetCoordinate()
+      if Coordinate then
         return self:ToStringBRA( Coordinate, Settings, MagVar )
       else
         return self:ToStringMGRS( Settings )
       end
     end
     if Settings:IsA2A_BULLS() then
-      -- Without a Controllable, the coalition of the bullseye is unknown. Fall back to MGRS as for BRAA.
-      if Controllable then
-        local Coalition = Controllable:GetCoalition()
+      -- Without a coalition of the Controllable, the bullseye is unknown. Fall back to MGRS as for BRAA.
+      local Coalition = Controllable and Controllable:GetCoalition()
+      if Coalition then
         return self:ToStringBULLS( Coalition, Settings, MagVar )
       else
         return self:ToStringMGRS( Settings )
@@ -3878,11 +3883,11 @@ do -- COORDINATE
   -- @param #number Radius (Optional) Radius to check around the coordinate, defaults to 50m (100m diameter)
   -- @param #number Minelevation (Optional) Elevation from which on a area is defined as steep, defaults to 8% (8m height gain across 100 meters)
   -- @return #boolean IsSteep If true, area is steep
-  -- @return #number MaxElevation Elevation in meters measured over 100m
+  -- @return #number MaxElevation Largest slope in percent, i.e. height change in meters over 100 m, rounded down
   function COORDINATE:IsInSteepArea(Radius,Minelevation)
     local steep = false
     local elev = Minelevation or 8
-    local bdelta = 0
+    local steepness = 0
     local h0 = self:GetLandHeight()
     local radius = Radius or 50
     local diam = radius * 2
@@ -3892,15 +3897,13 @@ do -- COORDINATE
       local c2 = self:Translate(radius,polar,false,false)
       local h1 = c1:GetLandHeight()
       local h2 = c2:GetLandHeight()
-      local d1 = math.abs(h1-h2)
-      local d2 = math.abs(h0-h1)
-      local d3 = math.abs(h0-h2)
-      local dm = d1 > d2 and d1 or d2
-      local dm1 = dm > d3 and dm or d3
-      bdelta = dm1 > bdelta and dm1 or bdelta
-      self:T(string.format("d1=%d, d2=%d, d3=%d, max delta=%d",d1,d2,d3,bdelta))
+      -- Slopes in percent: across the diameter and from the center to each side.
+      local s1 = math.abs(h1-h2) / diam * 100
+      local s2 = math.abs(h0-h1) / radius * 100
+      local s3 = math.abs(h0-h2) / radius * 100
+      steepness = math.max(steepness, s1, s2, s3)
+      self:T(string.format("s1=%.1f%%, s2=%.1f%%, s3=%.1f%%, max=%.1f%%",s1,s2,s3,steepness))
     end
-    local steepness = bdelta / (radius / 100)    
     if steepness >= elev then steep = true end
     return steep, math.floor(steepness)
   end
@@ -3910,7 +3913,7 @@ do -- COORDINATE
   -- @param #number Radius (Optional) Radius to check around the coordinate, defaults to 50m (100m diameter)
   -- @param #number Minelevation (Optional) Elevation from which on a area is defined as steep, defaults to 8% (8m height gain across 100 meters)
   -- @return #boolean IsFlat If true, area is flat
-  -- @return #number MaxElevation Elevation in meters measured over 100m
+  -- @return #number MaxElevation Largest slope in percent, i.e. height change in meters over 100 m, rounded down
   function COORDINATE:IsInFlatArea(Radius,Minelevation)
     local steep, elev = self:IsInSteepArea(Radius,Minelevation)
     local flat = not steep
