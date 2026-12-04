@@ -174,8 +174,8 @@ do -- COORDINATE
   --
   -- ## 8) Metric or imperial system
   --
-  --   * @{#COORDINATE.IsMetric}(): Returns if the 3D point is Metric or Nautical Miles.
-  --   * @{#COORDINATE.SetMetric}(): Sets the 3D point to Metric or Nautical Miles.
+  -- Texts use the measurement system and locale of @{Core.Settings#SETTINGS}. Pass a SETTINGS object to the text methods
+  -- or a controllable to use the settings of its player. Otherwise, the default settings `_SETTINGS` are used.
   --
   --
   -- ## 9) Coordinate text generation
@@ -457,10 +457,12 @@ do -- COORDINATE
 
   --- Returns if the 2 coordinates are at the same 2D position.
   -- @param #COORDINATE self
-  -- @param #COORDINATE Coordinate
-  -- @param #number Precision
+  -- @param #COORDINATE Coordinate The other coordinate.
+  -- @param #number Precision (Optional) Maximum difference in x and z in meters. Default 0.
   -- @return #boolean true if at the same position.
   function COORDINATE:IsAtCoordinate2D( Coordinate, Precision )
+
+    Precision = Precision or 0
 
     self:F( { Coordinate = Coordinate:GetVec2() } )
     self:F( { self = self:GetVec2() } )
@@ -471,23 +473,25 @@ do -- COORDINATE
     return x - Precision <= self.x and x + Precision >= self.x and z - Precision <= self.z and z + Precision >= self.z
   end
 
-  ---
-  --Box volume scanning function matching MOOSE COORDINATE:ScanObjects() structure
-  --For use as COORDINATE:ScanObjectsSquare(sideLength, scanunits, scanstatics, scanscenery)
-  --Creates a cubic search volume with the COORDINATE as the lower-left (southwest) corner.
-  --Perfect for grid-based map scanning: increment X and Z by sideLength for next grid cell.
+  --- Scan/find objects (units, statics, scenery) in a cube using the world.searchObjects() DCS API function.
+  -- The COORDINATE is the south-west corner of the cube in the horizontal plane. Vertically, the cube is centered on the altitude of the COORDINATE.
+  -- For grid-based map scanning, increment x and z by sideLength for the next grid cell.
   -- @param #COORDINATE self
-  -- @param #number radius (Optional) Scan radius in meters. Default 100 m.
+  -- @param #number sideLength (Optional) Side length of the cube in meters. Default 100 m.
   -- @param #boolean scanunits (Optional) If true scan for units. Default true.
   -- @param #boolean scanstatics (Optional) If true scan for static objects. Default true.
   -- @param #boolean scanscenery (Optional) If true scan for scenery objects. Default false.
   -- @return #boolean True if units were found.
   -- @return #boolean True if statics were found.
   -- @return #boolean True if scenery objects were found.
-  -- @return #table Table of MOOSE @{Wrapper.Unit#UNIT} objects found.
+  -- @return #table Table of DCS unit objects found. Unlike @{#COORDINATE.ScanObjects}(), these are not MOOSE UNIT objects.
   -- @return #table Table of DCS static objects found.
   -- @return #table Table of DCS scenery objects found.
   function COORDINATE:ScanObjectsSquare(sideLength, scanunits, scanstatics, scanscenery)
+
+    -- Default side length.
+    sideLength=sideLength or 100
+
     self:F(string.format("Scanning cube volume (lower-left corner) with side length %.1f m.", sideLength))
   
     local CornerVec3 = self:GetVec3()
@@ -599,7 +603,11 @@ do -- COORDINATE
   -- @return #table Table of DCS static objects found.
   -- @return #table Table of DCS scenery objects found.
   function COORDINATE:ScanObjects(radius, scanunits, scanstatics, scanscenery)
-    self:F(string.format("Scanning in radius %.1f m.", radius or 100))
+
+    -- Defaults
+    radius=radius or 100
+
+    self:F(string.format("Scanning in radius %.1f m.", radius))
 
     local SphereSearch = {
       id = world.VolumeType.SPHERE,
@@ -609,8 +617,6 @@ do -- COORDINATE
         }
       }
 
-    -- Defaults
-    radius=radius or 100
     if scanunits==nil then
       scanunits=true
     end
@@ -709,7 +715,7 @@ do -- COORDINATE
   --- Scan/find STATICS within a certain radius around the coordinate using the world.searchObjects() DCS API function.
   -- @param #COORDINATE self
   -- @param #number radius (Optional) Scan radius in meters. Default 100 m.
-  -- @return Core.Set#SET_UNIT Set of units.
+  -- @return Core.Set#SET_STATIC Set of statics.
   function COORDINATE:ScanStatics(radius)
 
     local _,_,_,_,statics=self:ScanObjects(radius, false, true, false)
@@ -931,15 +937,15 @@ do -- COORDINATE
 
 
   --- Return a random Vec3 within an Outer Radius and optionally NOT within an Inner Radius of the COORDINATE.
+  -- The point is randomized in the horizontal plane and keeps the altitude of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param DCS#Distance OuterRadius
-  -- @param DCS#Distance InnerRadius
+  -- @param DCS#Distance OuterRadius Outer radius in meters.
+  -- @param DCS#Distance InnerRadius (Optional) Inner radius in meters. Default 0.
   -- @return DCS#Vec3 Vec3
   function COORDINATE:GetRandomVec3InRadius( OuterRadius, InnerRadius )
 
     local RandomVec2 = self:GetRandomVec2InRadius( OuterRadius, InnerRadius )
-    local y = self.y + math.random( InnerRadius, OuterRadius )
-    local RandomVec3 = { x = RandomVec2.x, y = y, z = RandomVec2.y }
+    local RandomVec3 = { x = RandomVec2.x, y = self.y, z = RandomVec2.y }
 
     return RandomVec3
   end
@@ -1073,7 +1079,7 @@ do -- COORDINATE
   --- Return an intermediate COORDINATE between this an another coordinate.
   -- @param #COORDINATE self
   -- @param #COORDINATE ToCoordinate The other coordinate.
-  -- @param #number Fraction (Optional) The fraction (0,1) where the new coordinate is created. Default 0.5, i.e. in the middle.
+  -- @param #number Fraction (Optional) The fraction (0,1) where the new coordinate is created. Default 0.5, i.e. in the middle. A value greater than 1 is used as the distance from this coordinate in meters.
   -- @return #COORDINATE Coordinate between this and the other coordinate.
   function COORDINATE:GetIntermediateCoordinate( ToCoordinate, Fraction )
 
@@ -1123,7 +1129,6 @@ do -- COORDINATE
   -- @return Temperature in Degrees Celsius.
   function COORDINATE:GetTemperature(height)
     self:F2(height)
-    local y=height or self.y
     local point={x=self.x, y=height or self.y, z=self.z}
     -- get temperature [K] and pressure [Pa] at point
     local T,P=atmosphere.getTemperatureAndPressure(point)
@@ -1142,8 +1147,9 @@ do -- COORDINATE
   --   - `Temperature: %n.d °C`
   --   - `Temperature: %n.d °F`
   --
-   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL.
+  -- @param #COORDINATE self
+  -- @param #number height (Optional) Height ASL in meters.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
   -- @return #string Temperature according the measurement system @{Core.Settings}.
   function COORDINATE:GetTemperatureText( height, Settings )
 
@@ -1189,27 +1195,22 @@ do -- COORDINATE
   --   - `QFE: x hPa (y inHg)`
   --
   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL. E.g. set height=0 for QNH.
+  -- @param #number height (Optional) Height ASL in meters. E.g. set height=0 for QNH.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
   -- @return #string Pressure in hPa and mmHg or inHg depending on the measurement system @{Core.Settings}.
   function COORDINATE:GetPressureText( height, Settings )
 
     local Pressure_hPa = self:GetPressure( height )
-    local Pressure_mmHg = Pressure_hPa * 0.7500615613030
-    local Pressure_inHg = Pressure_hPa * 0.0295299830714
 
     local Settings = Settings or _SETTINGS
 
-    if Pressure_hPa then
-      if Settings:IsMetric() then
-        return string.format( " %4.1f hPa (%3.1f mmHg)", Pressure_hPa, Pressure_mmHg )
-      else
-        return string.format( " %4.1f hPa (%3.2f inHg)", Pressure_hPa, Pressure_inHg )
-      end
+    if Settings:IsMetric() then
+      local Pressure_mmHg = Pressure_hPa * 0.7500615613030
+      return string.format( " %4.1f hPa (%3.1f mmHg)", Pressure_hPa, Pressure_mmHg )
     else
-      return " no pressure"
+      local Pressure_inHg = Pressure_hPa * 0.0295299830714
+      return string.format( " %4.1f hPa (%3.2f inHg)", Pressure_hPa, Pressure_inHg )
     end
-
-    return nil
   end
 
   --- Returns the heading from this to another coordinate.
@@ -1307,9 +1308,6 @@ do -- COORDINATE
   -- @param #COORDINATE self
   -- @return #number The y coordinate.
   function COORDINATE:GetY()
-    if self:IsInstanceOf("POINT_VEC2") then
-      return self.z
-    end
     return self.y
   end
 
@@ -1334,11 +1332,7 @@ do -- COORDINATE
   -- @param #number y The y coordinate.
   -- @return #COORDINATE
   function COORDINATE:SetY( y )
-    if self:IsInstanceOf("POINT_VEC2") then
-      self.z = y
-    else
-      self.y = y
-    end
+    self.y = y
     return self
   end
 
@@ -1361,32 +1355,32 @@ do -- COORDINATE
   end
   
   
-  --- Return Return the Lat(itude) coordinate of the COORDINATE (ie: (parent)COORDINATE.x).
+  --- Return the x component of the COORDINATE in meters (north). Despite the name, this is not the latitude. Use @{#COORDINATE.GetLLDDM}() for geographic coordinates.
   -- @param #COORDINATE self
-  -- @return #number The x coordinate.
+  -- @return #number The x coordinate in meters.
   function COORDINATE:GetLat()
     return self.x
   end
 
-  --- Set the Lat(itude) coordinate of the COORDINATE (ie: COORDINATE.x).
+  --- Set the x component of the COORDINATE in meters (north). Despite the name, this is not the latitude.
   -- @param #COORDINATE self
-  -- @param #number x The x coordinate.
+  -- @param #number x The x coordinate in meters.
   -- @return #COORDINATE
   function COORDINATE:SetLat( x )
     self.x = x
     return self
   end
 
-  --- Return the Lon(gitude) coordinate of the COORDINATE (ie: (parent)COORDINATE.z).
+  --- Return the z component of the COORDINATE in meters (east). Despite the name, this is not the longitude. Use @{#COORDINATE.GetLLDDM}() for geographic coordinates.
   -- @param #COORDINATE self
-  -- @return #number The y coordinate.
+  -- @return #number The z coordinate in meters.
   function COORDINATE:GetLon()
     return self.z
   end
 
-  --- Set the Lon(gitude) coordinate of the COORDINATE (ie: COORDINATE.z).
+  --- Set the z component of the COORDINATE in meters (east). Despite the name, this is not the longitude.
   -- @param #COORDINATE self
-  -- @param #number y The y coordinate.
+  -- @param #number z The z coordinate in meters.
   -- @return #COORDINATE
   function COORDINATE:SetLon( z )
     self.z = z
@@ -1436,11 +1430,7 @@ do -- COORDINATE
   -- @param #number y The y coordinate value to add to the current y coordinate.
   -- @return #COORDINATE
   function COORDINATE:AddY( y )
-    if self:IsInstanceOf("POINT_VEC2") then
-      return self:AddZ(y)
-    else
-      self.y = self.y + y
-    end
+    self.y = self.y + y
     return self
   end
 
@@ -1458,15 +1448,16 @@ do -- COORDINATE
   -- The text will reflect the wind like this:
   --
   --   - For Russian and European aircraft using the metric system - Wind direction in degrees (°) and wind speed in meters per second (mps).
-  --   - For American aircraft we link to the imperial system - Wind direction in degrees (°) and wind speed in knots per second (kps).
+  --   - For American aircraft we link to the imperial system - Wind direction in degrees (°) and wind speed in knots (kts).
   --
-  -- A text containing a pressure will look like this:
+  -- A text containing the wind will look like this:
   --
-  --   - `Wind: %n ° at n.d mps`
-  --   - `Wind: %n ° at n.d kps`
+  --   - ` n ° at n.dd mps`
+  --   - ` n ° at n.dd kts`
   --
   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL. The minimum height will be always be the land height since the wind is zero below the ground.
+  -- @param #number height (Optional) Height ASL in meters. The minimum height will be always be the land height since the wind is zero below the ground.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
   -- @return #string Wind direction and strength according the measurement system @{Core.Settings}.
   function COORDINATE:GetWindText( height, Settings )
 
@@ -1476,9 +1467,9 @@ do -- COORDINATE
 
     if Direction and Strength then
       if Settings:IsMetric() then
-        return string.format( " %d ° at %3.2f mps", Direction, UTILS.MpsToKmph( Strength ) )
+        return string.format( " %d ° at %3.2f mps", Direction, Strength )
       else
-        return string.format( " %d ° at %3.2f kps", Direction, UTILS.MpsToKnots( Strength ) )
+        return string.format( " %d ° at %3.2f kts", Direction, UTILS.MpsToKnots( Strength ) )
       end
     else
       return " no wind"
@@ -1512,15 +1503,14 @@ do -- COORDINATE
 
     local Settings = Settings or _SETTINGS -- Core.Settings#SETTINGS
 
-    local AngleDegrees = UTILS.Round( UTILS.ToDegree( AngleRadians ), Precision )
+    -- Bearings are given in the interval [0, 360).
+    local AngleDegrees = UTILS.Round( UTILS.ToDegree( AngleRadians ), Precision ) % 360
 
     local s = string.format( '%03d°', AngleDegrees )
     
     if MagVar then
       local variation = self:GetMagneticDeclination() or 0
-      local AngleMagnetic = AngleDegrees - variation
-      
-      if AngleMagnetic < 0 then AngleMagnetic = 360-AngleMagnetic end
+      local AngleMagnetic = UTILS.Round( AngleDegrees - variation, Precision ) % 360
       
       s = string.format( '%03d°M|%03d°', AngleMagnetic,AngleDegrees )
     end
@@ -1532,8 +1522,8 @@ do -- COORDINATE
   -- @param #COORDINATE self
   -- @param #number Distance The distance in meters.
   -- @param Core.Settings#SETTINGS Settings
-  -- @param #string Language (optional) "EN" or "RU"
-  -- @param #number Precision (optional) round to this many decimal places
+  -- @param #string Language (Optional) "EN" or "RU". Other languages use English. Default is the locale of the settings.
+  -- @param #number Precision (Optional) Round to this many decimal places. Default 0.
   -- @return #string The distance text expressed in the units of measurement.
   function COORDINATE:GetDistanceText( Distance, Settings, Language, Precision )
 
@@ -1544,17 +1534,18 @@ do -- COORDINATE
     
     local DistanceText
 
+    -- Only Russian has its own text. All other languages use English.
     if Settings:IsMetric() then
-      if     Language == "en" then
-        DistanceText = " for " .. UTILS.Round( Distance / 1000, Precision ) .. " km"
-      elseif Language == "ru" then
+      if Language == "ru" then
         DistanceText = " за " .. UTILS.Round( Distance / 1000, Precision ) .. " километров"
+      else
+        DistanceText = " for " .. UTILS.Round( Distance / 1000, Precision ) .. " km"
       end
     else
-      if     Language == "en" then
-        DistanceText = " for " .. UTILS.Round( UTILS.MetersToNM( Distance ), Precision ) .. " miles"
-      elseif Language == "ru" then
+      if Language == "ru" then
         DistanceText = " за " .. UTILS.Round( UTILS.MetersToNM( Distance ), Precision ) .. " миль"
+      else
+        DistanceText = " for " .. UTILS.Round( UTILS.MetersToNM( Distance ), Precision ) .. " miles"
       end
     end
 
@@ -1563,7 +1554,9 @@ do -- COORDINATE
 
   --- Return the altitude text of the COORDINATE.
   -- @param #COORDINATE self
-  -- @return #string Altitude text.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
+  -- @param #string Language (Optional) "EN" or "RU". Other languages use English. Default is the locale of the settings.
+  -- @return #string Altitude text. Empty string if the altitude is zero.
   function COORDINATE:GetAltitudeText( Settings, Language )
     local Altitude = self.y
     local Settings = Settings or _SETTINGS
@@ -1572,17 +1565,18 @@ do -- COORDINATE
     Language = string.lower(Language)
     
     if Altitude ~= 0 then
+      -- Only Russian has its own text. All other languages use English.
       if Settings:IsMetric() then
-        if     Language == "en" then
-          return " at " .. UTILS.Round( self.y, -3 ) .. " meters"
-        elseif Language == "ru" then
+        if Language == "ru" then
           return " в " .. UTILS.Round( self.y, -3 ) .. " метры"
+        else
+          return " at " .. UTILS.Round( self.y, -3 ) .. " meters"
         end
       else
-        if     Language == "en" then
+        if Language == "ru" then
+          return " в " .. UTILS.Round( UTILS.MetersToFeet( self.y ), -3 ) .. " ноги"
+        else
           return " at " .. UTILS.Round( UTILS.MetersToFeet( self.y ), -3 ) .. " feet"
-        elseif Language == "ru" then
-          return " в " .. UTILS.Round( self.y, -3 ) .. " ноги"
         end
       end
     else
@@ -1592,8 +1586,9 @@ do -- COORDINATE
 
 
 
-  --- Return the velocity text of the COORDINATE.
+  --- Return the velocity text of the COORDINATE in km/h (metric) or knots (imperial).
   -- @param #COORDINATE self
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
   -- @return #string Velocity text.
   function COORDINATE:GetVelocityText( Settings )
     local Velocity = self:GetVelocity()
@@ -1602,7 +1597,7 @@ do -- COORDINATE
       if Settings:IsMetric() then
         return string.format( " moving at %d km/h", UTILS.MpsToKmph( Velocity ) )
       else
-        return string.format( " moving at %d mi/h", UTILS.MpsToKmph( Velocity ) / 1.852 )
+        return string.format( " moving at %d kts", UTILS.MpsToKnots( Velocity ) )
       end
     else
       return " stationary"
@@ -1847,7 +1842,7 @@ do -- COORDINATE
   --    LandingZone = ZONE:New( "LandingZone" )
   --    LandingCoord = LandingZone:GetCoordinate()
   --    LandingWaypoint = LandingCoord:WaypointAirLanding( 60 )
-  --    HeliGroup:Route( { LandWaypoint }, 1 ) -- Start landing the helicopter in one second.
+  --    HeliGroup:Route( { LandingWaypoint }, 1 ) -- Start landing the helicopter in one second.
   --
   function COORDINATE:WaypointAirLanding( Speed, airbase, DCSTasks, description )
     return self:WaypointAir(nil, COORDINATE.WaypointType.Land, COORDINATE.WaypointAction.Landing, Speed, false, airbase, DCSTasks, description)
@@ -2218,13 +2213,6 @@ do -- COORDINATE
     return surface
   end
 
-  --- Checks if the surface type is on land.
-  -- @param #COORDINATE self
-  -- @return #boolean If true, the surface type at the coordinate is land.
-  function COORDINATE:IsSurfaceTypeLand()
-    return self:GetSurfaceType()==land.SurfaceType.LAND
-  end
-
   --- Checks if the surface type is land.
   -- @param #COORDINATE self
   -- @return #boolean If true, the surface type at the coordinate is land.
@@ -2309,7 +2297,7 @@ do -- COORDINATE
     SmokeColor=SmokeColor or SMOKECOLOR.Green
     
     if Delay and Delay>0 then
-      self:ScheduleOnce(Delay, COORDINATE.Smoke, self, SmokeColor, Duration, 0, Name, Direction,Distance)
+      self:ScheduleOnce(Delay, COORDINATE.Smoke, self, SmokeColor, Duration, 0, Name, Offset, Direction, Distance)
     else
     
       -- Create a name which is used to stop the smoke manually
@@ -2633,6 +2621,14 @@ do -- COORDINATE
     self:Flare( FLARECOLOR.Red, Azimuth )
   end
 
+  --- Copy an RGB color table and set its alpha value. The F10 drawing methods use this to leave the caller's tables unchanged.
+  -- @param #table Color RGB color table {r, g, b}. A fourth entry is ignored.
+  -- @param #number Alpha Transparency [0,1].
+  -- @return #table New RGBA color table {r, g, b, a}.
+  local function _ColorWithAlpha(Color, Alpha)
+    return { Color[1], Color[2], Color[3], Alpha }
+  end
+
   do -- Markings
 
     --- Mark to All
@@ -2752,8 +2748,7 @@ do -- COORDINATE
       end
       local vec3=Endpoint:GetVec3()
       Coalition=Coalition or -1
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       LineType=LineType or 1
       trigger.action.lineToAll(Coalition, MarkID, self:GetVec3(), vec3, Color, LineType, ReadOnly, Text or "")
       return MarkID
@@ -2784,13 +2779,11 @@ do -- COORDINATE
       
       Coalition=Coalition or -1
       
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       
       LineType=LineType or 1
       
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.15
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.15)
       
       trigger.action.circleToAll(Coalition, MarkID, vec3, Radius, Color, FillColor, LineType, ReadOnly, Text or "")
       return MarkID
@@ -2799,7 +2792,6 @@ do -- COORDINATE
   end -- Markings
 
     --- Rectangle to all. Creates a rectangle on the map from the COORDINATE in one corner to the end COORDINATE in the opposite corner.
-    -- Creates a line on the F10 map from one point to another.
     -- @param #COORDINATE self
     -- @param #COORDINATE Endpoint COORDINATE in the opposite corner.
     -- @param #number Coalition (Optional) Coalition: All=-1, Neutral=0, Red=1, Blue=2. Default -1=All.
@@ -2821,13 +2813,11 @@ do -- COORDINATE
       
       Coalition=Coalition or -1
       
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       
       LineType=LineType or 1
       
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.15
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.15)
       
       trigger.action.rectToAll(Coalition, MarkID, self:GetVec3(), vec3, Color, FillColor, LineType, ReadOnly, Text or "")
       return MarkID
@@ -2860,13 +2850,11 @@ do -- COORDINATE
       
       Coalition=Coalition or -1
       
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       
       LineType=LineType or 1
       
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.15
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.15)
       
       trigger.action.quadToAll(Coalition, MarkID, point1, point2, point3, point4, Color, FillColor, LineType, ReadOnly, Text or "")
       return MarkID
@@ -2893,13 +2881,11 @@ do -- COORDINATE
 
       Coalition=Coalition or -1
 
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
 
       LineType=LineType or 1
 
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.15
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.15)
 
       local vecs={}
       vecs[1]=self:GetVec3()
@@ -2996,11 +2982,9 @@ do -- COORDINATE
       end
       Coalition=Coalition or -1
       
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.3
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.3)
       
       FontSize=FontSize or 14
       
@@ -3030,13 +3014,11 @@ do -- COORDINATE
       
       Coalition=Coalition or -1
       
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       
       LineType=LineType or 1
       
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.15
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.15)
       
       --trigger.action.textToAll(Coalition, MarkID, self:GetVec3(), Color, FillColor, FontSize, ReadOnly, Text or "Hello World")
       trigger.action.arrowToAll(Coalition, MarkID, vec3, self:GetVec3(), Color, FillColor, LineType, ReadOnly, Text or "")
@@ -3162,8 +3144,6 @@ do -- COORDINATE
     -- Sunrise in seconds of the day.
     local sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, true, Tdiff)
 
-    local date=UTILS.GetDCSMissionDate()
-
     -- Debug output.
     --self:I(string.format("Sun rise at lat=%.3f long=%.3f on %s (DayOfYear=%d): %s (%s sec of the day) (GMT %d)", Latitude, Longitude, date, DayOfYear, tostring(UTILS.SecondsToClock(sunrise)), tonumber(sunrise) or "0", Tdiff))
 
@@ -3176,50 +3156,40 @@ do -- COORDINATE
   end
 
   --- Get minutes until the next sun rise at this coordinate.
+  -- The next sun rise is today if it is still ahead, otherwise tomorrow.
   -- @param #COORDINATE self
-  -- @param OnlyToday If true, only calculate the sun rise of today. If sun has already risen, the time in negative minutes since sunrise is reported.
-  -- @return #number Minutes to the next sunrise.
+  -- @param #boolean OnlyToday (Optional) If true, only calculate the sun rise of today. If the sun has already risen, the time in negative minutes since sun rise is reported.
+  -- @return #number Minutes to the next sun rise. Nil if the sun does not rise on the relevant day at this location.
   function COORDINATE:GetMinutesToSunrise(OnlyToday)
 
-    -- Seconds of today
+    -- Seconds of today.
     local time=UTILS.SecondsOfToday()
 
-    -- Next Sunrise in seconds.
-    local sunrise=nil
+    -- Sun rise of today in seconds of the day. A string means the sun does not rise today.
+    local sunrise=self:GetSunrise(true)
 
-    -- Time to sunrise.
-    local delta=nil
-
-    if OnlyToday then
-
-      ---
-      -- Sunrise of today
-      ---
-
-      sunrise=self:GetSunrise(true)
-
-      delta=sunrise-time
-
-    else
-
-      ---
-      -- Sunrise of tomorrow
-      ---
-
-      -- Tomorrows day of the year.
-      local DayOfYear=UTILS.GetMissionDayOfYear()+1
-
-      local Latitude, Longitude=self:GetLLDDM()
-
-      local Tdiff=UTILS.GMTToLocalTimeDifference()
-
-      sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, true, Tdiff)
-
-      delta=sunrise+UTILS.SecondsToMidnight()
-
+    if type(sunrise)=="number" and (OnlyToday or sunrise>time) then
+      return (sunrise-time)/60
     end
 
-    return delta/60
+    if OnlyToday then
+      return nil
+    end
+
+    -- Sun rise of tomorrow.
+    local DayOfYear=UTILS.GetMissionDayOfYear()+1
+
+    local Latitude, Longitude=self:GetLLDDM()
+
+    local Tdiff=UTILS.GMTToLocalTimeDifference()
+
+    sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, true, Tdiff)
+
+    if type(sunrise)~="number" then
+      return nil
+    end
+
+    return (sunrise+UTILS.SecondsToMidnight())/60
   end
 
   --- Check if it is day, i.e. if the sun has risen about the horizon at this coordinate.
@@ -3322,7 +3292,7 @@ do -- COORDINATE
   --- Get todays sun set time.
   -- @param #COORDINATE self
   -- @param #boolean InSeconds If true, return the sun set time in seconds.
-  -- @return #string Sunrise time, e.g. "20:41".
+  -- @return #string Sunset time, e.g. "20:41".
   function COORDINATE:GetSunset(InSeconds)
 
     -- Get current day of the year.
@@ -3337,8 +3307,6 @@ do -- COORDINATE
     -- Sunrise in seconds of the day.
     local sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, false, Tdiff)
 
-    local date=UTILS.GetDCSMissionDate()
-
     -- Debug output.
     --self:I(string.format("Sun set at lat=%.3f long=%.3f on %s (DayOfYear=%d): %s (%s sec of the day) (GMT %d)", Latitude, Longitude, date, DayOfYear, tostring(UTILS.SecondsToClock(sunrise)), tostring(sunrise) or "0", Tdiff))
 
@@ -3351,50 +3319,40 @@ do -- COORDINATE
   end
 
   --- Get minutes until the next sun set at this coordinate.
+  -- The next sun set is today if it is still ahead, otherwise tomorrow.
   -- @param #COORDINATE self
-  -- @param OnlyToday If true, only calculate the sun set of today. If sun has already set, the time in negative minutes since sunset is reported.
-  -- @return #number Minutes to the next sunrise.
+  -- @param #boolean OnlyToday (Optional) If true, only calculate the sun set of today. If the sun has already set, the time in negative minutes since sun set is reported.
+  -- @return #number Minutes to the next sun set. Nil if the sun does not set on the relevant day at this location.
   function COORDINATE:GetMinutesToSunset(OnlyToday)
 
-    -- Seconds of today
+    -- Seconds of today.
     local time=UTILS.SecondsOfToday()
 
-    -- Next Sunset in seconds.
-    local sunset=nil
+    -- Sun set of today in seconds of the day. A string means the sun does not set today.
+    local sunset=self:GetSunset(true)
 
-    -- Time to sunrise.
-    local delta=nil
-
-    if OnlyToday then
-
-      ---
-      -- Sunset of today
-      ---
-
-      sunset=self:GetSunset(true)
-
-      delta=sunset-time
-
-    else
-
-      ---
-      -- Sunset of tomorrow
-      ---
-
-      -- Tomorrows day of the year.
-      local DayOfYear=UTILS.GetMissionDayOfYear()+1
-
-      local Latitude, Longitude=self:GetLLDDM()
-
-      local Tdiff=UTILS.GMTToLocalTimeDifference()
-
-      sunset=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, false, Tdiff)
-
-      delta=sunset+UTILS.SecondsToMidnight()
-
+    if type(sunset)=="number" and (OnlyToday or sunset>time) then
+      return (sunset-time)/60
     end
 
-    return delta/60
+    if OnlyToday then
+      return nil
+    end
+
+    -- Sun set of tomorrow.
+    local DayOfYear=UTILS.GetMissionDayOfYear()+1
+
+    local Latitude, Longitude=self:GetLLDDM()
+
+    local Tdiff=UTILS.GMTToLocalTimeDifference()
+
+    sunset=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, false, Tdiff)
+
+    if type(sunset)~="number" then
+      return nil
+    end
+
+    return (sunset+UTILS.SecondsToMidnight())/60
   end
 
   --- Return a BR string from a COORDINATE to the COORDINATE.
@@ -3435,7 +3393,6 @@ do -- COORDINATE
     local DirectionVec3 = FromCoordinate:GetDirectionVec3( self )
     local AngleRadians =  self:GetAngleRadians( DirectionVec3 )
     local Distance = FromCoordinate:Get2DDistance( self )
-    local Altitude = self:GetAltitudeText()
     return "BRA, " .. self:GetBRAText( AngleRadians, Distance, Settings, nil, MagVar )
   end
   
@@ -3459,7 +3416,7 @@ do -- COORDINATE
     
     local bearing = UTILS.Round( UTILS.ToDegree( AngleRadians ),0 )
     local magnetic = self:GetMagneticDeclination() or 0
-    bearing = bearing - magnetic
+    bearing = UTILS.Round( bearing - magnetic, 0 ) % 360
     
     local rangeMetres = self:Get2DDistance(currentCoord)
     local rangeNM = UTILS.Round( UTILS.MetersToNM(rangeMetres), 0)
@@ -3555,7 +3512,6 @@ do -- COORDINATE
     local DirectionVec3 = BullsCoordinate:GetDirectionVec3( self )
     local AngleRadians =  self:GetAngleRadians( DirectionVec3 )
     local Distance = self:Get2DDistance( BullsCoordinate )
-    local Altitude = self:GetAltitudeText()
     return "BULLS, " .. self:GetBRText( AngleRadians, Distance, Settings, nil, MagVar )
   end
 
@@ -3569,7 +3525,8 @@ do -- COORDINATE
     local Angle = self:GetAngleDegrees( DirectionVec3 )
 
     if Heading then
-      local Aspect = Angle - Heading
+      -- Normalize the difference to the interval [-180, 180).
+      local Aspect = ( Angle - Heading + 180 ) % 360 - 180
       if Aspect > -135 and Aspect <= -45 then
         return "Flanking"
       end
@@ -3646,8 +3603,8 @@ do -- COORDINATE
   -- @return #COORDINATE self
   function COORDINATE:NewFromMGRSString( MGRSString )
     local myparts = UTILS.Split(MGRSString," ")
-    local northing = tostring(myparts[5]) or ""
-    local easting = tostring(myparts[4]) or ""
+    local northing = tostring(myparts[5] or "")
+    local easting = tostring(myparts[4] or "")
     if string.len(easting) < 5 then easting = easting..string.rep("0",5-string.len(easting)) end  
     if string.len(northing) < 5 then northing = northing..string.rep("0",5-string.len(northing)) end
     local MGRS = {
@@ -3789,8 +3746,9 @@ do -- COORDINATE
 
 
   --- Provides a coordinate string of the point, based on the A2A coordinate format system.
+  -- BRAA and BULLS need a Controllable to determine the reference point. Without one, MGRS is returned.
   -- @param #COORDINATE self
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable
+  -- @param Wrapper.Controllable#CONTROLLABLE Controllable (Optional) The controllable for BRAA and BULLS, and to retrieve the player settings.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
   -- @param #boolean MagVar If true, also get angle in MagVar for BR/BRA
   -- @return #string The coordinate Text in the configured coordinate system.
@@ -3809,8 +3767,13 @@ do -- COORDINATE
       end
     end
     if Settings:IsA2A_BULLS() then
-      local Coalition = Controllable:GetCoalition()
-      return self:ToStringBULLS( Coalition, Settings, MagVar )
+      -- Without a Controllable, the coalition of the bullseye is unknown. Fall back to MGRS as for BRAA.
+      if Controllable then
+        local Coalition = Controllable:GetCoalition()
+        return self:ToStringBULLS( Coalition, Settings, MagVar )
+      else
+        return self:ToStringMGRS( Settings )
+      end
     end
     if Settings:IsA2A_LL_DMS()  then
       return self:ToStringLLDMS( Settings )
@@ -3955,9 +3918,10 @@ do -- COORDINATE
   end
   
   --- Return a random COORDINATE within an Outer Radius and optionally NOT within an Inner Radius of the COORDINATE.
+  -- The point is randomized in the horizontal plane and keeps the altitude of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param DCS#Distance OuterRadius
-  -- @param DCS#Distance InnerRadius
+  -- @param DCS#Distance OuterRadius Outer radius in meters.
+  -- @param DCS#Distance InnerRadius (Optional) Inner radius in meters. Default 0.
   -- @return #COORDINATE
   function COORDINATE:GetRandomPointVec3InRadius( OuterRadius, InnerRadius )
     return COORDINATE:NewFromVec3( self:GetRandomVec3InRadius( OuterRadius, InnerRadius ) )
