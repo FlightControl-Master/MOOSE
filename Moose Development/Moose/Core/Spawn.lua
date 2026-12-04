@@ -3759,11 +3759,8 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
         else
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN
-            -- We arrived here with self.SpawnInitSADL == nil; set it so GetNextSADL has a start value.
-            -- Store the octal value as InitSADL does.
-            self.SpawnInitSADL = tonumber(octal)
             if _DATABASE:IsSADLUsed(octal) or UnitID > 1 then -- SADL taken or next unit
-              octal = _DATABASE:GetNextSADL(self.SpawnInitSADL,SpawnTemplate.units[UnitID].name)
+              octal = _DATABASE:GetNextSADL(octal,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN = string.format("%04d",octal)
           else -- ED bug - chars in here

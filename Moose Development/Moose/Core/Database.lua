@@ -40,7 +40,6 @@
 -- @field #table STORAGES DCS warehouse storages.
 -- @field #table STNS Used Link16 STNs for F16/15/18/AWACS planes. Key is the decimal value of the octal STN, value is the unit name. Use @{#DATABASE.IsSTNUsed} to look up an octal STN.
 -- @field #table SADL Used SADL TNs for A10/C-II planes. Key is the decimal value of the octal TN, value is the unit name. Use @{#DATABASE.IsSADLUsed} to look up an octal TN.
--- @field #table UNITBIRTHS Number of birth events per unit name. Used to keep a unit that is born again before its delayed deletion.
 -- @field #table DYNAMICCARGO Dynamic Cargo objects.
 -- @extends Core.Base#BASE
 
@@ -100,7 +99,6 @@ DATABASE = {
   STNS={},
   SADL={},
   DYNAMICCARGO={},
-  UNITBIRTHS={},
 }
 
 local _DATABASECoalition =
@@ -218,15 +216,17 @@ function DATABASE:DeleteUnit( DCSUnitName )
   self.UNITS[DCSUnitName] = nil
 end
 
---- Deletes a UNIT from the DATABASE unless a unit with the same name was born since the deletion was scheduled.
+--- Deletes a UNIT from the DATABASE unless another DCS unit with the same name exists.
+-- This keeps the UNIT of a unit that was spawned again with the same name, also if the event of the old unit arrives after the birth of the new one.
 -- @param #DATABASE self
 -- @param #string UnitName Name of the unit.
--- @param #number BirthCount Number of births of this unit name when the deletion was scheduled. Can be `nil`.
-function DATABASE:_DeleteUnitIfNotReborn( UnitName, BirthCount )
-  if self.UNITBIRTHS[UnitName] == BirthCount then
-    self:DeleteUnit( UnitName )
+-- @param #table ObjectID Object identifier `id_` of the DCS unit that was removed.
+function DATABASE:_DeleteUnitIfGone( UnitName, ObjectID )
+  local DCSUnit = Unit.getByName( UnitName )
+  if DCSUnit and DCSUnit.id_ ~= ObjectID then
+    self:T( "Keeping UNIT " .. tostring( UnitName ) .. " of a new DCS unit with the same name" )
   else
-    self:T( "Keeping reborn UNIT " .. tostring( UnitName ) )
+    self:DeleteUnit( UnitName )
   end
 end
 
@@ -965,7 +965,7 @@ end
 --- Get a status to a Group within the Database, this to check crossing events for example.
 -- @param #DATABASE self
 -- @param #string GroupName Group name.
--- @return #string Status or an empty string "".
+-- @return #string Status, or an empty string "" if no status is set or the group template does not exist.
 function DATABASE:GetStatusGroup( GroupName )
   self:F2( GroupName )
 
@@ -1633,9 +1633,6 @@ function DATABASE:_EventOnBirth( Event )
         self:AddUnit( Event.IniDCSUnitName )
         self:AddGroup( Event.IniDCSGroupName )
 
-        -- Count the birth so a pending delayed deletion of a unit with the same name is skipped.
-        self.UNITBIRTHS[Event.IniDCSUnitName] = ( self.UNITBIRTHS[Event.IniDCSUnitName] or 0 ) + 1
-
         -- A unit can also be an airbase (e.g. ships).
         local DCSAirbase = Airbase.getByName(Event.IniDCSUnitName)
         if DCSAirbase then
@@ -1743,9 +1740,9 @@ function DATABASE:_EventOnDeadOrCrash( Event )
         -- UNITS
         ---
 
-        -- Delete unit after a short delay. Keep it if a unit with the same name is born in the meantime, e.g. by SPAWN:ReSpawn().
+        -- Delete unit after a short delay. Keep it if a new DCS unit with the same name exists then, e.g. after SPAWN:ReSpawn().
         if self.UNITS[Event.IniDCSUnitName] then
-          self:ScheduleOnce(1, self._DeleteUnitIfNotReborn, self, Event.IniDCSUnitName, self.UNITBIRTHS[Event.IniDCSUnitName])
+          self:ScheduleOnce(1, self._DeleteUnitIfGone, self, Event.IniDCSUnitName, Event.IniDCSUnit.id_)
         end
 
         -- Remove client players.
