@@ -21,7 +21,7 @@
 -- 
 -------------------------------------------------------------------------
 -- Date: Dec 2025
--- Last Update: Jan 2026
+-- Last Update: Dec 2026
 -------------------------------------------------------------------------
 --
 -- ===
@@ -293,7 +293,7 @@ EASYA2G = {
 
 --- EASYA2G class version.
 -- @field #string version
-EASYA2G.version="0.1.4"
+EASYA2G.version="0.1.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -315,15 +315,19 @@ EASYA2G.version="0.1.4"
 function EASYA2G:New(Alias, AirbaseName, Coalition, ScoutName)
   -- Inherit everything from FSM class.
   
-  local self=BASE:Inherit(self, EASYGCICAP:New(Alias, AirbaseName, Coalition, ScoutName)) -- #EASYA2G
-  
+  -- NoStart=true: the parent EASYGCICAP must not start itself, else a second (hidden) EASYGCICAP with its own Intel and AIRWING runs alongside.
+  local self=BASE:Inherit(self, EASYGCICAP:New(Alias, AirbaseName, Coalition, ScoutName, true)) -- #EASYA2G
+
   -- defaults
-  self.alias = Alias or AirbaseName.." A2G Wing"
-  
+  self.alias = Alias or tostring(AirbaseName).." A2G Wing"
+
   -- Set some string id for output to DCS.log file.
   self.lid=string.format("EASYA2G %s | ", self.alias)
-  
-  self.coalitionname = string.lower(Coalition) or "blue"
+
+  if type(Coalition) == "number" then
+    Coalition = Coalition == coalition.side.RED and "red" or "blue"
+  end
+  self.coalitionname = string.lower(Coalition or "blue")
   self.coalition = self.coalitionname == "blue" and coalition.side.BLUE or coalition.side.RED
   self.wings = {}
   if type(ScoutName) == "string" then ScoutName = {ScoutName} end
@@ -571,10 +575,9 @@ end
 -- @return #boolean assigned
 -- @return #number leftover
 function EASYA2G:_TryAssignMission(ReadyFlightGroups,Auftrag,Group,WingSize)
-  self:T("_TryAssignMission for size "..WingSize or 1)
+  self:T("_TryAssignMission for size "..tostring(WingSize or 1))
   local assigned = false
   local wingsize = WingSize or 1
-  local mindist = 0
   local disttable = {}
   if Group and Group:IsAlive() then
     local gcoord = Group:GetCoordinate() or COORDINATE:New(0,0,0)
@@ -582,29 +585,36 @@ function EASYA2G:_TryAssignMission(ReadyFlightGroups,Auftrag,Group,WingSize)
     for _name,_FG in pairs(ReadyFlightGroups or {}) do
       local FG = _FG -- Ops.FlightGroup#FLIGHTGROUP
       local fcoord = FG:GetCoordinate()
-      local dist = math.floor(UTILS.Round(fcoord:Get2DDistance(gcoord)/1000,1))
-      self:T(self.lid..string.format("FG %s Distance %dkm",_name,dist))
-      disttable[#disttable+1] = { FG=FG, dist=dist}
-      if dist>mindist then mindist=dist end
+      if fcoord then
+        local dist = math.floor(UTILS.Round(fcoord:Get2DDistance(gcoord)/1000,1))
+        self:T(self.lid..string.format("FG %s Distance %dkm",_name,dist))
+        disttable[#disttable+1] = { FG=FG, dist=dist, name=_name}
+      end
     end
-    
+
     local function sortDistance(a, b)
       return a.dist < b.dist
     end
-    
+
     table.sort(disttable, sortDistance)
-    
+
     for _,_entry in ipairs(disttable) do
+      if wingsize <= 0 then
+        assigned = true
+        break
+      end
       local FG = _entry.FG -- Ops.FlightGroup#FLIGHTGROUP
       FG:AddMission(Auftrag)
       local cm = FG:GetMissionCurrent()
       if cm then cm:Cancel() end
+      -- this group is busy now - do not hand it the next mission before the ready list is rebuilt
+      if ReadyFlightGroups then ReadyFlightGroups[_entry.name] = nil end
       wingsize = wingsize - 1
       self:T(self.lid..string.format("Assigned to FG %s Distance %dkm",FG:GetName(),_entry.dist))
-      if wingsize == 0 then 
-        assigned = true
-        break 
-      end
+    end
+    if wingsize <= 0 then
+      assigned = true
+      wingsize = 0
     end
   end
   
@@ -617,17 +627,19 @@ end
 -- @return Core.Point#COORDINATE Point (can be nil!)
 function EASYA2G:_GetClosestHoldingPoint(Group)
   local point = nil
-  local mindist = 0
+  local mindist = math.huge
   if Group and Group:IsAlive() then
     local gcoord = Group:GetCoordinate() or COORDINATE:New(0,0,0)
     for _,_data in pairs(self.ManagedCP or {}) do
-      local data = _data -- #EASYGCICAP.CapPoint 
-      --data.Coordinate
-      local dist = math.floor(UTILS.Round(data.Coordinate:Get2DDistance(gcoord)/1000,1))
+      local data = _data -- #EASYGCICAP.CapPoint
+      -- refresh coordinate in case we have a (moving) zone
+      local coord = data.Zone and data.Zone:GetCoordinate() or data.Coordinate
+      local dist = math.floor(UTILS.Round(coord:Get2DDistance(gcoord)/1000,1))
       self:T(self.lid..string.format("Holding Point Distance %dkm",dist))
-      if dist>mindist then 
+      -- closest point wins (this returned the point FURTHEST away before)
+      if dist<mindist then
         mindist=dist
-        point=data.Coordinate
+        point=coord
       end
     end
   end
@@ -658,6 +670,7 @@ function EASYA2G:_AssignMission(Cluster)
   if Cluster.ctype == INTEL.Ctype.AIRCRAFT then return end
   -- Threatlevel 0..10
   local contact = self.Intel:GetHighestThreatContact(Cluster)
+  if not (contact and contact.group) then return end
   local name = contact.groupname --#string
   local threat = contact.threatlevel --#number
   local position = self.Intel:CalcClusterFuturePosition(Cluster,300)
@@ -666,15 +679,14 @@ function EASYA2G:_AssignMission(Cluster)
   local targetairwing = nil -- Ops.Airwing#AIRWING
   local targetawname = "" -- #string
   local clustersize = self.Intel:ClusterCountUnits(Cluster) or 1
-  local wingsize = math.abs(overhead * (clustersize+1))
+  -- whole number of planes - a fraction never counted down to exactly 0 in _TryAssignMission
+  local wingsize = math.ceil(math.abs(overhead * (clustersize+1)))
   if wingsize > maxsize then wingsize = maxsize end
-  -- existing mission, and if so - done?
-  local retrymission = true
-  if Cluster.mission and (not Cluster.mission:IsOver()) then 
-    retrymission = false
-  end
+  -- existing mission, and if so - done? (see EASYGCICAP:_ClusterNeedsMission)
+  local retrymission = self:_ClusterNeedsMission(Cluster,contact)
   if (retrymission) and (wingsize >= 1) then
-   MESSAGE:New(string.format("**** %s Attackers need wingsize %d", UTILS.GetCoalitionName(self.coalition), wingsize),15,"A2G"):ToAllIf(self.debug):ToLog()
+   -- this is called every status cycle for known clusters, so log only in debug mode
+   MESSAGE:New(string.format("**** %s Attackers need wingsize %d", UTILS.GetCoalitionName(self.coalition), wingsize),15,"A2G"):ToAllIf(self.debug):ToLogIf(self.debug)
     for _,_data in pairs (wings) do
       local airwing = _data[1] -- Ops.Airwing#AIRWING
       local zone = _data[2] -- Core.Zone#ZONE
@@ -703,22 +715,25 @@ function EASYA2G:_AssignMission(Cluster)
             -- refresh coordinate in case we have a (moving) zone
             zonecoord = data.Zone:GetCoordinate()
       end
-      local airwing = wings[name][1]
-      local coa = AIRBASE:FindByName(name):GetCoalition()
-      local samecoalitionab = coa == self.coalition and true or false
-      local distance = position:DistanceFromPointVec2(zonecoord)
-      local airframes = airwing:CountAssets(true)
-      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
-        bestdistance = distance
-        targetairwing = airwing -- Ops.Airwing#AIRWING
-        targetawname = name
+      -- skip points whose wing could not be created
+      if wings[name] then
+        local airwing = wings[name][1]
+        local coa = AIRBASE:FindByName(name):GetCoalition()
+        local samecoalitionab = coa == self.coalition and true or false
+        local distance = position:DistanceFromPointVec2(zonecoord)
+        local airframes = airwing:CountAssets(true)
+        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+          bestdistance = distance
+          targetairwing = airwing -- Ops.Airwing#AIRWING
+          targetawname = name
+        end
       end
     end
     local text = string.format("Closest Airwing is %s", targetawname)
-    local m = MESSAGE:New(text,10,"EasyA2G"):ToAllIf(self.debug):ToLog()
+    local m = MESSAGE:New(text,10,"EasyA2G"):ToAllIf(self.debug):ToLogIf(self.debug)
     -- Do we have a matching airwing?
     if targetairwing then
-      local AssetCount = targetairwing:CountAssetsOnMission(MissionTypes,Cohort)
+      local AssetCount = targetairwing:CountAssetsOnMission()
       local missioncount = self:_CountAliveAuftrags()
       -- Enough airframes on mission already?
       self:T(self.lid.." Assets on Mission "..AssetCount)
@@ -783,9 +798,10 @@ function EASYA2G:_AssignMission(Cluster)
           targetairwing:AddMission(InterceptAuftrag)
         end
         Cluster.mission = InterceptAuftrag
+        Cluster.missiongroupname = name
       end
     else
-      MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"EasyA2G"):ToAllIf(self.debug):ToLog()
+      MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"EasyA2G"):ToAllIf(self.debug):ToLogIf(self.debug)
     end
    end
 end
@@ -812,7 +828,8 @@ function EASYA2G:_StartIntel()
   if self.usecorridors == true then
     BlueIntel:SetCorridorZones(self.corridorzones)
     if self.corridorfloor or self.corridorceiling then
-      BlueIntel:SetCorridorLimitsFeet(self.corridorfloor,self.corridorceiling)
+      -- corridorfloor/-ceiling are stored in METERS (see EASYGCICAP:SetCorridorZoneFloorAndCeiling)
+      BlueIntel:SetCorridorLimits(self.corridorfloor,self.corridorceiling)
     end
   end
   
@@ -898,9 +915,11 @@ function EASYA2G:onafterStatus(From,Event,To)
   local awacsmission = 0
   local tankermission = 0
   local alert5mission = 0
+  -- update ready groups - rebuilt for ALL wings, so reset once before the loop
+  self.ReadyFlightGroups = {}
   for _,_wing in pairs(self.wings) do
-    local count = _wing[1]:CountAssetsOnMission(MissionTypes,Cohort)
-    local count2 = _wing[1]:CountAssets(true,MissionTypes,Attributes)
+    local count = _wing[1]:CountAssetsOnMission()
+    local count2 = _wing[1]:CountAssets(true)
     --capmission = capmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.PATROLRACETRACK})
     interceptmission = interceptmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.BAI})
     reconmission = reconmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.RECON})
@@ -910,9 +929,6 @@ function EASYA2G:onafterStatus(From,Event,To)
     assets = assets + count
     instock = instock + count2
     local assetsonmission = _wing[1]:GetAssetsOnMission({AUFTRAG.Type.BAI,AUFTRAG.Type.ALERT5})
-    -- update ready groups
-    self.ReadyFlightGroups = nil
-    self.ReadyFlightGroups = {}
     for _,_asset in pairs(assetsonmission or {}) do
       local asset = _asset -- Functional.Warehouse#WAREHOUSE.Assetitem
       local FG = asset.flightgroup -- Ops.FlightGroup#FLIGHTGROUP
@@ -930,6 +946,8 @@ function EASYA2G:onafterStatus(From,Event,To)
       end
     end
   end
+  -- targets without (successful) mission get another try
+  self:_CheckClusters()
   if self.Monitor then
     local threatcount = #self.Intel.Clusters or 0
     local text =  self.alias
