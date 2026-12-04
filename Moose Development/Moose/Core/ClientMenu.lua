@@ -521,7 +521,8 @@ end
 -- @param #CLIENTMENUMANAGER self
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:InitAutoPropagation()
-  -- Process player events after the listeners with the default priority 5. The priority applies to subscriptions made after it is set.
+  -- Priority 6: process player events after the listeners with the default priority 5. Events with reversed order (Crash, PlayerLeaveUnit)
+  -- are processed before them. The priority applies to subscriptions made after it is set.
   self:SetEventPriority(6)
   -- Player Events
   self:HandleEvent(EVENTS.PlayerLeaveUnit, self._EventHandler)

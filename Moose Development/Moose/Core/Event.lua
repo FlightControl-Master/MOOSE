@@ -1613,17 +1613,18 @@ function EVENT:onEvent( Event )
         local EventClasses = self.Events[Event.id][EventPriority]
         if EventClasses then
           for EventClass in pairs( EventClasses ) do
-            Subscriptions[#Subscriptions + 1] = { EventClasses = EventClasses, EventClass = EventClass, EventPriority = EventPriority }
+            Subscriptions[#Subscriptions + 1] = { EventClasses = EventClasses, EventClass = EventClass, EventData = EventClasses[EventClass], EventPriority = EventPriority }
           end
         end
       end
 
       for _, Subscription in ipairs( Subscriptions ) do
 
-        -- Skip classes that an earlier handler of this event unsubscribed or moved to another priority.
+        -- Skip subscriptions that an earlier handler of this event removed, replaced or moved to another priority.
+        -- A subscription made again during this event is a new one and gets the next event.
         local EventClass = Subscription.EventClass
-        local EventData = Subscription.EventClasses[EventClass]
-        if EventData then
+        local EventData = Subscription.EventData
+        if Subscription.EventClasses[EventClass] == EventData then
 
           --if Event.IniObjectCategory ~= Object.Category.STATIC then
           --  self:E( { "Evaluating: ", EventClass:GetClassNameAndID() } )
