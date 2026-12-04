@@ -566,7 +566,7 @@ function SEAD:_SuppressionStart(Rec)
       grp:EnableEmission(false)
     end
     grp:OptionAlarmStateGreen() -- needed else we cannot move around
-    grp:RelocateGroundRandomInRadius(20,300,false,false,"Diamond",true)
+    grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
   end
   if self.UseCallBack then
     self.CallBack:SeadSuppressionStart(grp, Rec.name, Rec.attacker)

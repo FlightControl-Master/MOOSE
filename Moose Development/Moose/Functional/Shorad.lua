@@ -659,7 +659,7 @@ do
         if self.shootandscoot then
           self:__ShootAndScoot(1,_group)
         else
-          _group:RelocateGroundRandomInRadius(30,500,false,true,"Diamond",true)
+          _group:RelocateGroundRandomInRadius(108,500,false,true,"Diamond",true) -- km/h now (was 30, interpreted as m/s off road)
         end
       end
     end
