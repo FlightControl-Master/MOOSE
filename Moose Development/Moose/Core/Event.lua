@@ -34,12 +34,13 @@
 --
 -- The _EVENTDISPATCHER processes the subscribed objects by their event priority (see @{Core.Base#BASE.SetEventPriority}).
 -- Priorities run from 1 to 10. The default is 5. Objects with the same priority are processed in no particular order.
--- The MOOSE classes use these priorities:
+-- MOOSE classes use the following priorities by default.
 --
---  * 1: The _DATABASE object (an instance of @{Core.Database#DATABASE}). Any object that is created, deleted or updated, is registered here first.
+--  * 1: The `_DATABASE` object (an instance of @{Core.Database#DATABASE}).
+--  * 2: Classes derived from @{Core.Set#SET_BASE}.
 --  * 3: UNIT objects (@{Wrapper.Unit#UNIT.HandleEvent}).
 --  * 4: GROUP objects (@{Wrapper.Group#GROUP.HandleEvent}).
---  * 5: SET_ classes, SPAWN and any other object (default).
+--  * 5: SPAWN and other objects using the default priority.
 --  * 6: CLIENTMENUMANAGER.
 --
 -- ![Objects](..\Presentations\EVENT\Dia6.JPG)
@@ -75,26 +76,25 @@
 --   * @{Core.Base#BASE.HandleEvent}(): Subscribe to a DCS Event.
 --   * @{Core.Base#BASE.UnHandleEvent}(): Unsubscribe from a DCS Event.
 --
--- Note that for a UNIT, the event will be handled **for that UNIT only**!
--- Note that for a GROUP, the event will be handled **for all the UNITs in that GROUP only**!
--- For most events, the UNIT must be the initiator of the event. For the Hit event, it must be the target.
--- Events without a unit (e.g. NewZone, DayNight, MissionStart) never reach a UNIT or GROUP subscription.
---
--- For all objects of other classes, the subscribed events will be handled for **all UNITs within the Mission**!
--- So if a UNIT within the mission has the subscribed event for that object,
--- then the object event handler will receive the event for that UNIT!
+-- UNIT and GROUP subscriptions match the unit or group name on the side selected for the event.
+-- For most events with a selected side, this is the initiator. For `EVENTS.Hit`, it is the target.
+-- Events such as `EVENTS.NewZone` and `EVENTS.MissionStart` use generic subscriptions.
+-- A generic subscription receives the subscribed event regardless of the objects involved.
 --
 -- Further unsubscribe methods are @{Core.Base#BASE.EventRemoveAll}() (all events of an object),
 -- @{Wrapper.Unit#UNIT.UnHandleEvent}() and @{Wrapper.Group#GROUP.UnHandleEvent}().
 --
--- **Subscribing while an event is processed:** Subscriptions that a handler makes, removes or moves to another priority
--- while an event is processed take effect with the next event. HandleEvent() for an existing subscription
--- on the same priority only replaces its callback, which then already applies to the running event.
+-- **Changing subscriptions from a handler**
+-- New subscriptions and subscriptions moved to another priority receive subsequent events. Removing a subscription
+-- skips its pending callback for the current event. Calling `HandleEvent()` again at the same priority updates an
+-- existing callback in place, including a callback still pending for the current event.
 --
--- **Dead units and respawn:** When a subscribed UNIT is not alive anymore, the _EVENTDISPATCHER removes its subscriptions
--- (except for the events PlayerEnterUnit, Crash, Dead, RemoveUnit and UnitLost) and keeps them.
--- They are restored by @{Wrapper.Group#GROUP.ResetEvents}() or @{Wrapper.Unit#UNIT.ResetEvents}(), which the respawn methods call,
--- and when a unit with the same name is born again. The restored subscriptions already receive this Birth event.
+-- **Dead units and respawn**
+-- If the dispatcher encounters a UNIT that is no longer alive while processing one of its subscribed events, it sets
+-- that subscription aside. `PlayerEnterUnit`, `Crash`, `Dead`, `RemoveUnit` and `UnitLost` can still be dispatched to it.
+-- @{Wrapper.Group#GROUP.ResetEvents}() and @{Wrapper.Unit#UNIT.ResetEvents}() restore saved subscriptions for the same
+-- UNIT wrapper. When a `Birth` resolves to that wrapper, the dispatcher restores its subscriptions before dispatching
+-- `Birth` itself.
 -- Subscriptions removed with UnHandleEvent() or EventRemoveAll() are not restored.
 --
 -- ## 2.2 Event Handling of DCS Events
@@ -117,7 +117,7 @@
 --      -- @param Core.Event#EVENTDATA EventData
 --      function Tank1:OnEventDead( EventData )
 --
---        self:SmokeGreen()
+--        self:I( "Dead: " .. EventData.IniUnitName )
 --      end
 --
 --      --- This function is an Event Handling function that will be called when Tank2 is Dead.
@@ -125,14 +125,16 @@
 --      -- @param Core.Event#EVENTDATA EventData
 --      function Tank2:OnEventDead( EventData )
 --
---        self:SmokeBlue()
+--        self:I( "Dead: " .. EventData.IniUnitName )
 --      end
 --
 -- Instead of an OnEvent method, a function can be passed to HandleEvent(). It is called with the object and the EVENTDATA:
 --
---      Tank1:HandleEvent( EVENTS.Dead, function( self, EventData ) self:SmokeGreen() end )
+--      Tank1:HandleEvent( EVENTS.Dead, function( self, EventData )
+--        self:I( "Dead: " .. EventData.IniUnitName )
+--      end )
 --
--- For a GROUP, additional arguments passed to @{Wrapper.Group#GROUP.HandleEvent}() are passed on to the function after the EVENTDATA.
+-- A GROUP handler receives any arguments supplied to @{Wrapper.Group#GROUP.HandleEvent}() after `EventData`, including `nil` values.
 --
 -- A Lua error in an event handler is caught and written to dcs.log. The other handlers of the event are still called.
 -- After the MissionEnd event, no further events are processed.
@@ -141,24 +143,23 @@
 --
 -- ![Objects](..\Presentations\EVENT\Dia10.JPG)
 --
--- The Event Handling method of an EVENTS item is named OnEvent followed by the name of the item:
--- EVENTS.Dead calls OnEventDead, EVENTS.Birth calls OnEventBirth, EVENTS.UnitLost calls OnEventUnitLost, and so on.
+-- Default callback names start with `OnEvent` followed by the `EVENTS` name. For example, `EVENTS.Birth` calls `OnEventBirth`,
+-- `EVENTS.UnitTaskComplete` calls `OnEventUnitTaskComplete`, and `EVENTS.GroupChangeOption` calls `OnEventGroupChangeOption`.
 -- Always ensure that your event handling methods align with the events being subscribed to, or nothing will be executed.
 --
 -- # 3. EVENTS type
 --
--- The EVENTS structure contains names for all the different DCS events that objects can subscribe to using the
+-- The `EVENTS` structure contains the names of the DCS and MOOSE events supported by the dispatcher. Subscribe with
 -- @{Core.Base#BASE.HandleEvent}() method.
 --
--- Some events are created by MOOSE and not by DCS: NewZone, DeleteZone, NewZoneGoal, DeleteZoneGoal, RemoveUnit,
--- PlayerEnterAircraft, NewDynamicCargo, DynamicCargoLoaded, DynamicCargoUnloaded and DynamicCargoRemoved.
--- Events of newer DCS versions get the id -1 in older DCS versions and are never received there.
+-- MOOSE generates `NewZone`, `DeleteZone`, `NewZoneGoal`, `DeleteZoneGoal`, `RemoveUnit`, `PlayerEnterAircraft`,
+-- `NewDynamicCargo`, `DynamicCargoLoaded`, `DynamicCargoUnloaded` and `DynamicCargoRemoved`.
+-- Some native event constants use `-1` when their IDs are unavailable in the running DCS build.
 --
 -- # 4. EVENTDATA type
 --
--- The @{Core.Event#EVENTDATA} structure contains all the fields that are populated with event information before
--- an Event Handler method is being called by the event dispatcher.
--- The Event Handler received the EVENTDATA object as a parameter, and can be used to investigate further the different events.
+-- The dispatcher passes an @{Core.Event#EVENTDATA} table to each handler. Available fields depend on the event,
+-- the objects involved and the data DCS provides. Check optional fields before using them.
 -- There are basically 4 main categories of information stored in the EVENTDATA structure:
 --
 --    * Initiator Unit data: Several fields documenting the initiator unit related to the event.
@@ -168,12 +169,12 @@
 --
 --      --- This function is an Event Handling function that will be called when Tank1 is Dead.
 --      -- EventData is an EVENTDATA structure.
---      -- We use the EventData.IniUnit to smoke the tank Green.
+--      -- The name identifies the destroyed unit even when its current position is unavailable.
 --      -- @param Wrapper.Unit#UNIT self
 --      -- @param Core.Event#EVENTDATA EventData
 --      function Tank1:OnEventDead( EventData )
 --
---        EventData.IniUnit:SmokeGreen()
+--        self:I( "Dead: " .. EventData.IniUnitName )
 --      end
 --
 --
@@ -325,25 +326,23 @@ EVENTS = {
 }
 
 
---- The Event structure
--- Note that at the beginning of each field description, there is an indication which field will be populated depending on the object type involved in the Event:
---
---   * A (Object.Category.)UNIT : A UNIT object type is involved in the Event.
---   * A (Object.Category.)STATIC : A STATIC object type is involved in the Event.
+--- The event data passed to handlers.
+-- Object categories at the start of a field description indicate when that field may be available.
 --
 -- @type EVENTDATA
 -- @field #number id The identifier of the event.
 --
 -- @field #number time The mission time of the event.
 --
--- @field DCS#Unit initiator (UNIT/STATIC/SCENERY) The initiating @{DCS#Unit} or @{DCS#StaticObject}.
--- @field DCS#Object.Category IniObjectCategory (UNIT/STATIC/SCENERY/CARGO/BASE) The initiator object category.
--- @field DCS#Unit IniDCSUnit (UNIT/STATIC) The initiating @{DCS#Unit} or @{DCS#StaticObject}.
--- @field #string IniDCSUnitName (UNIT/STATIC) The initiating Unit name.
--- @field Wrapper.Unit#UNIT IniUnit (UNIT/STATIC) The MOOSE wrapper of the initiator: a @{Wrapper.Unit#UNIT} (or CLIENT) for units,
--- a @{Wrapper.Static#STATIC} for statics and cargo (dynamic cargo: see IniDynamicCargo), a @{Wrapper.Airbase#AIRBASE} for bases, a @{Wrapper.Scenery#SCENERY} for scenery objects.
--- @field #string IniUnitName (UNIT/STATIC) The initiating UNIT name (same as IniDCSUnitName).
--- @field DCS#Group IniDCSGroup (UNIT) The initiating {DCSGroup#Group}.
+-- @field DCS#Object initiator The initiator supplied by the event, when available.
+-- @field DCS#Object.Category IniObjectCategory The initiator object category.
+-- @field DCS#Object IniDCSUnit The native initiator identified by the dispatcher, when available.
+-- @field #string IniDCSUnitName The name used by the dispatcher for the initiator.
+-- @field Core.Base#BASE IniUnit The MOOSE wrapper for the initiator, if available. This can be a @{Wrapper.Unit#UNIT},
+-- @{Wrapper.Client#CLIENT}, @{Wrapper.Static#STATIC}, @{Wrapper.Airbase#AIRBASE} or @{Wrapper.Scenery#SCENERY}.
+-- See `IniDynamicCargo` for dynamic cargo.
+-- @field #string IniUnitName The initiator name (same as IniDCSUnitName).
+-- @field DCS#Group IniDCSGroup (UNIT) The initiating @{DCS#Group}, when available.
 -- @field #string IniDCSGroupName (UNIT) The initiating Group name.
 -- @field Wrapper.Group#GROUP IniGroup (UNIT) The initiating MOOSE wrapper @{Wrapper.Group#GROUP} of the initiator Group object.
 -- @field #string IniGroupName (UNIT) The initiating GROUP name (same as IniDCSGroupName).
@@ -353,13 +352,14 @@ EVENTS = {
 -- @field DCS#Unit.Category IniCategory (UNIT) The category of the initiator.
 -- @field #string IniTypeName (UNIT) The type name of the initiator.
 --
--- @field DCS#Unit target (UNIT/STATIC) The target @{DCS#Unit} or @{DCS#StaticObject}.
--- @field DCS#Object.Category TgtObjectCategory (UNIT/STATIC/SCENERY) The target object category.
--- @field DCS#Unit TgtDCSUnit (UNIT/STATIC) The target @{DCS#Unit} or @{DCS#StaticObject}.
--- @field #string TgtDCSUnitName (UNIT/STATIC) The target Unit name.
--- @field Wrapper.Unit#UNIT TgtUnit (UNIT/STATIC) The target MOOSE wrapper @{Wrapper.Unit#UNIT} of the target Unit object.
--- @field #string TgtUnitName (UNIT/STATIC) The target UNIT name (same as TgtDCSUnitName).
--- @field DCS#Group TgtDCSGroup (UNIT) The target {DCSGroup#Group}.
+-- @field DCS#Object target The target supplied by the event, when available.
+-- @field DCS#Object.Category TgtObjectCategory The target object category.
+-- @field DCS#Object TgtDCSUnit The native target identified by the dispatcher, when available.
+-- @field #string TgtDCSUnitName The name used by the dispatcher for the target.
+-- @field Core.Base#BASE TgtUnit The MOOSE wrapper for the target, if available. This can be a @{Wrapper.Unit#UNIT},
+-- a @{Wrapper.Static#STATIC} or a @{Wrapper.Scenery#SCENERY}.
+-- @field #string TgtUnitName The target name (same as TgtDCSUnitName).
+-- @field DCS#Group TgtDCSGroup (UNIT) The target @{DCS#Group}, when available.
 -- @field #string TgtDCSGroupName (UNIT) The target Group name.
 -- @field Wrapper.Group#GROUP TgtGroup (UNIT) The target MOOSE wrapper @{Wrapper.Group#GROUP} of the target Group object.
 -- @field #string TgtGroupName (UNIT) The target GROUP name (same as TgtDCSGroupName).
@@ -382,7 +382,7 @@ EVENTS = {
 -- @field #number WeaponCategory Category, only if WeaponUNIT is set.
 -- @field #string WeaponTypeName Type name, only if WeaponUNIT is set.
 --
--- @field Core.Zone#ZONE Zone The zone object (NewZone, DeleteZone).
+-- @field Core.Zone#ZONE_BASE Zone The zone object (NewZone, DeleteZone).
 -- @field #string ZoneName The name of the zone.
 -- @field Functional.ZoneGoal#ZONE_GOAL ZoneGoal The zone goal object (NewZoneGoal, DeleteZoneGoal).
 -- 
@@ -394,7 +394,7 @@ EVENTS = {
 -- @field #string MarkText Text content of a marker, if any
 -- @field #number MarkID ID of the marker, for deletion
 -- @field #number MarkGroupID Group ID of the group that created the marker
--- @field Core.Point#COORDINATE MarkCoordinate Coordinate object of the marker, only filled if EVENT.CreateMarkCoordinateOnEvent is set to true (off by default)
+-- @field Core.Point#COORDINATE MarkCoordinate The marker coordinate, available when `_EVENTDISPATCHER.CreateMarkCoordinateOnEvent` is true (default false).
 
 
 
@@ -839,7 +839,7 @@ local _EVENTMETA = {
 
 
 --- The Events structure: `Events[EventID][EventPriority][Object] = Subscription`.
--- The tables per priority have weak keys, so a subscription does not keep its object alive.
+-- The tables per priority use weak keys for subscribed objects.
 -- A subscription holds the callback (EventFunction) and whether it is bound to a UNIT (EventUnit) or GROUP (EventGroup, Params).
 -- @type EVENT.Events
 
@@ -1047,7 +1047,7 @@ end
 --- Set a new listener for an `S_EVENT_X` event for a UNIT.
 -- The event is dispatched if the name of EventClass (a UNIT) matches the initiator (target for Hit) of the event.
 -- @param #EVENT self
--- @param #string UnitName The name of the UNIT. Not used, the name of EventClass is used.
+-- @param #string UnitName The UNIT name for tracing. Dispatch uses the name of `EventClass`.
 -- @param #function EventFunction (Optional) The function to be called when the event occurs for the UNIT.
 -- @param Wrapper.Unit#UNIT EventClass The UNIT for which the event is.
 -- @param #number EventID Event ID.
@@ -1068,7 +1068,7 @@ end
 -- @param #function EventFunction (Optional) The function to be called when the event occurs for the GROUP.
 -- @param Wrapper.Group#GROUP EventClass The GROUP for which the event is.
 -- @param #number EventID Event ID.
--- @param ... Optional arguments passed to the event function.
+-- @param ... (Optional) Arguments passed after the event data, including `nil` values.
 -- @return #EVENT self
 function EVENT:OnEventForGroup( GroupName, EventFunction, EventClass, EventID, ... )
 
@@ -1207,7 +1207,7 @@ do -- Event Creation
 
   --- Creation of a Zone Deletion Event.
   -- @param #EVENT self
-  -- @param Core.Zone#ZONE_BASE Zone The Zone created.
+  -- @param Core.Zone#ZONE_BASE Zone The zone being deleted.
   function EVENT:CreateEventDeleteZone( Zone )
     self:F( { Zone } )
 
@@ -1238,7 +1238,7 @@ do -- Event Creation
 
   --- Creation of a ZoneGoal Deletion Event.
   -- @param #EVENT self
-  -- @param Functional.ZoneGoal#ZONE_GOAL ZoneGoal The ZoneGoal created.
+  -- @param Functional.ZoneGoal#ZONE_GOAL ZoneGoal The zone goal being deleted.
   function EVENT:CreateEventDeleteZoneGoal( ZoneGoal )
     self:F( { ZoneGoal } )
 
@@ -1254,7 +1254,7 @@ do -- Event Creation
 
   --- Creation of a S_EVENT_PLAYER_ENTER_UNIT Event.
   -- @param #EVENT self
-  -- @param Wrapper.Unit#UNIT PlayerUnit.
+  -- @param Wrapper.Unit#UNIT PlayerUnit The unit the player entered.
   function EVENT:CreateEventPlayerEnterUnit( PlayerUnit )
     self:F( { PlayerUnit } )
 

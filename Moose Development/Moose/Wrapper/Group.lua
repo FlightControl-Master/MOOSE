@@ -2856,7 +2856,8 @@ do -- Event Handling
   --- Subscribe to a DCS Event.
   -- @param #GROUP self
   -- @param Core.Event#EVENTS Event
-  -- @param #function EventFunction (optional) The function to be called when the event occurs for the GROUP.
+  -- @param #function EventFunction (Optional) The callback called as `EventFunction(self, EventData, ...)`. If omitted, the corresponding `OnEvent` method is called.
+  -- @param ... (Optional) Arguments passed after the event data, including `nil` values.
   -- @return #GROUP
   function GROUP:HandleEvent( Event, EventFunction, ... )
 
