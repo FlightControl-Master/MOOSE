@@ -19,7 +19,7 @@
 --
 -- ### Authors: **applevangelist**, **FlightControl**
 --
--- Last Update: November 2026
+-- Last Update: December 2026
 --
 -- ===
 --
@@ -45,6 +45,8 @@
 -- @field #number FarShot Shots with an estimated flight time above this many seconds count as "from afar".
 -- @field #number GlideRatio Glide weapons (AGM-154) without target data: assumed range = release height x this ratio.
 -- @field #number StaticTargetRadius Shots at a static: only SEAD groups within this radius (meters) count as attacked.
+-- @field #number SeekerHalfAngle Weapons without target data: seeker half-angle in degrees of the target corridor, default 10.
+-- @field #number CorridorMinWidth Weapons without target data: minimum half-width of the target corridor in meters, default 2000.
 -- @extends Core.Base#BASE
 
 --- Make SAM sites execute evasive and defensive behaviour when being fired upon.
@@ -82,6 +84,8 @@ SEAD = {
   StayActive = 90,
   FarShot = 600,
   GlideRatio = 10,
+  SeekerHalfAngle = 10,
+  CorridorMinWidth = 2000,
   StaticTargetRadius = 3000,
   EngagementRange = 75, --  default 75% engagement range Feature Request #1355
   Padding = 15,
@@ -175,7 +179,7 @@ function SEAD:New( SEADGroupPrefixes, Padding )
   self:AddTransition("*",             "ManageEvasion",                "*")
   self:AddTransition("*",             "CalculateHitZone",             "*")
   
-  self:I("*** SEAD - Started Version 0.5.1")
+  self:I("*** SEAD - Started Version 0.5.2")
   return self
 end
 
@@ -303,7 +307,8 @@ end
 -- @param #number GlideRatio (Optional) Glide ratio for AGM-154, defaults to SEAD.GlideRatio.
 -- @return #number Ropt Predicted range in meters.
 -- @return #number Velocity Weapon velocity in m/s.
--- @return #number ZoneRadius Radius of the search zones around the predicted points, 20km or half the max range for short range weapons.
+-- @return #number ZoneRadius Radius of a search zone around the predicted point, 20km or half the max range for short range weapons (not used by SEAD/SHORAD any more).
+-- @return #number MaxRange Max range of the weapon in meters.
 function SEAD.PredictHitRange(WeaponName,Height,GlideRatio)
   local name = WeaponName or ""
   local wpndata = SEAD.HarmData["AGM_88"]
@@ -337,16 +342,144 @@ function SEAD.PredictHitRange(WeaponName,Height,GlideRatio)
   end
   Ropt = math.min(Ropt, maxrange)
   local zoneradius = math.min(20000, maxrange * 0.5)
-  return Ropt, mveloc, zoneradius
+  return Ropt, mveloc, zoneradius, maxrange
+end
+
+--- [INTERNAL] Check if a group has at least one unit with an operating (emitting) radar. Only those can be the target of an ARM.
+-- @param Wrapper.Group#GROUP Group The group.
+-- @return #boolean Emitting
+function SEAD.IsEmitting(Group)
+  if not (Group and Group:IsAlive()) then return false end
+  for _,_unit in pairs(Group:GetUnits() or {}) do
+    local unit = _unit -- Wrapper.Unit#UNIT
+    if unit and unit:IsAlive() and unit:GetRadar() == true then
+      return true
+    end
+  end
+  return false
+end
+
+--- [INTERNAL] Candidates for the target of a weapon fired without target data (e.g. HARM in range known/pre-briefed mode). Shared with SHORAD.
+-- Such a weapon is fired on a **bearing** with a rough range estimate, its seeker homes on an emitter close to that bearing. Hence:
+--
+--   * Only groups with an emitting radar are candidates (@{#SEAD.IsEmitting}) - dark sites cannot be the target.
+--   * Corridor along the weapon's ground track, from the origin (current weapon position, see @{#SEAD.HitZoneTrack}) up to the remaining
+--     range of the weapon. Half-width: `max(MinHalfWidth, along x tan(HalfAngle))`,
+--     i.e. roughly the seeker field of view. The range is not used for the selection, it is the uncertain part.
+--   * The candidate closest to the track line is the primary target and reacts for sure (Probability 1). The others react with a
+--     probability that falls linearly with their cross-track distance, from 1 on the line to 0 at the corridor edge.
+--
+-- @param Core.Point#COORDINATE pos0 Origin of the corridor, i.e. the current weapon position.
+-- @param #number Heading Weapon heading in degrees (ground track).
+-- @param #number MaxRange Remaining range of the weapon in meters.
+-- @param #table Groups List of Wrapper.Group#GROUP objects to check.
+-- @param #number HalfAngle (Optional) Seeker half-angle in degrees, defaults to SEAD.SeekerHalfAngle.
+-- @param #number MinHalfWidth (Optional) Minimum corridor half-width in meters, defaults to SEAD.CorridorMinWidth.
+-- @return #table List of { group=GROUP, cross=meters, along=meters, prob=0..1 }, sorted by cross-track distance (primary target first).
+function SEAD.HitZoneCandidates(pos0, Heading, MaxRange, Groups, HalfAngle, MinHalfWidth)
+  local candidates = {}
+  local p0 = pos0 and pos0:GetVec3()
+  if not p0 then return candidates end
+  local hdg = math.rad(Heading or 0)
+  local dx, dz = math.cos(hdg), math.sin(hdg) -- DCS: x north, z east, same convention as COORDINATE:Translate()
+  local tanA = math.tan(math.rad(HalfAngle or SEAD.SeekerHalfAngle))
+  local minw = MinHalfWidth or SEAD.CorridorMinWidth
+  for _,_grp in pairs(Groups or {}) do
+    local grp = _grp -- Wrapper.Group#GROUP
+    local unit = grp and grp:IsAlive() and grp:GetFirstUnitAlive()
+    local vec3 = unit and unit:GetVec3()
+    if vec3 then
+      local rx, rz = vec3.x - p0.x, vec3.z - p0.z
+      local along = rx*dx + rz*dz
+      if along > 0 and along <= MaxRange then
+        local cross = math.abs(rx*dz - rz*dx)
+        local halfwidth = math.max(minw, along * tanA)
+        if cross <= halfwidth and SEAD.IsEmitting(grp) then
+          candidates[#candidates+1] = { group = grp, cross = cross, along = along, prob = 1 - cross/halfwidth }
+        end
+      end
+    end
+  end
+  table.sort(candidates, function(a,b) return a.cross < b.cross end)
+  if candidates[1] then candidates[1].prob = 1 end -- primary target
+  return candidates
+end
+
+--- [INTERNAL] Debug: draw the hit zone corridor and mark the candidates. Shared with SHORAD.
+-- @param Core.Point#COORDINATE pos0 Launch position.
+-- @param #number Heading Weapon heading in degrees.
+-- @param #number MaxRange Max range of the weapon in meters.
+-- @param #number HalfAngle Seeker half-angle in degrees.
+-- @param #number MinHalfWidth Minimum corridor half-width in meters.
+-- @param #table Candidates Result of @{#SEAD.HitZoneCandidates}().
+-- @param #string Text Label for the corridor.
+function SEAD.DrawHitZone(pos0, Heading, MaxRange, HalfAngle, MinHalfWidth, Candidates, Text)
+  local tanA = math.tan(math.rad(HalfAngle))
+  local kink = math.min(MaxRange, MinHalfWidth / math.max(tanA, 0.001)) -- corridor starts to widen here
+  local function Edge(side)
+    local p1 = pos0:Translate(MinHalfWidth, Heading + 90*side)
+    local p2 = pos0:Translate(kink, Heading):Translate(MinHalfWidth, Heading + 90*side)
+    local p3 = pos0:Translate(MaxRange, Heading):Translate(math.max(MinHalfWidth, MaxRange*tanA), Heading + 90*side)
+    p1:LineToAll(p2, coalition.side.BLUE, {0,0,1}, 0.6, 2, true)
+    p2:LineToAll(p3, coalition.side.BLUE, {0,0,1}, 0.6, 2, true)
+  end
+  pos0:LineToAll(pos0:Translate(MaxRange, Heading), coalition.side.BLUE, {0,0,1}, 0.8, 1, true, Text)
+  Edge(1)
+  Edge(-1)
+  for i,_cand in ipairs(Candidates or {}) do
+    local coord = _cand.group:GetCoordinate()
+    if coord then
+      coord:MarkToAll(string.format("%s %s | cross %dm | along %dkm | p=%.2f", i==1 and "PRIMARY" or "candidate",
+        _cand.group:GetName(), _cand.cross, _cand.along/1000, _cand.prob), true)
+    end
+  end
 end
 
 --- [INTERNAL] Delay in seconds before the hit zone of a weapon without target data is calculated. The weapon needs some time to
 -- settle on its course; the AGM-45 (12km, ~18s flight time) was already gone after the former fixed 20 seconds.
+-- This is the first check; the corridor is evaluated once the weapon flies straight, i.e. at the earliest 1 second later (@{#SEAD.HitZoneTrack}).
 -- @param #string WeaponName DCS weapon type name.
 -- @return #number Delay in seconds.
 function SEAD.HitZoneDelay(WeaponName)
   if string.find(WeaponName or "","AGM_45",1,true) then return 3 end
   return 20
+end
+
+--- [INTERNAL] Current ground track of a weapon for the hit zone corridor. Shared with SHORAD.
+-- Off-boresight shots: the weapon turns hard after launch. Hence the corridor starts at the weapon's **current** position (not the
+-- launch point - after the turn, a line from there is offset by up to the turn radius, a few km) and uses the heading of the
+-- **velocity** vector (flight path, not the nose, which has angle of attack/sideslip in the turn). The heading is compared with the
+-- one of the previous call: if the weapon is still turning, the caller waits and checks again.
+-- @param DCS#Weapon Weapon The DCS weapon.
+-- @param Core.Point#COORDINATE pos0 Launch position.
+-- @param #number MaxRange Max range of the weapon in meters.
+-- @param #number LastHeading (Optional) Heading in degrees of the previous call, 1 second ago.
+-- @return Core.Point#COORDINATE Origin Current weapon position (ground), nil if the weapon is gone.
+-- @return #number Heading Ground track in degrees.
+-- @return #number Remaining Remaining range in meters (max range minus distance flown, at least 1km).
+-- @return #boolean Settled True if the weapon is not turning any more (less than 2 degrees per second).
+function SEAD.HitZoneTrack(Weapon, pos0, MaxRange, LastHeading)
+  if not (Weapon and Weapon:isExist()) then return nil end
+  local p = Weapon:getPoint()
+  local v = Weapon:getVelocity()
+  local hx, hz
+  if v and (v.x^2 + v.z^2) > 100 then
+    hx, hz = v.x, v.z
+  else
+    local pos = Weapon:getPosition() -- (almost) vertical flight path, use the nose
+    hx, hz = pos.x.x, pos.x.z
+  end
+  local heading = math.deg(math.atan2(hz, hx))
+  if heading < 0 then heading = heading + 360 end
+  local origin = COORDINATE:NewFromVec3(p)
+  local flown = pos0 and pos0:Get2DDistance(origin) or 0
+  local remaining = math.max(MaxRange - flown, 1000)
+  local settled = false
+  if LastHeading then
+    local dh = math.abs(((heading - LastHeading + 540) % 360) - 180)
+    settled = dh < 2
+  end
+  return origin, heading, remaining, settled
 end
 
 --- (Internal) Calculate hit zone of an AGM-88, AGM-45 or AGM-154 fired without target data
@@ -356,55 +489,67 @@ end
 -- @param #number height Height when the missile was fired
 -- @param Wrapper.Group#GROUP SEADGroup Attacker group
 -- @param #string SEADWeaponName Weapon Name
--- @return #SEAD self 
-function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName)
+-- @param #number Tshot (Optional) Mission time of the shot.
+-- @param #number LastHeading (Internal) Ground track of the previous check, 1 second ago.
+-- @param #number Tries (Internal) Number of checks so far.
+-- @return #SEAD self
+function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,LastHeading,Tries)
   self:T("**** Calculating hit zone for " .. (SEADWeaponName or "None"))
-  if SEADWeapon and SEADWeapon:isExist() then
-    --local pos = SEADWeapon:getPoint()
-    
-    -- postion and height
-    local position = SEADWeapon:getPosition()
-    local mheight = height
-    -- heading
-    local wph = math.atan2(position.x.z, position.x.x)      
-    if wph < 0 then
-      wph=wph+2*math.pi
-    end   
-    wph=math.deg(wph)
-    
-    -- predicted range (capped at max range), velocity, search zone radius
-    local Ropt, mveloc, zoneradius = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
+  if SEADWeapon and SEADWeapon:isExist() and pos0 then
+
+    local mheight = height or 0
+    -- predicted range (capped at max range), velocity, max range
+    local Ropt, mveloc, _, maxrange = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
+
+    -- current ground track; wait until the weapon flies straight (off-boresight shots turn hard after launch), max 10s
+    local origin, wph, remaining, settled = SEAD.HitZoneTrack(SEADWeapon, pos0, maxrange, LastHeading)
+    if not origin then return self end
+    Tries = Tries or 0
+    if (not settled) and Tries < 10 then
+      self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,wph,Tries+1)
+      return self
+    end
+
     local WeaponWrapper = WEAPON:New(SEADWeapon)
-    -- look at a couple of zones across the trajectory - only ahead of the launch point
-    for n=1,3 do
-      local dist = Ropt - ((n-1)*zoneradius)
-      local predpos = (dist > 0) and pos0:Translate(dist,wph) or nil
-      if predpos then
 
-        local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
+    -- Candidates: emitting SEAD groups in the seeker corridor ahead of the weapon along its flight path, same selection as SHORAD.
+    -- The primary target (closest to the track line) reacts for sure, the others with a probability falling with their
+    -- distance from the line - each still with its skill roll in ManageEvasion.
+    -- Before: first one random group per 20km zone (others did not react), then all groups in three 20km circles (incl. dark
+    -- sites), i.e. one shot could suppress a whole SAM belt.
+    local seadset = SET_GROUP:New():FilterPrefixes(self.SEADGroupPrefixes):FilterOnce()
+    local candidates = SEAD.HitZoneCandidates(origin, wph, remaining, seadset:GetAliveSet(), self.SeekerHalfAngle, self.CorridorMinWidth)
+    if self.debug then
+      SEAD.DrawHitZone(origin, wph, remaining, self.SeekerHalfAngle, self.CorridorMinWidth, candidates,
+        string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d", tostring(SEADWeaponName), mheight, wph, mveloc, Ropt, Tries+1))
+    end
 
-        if self.debug then
-          predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
-          targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
-        end  
-        
-        local seadset = SET_GROUP:New():FilterPrefixes(self.SEADGroupPrefixes):FilterZones({targetzone}):FilterOnce()
-          local tgtgrp = seadset:GetRandom()
-          local _targetgroup = nil
-          local _targetgroupname = "none"
-          local _targetskill = "Random"
-          if tgtgrp and tgtgrp:IsAlive() then
-            _targetgroup = tgtgrp
-            _targetgroupname = tgtgrp:GetName() -- group name
-            local unit = tgtgrp:GetFirstUnitAlive() -- unit #1 can be dead
-            _targetskill = unit and unit:GetSkill() or "Random"
-            self:T("*** Found Target = ".. _targetgroupname)
-            self:ManageEvasion(_targetskill,_targetgroup,pos0,SEADWeaponName,SEADGroup, 20, WeaponWrapper)
-          end
-        --end
+    -- time offset = seconds since the shot (TTI is estimated from the launch position);
+    -- was fixed 20, too much for the AGM-45 (calculated after 3s), i.e. its TTI was 17s short
+    local timeoffset = Tshot and (timer.getTime() - Tshot) or SEAD.HitZoneDelay(SEADWeaponName)
+    for _,_cand in ipairs(candidates) do
+      local tgtgrp = _cand.group -- Wrapper.Group#GROUP
+      if math.random() <= _cand.prob then
+        local unit = tgtgrp:GetFirstUnitAlive() -- unit #1 can be dead
+        local _targetskill = unit and unit:GetSkill() or "Random"
+        self:T(string.format("*** Found Target = %s | cross %dm | p=%.2f", tgtgrp:GetName(), _cand.cross, _cand.prob))
+        self:ManageEvasion(_targetskill,tgtgrp,pos0,SEADWeaponName,SEADGroup,timeoffset,WeaponWrapper)
       end
-    end     
+    end
   end
+  return self
+end
+
+--- [User] Set the seeker corridor for weapons fired without target data (AGM-88, AGM-45, AGM-154 in range known/pre-briefed mode).
+-- Emitting SEAD groups in this corridor along the weapon's bearing are candidates: the one closest to the bearing line reacts,
+-- the others with a probability falling with their distance from the line.
+-- @param #SEAD self
+-- @param #number HalfAngle (Optional) Seeker half-angle in degrees, defaults to 10.
+-- @param #number MinHalfWidth (Optional) Minimum half-width of the corridor in meters, defaults to 2000.
+-- @return #SEAD self
+function SEAD:SetHitZoneCorridor(HalfAngle, MinHalfWidth)
+  self.SeekerHalfAngle = HalfAngle or 10
+  self.CorridorMinWidth = MinHalfWidth or 2000
   return self
 end
 
@@ -421,7 +566,7 @@ function SEAD:_SuppressionStart(Rec)
       grp:EnableEmission(false)
     end
     grp:OptionAlarmStateGreen() -- needed else we cannot move around
-    grp:RelocateGroundRandomInRadius(20,300,false,false,"Diamond",true)
+    grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
   end
   if self.UseCallBack then
     self.CallBack:SeadSuppressionStart(grp, Rec.name, Rec.attacker)
@@ -722,14 +867,17 @@ function SEAD:HandleEventShot( EventData )
     local _targetgroupname = "none"
     local _target = EventData.Weapon:getTarget() -- Identify target
     if not _target or self.debug  then -- AGM-88, 45 or 154 w/o target data
-      self:E("***** SEAD - No target data for " .. (SEADWeaponName or "None"))
+      self:T("***** SEAD - No target data for " .. (SEADWeaponName or "None")) -- was self:E, i.e. an error log line for every shot without target data
       if string.find(SEADWeaponName,"AGM_88",1,true) or string.find(SEADWeaponName,"AGM_154",1,true) or string.find(SEADWeaponName,"AGM_45",1,true) then
         self:T("**** Tracking AGM-45/88/154 with no target data.")
         local pos0 = SEADPlane:GetCoordinate()
         local fheight = SEADPlane:GetHeight()
-        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
+        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName,timer.getTime())
       end
-      return self
+      -- Before, debug mode returned here for ALL shots, i.e. the normal path never ran in debug mode (fixed in SHORAD 0.3.7 already).
+      if not _target then
+        return self
+      end
     end
     local targetcat = Object.getCategory(_target) -- Identify category
     local _targetUnit = nil -- Wrapper.Unit#UNIT
@@ -741,9 +889,7 @@ function SEAD:HandleEventShot( EventData )
       if _targetUnit and _targetUnit:IsAlive() then
         _targetgroup = _targetUnit:GetGroup()
         _targetgroupname = _targetgroup:GetName() -- group name
-        local _targetUnitName = _targetUnit:GetName()
-        _targetUnit:GetSkill()
-        _targetskill = _targetUnit:GetSkill()
+        _targetskill = _targetUnit:GetSkill() or "Random"
       end
     elseif targetcat == Object.Category.STATIC then
       self:T("*** Target Category STATIC")
@@ -756,7 +902,8 @@ function SEAD:HandleEventShot( EventData )
       if tgtgrp and tgtgrp:IsAlive() then
         _targetgroup = tgtgrp
         _targetgroupname = tgtgrp:GetName() -- group name
-        _targetskill = tgtgrp:GetUnit(1):GetSkill()
+        local unit = tgtgrp:GetFirstUnitAlive() -- unit #1 can be dead (crash, missed in 0.5.1)
+        _targetskill = unit and unit:GetSkill() or "Random"
         self:T("*** Found Target = ".. _targetgroupname)
       end
     end

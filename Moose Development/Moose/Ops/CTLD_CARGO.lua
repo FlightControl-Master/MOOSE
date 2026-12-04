@@ -579,7 +579,7 @@ CTLD_ENGINEERING = {
   function CTLD_ENGINEERING:Done()
     self:T(self.lid.."Done")
     local grp = self.Group -- Wrapper.Group#GROUP
-    grp:RelocateGroundRandomInRadius(7,100,false,false,"Diamond")
+    grp:RelocateGroundRandomInRadius(25,100,false,false,"Diamond") -- km/h now (was 7, interpreted as m/s off road)
     self:SetStatus("Running")
     return self
   end

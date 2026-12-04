@@ -99,9 +99,9 @@ do -- DETECTION_BASE
   --  
   -- ## **DETECTION_ derived classes** group the detected units into a **DetectedItems[]** list
   --
-  -- DETECTION_BASE derived classes build a list called DetectedItems[], which is essentially a first later
+  -- DETECTION_BASE derived classes build a list called DetectedItems[], which is essentially a first layer
   -- of grouping of detected units. Each DetectedItem within the DetectedItems[] list contains
-  -- a SET_UNIT object that contains the  detected units that belong to that group.
+  -- a SET_UNIT object that contains the detected units that belong to that group.
   --
   -- Derived classes will apply different methods to group the detected units.
   -- Examples are per area, per quadrant, per distance, per type.
@@ -110,11 +110,23 @@ do -- DETECTION_BASE
   -- Various methods exist how to retrieve the grouped items from a DETECTION_BASE derived class:
   --
   --   * The method @{Functional.Detection#DETECTION_BASE.GetDetectedItems}() retrieves the DetectedItems[] list.
-  --   * A DetectedItem from the DetectedItems[] list can be retrieved using the method @{Functional.Detection#DETECTION_BASE.GetDetectedItem}( DetectedItemIndex ).
+  --   * A DetectedItem from the DetectedItems[] list can be retrieved using the method @{Functional.Detection#DETECTION_BASE.GetDetectedItemByIndex}( DetectedItemIndex )
+  --     or @{Functional.Detection#DETECTION_BASE.GetDetectedItemByKey}( Key ).
   --     Note that this method returns a DetectedItem element from the list, that contains a Set variable and further information
   --     about the DetectedItem that is set by the DETECTION_BASE derived classes, used to group the DetectedItem.
-  --   * A DetectedSet from the DetectedItems[] list can be retrieved using the method @{Functional.Detection#DETECTION_BASE.GetDetectedSet}( DetectedItemIndex ).
-  --     This method retrieves the Set from a DetectedItem element from the DetectedItem list (DetectedItems[ DetectedItemIndex ].Set ).
+  --   * The Set of a DetectedItem can be retrieved using the method @{Functional.Detection#DETECTION_BASE.GetDetectedItemSet}( DetectedItem ).
+  --     This method retrieves the Set from a DetectedItem element from the DetectedItem list (DetectedItem.Set).
+  --
+  -- ## Detection cycle and persistency
+  --
+  -- Every `RefreshTimeInterval` seconds (default 30, @{#DETECTION_BASE.SetRefreshTimeInterval}()) all alive recce groups are processed, spread over the interval.
+  -- Each recce group detects with its first alive unit. A detected object is accepted when it passes the category filter, the accept range/zones,
+  -- the reject zones, the radar blur and (first detection only) the visual probabilities. Rejected objects are removed from the cache -
+  -- unless another recce accepted them in the same cycle.
+  -- Accepted objects **stay** in the cache (and in the DetectedItems) while they are alive, also when no recce detects them any more:
+  -- `DetectedItem.IsDetected` tells if at least one unit of the item was detected in the last cycle.
+  -- At the end of each cycle, such undetected objects are removed when they entered a reject zone, left all accept zones, or are outside
+  -- the accept range of all alive recce groups.
   --
   -- ## **Visual filters** to fine-tune the probability of the detected objects
   --
@@ -147,14 +159,15 @@ do -- DETECTION_BASE
   -- For example, if a probability factor of 0.6 (60%) is given, the extrapolated probabilities over 15 kilometers would like like:
   -- 1 km: 96%, 2 km: 92%, 3 km: 88%, 4 km: 84%, 5 km: 80%, 6 km: 76%, 7 km: 72%, 8 km: 68%, 9 km: 64%, 10 km: 60%, 11 km: 56%, 12 km: 52%, 13 km: 48%, 14 km: 44%, 15 km: 40%.
   --
-  -- Note that based on this probability factor, not only the detection but also the **type** of the unit will be applied!
+  -- The probabilities are applied when an object is detected for the first time. If it fails, it gets a new chance in the next detection cycle,
+  -- i.e. the probabilities also model how fast a target is detected.
   --
   -- Use the method @{Functional.Detection#DETECTION_BASE.SetDistanceProbability}() to set the probability factor upon a 10 km distance.
   --
   -- ### Alpha Angle visual detection probability
   --
   -- Upon a **visual** detection, the higher the unit is during the detecting process, the more likely the detected unit is to be detected properly.
-  -- A detection at a 90% alpha angle is the most optimal, a detection at 10% is less and a detection at 0% is less likely to be correct.
+  -- The alpha angle is the elevation angle from the target up to the recce: 90° (straight above) is optimal, 10° is less and 0° (same height) is the least likely.
   --
   -- A probability factor between 0 and 1 can be given, that will model a progressive extrapolated probability if the target would be detected at a 0° angle.
   --
@@ -176,7 +189,10 @@ do -- DETECTION_BASE
   -- Especially for ZONE_POLYGON, try to limit the amount of nodes of the polygon!
   --
   -- Typically, this kind of filter would be applied for very specific areas where a detection needs to be very realistic for
-  -- AI not to detect so easily targets within a forrest or village rich area.
+  -- AI not to detect so easily targets within a forest or village rich area.
+  --
+  --      -- 30% chance to detect a unit in the forest zone, 50% in the village zone (per detection cycle, until detected)
+  --      Detection:SetZoneProbability( { { ZONE:New( "Forest" ), 0.3 }, { ZONE:New( "Village" ), 0.5 } } )
   --
   -- ## Accept / Reject detected units
   --
@@ -207,7 +223,7 @@ do -- DETECTION_BASE
   --
   --      local SetGroup = SET_GROUP:New():FilterPrefixes( "FAC" ):FilterStart() -- Build a SetGroup of Forward Air Controllers.
   --
-  --      -- Search fo the zones where units are to be accepted.
+  --      -- Search for the zones where units are to be accepted.
   --      local ZoneAccept1 = ZONE:New( "AcceptZone1" )
   --      local ZoneAccept2 = ZONE:New( "AcceptZone2" )
   --
@@ -228,7 +244,7 @@ do -- DETECTION_BASE
   --
   --      local SetGroup = SET_GROUP:New():FilterPrefixes( "FAC" ):FilterStart() -- Build a SetGroup of Forward Air Controllers.
   --
-  --      -- Search fo the zones where units are to be rejected.
+  --      -- Search for the zones where units are to be rejected.
   --      local ZoneReject1 = ZONE:New( "RejectZone1" )
   --      local ZoneReject2 = ZONE:New( "RejectZone2" )
   --
@@ -568,14 +584,19 @@ do -- DETECTION_BASE
       -- Count alive(!) groups only. Solves issue #1173 https://github.com/FlightControl-Master/MOOSE/issues/1173
       self.DetectionCount = self:CountAliveRecce()
 
-      local DetectionInterval = self.DetectionCount / (self.RefreshTimeInterval - 1)
+      -- Spread the recce groups over the refresh interval. Before: Count / (Interval - 1), i.e. the total spread grew with Count^2 and
+      -- exceeded the interval for about 30+ recce groups - the next Detect then reset DetectionRun while calls were still pending, and
+      -- the detected items were not updated reliably. Small counts keep the former (short) spacing.
+      local interval = math.max( self.RefreshTimeInterval or 30, 2 )
+      local count = math.max( self.DetectionCount, 1 )
+      local DetectionInterval = math.min( count / (interval - 1), (interval - 1) / count )
 
       self:ForEachAliveRecce( function( DetectionGroup )
         self:__Detection( DetectDelay, DetectionGroup, DetectionTimeStamp ) -- Process each detection asynchronously.
         DetectDelay = DetectDelay + DetectionInterval
       end )
 
-      self:__Detect( -self.RefreshTimeInterval )
+      self:__Detect( -interval )
 
     end
 
@@ -595,7 +616,82 @@ do -- DETECTION_BASE
 
       return self
     end
-    
+
+    --- [Internal] Called after the last recce of a detection run. Objects which were not accepted by any recce in this run persist in the
+    -- cache (persistency of detected targets). Before the rework of the detection loop, every recce applied its filters to every cached
+    -- object, which removed persisting objects leaving the accept zones or the accept range. This keeps that behaviour, independent of
+    -- the recce order: an object is removed if it is dead, entered a reject zone, left all accept zones, or is out of the accept range
+    -- of **all** alive recce. Entries that were never accepted are removed too.
+    -- @param #DETECTION_BASE self
+    -- @param #number DetectionTimeStamp Time stamp of the detection run.
+    function DETECTION_BASE:_CleanUndetectedObjects( DetectionTimeStamp )
+
+      -- Recce positions, only needed with an accept range.
+      local ReccePositions = nil
+      if self.AcceptRange then
+        ReccePositions = {}
+        self.DetectionSet:ForEachGroupAlive( function( RecceGroup )
+          local RecceUnit = RecceGroup:GetFirstUnitAlive()
+          local RecceVec3 = RecceUnit and RecceUnit:GetVec3()
+          if RecceVec3 then
+            table.insert( ReccePositions, RecceVec3 )
+          end
+        end )
+      end
+
+      for ObjectName, ObjectData in pairs( self.DetectedObjects ) do
+        if ObjectData.DetectionTimeStamp ~= DetectionTimeStamp then
+
+          local Object = ObjectData.Object -- DCS#Object
+          local Keep = ObjectData.DetectionTimeStamp ~= nil and Object ~= nil and Object:isExist()
+
+          if Keep then
+            local Vec3 = Object:getPoint()
+            local Vec2 = { x = Vec3.x, y = Vec3.z }
+
+            if self.AcceptZones then
+              local InZone = false
+              for _, AcceptZone in pairs( self.AcceptZones ) do
+                if AcceptZone:IsVec2InZone( Vec2 ) then
+                  InZone = true
+                  break
+                end
+              end
+              Keep = InZone
+            end
+
+            if Keep and self.RejectZones then
+              for _, RejectZone in pairs( self.RejectZones ) do
+                if RejectZone:IsVec2InZone( Vec2 ) then
+                  Keep = false
+                  break
+                end
+              end
+            end
+
+            if Keep and ReccePositions then
+              local InRange = false
+              local Range2 = self.AcceptRange * self.AcceptRange
+              for _, RecceVec3 in pairs( ReccePositions ) do
+                local dx, dy, dz = Vec3.x - RecceVec3.x, Vec3.y - RecceVec3.y, Vec3.z - RecceVec3.z
+                if dx * dx + dy * dy + dz * dz <= Range2 then
+                  InRange = true
+                  break
+                end
+              end
+              Keep = InRange
+            end
+          end
+
+          if not Keep then
+            self:F( { DetectedObject = "Removing undetected object " .. ObjectName } )
+            self.DetectedObjects[ObjectName] = nil
+          end
+        end
+      end
+
+    end
+
     ---
     -- @param #DETECTION_BASE self
     -- @param #string From The From State string.
@@ -611,12 +707,13 @@ do -- DETECTION_BASE
 
       local HasDetectedObjects = false
 
-      if Detection and Detection:IsAlive() then
+      local DetectionUnit = Detection and Detection:IsAlive() and Detection:GetFirstUnitAlive() -- Wrapper.Unit#UNIT
+
+      if DetectionUnit then
 
         self:T( { "DetectionGroup is Alive", Detection:GetName() } )
 
         local DetectionGroupName = Detection:GetName()
-        local DetectionUnit = Detection:GetFirstUnitAlive()
 
         local DetectedUnits = {}
 
@@ -631,26 +728,34 @@ do -- DETECTION_BASE
 
         --self:T( { DetectedTargets = DetectedTargets } )
         --self:T(UTILS.PrintTableToLog(DetectedTargets))
-        
-        
-        for DetectionObjectID, Detection in pairs( DetectedTargets or {}) do
-          local DetectedObject = Detection.object -- DCS#Object
+
+        -- Objects that are new in the cache, i.e. detected for the first time (or again after a rejection).
+        -- Only those get the visual probability checks. Before, the check was `not self.DetectedObjects[Name]` AFTER this loop had
+        -- added every detected object to the cache - the distance, alpha angle and zone probabilities were never applied.
+        local NewObjects = {}
+
+        for DetectionObjectID, DetectedTarget in pairs( DetectedTargets or {}) do -- was named "Detection", shadowing the recce group
+          local DetectedObject = DetectedTarget.object -- DCS#Object
 
           if DetectedObject and DetectedObject:isExist() and DetectedObject.id_ < 50000000 then -- and ( DetectedObject:getCategory() == Object.Category.UNIT or DetectedObject:getCategory() == Object.Category.STATIC ) then
             local DetectedObjectName = DetectedObject:getName()
             if not self.DetectedObjects[DetectedObjectName] then
-              self.DetectedObjects[DetectedObjectName] = self.DetectedObjects[DetectedObjectName] or {}
-              self.DetectedObjects[DetectedObjectName].Name = DetectedObjectName 
-              self.DetectedObjects[DetectedObjectName].Object = DetectedObject
+              self.DetectedObjects[DetectedObjectName] = { Name = DetectedObjectName, Object = DetectedObject }
+              NewObjects[DetectedObjectName] = true
             end
           end
         end
+
+        -- Recce position: the detecting unit. Before: Detection:GetVec3(), i.e. unit #1 of the group - {0,0,0} if unit #1 was dead,
+        -- which put every target thousands of km away (AcceptRange, probabilities, reported distance).
+        local DetectionGroupVec3 = DetectionUnit:GetVec3() or {x=0,y=0,z=0}
+        local DetectionGroupVec2 = { x = DetectionGroupVec3.x, y = DetectionGroupVec3.z }
 
         for DetectionObjectName, DetectedObjectData in pairs( self.DetectedObjects or {}) do
 
           local DetectedObject = DetectedObjectData.Object
 
-          if DetectedObject:isExist() then
+          if DetectedObject and DetectedObject:isExist() then
 
             local TargetIsDetected, TargetIsVisible, TargetKnowType, TargetKnowDistance, TargetLastTime, TargetLastPos, TargetLastVelocity = DetectionUnit:IsTargetDetected(
               DetectedObject,
@@ -664,19 +769,21 @@ do -- DETECTION_BASE
 
             -- self:T2( { TargetIsDetected = TargetIsDetected, TargetIsVisible = TargetIsVisible, TargetLastTime = TargetLastTime, TargetKnowType = TargetKnowType, TargetKnowDistance = TargetKnowDistance, TargetLastPos = TargetLastPos, TargetLastVelocity = TargetLastVelocity } )
 
-            -- Only process if the target is visible. Detection also returns invisible units.
-            --if Detection.visible == true then
-            
+            -- Only objects THIS recce detects are evaluated. Objects detected by other recces (or earlier) are left alone: they stay
+            -- in the cache (persistency of detected targets), IsDetected tells if any recce detected them in this run.
+            -- Before, every recce processed every cached object: a recce NOT detecting it overwrote KnowDistance/LastTime/LastPos
+            -- (result depended on the recce order), its filters (range, zones) were applied with the object's true position, and a
+            -- recce out of AcceptRange deleted an object another recce had just accepted.
+            if TargetIsDetected then
+
               local DetectionAccepted = true
-              
+
               local DetectedObjectName = DetectedObject:getName()
               local DetectedObjectType = DetectedObject:getTypeName()
-      
+
               local DetectedObjectVec3 = DetectedObject:getPoint()
               local DetectedObjectVec2 = { x = DetectedObjectVec3.x, y = DetectedObjectVec3.z }
-              local DetectionGroupVec3 = Detection:GetVec3() or {x=0,y=0,z=0}
-              local DetectionGroupVec2 = { x = DetectionGroupVec3.x, y = DetectionGroupVec3.z }
-      
+
               local Distance = ( ( DetectedObjectVec3.x - DetectionGroupVec3.x )^2 +
                 ( DetectedObjectVec3.y - DetectionGroupVec3.y )^2 +
                 ( DetectedObjectVec3.z - DetectionGroupVec3.z )^2
@@ -726,68 +833,76 @@ do -- DETECTION_BASE
               
               -- Calculate radar blur probability
               
-              if self.RadarBlur then
-                MESSAGE:New("Radar Blur",10):ToLogIf(self.debug):ToAllIf(self.verbose)
+              -- Radar blur is rolled for every detection, i.e. also persisting contacts can be lost (and re-detected) in a cycle.
+              if self.RadarBlur and DetectionAccepted then
                 local minheight = self.RadarBlurMinHeight or 250 -- meters
                 local thresheight = self.RadarBlurThresHeight or 90 -- 10% chance to find a low flying group
-                local thresblur = self.RadarBlurThresBlur or 85 -- 25% chance to escape the radar overall
-                local dist = math.floor(Distance)
-                if dist <= self.RadarBlurClosing  then
-                  thresheight = (((dist*dist)/self.RadarBlurClosingSquare)*thresheight)
-                  thresblur = (((dist*dist)/self.RadarBlurClosingSquare)*thresblur)
+                local thresblur = self.RadarBlurThresBlur or 85 -- 15% chance to escape the radar overall
+                local closing = self.RadarBlurClosing or 20
+                local dist = math.floor(Distance) -- km
+                if dist <= closing then
+                  -- Closing in: harder to escape. Before, thresblur was scaled towards 0, i.e. close targets were rejected almost always.
+                  -- Same formula as INTEL.
+                  local f = (dist*dist)/(closing*closing)
+                  thresheight = f*thresheight
+                  thresblur = 100 - f*(100 - thresblur)
                 end
                 local fheight = math.floor(math.random(1,10000)/100)
                 local fblur = math.floor(math.random(1,10000)/100)
                 local unit = UNIT:FindByName(DetectedObjectName)
                 if unit and unit:IsAlive() then
                   local AGL = unit:GetAltitude(true)
-                  MESSAGE:New("Unit "..DetectedObjectName.." is at "..math.floor(AGL).."m. Distance "..math.floor(Distance).."km.",10):ToLogIf(self.debug):ToAllIf(self.verbose)
-                  MESSAGE:New(string.format("fheight = %d/%d | fblur = %d/%d",fheight,thresheight,fblur,thresblur),10):ToLogIf(self.debug):ToAllIf(self.verbose)
                   if fblur > thresblur then DetectionAccepted = false end
-                  if AGL <= minheight and fheight < thresheight then DetectionAccepted = false end  
-                  MESSAGE:New("Detection Accepted = "..tostring(DetectionAccepted),10):ToLogIf(self.debug):ToAllIf(self.verbose)              
+                  if AGL <= minheight and fheight < thresheight then DetectionAccepted = false end
+                  if self.debug or self.verbose then -- avoid creating messages for every target and recce otherwise
+                    MESSAGE:New("Radar Blur",10):ToLogIf(self.debug):ToAllIf(self.verbose)
+                    MESSAGE:New("Unit "..DetectedObjectName.." is at "..math.floor(AGL).."m. Distance "..dist.."km.",10):ToLogIf(self.debug):ToAllIf(self.verbose)
+                    MESSAGE:New(string.format("fheight = %d/%d | fblur = %d/%d",fheight,thresheight,fblur,thresblur),10):ToLogIf(self.debug):ToAllIf(self.verbose)
+                    MESSAGE:New("Detection Accepted = "..tostring(DetectionAccepted),10):ToLogIf(self.debug):ToAllIf(self.verbose)
+                  end
                 end
               end
               
-              -- Calculate additional probabilities
-              
-              if not self.DetectedObjects[DetectedObjectName] and TargetIsVisible and self.DistanceProbability then
-                local DistanceFactor = Distance / 4
-                local DistanceProbabilityReversed = ( 1 - self.DistanceProbability ) * DistanceFactor
-                local DistanceProbability = 1 - DistanceProbabilityReversed
-                DistanceProbability = DistanceProbability * 30 / 300
+              -- Calculate additional probabilities (visual, first detection only). A rejected object is removed from the cache and
+              -- gets a new chance in the next run, i.e. the probabilities also model how fast a target is detected.
+              -- Before: dead code (see NewObjects), and the formulas did not match the documentation (distance / 4 instead of / 10,
+              -- azimuth instead of elevation angle, every probability scaled by 30/300).
+              local IsNew = NewObjects[DetectedObjectName] == true
+
+              if IsNew and TargetIsVisible and self.DistanceProbability then
+                -- linear over 10 km: P = 1 - (1 - factor) * Distance[km] / 10, e.g. factor 0.6: 96% at 1 km, 60% at 10 km
+                local DistanceProbability = 1 - ( 1 - self.DistanceProbability ) * Distance / 10
+                DistanceProbability = math.max( math.min( DistanceProbability, 1 ), 0 )
                 local Probability = math.random() -- Selects a number between 0 and 1
                 --self:T( { Probability, DistanceProbability } )
                 if Probability > DistanceProbability then
                   DetectionAccepted = false
                 end
               end
-              
-              if not self.DetectedObjects[DetectedObjectName] and TargetIsVisible and self.AlphaAngleProbability then
-                local NormalVec2 = { x = DetectedObjectVec2.x - DetectionGroupVec2.x, y = DetectedObjectVec2.y - DetectionGroupVec2.y }
-                local AlphaAngle = math.atan2( NormalVec2.y, NormalVec2.x )
-                local Sinus = math.sin( AlphaAngle )
-                local AlphaAngleProbabilityReversed = ( 1 - self.AlphaAngleProbability ) * ( 1 - Sinus )
-                local AlphaAngleProbability = 1 - AlphaAngleProbabilityReversed
-                
-                AlphaAngleProbability = AlphaAngleProbability * 30 / 300
-                
+
+              if IsNew and TargetIsVisible and self.AlphaAngleProbability then
+                -- alpha = elevation angle from the target up to the recce: P = 1 - (1 - factor) * (1 - sin(alpha)), e.g. factor 0.7: 70% at 0°, 85% at 30°, 100% at 90°
+                local dx = DetectedObjectVec2.x - DetectionGroupVec2.x
+                local dz = DetectedObjectVec2.y - DetectionGroupVec2.y
+                local dy = DetectionGroupVec3.y - DetectedObjectVec3.y
+                local AlphaAngle = math.max( math.atan2( dy, math.sqrt( dx * dx + dz * dz ) ), 0 )
+                local AlphaAngleProbability = 1 - ( 1 - self.AlphaAngleProbability ) * ( 1 - math.sin( AlphaAngle ) )
+
                 local Probability =  math.random() -- Selects a number between 0 and 1
                 --self:T( { Probability, AlphaAngleProbability } )
                 if Probability > AlphaAngleProbability then
                   DetectionAccepted = false
                 end
-                 
+
               end
-              
-              if not self.DetectedObjects[DetectedObjectName] and TargetIsVisible and self.ZoneProbability then
-              
+
+              if IsNew and TargetIsVisible and self.ZoneProbability then
+
                 for ZoneDataID, ZoneData in pairs( self.ZoneProbability ) do
                   self:F({ZoneData})
                   local ZoneObject = ZoneData[1] -- Core.Zone#ZONE_BASE
                   local ZoneProbability = ZoneData[2] -- #number
-                  ZoneProbability = ZoneProbability * 30 / 300
-                  
+
                   if ZoneObject:IsVec2InZone( DetectedObjectVec2 ) == true then
                     local Probability =  math.random() -- Selects a number between 0 and 1
                     --self:T( { Probability, ZoneProbability } )
@@ -816,30 +931,34 @@ do -- DETECTION_BASE
                 
                 if TargetIsDetected and not self.DetectedObjects[DetectedObjectName].KnowType then
                   self.DetectedObjects[DetectedObjectName].KnowType = TargetIsDetected and TargetKnowType
+                end
+                -- Known distance: true if any recce knows it in this run (reset at the start of the run), not the last recce processed.
+                self.DetectedObjects[DetectedObjectName].KnowDistance = self.DetectedObjects[DetectedObjectName].KnowDistance or TargetKnowDistance
+                self.DetectedObjects[DetectedObjectName].LastTime = (TargetIsDetected and TargetIsVisible == false) and TargetLastTime
+                self.DetectedObjects[DetectedObjectName].LastPos = (TargetIsDetected and TargetIsVisible == false) and TargetLastPos
+                self.DetectedObjects[DetectedObjectName].LastVelocity = (TargetIsDetected and TargetIsVisible == false) and TargetLastVelocity
+
+                if not self.DetectedObjects[DetectedObjectName].Distance or (Distance and self.DetectedObjects[DetectedObjectName].Distance > Distance) then
+                  self.DetectedObjects[DetectedObjectName].Distance = Distance
+                end
+
+                self.DetectedObjects[DetectedObjectName].DetectionTimeStamp = DetectionTimeStamp
+
+                self:F( { DetectedObject = self.DetectedObjects[DetectedObjectName] } )
+
+                local DetectedUnit = UNIT:FindByName( DetectedObjectName )
+
+                DetectedUnits[DetectedObjectName] = DetectedUnit
+              else
+                -- Rejected by this recce (range, zones, blur, probability): remove from the cache - unless another recce accepted it in this run.
+                local entry = self.DetectedObjects[DetectedObjectName]
+                if entry and entry.DetectionTimeStamp ~= DetectionTimeStamp then
+                  self:F( { DetectedObject = "No more detection for " .. DetectedObjectName } )
+                  self.DetectedObjects[DetectedObjectName] = nil
+                end
               end
-              self.DetectedObjects[DetectedObjectName].KnowDistance = TargetKnowDistance -- Detection.distance   -- TargetKnowDistance
-              self.DetectedObjects[DetectedObjectName].LastTime = (TargetIsDetected and TargetIsVisible == false) and TargetLastTime
-              self.DetectedObjects[DetectedObjectName].LastPos = (TargetIsDetected and TargetIsVisible == false) and TargetLastPos
-              self.DetectedObjects[DetectedObjectName].LastVelocity = (TargetIsDetected and TargetIsVisible == false) and TargetLastVelocity
 
-              if not self.DetectedObjects[DetectedObjectName].Distance or (Distance and self.DetectedObjects[DetectedObjectName].Distance > Distance) then
-                self.DetectedObjects[DetectedObjectName].Distance = Distance
-              end
-
-              self.DetectedObjects[DetectedObjectName].DetectionTimeStamp = DetectionTimeStamp
-
-              self:F( { DetectedObject = self.DetectedObjects[DetectedObjectName] } )
-
-              local DetectedUnit = UNIT:FindByName( DetectedObjectName )
-
-              DetectedUnits[DetectedObjectName] = DetectedUnit
-            else
-              -- if beyond the DetectionRange then nullify...
-              self:F( { DetectedObject = "No more detection for " .. DetectedObjectName } )
-              if self.DetectedObjects[DetectedObjectName] then
-                self.DetectedObjects[DetectedObjectName] = nil
-              end
-            end
+            end -- TargetIsDetected
 
             -- self:T2( self.DetectedObjects )
           else
@@ -857,16 +976,10 @@ do -- DETECTION_BASE
 
       if self.DetectionCount > 0 and self.DetectionRun == self.DetectionCount then
 
-        -- First check if all DetectedObjects were detected.
-        -- This is important. When there are DetectedObjects in the list, but were not detected,
-        -- And these remain undetected for more than 60 seconds, then these DetectedObjects will be flagged as not Detected.
-        -- IsDetected = false!
-        -- This is used in A2A_TASK_DISPATCHER to initiate fighter sweeping! The TASK_A2A_INTERCEPT tasks will be replaced with TASK_A2A_SWEEP tasks.
-        for DetectedObjectName, DetectedObject in pairs( self.DetectedObjects ) do
-          if self.DetectedObjects[DetectedObjectName].IsDetected == true and self.DetectedObjects[DetectedObjectName].DetectionTimeStamp + 300 <= DetectionTimeStamp then
-            self.DetectedObjects[DetectedObjectName].IsDetected = false
-          end
-        end
+        -- Objects not detected in this run keep IsDetected = false (reset in Detect). This is used in AI_A2A_DISPATCHER to initiate
+        -- fighter sweeping. The former "undetected for 300 seconds" check here could never trigger, because IsDetected is reset every run.
+        -- Apply the target based filters to the persisting (not detected) objects.
+        self:_CleanUndetectedObjects( DetectionTimeStamp )
 
         self:CreateDetectionItems() -- Polymorphic call to Create/Update the DetectionItems list for the DETECTION_ class grouping method.
 
@@ -1060,7 +1173,7 @@ do -- DETECTION_BASE
       self.RadarBlur = true
       self.RadarBlurMinHeight = minheight or 250 -- meters
       self.RadarBlurThresHeight = thresheight or 90 -- 10% chance to find a low flying group
-      self.RadarBlurThresBlur = thresblur or 85 -- 25% chance to escape the radar overall
+      self.RadarBlurThresBlur = thresblur or 85 -- 15% chance to escape the radar overall
       self.RadarBlurClosing = closing or 20 -- 20km
       self.RadarBlurClosingSquare = self.RadarBlurClosing * self.RadarBlurClosing 
       return self
@@ -1105,7 +1218,7 @@ do -- DETECTION_BASE
     --- Set the parameters to calculate to optimal intercept point.
     -- @param #DETECTION_BASE self
     -- @param #boolean Intercept (Optional) Intercept is true if an intercept point is calculated. Intercept is false if it is disabled. The default Intercept is false.
-    -- @param #number InterceptDelay If Intercept is true, then InterceptDelay is the average time it takes to get airplanes airborne.
+    -- @param #number InterceptDelay (Optional) If Intercept is true, then InterceptDelay is the average time in seconds it takes to get airplanes airborne. Default 0.
     -- @return #DETECTION_BASE self
     function DETECTION_BASE:SetIntercept( Intercept, InterceptDelay )
       self:F2()
@@ -1197,7 +1310,7 @@ do -- DETECTION_BASE
     end
 
     --- Upon a **visual** detection, the higher the unit is during the detecting process, the more likely the detected unit is to be detected properly.
-    -- A detection at a 90% alpha angle is the most optimal, a detection at 10% is less and a detection at 0% is less likely to be correct.
+    -- The alpha angle is the elevation angle from the target up to the recce: 90° (straight above) is optimal, 0° (same height) the least likely.
     -- 
     -- A probability factor between 0 and 1 can be given, that will model a progressive extrapolated probability if the target would be detected at a 0° angle.
     -- 
@@ -1218,7 +1331,8 @@ do -- DETECTION_BASE
     -- The Cloudy Zones work with the ZONE_BASE derived classes. The mission designer can define within the mission
     -- zones that reflect cloudy areas where detected units may not be so easily visually detected.
     -- @param #DETECTION_BASE self
-    -- @param ZoneArray Aray of a The ZONE_BASE object and a ZoneProbability pair..
+    -- @param #table ZoneArray List of { ZONE_BASE, Probability } pairs, e.g. `{ { ZONE:New("Forest"), 0.3 }, { ZONE:New("Village"), 0.5 } }`.
+    -- Probability (0..1) to detect a unit inside the zone, applied per detection cycle until it is detected.
     -- @return #DETECTION_BASE self
     function DETECTION_BASE:SetZoneProbability( ZoneArray )
       self:F2()
@@ -1312,12 +1426,33 @@ do -- DETECTION_BASE
     end
 
     --- This will allow during friendly search only units of the specified list of categories.
+    -- (Before, this function was documented, but did not exist.)
     -- @param #DETECTION_BASE self
-    -- @param #string FriendlyCategories A list of unit categories.
-    -- @return #DETECTION_BASE 
+    -- @param #table FriendlyCategories A list of unit categories (DCS Unit.Category), or a single category.
+    -- @return #DETECTION_BASE
     -- @usage
     --    -- Only allow Ships and Vehicles to be part of the friendly team.
     --    Detection:SetFriendlyCategories( { Unit.Category.SHIP, Unit.Category.GROUND_UNIT } )
+    function DETECTION_BASE:SetFriendlyCategories( FriendlyCategories )
+      if type( FriendlyCategories ) ~= "table" then
+        FriendlyCategories = { FriendlyCategories }
+      end
+      self.FriendlyCategories = {}
+      for _, Category in pairs( FriendlyCategories ) do
+        self.FriendlyCategories[Category] = true
+      end
+      return self
+    end
+
+    --- (Internal) Check if a unit category is allowed as friendly, see @{#DETECTION_BASE.SetFriendlyCategories}().
+    -- @param #DETECTION_BASE self
+    -- @param #number Category DCS Unit.Category.
+    -- @return #boolean
+    function DETECTION_BASE:_IsFriendlyCategory( Category )
+      if self.FriendlyCategories and not self.FriendlyCategories[Category] then return false end
+      if self.FriendliesCategory and self.FriendliesCategory ~= Category then return false end -- legacy single category field
+      return true
+    end
 
     --- Returns if there are friendlies nearby the FAC units ...
     -- @param #DETECTION_BASE self
@@ -1395,6 +1530,8 @@ do -- DETECTION_BASE
       local DetectedUnit = DetectedSet:GetFirst() -- Wrapper.Unit#UNIT
 
       DetectedItem.FriendliesNearBy = nil
+      DetectedItem.FriendliesDistance = nil -- was never reset, i.e. friendlies that had left (or died) stayed in this table forever
+      DetectedItem.PlayersNearBy = nil
 
       -- We need to ensure that the DetectedUnit is alive!
       if DetectedUnit and DetectedUnit:IsAlive() then
@@ -1450,7 +1587,7 @@ do -- DETECTION_BASE
 
           -- self:F( { "Friendlies near Target:", FoundUnitName, FoundUnitCoalition, EnemyUnitName, EnemyCoalition, FoundUnitInReportSetGroup } )
 
-          if FoundUnitCoalition ~= EnemyCoalition and FoundUnitInReportSetGroup == false then
+          if FoundUnitCoalition ~= EnemyCoalition and FoundUnitInReportSetGroup == false and self:_IsFriendlyCategory( FoundUnitCategory ) then
             local FriendlyUnit = UNIT:Find( FoundDCSUnit )
             local FriendlyUnitName = FriendlyUnit:GetName()
             local FriendlyUnitCategory = FriendlyUnit:GetDesc().category
@@ -1487,7 +1624,7 @@ do -- DETECTION_BASE
 
               local PlayerUnitCategory = PlayerUnit:GetDesc().category
 
-              if (not self.FriendliesCategory) or (self.FriendliesCategory and (self.FriendliesCategory == PlayerUnitCategory)) then
+              if self:_IsFriendlyCategory( PlayerUnitCategory ) then
 
                 local PlayerUnitName = PlayerUnit:GetName()
 
@@ -1603,10 +1740,8 @@ do -- DETECTION_BASE
         return "Unknown"
       end
     else
-      return "Dead:" .. DetectedUnit:GetName()
+      return "Dead:" .. tostring( DetectedUnit and DetectedUnit:GetName() ) -- crashed for a nil unit
     end
-
-    return "Undetected:" .. DetectedUnit:GetName()
   end
 
   --- Adds a new DetectedItem to the DetectedItems list.
@@ -1779,8 +1914,9 @@ do -- DETECTION_BASE
 
     for UnitName, UnitData in pairs( DetectedItem.Set:GetSet() ) do
       local DetectedObject = self.DetectedObjects[UnitName]
-      self:F( { UnitName = UnitName, IsDetected = DetectedObject.IsDetected } )
-      if DetectedObject.IsDetected then
+      -- the object can be gone from the cache (rejected, destroyed) while the unit is still in the set (crash before)
+      self:F( { UnitName = UnitName, IsDetected = DetectedObject and DetectedObject.IsDetected } )
+      if DetectedObject and DetectedObject.IsDetected then
         IsDetected = true
         break
       end
@@ -1814,8 +1950,6 @@ do -- DETECTION_BASE
       if DetectedZone then
         return DetectedZone
       end
-
-      local Detected
 
       return nil
     end
@@ -1933,10 +2067,8 @@ do -- DETECTION_BASE
   -- @return #DETECTION_BASE
   function DETECTION_BASE:SetDetectedItemThreatLevel( DetectedItem )
 
-    local DetectedSet = DetectedItem.Set
-
-    if DetectedItem then
-      DetectedItem.ThreatLevel, DetectedItem.ThreatText = DetectedSet:CalculateThreatLevelA2G()
+    if DetectedItem and DetectedItem.Set then -- was indexed before the nil check
+      DetectedItem.ThreatLevel, DetectedItem.ThreatText = DetectedItem.Set:CalculateThreatLevelA2G()
     end
   end
 
@@ -2013,10 +2145,11 @@ do -- DETECTION_BASE
 
   end
 
-  --- Schedule the DETECTION construction.
+  --- Schedule the DETECTION construction. **Legacy** - use @{#DETECTION_BASE.SetRefreshTimeInterval}() and `Start()`/`__Start()` instead.
+  -- Before, this crashed: the scheduled function `_DetectionScheduler` does not exist (any more). Now it sets the refresh interval and starts the detection.
   -- @param #DETECTION_BASE self
-  -- @param #number DelayTime The delay in seconds to wait the reporting.
-  -- @param #number RepeatInterval The repeat interval in seconds for the reporting to happen repeatedly.
+  -- @param #number DelayTime (Optional) The delay in seconds before the detection starts, default 1.
+  -- @param #number RepeatInterval (Optional) The detection refresh interval in seconds, default: keep the current one (30).
   -- @return #DETECTION_BASE self
   function DETECTION_BASE:Schedule( DelayTime, RepeatInterval )
     self:F2()
@@ -2024,7 +2157,12 @@ do -- DETECTION_BASE
     self.ScheduleDelayTime = DelayTime
     self.ScheduleRepeatInterval = RepeatInterval
 
-    self.DetectionScheduler = SCHEDULER:New( self, self._DetectionScheduler, { self, "Detection" }, DelayTime, RepeatInterval )
+    if RepeatInterval then
+      self:SetRefreshTimeInterval( RepeatInterval )
+    end
+    if self:Is( "Stopped" ) then
+      self:__Start( DelayTime or 1 )
+    end
     return self
   end
 
@@ -2142,8 +2280,8 @@ do -- DETECTION_UNITS
           DetectedItem.KnowDistance = DetectedObject.KnowDistance
           DetectedItem.Distance = DetectedObject.Distance
         else
-          -- There was no DetectedObject, remove DetectedUnit from the Set.
-          self:AddChangeUnit( DetectedItem, "RU", DetectedUnitName )
+          -- There was no DetectedObject, remove DetectedUnit from the Set. Change is counted per type (was the unit name, i.e. "1 of <unit name>").
+          self:AddChangeUnit( DetectedItem, "RU", DetectedItem.TypeName or DetectedUnitName )
           DetectedItemSet:Remove( DetectedUnitName )
         end
       end
@@ -2255,7 +2393,7 @@ do -- DETECTION_UNITS
 
       local Report = REPORT:New()
       Report:Add( DetectedItemID .. ", " .. DetectedItemCoordText )
-      Report:Add( string.format( "Threat: [%s]", string.rep( "■", ThreatLevelA2G ), string.rep( "□", 10 - ThreatLevelA2G ) ) )
+      Report:Add( string.format( "Threat: [%s%s]", string.rep( "■", ThreatLevelA2G ), string.rep( "□", 10 - ThreatLevelA2G ) ) ) -- was "[%s]", the empty boxes were dropped
       Report:Add( string.format( "Type: %s%s", UnitCategoryText, UnitDistanceText ) )
       Report:Add( string.format( "Visible: %s", DetectedItem.IsVisible and "yes" or "no" ) )
       Report:Add( string.format( "Detected: %s", DetectedItem.IsDetected and "yes" or "no" ) )
@@ -2385,8 +2523,8 @@ do -- DETECTION_TYPES
           -- Yes, the DetectedUnit is still detected or exists. Flag as identified.
           self:IdentifyDetectedObject( DetectedObject )
         else
-          -- There was no DetectedObject, remove DetectedUnit from the Set.
-          self:AddChangeUnit( DetectedItem, "RU", DetectedUnitName )
+          -- There was no DetectedObject, remove DetectedUnit from the Set. Change is counted per type (was the unit name).
+          self:AddChangeUnit( DetectedItem, "RU", DetectedTypeName or DetectedUnitName )
           DetectedItemSet:Remove( DetectedUnitName )
         end
       end
@@ -2501,17 +2639,17 @@ do -- DETECTION_AREAS
 
   --- Detect units within the battle zone for a list of @{Wrapper.Group}s detecting targets following (a) detection method(s),
   -- and will build a list (table) of @{Core.Set#SET_UNIT}s containing the @{Wrapper.Unit#UNIT}s detected.
-  -- The class is group the detected units within zones given a DetectedZoneRange parameter.
+  -- The class groups the detected units within zones given a DetectionZoneRange parameter (default 5000m).
   -- A set with multiple detected zones will be created as there are groups of units detected.
   --
   -- ## 4.1) Retrieve the Detected Unit Sets and Detected Zones
-  -- 
-  -- The methods to manage the DetectedItems[].Set(s) are implemented in @{Functional.Detection#DECTECTION_BASE} and 
+  --
+  -- The methods to manage the DetectedItems[].Set(s) are implemented in @{Functional.Detection#DETECTION_BASE} and
   -- the methods to manage the DetectedItems[].Zone(s) are implemented in @{Functional.Detection#DETECTION_AREAS}.
-  -- 
-  -- Retrieve the DetectedItems[].Set with the method @{Functional.Detection#DETECTION_BASE.GetDetectedSet}(). A @{Core.Set#SET_UNIT} object will be returned.
-  -- 
-  -- Retrieve the formed @{Core.Zone@ZONE_UNIT}s as a result of the grouping the detected units within the DetectionZoneRange, use the method @{Functional.Detection#DETECTION_AREAS.GetDetectionZones}().
+  --
+  -- Retrieve the DetectedItems[].Set with the method @{Functional.Detection#DETECTION_BASE.GetDetectedItemSet}(). A @{Core.Set#SET_UNIT} object will be returned.
+  --
+  -- Retrieve the formed @{Core.Zone#ZONE_UNIT}s as a result of the grouping the detected units within the DetectionZoneRange, use the method @{Functional.Detection#DETECTION_AREAS.GetDetectionZones}().
   -- To understand the amount of zones created, use the method @{Functional.Detection#DETECTION_AREAS.GetDetectionZoneCount}(). 
   -- If you want to obtain a specific zone from the DetectedZones, use the method @{Functional.Detection#DETECTION_AREAS.GetDetectionZoneByID}() with a given index.
   -- 
@@ -2525,7 +2663,7 @@ do -- DETECTION_AREAS
   --
   --   * @{Functional.Detection#DETECTION_AREAS.FlareDetectedZones}() to flare in a color
   --   * @{Functional.Detection#DETECTION_AREAS.SmokeDetectedZones}() to smoke in a color
-  --   * @{Functional.Detection#DETECTION_AREAS.SmokeDetectedZones}() to bound with a tire with a white flag
+  --   * @{Functional.Detection#DETECTION_AREAS.BoundDetectedZones}() to bound with a tire with a white flag
   --
   -- the detected zones when a new detection has taken place.
   --
@@ -2648,7 +2786,6 @@ do -- DETECTION_AREAS
       -- local DetectedZone = self:GetDetectedItemZone( DetectedItem )
       local DetectedItemCoordinate = self:GetDetectedItemCoordinate( DetectedItem )
       local DetectedAir = DetectedSet:HasAirUnits()
-      local DetectedAltitude = self:GetDetectedItemCoordinate( DetectedItem )
       local DetectedItemCoordText = ""
       if DetectedAir > 0 then
         DetectedItemCoordText = DetectedItemCoordinate:ToStringA2A( AttackGroup, Settings )
@@ -2705,7 +2842,7 @@ do -- DETECTION_AREAS
       local DetectedSet = DetectedItem.Set
       -- todo: speed
 
-      local TranslateDistance = DetectedSpeed * self.InterceptDelay
+      local TranslateDistance = ( DetectedSpeed or 0 ) * ( self.InterceptDelay or 0 ) -- crashed with SetIntercept(true) without a delay
 
       local InterceptCoord = DetectedCoord:Translate( TranslateDistance, DetectedHeading )
 

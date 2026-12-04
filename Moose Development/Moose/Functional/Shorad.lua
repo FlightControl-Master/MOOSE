@@ -53,6 +53,8 @@
 -- @field #number SmokeDecoyColor Smoke color, default SMOKECOLOR.White.
 -- @field #number StaticTargetRadius Weapons targeting a static count as shot at the nearest SAM/SHORAD group within this radius (m), default 3000.
 -- @field #number GlideRatio AGM-154 without target data: assumed range = release height x this ratio, default 10.
+-- @field #number SeekerHalfAngle Weapons without target data: seeker half-angle in degrees of the target corridor, default 10.
+-- @field #number CorridorMinWidth Weapons without target data: minimum half-width of the target corridor in meters, default 2000.
 -- @field #string version Version string.
 -- @extends Core.Base#BASE
 
@@ -102,8 +104,10 @@
 --  * At start, all SHORAD groups go to sleep: emissions off (alarm state red), or alarm state green with `SetUsingEmOnOff(false)`.
 --  * An enemy HARM or AG missile (detected with a probability between `DefenseLowProb` and `DefenseHighProb`) aimed at a protected SAM or a
 --    SHORAD group wakes up all SHORAD groups within `Radius` around the target for `ActiveTimer` seconds (randomized 75-100%).
---    Further wake-up calls restart this timer. AGM-88, AGM-45 and AGM-154 shots without target data (e.g. range known mode) are
---    handled with a predicted hit zone, same calculation as @{Functional.Sead#SEAD}.
+--    Further wake-up calls restart this timer.
+--  * AGM-88, AGM-45 and AGM-154 shots without target data (e.g. range known mode) are handled like in @{Functional.Sead#SEAD}: groups with an
+--    **emitting** radar in a corridor along the weapon's bearing (`SetHitZoneCorridor()`, 10° seeker half-angle, min. 2km half-width) are
+--    candidates. The one closest to the bearing line counts as shot at, the others with a probability falling with their distance from the line.
 --  * A SHORAD group that is itself the target evades (goes dark and relocates) **only** if a callback object (e.g. MANTIS via `AddCallBack()`)
 --    allows the suppression; without a callback it wakes up and fights. Groups without a working radar (MANTIS ammo data) never evade.
 --  * A weapon aimed at a static object counts as shot at the nearest SAM/SHORAD group within `StaticTargetRadius` (3000m).
@@ -113,9 +117,11 @@
 -- @field #SHORAD
 SHORAD = {
   ClassName = "SHORAD",
-  version = "0.3.7",
+  version = "0.3.8",
   StaticTargetRadius = 3000, -- a weapon targeting a static object is treated as shot at the nearest SAM/SHORAD group within this radius (m), same as SEAD
   GlideRatio = 10, -- AGM-154 without target data: assumed range = release height x this ratio, same as SEAD
+  SeekerHalfAngle = 10, -- weapons without target data: seeker half-angle (degrees) of the target corridor, same as SEAD
+  CorridorMinWidth = 2000, -- weapons without target data: minimum half-width (m) of the target corridor, same as SEAD
   name = "MyShorad",
   debug = false,
   Prefixes = "",
@@ -236,17 +242,20 @@ do
     return self
   end
   
-  --- Initially set all groups to alarm state GREEN
+  --- Put all sleeping groups to sleep state: emission off (alarm state red), or alarm state GREEN. Awake groups are left alone,
+  -- their sleep timer puts them to sleep in the current mode.
   -- @param #SHORAD self
   -- @return #SHORAD self
   function SHORAD:_InitState()
     self:T(self.lid .. " _InitState")
-    local table = {}
     local set = self.Groupset
     self:T({set = set})
     local aliveset = set:GetAliveSet() --#table
     for _,_group in pairs (aliveset) do
-     if self.UseEmOnOff then
+     -- Skip awake groups: SetUsingEmOnOff() during the mission switched them off while their timer kept running and SHORAD_ACTIVE stayed true.
+     if self.ActiveGroups[_group:GetName()] then
+      -- awake, nothing to do
+     elseif self.UseEmOnOff then
       --_group:SetAIOff()
       _group:EnableEmission(false)
       _group:OptionAlarmStateRed() --Wrapper.Group#GROUP
@@ -382,6 +391,19 @@ do
     return self
   end
   
+  --- Set the seeker corridor for weapons fired without target data (AGM-88, AGM-45, AGM-154 in range known/pre-briefed mode).
+  -- Emitting SHORAD groups and protected SAMs in this corridor along the weapon's bearing are candidates: the one closest to the
+  -- bearing line counts as shot at, the others with a probability falling with their distance from the line.
+  -- @param #SHORAD self
+  -- @param #number HalfAngle (Optional) Seeker half-angle in degrees, defaults to 10.
+  -- @param #number MinHalfWidth (Optional) Minimum half-width of the corridor in meters, defaults to 2000.
+  -- @return #SHORAD self
+  function SHORAD:SetHitZoneCorridor(HalfAngle, MinHalfWidth)
+    self.SeekerHalfAngle = HalfAngle or 10
+    self.CorridorMinWidth = MinHalfWidth or 2000
+    return self
+  end
+
   --- Set using Emission on/off instead of changing alarm state. Re-initializes all (sleeping) SHORAD groups.
   -- @param #SHORAD self
   -- @param #boolean switch If true, use emission on/off (alarm state stays red), else alarm state red/green.
@@ -394,7 +416,7 @@ do
       -- Before, groups initialized with emission OFF stayed silent forever after switching to alarm state mode
       -- (WakeUp then only sets alarm red, it does not switch emissions on).
       for _,_group in pairs(self.Groupset:GetAliveSet()) do
-        if new == false then _group:EnableEmission(true) end
+        if new == false and not self.ActiveGroups[_group:GetName()] then _group:EnableEmission(true) end
       end
       self:_InitState()
     end
@@ -533,7 +555,7 @@ do
   
   --- Wake up #SHORADs in a zone with diameter Radius for ActiveTimer seconds
   -- @param #SHORAD self
-  -- @param #string TargetGroup Name of the target group used to build the #ZONE
+  -- @param #string TargetGroup Name of the target group used to build the #ZONE. Can also be a list of names (all handled in one pass).
   -- @param #number Radius Radius of the #ZONE
   -- @param #number ActiveTimer Number of seconds to stay active
   -- @param #number TargetCat (optional) Category, i.e. Object.Category.UNIT or Object.Category.STATIC
@@ -565,9 +587,10 @@ do
 
     -- local function to switch off shorad again
     local function SleepShorad(group)
+      -- Clear the entry also for dead groups (called by its own timer, no need to stop it). Before, it was only cleared for
+      -- alive groups, i.e. groups that died while awake stayed in ActiveGroups forever.
+      if group then self.ActiveGroups[group:GetName()] = nil end
       if group and group:IsAlive() then
-        local groupname = group:GetName()
-        self.ActiveGroups[groupname] = nil -- called by its own timer, no need to stop it
         if self.UseEmOnOff then
           group:EnableEmission(false)
         else
@@ -598,8 +621,10 @@ do
       end
       _group:OptionAlarmStateRed()
       _group:SetProperty("SHORAD_ACTIVE",true)
-      self:_SmokeUnits(_group)
       local firstwake = (self.ActiveGroups[groupname] == nil)
+      -- Smoke decoy only when getting activated. MANTIS calls WakeUpShorad every cycle while a threat is near its SAM,
+      -- i.e. before, the decoys were thrown again every cycle.
+      if firstwake then self:_SmokeUnits(_group) end
       -- (Re-)start the sleep timer. Before, a wake-up call for an active group did not extend its timer, i.e. under continued
       -- attack (or MANTIS wake-up calls every cycle) the group went to sleep after the first ActiveTimer anyway.
       -- Note: TIMER:Start() takes a delay in seconds - the old code passed timer.getTime() + ActiveTimer, i.e. the absolute mission time.
@@ -634,41 +659,59 @@ do
         if self.shootandscoot then
           self:__ShootAndScoot(1,_group)
         else
-          _group:RelocateGroundRandomInRadius(30,500,false,true,"Diamond",true)
+          _group:RelocateGroundRandomInRadius(108,500,false,true,"Diamond",true) -- km/h now (was 30, interpreted as m/s off road)
         end
       end
     end
 
     local targetcat = TargetCat or Object.Category.UNIT
-    local targetgroup = TargetGroup
-    local targetvec2 = nil
-    -- Unknown or dead targets crashed here before (nil:GetVec2()).
-    if targetcat == Object.Category.UNIT then
-      local grp = GROUP:FindByName(targetgroup)
-      targetvec2 = grp and grp:GetVec2() or nil
-    elseif targetcat == Object.Category.STATIC then
-      local static = STATIC:FindByName(targetgroup,false)
-      targetvec2 = static and static:GetVec2() or nil
-    else
-      local sam = self.Samset:GetRandom()
-      targetvec2 = sam and sam:GetVec2() or nil
+    -- TargetGroup is a name, or a list of names (hit zone prediction: all groups in the predicted zones in ONE pass, so a group that
+    -- evades is not woken up again by the wake-up call for its neighbour).
+    local targetlist = (type(TargetGroup) == "table") and TargetGroup or { TargetGroup }
+    local targetnames = {}
+    local targetzones = {}
+    for _,targetgroup in pairs(targetlist) do
+      targetnames[targetgroup] = true
+      local targetvec2 = nil
+      -- Unknown or dead targets crashed here before (nil:GetVec2()).
+      if targetcat == Object.Category.UNIT then
+        local grp = GROUP:FindByName(targetgroup)
+        targetvec2 = grp and grp:GetVec2() or nil
+      elseif targetcat == Object.Category.STATIC then
+        local static = STATIC:FindByName(targetgroup,false)
+        targetvec2 = static and static:GetVec2() or nil
+      else
+        local sam = self.Samset:GetRandom()
+        targetvec2 = sam and sam:GetVec2() or nil
+      end
+      if targetvec2 then
+        -- defense zone to check, not registered in the database
+        targetzones[#targetzones+1] = ZONE_RADIUS:New("Shorad",targetvec2,Radius or self.Radius,true)
+      else
+        self:T(self.lid.."WakeUpShorad - no position for target "..tostring(targetgroup))
+      end
     end
-    if not targetvec2 then
-      self:T(self.lid.."WakeUpShorad - no position for target "..tostring(targetgroup))
+    if #targetzones == 0 then
       return self
     end
-    local targetzone = ZONE_RADIUS:New("Shorad",targetvec2,Radius or self.Radius,true)  -- create a defense zone to check, not registered in the database
     ActiveTimer = ActiveTimer or self.ActiveTimer
     local groupset = self.Groupset --Core.Set#SET_GROUP
     local shoradset = groupset:GetAliveSet() --#table
-    
+
+    local function IsInAnyZone(_group)
+      for _,_zone in pairs(targetzones) do
+        if _group:IsAnyInZone(_zone) then return true end
+      end
+      return false
+    end
+
     -- go through set and find the one(s) to activate
-   
+
     for _,_group in pairs (shoradset) do
-      
+
       local groupname = _group:GetName()
-      
-      if groupname == TargetGroup and ShotAt==true then
+
+      if targetnames[groupname] and ShotAt==true then
         -- Shot at a SHORAD group
         local ammo = _group:GetProperty("MANTIS_AMMO") -- #table
         local radarless = TargetedShot and ammo and (not ammo.trUnits or next(ammo.trUnits) == nil or ammo.trLost)
@@ -697,7 +740,7 @@ do
             WakeUp(_group,groupname)
           end
         end
-      elseif _group:IsAnyInZone(targetzone) or groupname == TargetGroup then
+      elseif targetnames[groupname] or IsInAnyZone(_group) then
         WakeUp(_group,groupname)
       end -- end if
     end -- end in pairs
@@ -711,53 +754,60 @@ do
   -- @param #number height Height when the missile was fired
   -- @param Wrapper.Group#GROUP SEADGroup Attacker group
   -- @param #string SEADWeaponName (Optional) Weapon type name, defaults to AGM-88 data.
+  -- @param #number LastHeading (Internal) Ground track of the previous check, 1 second ago.
+  -- @param #number Tries (Internal) Number of checks so far.
   -- @return #SHORAD self
-  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName)
+  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,LastHeading,Tries)
     self:T("**** Calculating hit zone for "..tostring(SEADWeaponName))
     if SEADWeapon and SEADWeapon:isExist() and pos0 and height then
 
-      -- postion and height
-      local position = SEADWeapon:getPosition()
       local mheight = height
-      -- heading
-      local wph = math.atan2(position.x.z, position.x.x)
-      if wph < 0 then
-        wph=wph+2*math.pi
+
+      -- Predicted range, velocity and max range - shared with SEAD. Before: always AGM-88 data and no cap at the max range.
+      local Ropt, mveloc, _, maxrange = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
+
+      -- Current ground track (weapon position, velocity heading), same as SEAD. Wait until the weapon flies straight
+      -- (off-boresight shots turn hard after launch), max 10s. Before: nose heading, corridor from the launch point.
+      local origin, wph, remaining, settled = SEAD.HitZoneTrack(SEADWeapon, pos0, maxrange, LastHeading)
+      if not origin then return self end
+      Tries = Tries or 0
+      if (not settled) and Tries < 10 then
+        self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,wph,Tries+1)
+        return self
       end
-      wph=math.deg(wph)
 
-      -- Predicted range, velocity and zone radius - shared with SEAD. Before: always AGM-88 data and no cap at the max range.
-      local Ropt, mveloc, zoneradius = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
-
-      -- look at a couple of zones across the trajectory, only ahead of the launch point
-      -- Before: the nearest SHORAD to a RANDOM point in the zone was taken, without checking that it is inside the zone at all,
-      -- i.e. a SHORAD 200km away could be "shot at". The same group could also be triggered up to three times.
-      local done = {}
-      for n=1,3 do
-        local dist = Ropt - ((n-1)*zoneradius)
-        local predpos = (dist > 0) and pos0:Translate(dist,wph) or nil
-        if predpos then
-
-          if self.debug then
-            local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
-            predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
-            targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
-          end
-
-          -- nearest SHORAD (evades or wakes up) and nearest protected SAM (SHORADs around it wake up) inside the zone
-          for _,set in pairs({self.Groupset, self.Samset}) do
-            local tgtgrp = set:FindNearestGroupFromPointVec2(predpos)
-            if tgtgrp and tgtgrp:IsAlive() then
-              local name = tgtgrp:GetName()
-              local tcoord = tgtgrp:GetCoordinate()
-              if (not done[name]) and tcoord and tcoord:Get2DDistance(predpos) <= zoneradius then
-                done[name] = true
-                self:T("*** Found Target = ".. name)
-                self:WakeUpShorad(name, self.Radius, self.ActiveTimer, Object.Category.UNIT, true)
-              end
-            end
+      -- SHORAD groups (evade or wake up) and protected SAMs (SHORADs around them wake up), each once (Samset can contain the SHORADs)
+      local groups, done = {}, {}
+      for _,set in pairs({self.Groupset, self.Samset}) do
+        for _,_grp in pairs(set:GetAliveSet()) do
+          local name = _grp:GetName()
+          if not done[name] then
+            done[name] = true
+            groups[#groups+1] = _grp
           end
         end
+      end
+
+      -- Candidates: emitting groups in the seeker corridor ahead of the weapon along its flight path, same selection as SEAD (SEAD.HitZoneCandidates).
+      -- The primary target (closest to the track line) for sure, the others with a probability falling with their distance from the line.
+      -- Sleeping SHORADs do not emit and are no candidates, they are woken up if an emitting candidate near them is shot at.
+      -- Before: the nearest group per 20km zone (others did not react), then all groups in three 20km circles (incl. dark sites).
+      local candidates = SEAD.HitZoneCandidates(origin, wph, remaining, groups, self.SeekerHalfAngle, self.CorridorMinWidth)
+      if self.debug then
+        SEAD.DrawHitZone(origin, wph, remaining, self.SeekerHalfAngle, self.CorridorMinWidth, candidates,
+          string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d", tostring(SEADWeaponName), mheight, wph, mveloc, Ropt, Tries+1))
+      end
+      local targets = {}
+      for _,_cand in ipairs(candidates) do
+        if math.random() <= _cand.prob then
+          local name = _cand.group:GetName()
+          targets[#targets+1] = name
+          self:T(string.format("*** Found Target = %s | cross %dm | p=%.2f", name, _cand.cross, _cand.prob))
+        end
+      end
+      -- one pass for all, see onafterWakeUpShorad()
+      if #targets > 0 then
+        self:WakeUpShorad(targets, self.Radius, self.ActiveTimer, Object.Category.UNIT, true)
       end
     end
     return self

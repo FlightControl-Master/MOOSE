@@ -73,7 +73,8 @@
 --            ammotruck.ammothreshold = 5 -- send a truck when down to this many rounds (rockets + missiles + artillery shells)
 --            ammotruck.remunidist = 20000 -- 20km - send a truck only to artillery max this far from the truck's current position
 --            ammotruck.unloadtime = 600 -- 10 minutes - min time to unload ammunition
---            ammotruck.waitingtime = 1800 -- 30 minutes - artillery waits max this long for its truck before it requests a new one;
+--            ammotruck.waitingtime = 1800 -- 30 minutes - artillery waits max this long for its truck before it requests a new one
+--                                         -- (twice as long while its truck is still on the way, then that truck is sent home);
 --                                         -- also the max time a truck stays unloading if the artillery does not get re-armed
 --            ammotruck.monitor = -60 -- 1 minute - AMMOTRUCK checks run every one minute
 --            ammotruck.routeonroad = true -- Trucks will **try** to drive on roads
@@ -127,7 +128,7 @@
 AMMOTRUCK = {
   ClassName = "AMMOTRUCK",
   lid = "",
-  version = "0.0.13",
+  version = "0.0.14",
   alias = "",
   debug = false,
   trucklist = {},
@@ -354,24 +355,58 @@ function AMMOTRUCK:GetAmmoStatus(Group)
   return (rockets or 0)+(missiles or 0)+(narti or 0)
 end
 
+--- [Internal] Find the truck currently serving an artillery group (driving to it, arrived or unloading).
+-- @param #AMMOTRUCK self
+-- @param #string AriName Artillery group name.
+-- @return #AMMOTRUCK.data Truck data or nil.
+function AMMOTRUCK:_GetActiveTruck(AriName)
+  for _,_truck in pairs(self.trucklist) do
+    local truck = _truck -- #AMMOTRUCK.data
+    local state = truck.statusquo
+    if truck.targetname == AriName and truck.group and truck.group:IsAlive()
+      and (state == AMMOTRUCK.State.DRIVING or state == AMMOTRUCK.State.ARRIVED or state == AMMOTRUCK.State.UNLOADING) then
+      return truck
+    end
+  end
+  return nil
+end
+
 --- [Internal] Check artillery waiting for its truck: after `waitingtime` request a new truck (or go idle if re-armed meanwhile).
+-- While the assigned truck is still on its way, the artillery keeps waiting (long drives would otherwise trigger a second truck);
+-- after twice `waitingtime` the assigned truck is considered stuck, sent home, and a new truck is requested.
+-- A destroyed truck releases its artillery at once (see `CheckTrucksAlive`).
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
 -- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckWaitingTargets(dataset)
   self:T(self.lid .. " CheckWaitingTargets")
-  local data = dataset 
+  local data = dataset
   for _,_data in pairs (data) do
-    local truck = _data -- #AMMOTRUCK.data
-    -- see how long we're waiting - maybe ammo truck is dead?
+    local ari = _data -- #AMMOTRUCK.data
     local Tnow = timer.getAbsTime()
-    local Tdiff = Tnow - truck.timestamp
+    local Tdiff = Tnow - ari.timestamp
     if Tdiff > self.waitingtime then
-      local hasammo = self:GetAmmoStatus(truck.group)
-      if hasammo <= self.ammothreshold then
-        truck.statusquo = AMMOTRUCK.State.OUTOFAMMO
-      else
-        truck.statusquo = AMMOTRUCK.State.IDLE
+      local truck = self:_GetActiveTruck(ari.name)
+      local timeout = true
+      if truck then
+        if Tdiff > 2 * self.waitingtime then
+          -- assigned truck stuck: release it
+          self:T(self.lid..truck.name.." did not reach "..ari.name.." in time, returning")
+          truck.statusquo = AMMOTRUCK.State.RETURNING
+          truck.timestamp = Tnow
+          self:__TruckReturning(1,truck)
+        else
+          timeout = false -- truck still on its way
+        end
+      end
+      if timeout then
+        local hasammo = self:GetAmmoStatus(ari.group)
+        if hasammo <= self.ammothreshold then
+          ari.statusquo = AMMOTRUCK.State.OUTOFAMMO
+        else
+          ari.statusquo = AMMOTRUCK.State.IDLE
+        end
+        ari.timestamp = Tnow
       end
     end
   end
@@ -389,7 +424,8 @@ function AMMOTRUCK:CheckReturningTrucks(dataset)
     local truck = _data -- #AMMOTRUCK.data
     -- see if we arrived at destination (works for any zone type, polygon zones included)
     local coord = truck.group:GetCoordinate()
-    if coord and self.homezone:IsCoordinateInZone(coord) then
+    -- skip trucks that were re-assigned in this cycle (returning trucks with reloads left are also matched as idle)
+    if truck.statusquo == AMMOTRUCK.State.RETURNING and coord and self.homezone:IsCoordinateInZone(coord) then
       -- arrived
       truck.statusquo = AMMOTRUCK.State.IDLE
       truck.timestamp = timer.getAbsTime()
@@ -628,6 +664,7 @@ function AMMOTRUCK:onafterMonitor(From, Event, To)
     local data = _ari -- #AMMOTRUCK.data
     if data.group and data.group:IsAlive() then
       data.ammo = self:GetAmmoStatus(data.group)
+      data.coordinate = data.group:GetCoordinate() or data.coordinate -- artillery may have moved (used for remunidist)
       -- NOTE: do not touch data.timestamp here - it marks the start of the current state (e.g. WAITING).
       -- Overwriting it every cycle meant the waiting timeout in CheckWaitingTargets() never expired.
       local text = string.format("Ari %s | Ammo %d | State %s",data.name,data.ammo,data.statusquo)
@@ -748,6 +785,11 @@ function AMMOTRUCK:onafterRouteTruck(From, Event, To, Truckdata, Aridata)
   if not (tgtgrp and tgtgrp:IsAlive()) then
     -- artillery lost between matching and routing: release the truck
     if truckdata.statusquo == AMMOTRUCK.State.REQUESTED then truckdata.statusquo = AMMOTRUCK.State.IDLE end
+    return self
+  end
+  if not (truckdata.group and truckdata.group:IsAlive()) then
+    -- truck lost between matching and routing: artillery requests again in the next cycle
+    if aridata.statusquo == AMMOTRUCK.State.REQUESTED then aridata.statusquo = AMMOTRUCK.State.OUTOFAMMO end
     return self
   end
   -- temporary zone 15..30 m around the artillery, not registered in the database

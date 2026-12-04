@@ -36,7 +36,8 @@
 -- @field #number loopID Generation counter of the capture loop. Stale timer callbacks with an old ID are ignored.
 -- @field #table targetList Targets detected this pass, not yet reported. `[unitName] = snap`.
 -- @field #number captureCount Total unique targets captured this sortie.
--- @field #boolean loop `true` while the `TARS.CaptureLoop` timer is scheduled.
+-- @field #boolean loop `true` while the `TARS_SESSION:CaptureLoop` timer is scheduled.
+-- @field #number debriefID Generation counter of the scheduled debrief. Stale debrief timers are ignored.
 -- @field #boolean standby `true` when film is paused without ending the session.
 -- @field #boolean filmExhausted `true` when `duration` reached zero.
 -- @field #boolean sessionEnded `true` after STOP or film exhaustion; awaiting debrief.
@@ -132,8 +133,9 @@ TARS_SESSION.debugunitsearch = false
 --   opening angle of `fov` (degrees). On flat ground this projects an ellipse ahead of the aircraft. Units and,
 --   optionally, statics inside the ellipse are captured when AGL is between `minAlt` and `maxAlt` and
 --   roll/pitch are below `maxRoll`/`maxPitch` (degrees).
--- * **Footprint (visual helicopters, `optimalAlt` set):** a circle ahead of the helicopter whose radius is
---   interpolated from `minRange`/`optimalRange`/`maxRange` over `minAlt`/`optimalAlt`/`maxAlt`.
+-- * **Footprint (visual helicopters, `optimalAlt` set):** a circle `AGL * tan(offset)` ahead of the helicopter
+--   (here `offset` is measured from the vertical) whose radius is interpolated from
+--   `minRange`/`optimalRange`/`maxRange` over `minAlt`/`optimalAlt`/`maxAlt`.
 -- * **Capture interval:** each tick uses one exposition (`duration`). The time to the next tick is derived from
 --   footprint size, ground speed and `overlap`, clamped to `min_interval`..120 seconds.
 -- * **Debrief:** after the film is stopped (menu, film exhausted or capture limit reached) land within
@@ -195,6 +197,8 @@ TARS_SESSION.debugunitsearch = false
 --          ["OH-6A"]=true,}
 -- 
 -- ### Allowed weapon types on the platforms are - will be validated by the script
+--
+-- Gun ammo is always allowed and does not need to be listed.
 --  
 --        TARS.allowedAmmo = {
 --          ["AIM-9B"]=true,["AIM-9D"]=true,["AIM-9E"]=true,["AIM-9G"]=true,
@@ -276,7 +280,8 @@ TARS = {}
 -- @field #number maxPitch Maximum pitch angle (degrees) — camera must be level.
 -- @field #number fov Camera full opening angle (degrees). Not used for visual-recon helis.
 -- @field #number duration Expositions (shots) available per sortie.
--- @field #number offset Camera depression angle below the horizon (radians); the footprint centre is `AGL / tan(offset)` ahead.
+-- @field #number offset Cameras: depression angle below the horizon (radians), footprint centre `AGL / tan(offset)` ahead.
+-- Visual-recon helis: look-ahead angle from the vertical (radians), circle centre `AGL * tan(offset)` ahead.
 -- @field #number min_interval Optional minimum seconds between two capture ticks (default 2).
 -- @field #string name Human-readable label in player messages.
 -- @field #number minRange Detection radius (m) at `minAlt` — visual-recon helis only.
@@ -1070,7 +1075,9 @@ end
 --- [INTERNAL] Calculates the sensor footprint at a given AGL.
 -- Cameras (`fov` set): ellipse of a forward-down looking camera (depression `offset`, full opening angle `fov`);
 -- falls back to a circle if `offset - fov/2` is less than 2°, i.e. the far edge would reach the horizon.
--- Visual-recon helicopters (`optimalAlt` set): circle with radius from `_CalcVisualRange()`.
+-- Visual-recon helicopters (`optimalAlt` set): circle with radius from `_CalcVisualRange()`. For these, `offset` is
+-- the look-ahead angle from the **vertical** (as in the pre-ellipse model), so the circle centre is `AGL * tan(offset)`
+-- ahead, i.e. close to the helicopter (6° → ~0.1 × AGL), not `AGL / tan(offset)` (~9.5 × AGL).
 -- @param #TARS_SESSION self
 -- @param #TARS.PlatformParams params Platform parameter table.
 -- @param #number alt AGL in metres.
@@ -1080,7 +1087,7 @@ end
 function TARS_SESSION:_CalcFootprint(params, alt)
     if params.optimalAlt then
         local r = self:_CalcVisualRange(params, alt)
-        return r, r, 0
+        return r, r, alt * math.tan(params.offset) - alt / math.tan(params.offset)
     end
     local elev     = params.offset
     local half_fov = math.rad((params.fov or 30) / 2)
@@ -1095,7 +1102,7 @@ function TARS_SESSION:_CalcFootprint(params, alt)
 end
 
 --- [INTERNAL] Calculates the capture interval in seconds based on current speed and altitude.
--- Uses the camera footprint width and the configured overlap to determine how long
+-- Uses the footprint length along the flight path and the configured overlap to determine how long
 -- the aircraft needs to travel before the next frame is needed.
 -- Clamped between `min_interval` (default 2) and 120 seconds to prevent extreme values.
 -- @param #TARS_SESSION self
@@ -1108,9 +1115,10 @@ function TARS_SESSION:_CalcInterval(unit, params)
     local alt  = vec3.y - land.getHeight({ x = vec3.x, y = vec3.z })
     alt = math.max(alt, 1)  -- guard against on-ground edge case
 
-    -- Footprint half-width b (cross-track) at current altitude (visual helis: circle radius)
-    local _, b     = self:_CalcFootprint(params, alt)
-    local diameter = 2 * b
+    -- Footprint length along the flight path = 2a (visual helis: circle diameter).
+    -- The aircraft moves along-track, so this is the distance after which a new frame is needed.
+    local a        = self:_CalcFootprint(params, alt)
+    local diameter = 2 * a
 
     -- Current ground speed in m/s
     local vel   = unit:GetVelocityVec3()
@@ -1287,8 +1295,9 @@ end
 -- @return #string Resolved, formatted string.
 function TARS:_Txt(id, ...)
     local locale = self.locale or "en"
-    local text   = (TARS.Messages[locale]   and TARS.Messages[locale][id])
-                or (TARS.Messages["en"]     and TARS.Messages["en"][id])
+    local msgs   = self.Messages or TARS.Messages -- instance copy first, so added/changed texts on the instance work
+    local text   = (msgs[locale]   and msgs[locale][id])
+                or (msgs["en"]     and msgs["en"][id])
     if not text then
         BASE:E("TARS:_T — unknown locale key '" .. tostring(id) .. "'")
         return tostring(id)
@@ -1455,9 +1464,9 @@ function TARS:CheckIfRecon(unit)
     local ammo = unit:GetAmmo()
     if type(ammo) ~= "table" then return true end
 
-    -- NOTE: every ammo entry incl. gun ammo must be whitelisted in `allowedAmmo`.
+    -- Gun ammo (Weapon.Category.SHELL) is always allowed; every other ammo entry must be whitelisted in `allowedAmmo`.
     for _, w in ipairs(ammo) do
-        if w and w.desc then
+        if w and w.desc and w.desc.category ~= Weapon.Category.SHELL then
             local name = w.desc.displayName or w.desc.typeName or w.desc.name
             if name and not self.allowedAmmo[name] then
                 return false, name
@@ -1638,10 +1647,11 @@ end
 function TARS:ProcessLanding(instance)
     if not instance or not instance.unit or not instance.unit:IsAlive() then return end
     local unit = instance.unit
+    -- Reset first, so an aborted debrief (took off again) never blocks the next one
+    instance.landingScheduled = false
     if unit:InAir(false) or not instance.sessionEnded then return end
 
     instance.wasCapturing     = false
-    instance.landingScheduled = false
 
     if not self:IsNearAlliedBase(unit) then
         self:_MsgUnit(self:_Txt("TARS_NOT_AT_BASE"), 10, instance.playerName)
@@ -1653,7 +1663,8 @@ function TARS:ProcessLanding(instance)
 
     if count > 0 then
         if self.mooseScoring then
-            -- MOOSE SCORING backend
+            -- MOOSE SCORING backend (created on demand if mooseScoring was switched on after New())
+            if not self.scoring then self.scoring = SCORING:New("TARS Scoring") end
             if self.scoring then
                 local pts = count * self.valueScoring
                 self.scoring:_AddPlayerFromUnit(unit)
@@ -2116,7 +2127,6 @@ end
 -------------------------------------------------
 
 --- Creates the TARS singleton and wires up all event handlers.
--- @param #TARS self
 -- Note: the returned instance is a copy of the `TARS` class table. Set `TARS.*` options before this call,
 -- or set them on the returned instance afterwards.
 -- @param #TARS self
