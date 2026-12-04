@@ -222,7 +222,7 @@
 -- @field #AICSAR
 AICSAR = {
   ClassName = "AICSAR",
-  version = "0.1.19",
+  version = "0.1.20",
   lid = "",
   coalition = coalition.side.BLUE,
   template = "",
@@ -347,6 +347,7 @@ function AICSAR:New(Alias,Coalition,Pilottemplate,Helotemplate,FARP,MASHZone,Hel
   
     --set Coalition
   if Coalition and type(Coalition)=="string" then
+    Coalition = string.lower(Coalition) -- accept "Blue"/"BLUE" too
     if Coalition=="blue" then
       self.coalition=coalition.side.BLUE
       self.coalitiontxt = Coalition
@@ -640,8 +641,8 @@ end
 -- @param #string Voice (Optional) The voice to be used.
 -- @param #string Culture (Optional) The culture to be used, defaults to "en-GB"
 -- @param #string Gender (Optional)  The gender to be used, defaults to "male"
--- @param #string GoogleCredentials (Optional) Path to the google credentials json file. Switches the provider to Google if no Provider is given.
--- @param #string Provider (Optional) TTS Provider to be used, e.g. MSRS.Provider.GOOGLE. For Google with DCS-gRPC set the API key via `my_aicsar.SRS:SetProviderOptionsGoogle(Credentials, Key)`.
+-- @param #string GoogleCredentials (Optional) Path to the google credentials json file (SRS exe/Hound backend) or the API key (DCS-gRPC backend). Switches the provider to Google if no Provider is given.
+-- @param #string Provider (Optional) TTS Provider to be used, e.g. MSRS.Provider.GOOGLE.
 -- @param #string Speaker (Optional) Use a specific speaker for a voice if Piper is used as provider (only Hound-TTS backend).
 -- @return #AICSAR self
 function AICSAR:SetSRSTTSRadio(OnOff,Path,Frequency,Modulation,Port,Voice,Culture,Gender,GoogleCredentials,Provider,Speaker)
@@ -665,8 +666,8 @@ function AICSAR:SetSRSTTSRadio(OnOff,Path,Frequency,Modulation,Port,Voice,Cultur
     self.SRS:SetCulture(Culture)
     self.SRS:SetGender(Gender)
     if GoogleCredentials then
-      -- second parameter is the API key (DCS-gRPC only), not the credentials file
-      self.SRS:SetProviderOptionsGoogle(GoogleCredentials)
+      -- Passed as credentials file (SRS exe/Hound) AND as API key (DCS-gRPC), as before: which one is used depends on the backend.
+      self.SRS:SetProviderOptionsGoogle(GoogleCredentials,GoogleCredentials)
       if not Provider then
         self.SRS:SetProvider(MSRS.Provider.GOOGLE)
         self.SRSGoogle = true
@@ -1221,6 +1222,7 @@ end
 -- @return #AICSAR self
 function AICSAR:_CheckQueue(OpsGroup)
   self:T(self.lid .. "_CheckQueue")
+  local missionstarted = false
   for _index, _pilot in pairs(self.pilotqueue) do
     local playername = "John Doe"
     local helocount = self:_CountHelos()
@@ -1262,17 +1264,16 @@ function AICSAR:_CheckQueue(OpsGroup)
      if self.pilotqueue[_index] then
       -- has no mission assigned?
       if not _pilot.AICSAR then
-        -- helo available?
-        if self.limithelos and helocount >= self.helonumber then
-            -- none free
-            break
-        end -- end limit
-        _pilot.AICSAR = {}
-        _pilot.AICSAR.Status = "Initiated"
-        _pilot.AICSAR.Boarded = false
-        self:_InitMission(_pilot,_index)
-        break
-      else 
+        -- helo available? Start at most one mission per call, but keep looping so that
+        -- the rescued/KIA checks above still run for all other pilots (a "break" here skipped them).
+        if not missionstarted and not (self.limithelos and helocount >= self.helonumber) then
+          _pilot.AICSAR = {}
+          _pilot.AICSAR.Status = "Initiated"
+          _pilot.AICSAR.Boarded = false
+          self:_InitMission(_pilot,_index)
+          missionstarted = true
+        end
+      else
        -- update status from OPSGROUP
        if flightgroup then
          local state = flightgroup:GetState()
@@ -1475,15 +1476,22 @@ function AICSAR:onafterHeloDown(From, Event, To, Helo, Index)
   -- find pilot
   local pilot = (findex > 0) and self.pilotqueue[findex] or nil
   if pilot and not self.rescued[findex] then
-    if (pilot.AICSAR and pilot.AICSAR.Boarded) or Helo.AICSARLoading then
+    local loadingstarted = (pilot.AICSAR and pilot.AICSAR.Boarded) or Helo.AICSARLoading
+    if pilot:IsAlive() then
+      if self:_CheckInMashZone(pilot) then
+        -- already unloaded at the MASH, helo lost on the way home: _CheckQueue() reports the rescue
+        self:T("Helo Down: Pilot ID " .. findex .. " already at the MASH")
+      else
+        -- still on the ground (not yet embarked, or walking to the helo): send a new helo
+        self:T("Helo Down: Found ALIVE Pilot ID " .. findex .. " with name " .. pilot:GetName())
+        if pilot.AICSAR then pilot.AICSAR.Boarded = false end
+        self:_InitMission(pilot,findex)
+      end
+    elseif loadingstarted then
+      -- pilot group despawned = embarked: was on board, also dead
       self:T("Helo Down: Found DEAD Pilot ID " .. findex .. " with name " .. pilot:GetName())
-      -- pilot was on board: also dead
       self:__PilotKIA(2)
       self.pilotqueue[findex] = nil
-    elseif pilot:IsAlive() then
-      -- initiate new mission
-      self:T("Helo Down: Found ALIVE Pilot ID " .. findex .. " with name " .. pilot:GetName())
-      self:_InitMission(pilot,findex)
     end
     -- pilot neither on board nor alive: handled by _CheckQueue()
   end

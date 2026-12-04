@@ -78,7 +78,9 @@
 --     `HeloSwitchRange` (10 NM) of a helicopter or `PlaneSwitchRange` (25 NM) of an airplane are made visible and their AI is switched on.
 --   * Groups that are no longer near any flight are switched off again in the next cycle. Groups that stay near a flight stay on
 --     (they are not toggled every cycle, so they keep their tasks).
---   * Stopping TIRESIAS restores all managed groups (visible, AI on).
+--   * Groups spawned near a flight start switched off and come on with the next status cycle (up to `Interval` seconds).
+--   * Mixed groups with SAM and AAA units (e.g. SA-6 with Shilka escort) are handled as SAM (invisible only, AI stays on).
+--   * Stopping TIRESIAS restores all managed groups (visible, AI on, full AAA engagement range).
 --
 -- ## Setup
 --
@@ -104,7 +106,7 @@
 TIRESIAS = {
   ClassName         = "TIRESIAS",
   debug             = false,
-  version           = "0.0.9",
+  version           = "0.0.10",
   Interval          = 20,
   GroundSet         = nil,
   VehicleSet        = nil,
@@ -191,6 +193,25 @@ function TIRESIAS._NewData(Type, AIOff, Range)
   }
 end
 
+--- [INTERNAL] Undo what TIRESIAS did to a managed group: visible, AI (and AAA emission) on if switched off, full AAA engagement range.
+-- Only touches what TIRESIAS changed, so emission/AI states of SAMs managed by other scripts (e.g. MANTIS) are left alone.
+-- Groups without TIRESIAS data or exceptions are not touched.
+-- @param Wrapper.Group#GROUP Group
+function TIRESIAS._RestoreGroup(Group)
+  local data = Group.Tiresias -- #TIRESIAS.Data
+  if not data or data.exception == true then return end
+  Group:SetCommandInvisible(false)
+  data.invisible = false
+  if data.AIOff then
+    Group:SetAIOn()
+    if data.type == "AAA" then Group:EnableEmission(true) end
+    data.AIOff = false
+  end
+  if data.type == "AAA" then
+    Group:OptionEngageRange(100) -- was reduced to AAARange on init
+  end
+end
+
 --- [INTERNAL] Is this group an exception (not managed by TIRESIAS)?
 -- @param Wrapper.Group#GROUP Group
 -- @return #boolean
@@ -216,6 +237,8 @@ end
 -- @param #number FiringRange (Optional) The engagement range that AAA units will be set to. Can be 0 to 100 (percent). Defaults to 60.
 -- @param #boolean SwitchAAA (Optional) Decide if these system will have their AI switched off, too. Defaults to true.
 -- @return #TIRESIAS self
+-- @usage Call right after `:New()` (i.e. before the start 1 second later). Groups already initialized keep their engagement range,
+-- and switching `SwitchAAA` from false to true later only takes effect after they have been switched on near a flight once.
 function TIRESIAS:SetAAARanges(FiringRange, SwitchAAA)
   self.AAARange = FiringRange or 60
   self.SwitchAAA = (SwitchAAA == false) and false or true
@@ -240,12 +263,7 @@ function TIRESIAS:AddExceptionSet(Set)
     function(grp)
       -- Also convert groups already managed (before: groups with any Tiresias data were skipped and stayed switched off)
       if grp:IsGround() and not TIRESIAS._IsException(grp) then
-        if grp.Tiresias then
-          -- restore a managed group
-          grp:SetCommandInvisible(false)
-          grp:SetAIOn()
-          grp:EnableEmission(true)
-        end
+        TIRESIAS._RestoreGroup(grp) -- restore a managed group (no-op if not managed yet)
         grp.Tiresias = TIRESIAS._NewData("Exception", false)
         exceptions:AddGroup(grp, true)
         BASE:T("TIRESIAS: Added exception group: " .. grp:GetName())
@@ -278,7 +296,7 @@ function TIRESIAS._FilterNotSAM(Group)
   return not grp:IsSAM() -- remove SAM, keep others
 end
 
---- [INTERNAL] Filter Function - only ground AAA groups.
+--- [INTERNAL] Filter Function - only ground AAA groups. Mixed groups (SAM with AAA escort, e.g. SA-6 with Shilka) count as SAM.
 -- @param Wrapper.Group#GROUP Group
 -- @return #boolean isin
 function TIRESIAS._FilterAAA(Group)
@@ -286,7 +304,8 @@ function TIRESIAS._FilterAAA(Group)
   if (not grp:IsGround()) or grp:IsShip() then
     return false -- not AAA
   end
-  return grp:IsAAA() -- only AAA
+  -- Before, mixed groups were in the AAA and the SAM set; if typed "AAA", the whole SAM site got its AI switched off.
+  return grp:IsAAA() and not grp:IsSAM() -- only pure AAA
 end
 
 --- [INTERNAL] Filter Function - only ground SAM groups.
@@ -495,10 +514,8 @@ function TIRESIAS:onafterStart(From, Event, To)
   function ExceptionSet:OnAfterAdded(From, Event, To, ObjectName, Object)
     BASE:I("TIRESIAS: EXCEPTION Object Added: " .. Object:GetName())
     if Object and Object:IsAlive() then
+      TIRESIAS._RestoreGroup(Object)
       Object.Tiresias = TIRESIAS._NewData("Exception", false)
-      Object:SetAIOn()
-      Object:SetCommandInvisible(false)
-      Object:EnableEmission(true)
     end
   end
 
@@ -641,11 +658,7 @@ function TIRESIAS:onafterStop(From, Event, To)
   local function restore(grp)
     local data = grp.Tiresias -- #TIRESIAS.Data
     if data and data.exception ~= true then
-      grp:SetCommandInvisible(false)
-      if data.AIOff then
-        grp:SetAIOn()
-        if data.type == "AAA" then grp:EnableEmission(true) end
-      end
+      TIRESIAS._RestoreGroup(grp)
       grp.Tiresias = nil -- re-initialized on a restart
     end
   end

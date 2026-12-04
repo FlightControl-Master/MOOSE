@@ -32,21 +32,28 @@
 --
 -- ![Objects](..\Presentations\EVENT\Dia5.JPG)
 --
--- There are 5 types/levels of objects that the _EVENTDISPATCHER services:
+-- The _EVENTDISPATCHER processes the subscribed objects by their event priority (see @{Core.Base#BASE.SetEventPriority}).
+-- Priorities run from 1 to 10. The default is 5. Objects with the same priority are processed in no particular order.
+-- MOOSE classes use the following priorities by default.
 --
---  * _DATABASE object: The core of the MOOSE objects. Any object that is created, deleted or updated, is done in this database.
---  * SET_ derived classes: These are subsets of the global _DATABASE object (an instance of @{Core.Database#DATABASE}). These subsets are updated by the _EVENTDISPATCHER as the second priority.
---  * UNIT objects: UNIT objects can subscribe to DCS events. Each DCS event will be directly published to the subscribed UNIT object.
---  * GROUP objects: GROUP objects can subscribe to DCS events. Each DCS event will be directly published to the subscribed GROUP object.
---  * Any other object: Various other objects can subscribe to DCS events. Each DCS event triggered will be published to each subscribed object.
+--  * 1: The `_DATABASE` object (an instance of @{Core.Database#DATABASE}).
+--  * 2: Classes derived from @{Core.Set#SET_BASE}.
+--  * 3: UNIT objects (@{Wrapper.Unit#UNIT.HandleEvent}).
+--  * 4: GROUP objects (@{Wrapper.Group#GROUP.HandleEvent}).
+--  * 5: SPAWN and other objects using the default priority.
+--  * 6: CLIENTMENUMANAGER.
 --
 -- ![Objects](..\Presentations\EVENT\Dia6.JPG)
 --
--- For most DCS events, the above order of updating will be followed.
+-- For most DCS events, the priorities are processed from 1 to 10.
 --
 -- ![Objects](..\Presentations\EVENT\Dia7.JPG)
 --
--- But for some DCS events, the publishing order is reversed. This is due to the fact that objects need to be **erased** instead of added.
+-- For the events Crash, Dead, PlayerLeaveUnit and RemoveUnit, the order is reversed (10 to 1). This is due to the fact that objects need to be **erased** instead of added,
+-- so the _DATABASE is updated last.
+--
+-- A new priority set with @{Core.Base#BASE.SetEventPriority}() applies to subscriptions made after it is set.
+-- Subscribing again to the same event moves the subscription to the new priority. An object is subscribed only once per event.
 --
 -- # 2. Event Handling
 --
@@ -69,12 +76,26 @@
 --   * @{Core.Base#BASE.HandleEvent}(): Subscribe to a DCS Event.
 --   * @{Core.Base#BASE.UnHandleEvent}(): Unsubscribe from a DCS Event.
 --
--- Note that for a UNIT, the event will be handled **for that UNIT only**!
--- Note that for a GROUP, the event will be handled **for all the UNITs in that GROUP only**!
+-- UNIT and GROUP subscriptions match the unit or group name on the side selected for the event.
+-- For most events with a selected side, this is the initiator. For `EVENTS.Hit`, it is the target.
+-- Events such as `EVENTS.NewZone` and `EVENTS.MissionStart` use generic subscriptions.
+-- A generic subscription receives the subscribed event regardless of the objects involved.
 --
--- For all objects of other classes, the subscribed events will be handled for **all UNITs within the Mission**!
--- So if a UNIT within the mission has the subscribed event for that object,
--- then the object event handler will receive the event for that UNIT!
+-- Further unsubscribe methods are @{Core.Base#BASE.EventRemoveAll}() (all events of an object),
+-- @{Wrapper.Unit#UNIT.UnHandleEvent}() and @{Wrapper.Group#GROUP.UnHandleEvent}().
+--
+-- **Changing subscriptions from a handler**
+-- New subscriptions and subscriptions moved to another priority receive subsequent events. Removing a subscription
+-- skips its pending callback for the current event. Calling `HandleEvent()` again at the same priority updates an
+-- existing callback in place, including a callback still pending for the current event.
+--
+-- **Dead units and respawn**
+-- If the dispatcher encounters a UNIT that is no longer alive while processing one of its subscribed events, it sets
+-- that subscription aside. `PlayerEnterUnit`, `Crash`, `Dead`, `RemoveUnit` and `UnitLost` can still be dispatched to it.
+-- @{Wrapper.Group#GROUP.ResetEvents}() and @{Wrapper.Unit#UNIT.ResetEvents}() restore saved subscriptions for the same
+-- UNIT wrapper. When a `Birth` resolves to that wrapper, the dispatcher restores its subscriptions before dispatching
+-- `Birth` itself.
+-- Subscriptions removed with UnHandleEvent() or EventRemoveAll() are not restored.
 --
 -- ## 2.2 Event Handling of DCS Events
 --
@@ -96,7 +117,7 @@
 --      -- @param Core.Event#EVENTDATA EventData
 --      function Tank1:OnEventDead( EventData )
 --
---        self:SmokeGreen()
+--        self:I( "Dead: " .. EventData.IniUnitName )
 --      end
 --
 --      --- This function is an Event Handling function that will be called when Tank2 is Dead.
@@ -104,26 +125,41 @@
 --      -- @param Core.Event#EVENTDATA EventData
 --      function Tank2:OnEventDead( EventData )
 --
---        self:SmokeBlue()
+--        self:I( "Dead: " .. EventData.IniUnitName )
 --      end
+--
+-- Instead of an OnEvent method, a function can be passed to HandleEvent(). It is called with the object and the EVENTDATA:
+--
+--      Tank1:HandleEvent( EVENTS.Dead, function( self, EventData )
+--        self:I( "Dead: " .. EventData.IniUnitName )
+--      end )
+--
+-- A GROUP handler receives any arguments supplied to @{Wrapper.Group#GROUP.HandleEvent}() after `EventData`, including `nil` values.
+--
+-- A Lua error in an event handler is caught and written to dcs.log. The other handlers of the event are still called.
+-- After the MissionEnd event, no further events are processed.
 --
 -- ## 2.3 Event Handling methods that are automatically called upon subscribed DCS events.
 --
 -- ![Objects](..\Presentations\EVENT\Dia10.JPG)
 --
--- The following list outlines which EVENTS item in the structure corresponds to which Event Handling method.
+-- Default callback names start with `OnEvent` followed by the `EVENTS` name. For example, `EVENTS.Birth` calls `OnEventBirth`,
+-- `EVENTS.UnitTaskComplete` calls `OnEventUnitTaskComplete`, and `EVENTS.GroupChangeOption` calls `OnEventGroupChangeOption`.
 -- Always ensure that your event handling methods align with the events being subscribed to, or nothing will be executed.
 --
 -- # 3. EVENTS type
 --
--- The EVENTS structure contains names for all the different DCS events that objects can subscribe to using the
+-- The `EVENTS` structure contains the names of the DCS and MOOSE events supported by the dispatcher. Subscribe with
 -- @{Core.Base#BASE.HandleEvent}() method.
+--
+-- MOOSE generates `NewZone`, `DeleteZone`, `NewZoneGoal`, `DeleteZoneGoal`, `RemoveUnit`, `PlayerEnterAircraft`,
+-- `NewDynamicCargo`, `DynamicCargoLoaded`, `DynamicCargoUnloaded` and `DynamicCargoRemoved`.
+-- Some native event constants use `-1` when their IDs are unavailable in the running DCS build.
 --
 -- # 4. EVENTDATA type
 --
--- The @{Core.Event#EVENTDATA} structure contains all the fields that are populated with event information before
--- an Event Handler method is being called by the event dispatcher.
--- The Event Handler received the EVENTDATA object as a parameter, and can be used to investigate further the different events.
+-- The dispatcher passes an @{Core.Event#EVENTDATA} table to each handler. Available fields depend on the event,
+-- the objects involved and the data DCS provides. Check optional fields before using them.
 -- There are basically 4 main categories of information stored in the EVENTDATA structure:
 --
 --    * Initiator Unit data: Several fields documenting the initiator unit related to the event.
@@ -133,12 +169,12 @@
 --
 --      --- This function is an Event Handling function that will be called when Tank1 is Dead.
 --      -- EventData is an EVENTDATA structure.
---      -- We use the EventData.IniUnit to smoke the tank Green.
+--      -- The name identifies the destroyed unit even when its current position is unavailable.
 --      -- @param Wrapper.Unit#UNIT self
 --      -- @param Core.Event#EVENTDATA EventData
 --      function Tank1:OnEventDead( EventData )
 --
---        EventData.IniUnit:SmokeGreen()
+--        self:I( "Dead: " .. EventData.IniUnitName )
 --      end
 --
 --
@@ -148,7 +184,7 @@
 --
 -- **IMPORTANT NOTE:** Some events can involve not just UNIT objects, but also STATIC objects!!!
 -- In that case the initiator or target unit fields will refer to a STATIC object!
--- In case a STATIC object is involved, the documentation indicates which fields will and won't not be populated.
+-- In case a STATIC object is involved, the documentation indicates which fields will and won't be populated.
 -- The fields **IniObjectCategory** and **TgtObjectCategory** contain the indicator which **kind of object is involved** in the event.
 -- You can use the enumerator **Object.Category.UNIT** and **Object.Category.STATIC** to check on IniObjectCategory and TgtObjectCategory.
 -- Example code snippet:
@@ -175,7 +211,10 @@
 
 ---
 -- @type EVENT
--- @field #EVENT.Events Events
+-- @field #EVENT.Events Events The subscriptions.
+-- @field #table EventsDead Subscriptions of objects that were not alive anymore, kept for @{#EVENT.Reset}().
+-- @field #boolean MissionEnd True after the MissionEnd event. No further events are processed.
+-- @field #boolean CreateMarkCoordinateOnEvent If true, mark events get a COORDINATE in EVENTDATA.MarkCoordinate (default false).
 -- @extends Core.Base#BASE
 
 --- The EVENT class
@@ -278,6 +317,7 @@ EVENTS = {
   SimulationUnfreeze        = world.event.S_EVENT_SIMULATION_UNFREEZE or -1, 
   HumanAircraftRepairStart  = world.event.S_EVENT_HUMAN_AIRCRAFT_REPAIR_START or -1, 
   HumanAircraftRepairFinish = world.event.S_EVENT_HUMAN_AIRCRAFT_REPAIR_FINISH or -1,
+  GroupChangeOption         = world.event.S_EVENT_GROUP_CHANGE_OPTION or -1,
   -- dynamic cargo
   NewDynamicCargo           = world.event.S_EVENT_NEW_DYNAMIC_CARGO or -1,
   DynamicCargoLoaded        = world.event.S_EVENT_DYNAMIC_CARGO_LOADED or -1,
@@ -286,38 +326,40 @@ EVENTS = {
 }
 
 
---- The Event structure
--- Note that at the beginning of each field description, there is an indication which field will be populated depending on the object type involved in the Event:
---
---   * A (Object.Category.)UNIT : A UNIT object type is involved in the Event.
---   * A (Object.Category.)STATIC : A STATIC object type is involved in the Event.
+--- The event data passed to handlers.
+-- Object categories at the start of a field description indicate when that field may be available.
 --
 -- @type EVENTDATA
 -- @field #number id The identifier of the event.
 --
--- @field DCS#Unit initiator (UNIT/STATIC/SCENERY) The initiating @{DCS#Unit} or @{DCS#StaticObject}.
--- @field DCS#Object.Category IniObjectCategory (UNIT/STATIC/SCENERY) The initiator object category ( Object.Category.UNIT or Object.Category.STATIC ).
--- @field DCS#Unit IniDCSUnit (UNIT/STATIC) The initiating @{DCS#Unit} or @{DCS#StaticObject}.
--- @field #string IniDCSUnitName (UNIT/STATIC) The initiating Unit name.
--- @field Wrapper.Unit#UNIT IniUnit (UNIT/STATIC) The initiating MOOSE wrapper @{Wrapper.Unit#UNIT} of the initiator Unit object.
--- @field #string IniUnitName (UNIT/STATIC) The initiating UNIT name (same as IniDCSUnitName).
--- @field DCS#Group IniDCSGroup (UNIT) The initiating {DCSGroup#Group}.
+-- @field #number time The mission time of the event.
+--
+-- @field DCS#Object initiator The initiator supplied by the event, when available.
+-- @field DCS#Object.Category IniObjectCategory The initiator object category.
+-- @field DCS#Object IniDCSUnit The native initiator identified by the dispatcher, when available.
+-- @field #string IniDCSUnitName The name used by the dispatcher for the initiator.
+-- @field Core.Base#BASE IniUnit The MOOSE wrapper for the initiator, if available. This can be a @{Wrapper.Unit#UNIT},
+-- @{Wrapper.Client#CLIENT}, @{Wrapper.Static#STATIC}, @{Wrapper.Airbase#AIRBASE} or @{Wrapper.Scenery#SCENERY}.
+-- See `IniDynamicCargo` for dynamic cargo.
+-- @field #string IniUnitName The initiator name (same as IniDCSUnitName).
+-- @field DCS#Group IniDCSGroup (UNIT) The initiating @{DCS#Group}, when available.
 -- @field #string IniDCSGroupName (UNIT) The initiating Group name.
 -- @field Wrapper.Group#GROUP IniGroup (UNIT) The initiating MOOSE wrapper @{Wrapper.Group#GROUP} of the initiator Group object.
--- @field #string IniGroupName UNIT) The initiating GROUP name (same as IniDCSGroupName).
+-- @field #string IniGroupName (UNIT) The initiating GROUP name (same as IniDCSGroupName).
 -- @field #string IniPlayerName (UNIT) The name of the initiating player in case the Unit is a client or player slot.
 -- @field #string IniPlayerUCID (UNIT) The UCID of the initiating player in case the Unit is a client or player slot and on a multi-player server.
 -- @field DCS#coalition.side IniCoalition (UNIT) The coalition of the initiator.
 -- @field DCS#Unit.Category IniCategory (UNIT) The category of the initiator.
 -- @field #string IniTypeName (UNIT) The type name of the initiator.
 --
--- @field DCS#Unit target (UNIT/STATIC) The target @{DCS#Unit} or @{DCS#StaticObject}.
--- @field DCS#Object.Category TgtObjectCategory (UNIT/STATIC) The target object category ( Object.Category.UNIT or Object.Category.STATIC ).
--- @field DCS#Unit TgtDCSUnit (UNIT/STATIC) The target @{DCS#Unit} or @{DCS#StaticObject}.
--- @field #string TgtDCSUnitName (UNIT/STATIC) The target Unit name.
--- @field Wrapper.Unit#UNIT TgtUnit (UNIT/STATIC) The target MOOSE wrapper @{Wrapper.Unit#UNIT} of the target Unit object.
--- @field #string TgtUnitName (UNIT/STATIC) The target UNIT name (same as TgtDCSUnitName).
--- @field DCS#Group TgtDCSGroup (UNIT) The target {DCSGroup#Group}.
+-- @field DCS#Object target The target supplied by the event, when available.
+-- @field DCS#Object.Category TgtObjectCategory The target object category.
+-- @field DCS#Object TgtDCSUnit The native target identified by the dispatcher, when available.
+-- @field #string TgtDCSUnitName The name used by the dispatcher for the target.
+-- @field Core.Base#BASE TgtUnit The MOOSE wrapper for the target, if available. This can be a @{Wrapper.Unit#UNIT},
+-- a @{Wrapper.Static#STATIC} or a @{Wrapper.Scenery#SCENERY}.
+-- @field #string TgtUnitName The target name (same as TgtDCSUnitName).
+-- @field DCS#Group TgtDCSGroup (UNIT) The target @{DCS#Group}, when available.
 -- @field #string TgtDCSGroupName (UNIT) The target Group name.
 -- @field Wrapper.Group#GROUP TgtGroup (UNIT) The target MOOSE wrapper @{Wrapper.Group#GROUP} of the target Group object.
 -- @field #string TgtGroupName (UNIT) The target GROUP name (same as TgtDCSGroupName).
@@ -334,10 +376,15 @@ EVENTS = {
 -- @field DCS#Weapon weapon The weapon used during the event.
 -- @field DCS#Weapon Weapon The weapon used during the event.
 -- @field #string WeaponName Name of the weapon.
--- @field DCS#Unit WeaponTgtDCSUnit Target DCS unit of the weapon.
+-- @field Wrapper.Client#CLIENT WeaponUNIT The CLIENT if the weapon object is a player unit (rare), otherwise nil.
+-- @field #string WeaponPlayerName Player name, only if WeaponUNIT is set.
+-- @field DCS#coalition.side WeaponCoalition Coalition, only if WeaponUNIT is set.
+-- @field #number WeaponCategory Category, only if WeaponUNIT is set.
+-- @field #string WeaponTypeName Type name, only if WeaponUNIT is set.
 --
--- @field Core.Zone#ZONE Zone The zone object.
+-- @field Core.Zone#ZONE_BASE Zone The zone object (NewZone, DeleteZone).
 -- @field #string ZoneName The name of the zone.
+-- @field Functional.ZoneGoal#ZONE_GOAL ZoneGoal The zone goal object (NewZoneGoal, DeleteZoneGoal).
 -- 
 -- @field Wrapper.DynamicCargo#DYNAMICCARGO IniDynamicCargo The dynamic cargo object.
 -- @field #string IniDynamicCargoName The dynamic cargo unit name.
@@ -347,7 +394,7 @@ EVENTS = {
 -- @field #string MarkText Text content of a marker, if any
 -- @field #number MarkID ID of the marker, for deletion
 -- @field #number MarkGroupID Group ID of the group that created the marker
--- @field Core.Point#COORDINATE Coordinate object of the marker, only filled if EVENT.CreateMarkCoordinateOnEvent is set to true (off by default)
+-- @field Core.Point#COORDINATE MarkCoordinate The marker coordinate, available when `_EVENTDISPATCHER.CreateMarkCoordinateOnEvent` is true (default false).
 
 
 
@@ -530,68 +577,81 @@ local _EVENTMETA = {
    },
    [EVENTS.RemoveUnit] = {
      Order = -1,
+     Side = "I",
      Event = "OnEventRemoveUnit",
      Text = "S_EVENT_REMOVE_UNIT"
    },
    [EVENTS.PlayerEnterAircraft] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventPlayerEnterAircraft",
      Text = "S_EVENT_PLAYER_ENTER_AIRCRAFT"
    },
    -- Added with DCS 2.5.6
    [EVENTS.DetailedFailure] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventDetailedFailure",
      Text = "S_EVENT_DETAILED_FAILURE"
    },
    [EVENTS.Kill] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventKill",
      Text = "S_EVENT_KILL"
    },
    [EVENTS.Score] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventScore",
      Text = "S_EVENT_SCORE"
    },
    [EVENTS.UnitLost] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventUnitLost",
      Text = "S_EVENT_UNIT_LOST"
    },
    [EVENTS.LandingAfterEjection] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventLandingAfterEjection",
      Text = "S_EVENT_LANDING_AFTER_EJECTION"
    },
    -- Added with DCS 2.7.0
    [EVENTS.ParatrooperLanding] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventParatrooperLanding",
      Text = "S_EVENT_PARATROOPER_LENDING"
    },
    [EVENTS.DiscardChairAfterEjection] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventDiscardChairAfterEjection",
      Text = "S_EVENT_DISCARD_CHAIR_AFTER_EJECTION"
    },
    [EVENTS.WeaponAdd] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventWeaponAdd",
      Text = "S_EVENT_WEAPON_ADD"
    },
    [EVENTS.TriggerZone] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventTriggerZone",
      Text = "S_EVENT_TRIGGER_ZONE"
    },
    [EVENTS.LandingQualityMark] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventLandingQualityMark",
-     Text = "S_EVENT_LANDING_QUALITYMARK"
+     Text = "S_EVENT_LANDING_QUALITY_MARK"
    },
    [EVENTS.BDA] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventBDA",
      Text = "S_EVENT_BDA"
    },
@@ -609,6 +669,7 @@ local _EVENTMETA = {
    },
    [EVENTS.FlightTime] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventFlightTime",
      Text = "S_EVENT_FLIGHT_TIME"
    },
@@ -620,6 +681,7 @@ local _EVENTMETA = {
    },
    [EVENTS.PlayerCaptureAirfield] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventPlayerCaptureAirfield",
      Text = "S_EVENT_PLAYER_CAPTURE_AIRFIELD"
    },
@@ -631,11 +693,13 @@ local _EVENTMETA = {
    },
    [EVENTS.UnitCreateTask] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventUnitCreateTask",
      Text = "S_EVENT_UNIT_CREATE_TASK"
    },
    [EVENTS.UnitDeleteTask] = {
      Order = 1,
+     Side = "I",
      Event = "OnEventUnitDeleteTask",
      Text = "S_EVENT_UNIT_DELETE_TASK"
    },
@@ -663,11 +727,17 @@ local _EVENTMETA = {
     -- Event = "OnEventUnitTaskTimeout",
     -- Text = "S_EVENT_UNIT_TASK_TIMEOUT "
    --},
+  [EVENTS.UnitTaskComplete] = {
+     Order = 1,
+     Side = "I",
+     Event = "OnEventUnitTaskComplete",
+     Text = "S_EVENT_UNIT_TASK_COMPLETE"
+   },
   [EVENTS.UnitTaskStage] = {
      Order = 1,
      Side = "I",
      Event = "OnEventUnitTaskStage",
-     Text = "S_EVENT_UNIT_TASK_STAGE "
+     Text = "S_EVENT_UNIT_TASK_STAGE"
    },
   --[EVENTS.MacSubtaskScore] = {
     -- Order = 1,
@@ -679,7 +749,7 @@ local _EVENTMETA = {
      Order = 1,
      Side = "I",
      Event = "OnEventMacExtraScore",
-     Text = "S_EVENT_MAC_EXTRA_SCOREP"
+     Text = "S_EVENT_MAC_EXTRA_SCORE"
    },
   [EVENTS.MissionRestart] = {
      Order = 1,
@@ -735,6 +805,11 @@ local _EVENTMETA = {
      Event = "OnEventHumanAircraftRepairFinish",
      Text = "S_EVENT_HUMAN_AIRCRAFT_REPAIR_FINISH"
    },
+     [EVENTS.GroupChangeOption] = {
+     Order = 1,
+     Event = "OnEventGroupChangeOption",
+     Text = "S_EVENT_GROUP_CHANGE_OPTION"
+   },
    -- dynamic cargo
      [EVENTS.NewDynamicCargo] = {
      Order = 1,
@@ -763,9 +838,10 @@ local _EVENTMETA = {
 }
 
 
---- The Events structure
+--- The Events structure: `Events[EventID][EventPriority][Object] = Subscription`.
+-- The tables per priority use weak keys for subscribed objects.
+-- A subscription holds the callback (EventFunction) and whether it is bound to a UNIT (EventUnit) or GROUP (EventGroup, Params).
 -- @type EVENT.Events
--- @field #number IniUnit
 
 --- Create new event handler.
 -- @param #EVENT self
@@ -786,7 +862,7 @@ end
 -- @param #EVENT self
 -- @param DCS#world.event EventID Event ID.
 -- @param Core.Base#BASE EventClass The class object for which events are handled.
--- @return #EVENT.Events
+-- @return #table The subscription data of the class for this event.
 function EVENT:Init( EventID, EventClass )
   self:F3( { _EVENTMETA[EventID].Text, EventClass } )
 
@@ -798,6 +874,13 @@ function EVENT:Init( EventID, EventClass )
   -- Each event has a subtable of EventClasses, ordered by EventPriority.
   local EventPriority = EventClass:GetEventPriority()
 
+  -- A class is subscribed only once per event. If the priority changed since an earlier subscription, the old entry is moved.
+  for Priority, EventClasses in pairs( self.Events[EventID] ) do
+    if Priority ~= EventPriority then
+      EventClasses[EventClass] = nil
+    end
+  end
+
   if not self.Events[EventID][EventPriority] then
     self.Events[EventID][EventPriority] = setmetatable( {}, { __mode = "k" } )
   end
@@ -805,6 +888,9 @@ function EVENT:Init( EventID, EventClass )
   if not self.Events[EventID][EventPriority][EventClass] then
      self.Events[EventID][EventPriority][EventClass] = {}
   end
+
+  -- A new subscription replaces a subscription kept for Reset().
+  self:_ForgetDeadEvent( EventClass, EventID )
 
   return self.Events[EventID][EventPriority][EventClass]
 end
@@ -819,42 +905,93 @@ function EVENT:RemoveEvent( EventClass, EventID  )
   -- Debug info.
   self:F2( { "Removing subscription for class: ", EventClass:GetClassNameAndID() } )
 
-  -- Get event prio.
-  local EventPriority = EventClass:GetEventPriority()
+  -- Remove the subscription from all priorities, as the priority may have changed since the subscription.
+  local EventPriorities = self.Events and self.Events[EventID]
+  if EventPriorities then
+    for EventPriority, EventClasses in pairs( EventPriorities ) do
+      EventClasses[EventClass] = nil
+    end
+  end
 
-  -- Events.
-  self.Events = self.Events or {}
-  self.Events[EventID] = self.Events[EventID] or {}
-  self.Events[EventID][EventPriority] = self.Events[EventID][EventPriority] or {}
+  -- An explicit removal is permanent: Reset() does not restore it.
+  self:_ForgetDeadEvent( EventClass, EventID )
 
-  -- Remove
-  self.Events[EventID][EventPriority][EventClass] = nil
+  return self
+end
+
+--- Removes a subscription of a class that is not alive anymore and keeps it, so that Reset() can restore it (e.g. after a respawn).
+-- @param #EVENT self
+-- @param Core.Base#BASE EventClass The class object.
+-- @param DCS#world.event EventID Event ID.
+-- @param #number EventPriority Priority under which the subscription is stored.
+-- @return #EVENT self
+function EVENT:_RemoveDeadEvent( EventClass, EventID, EventPriority )
+
+  local EventClasses = self.Events[EventID] and self.Events[EventID][EventPriority]
+  local EventData = EventClasses and EventClasses[EventClass]
+
+  if EventData then
+    self.EventsDead = self.EventsDead or {}
+    self.EventsDead[EventID] = self.EventsDead[EventID] or {}
+    self.EventsDead[EventID][EventPriority] = self.EventsDead[EventID][EventPriority] or setmetatable( {}, { __mode = "k" } )
+    self.EventsDead[EventID][EventPriority][EventClass] = EventData
+    EventClasses[EventClass] = nil
+  end
+
+  return self
+end
+
+--- Forgets the subscriptions of a class kept for Reset().
+-- @param #EVENT self
+-- @param Core.Base#BASE EventClass The class object.
+-- @param DCS#world.event EventID Event ID.
+-- @return #EVENT self
+function EVENT:_ForgetDeadEvent( EventClass, EventID )
+
+  local EventPriorities = self.EventsDead and self.EventsDead[EventID]
+  if EventPriorities then
+    for EventPriority, EventClasses in pairs( EventPriorities ) do
+      EventClasses[EventClass] = nil
+    end
+  end
 
   return self
 end
 
 --- Resets subscriptions.
+-- Restores the subscriptions that the dispatcher removed because the class object was not alive anymore (e.g. a UNIT before a respawn).
+-- Subscriptions removed with RemoveEvent() or RemoveAll() are not restored. A subscription made in the meantime is kept.
 -- @param #EVENT self
--- @param Core.Base#BASE EventClass The self instance of the class for which the event is.
--- @param DCS#world.event EventID Event ID.
--- @return #EVENT.Events
+-- @param Core.Base#BASE EventObject The class object for which the subscriptions are restored.
+-- @return #EVENT self
 function EVENT:Reset( EventObject ) --R2.1
 
   self:F( { "Resetting subscriptions for class: ", EventObject:GetClassNameAndID() } )
 
-  local EventPriority = EventObject:GetEventPriority()
+  for EventID, EventPriorities in pairs( self.EventsDead or {} ) do
+    for EventPriority, EventClasses in pairs( EventPriorities ) do
+      local EventData = EventClasses[EventObject]
+      if EventData then
+        EventClasses[EventObject] = nil
 
-  for EventID, EventData in pairs( self.Events ) do
-    if self.EventsDead then
-      if self.EventsDead[EventID] then
-        if self.EventsDead[EventID][EventPriority] then
-          if self.EventsDead[EventID][EventPriority][EventObject] then
-            self.Events[EventID][EventPriority][EventObject] = self.EventsDead[EventID][EventPriority][EventObject]
+        -- Keep a subscription made in the meantime.
+        local Subscribed = false
+        for _, ActiveClasses in pairs( self.Events[EventID] or {} ) do
+          if ActiveClasses[EventObject] then
+            Subscribed = true
           end
+        end
+
+        if not Subscribed then
+          self.Events[EventID] = self.Events[EventID] or {}
+          self.Events[EventID][EventPriority] = self.Events[EventID][EventPriority] or setmetatable( {}, { __mode = "k" } )
+          self.Events[EventID][EventPriority][EventObject] = EventData
         end
       end
     end
   end
+
+  return self
 end
 
 
@@ -864,13 +1001,8 @@ end
 -- @return #EVENT self
 function EVENT:RemoveAll(EventClass)
 
-  local EventClassName = EventClass:GetClassNameAndID()
-
-  -- Get Event prio.
-  local EventPriority = EventClass:GetEventPriority()
-
   for EventID, EventData in pairs( self.Events ) do
-    self.Events[EventID][EventPriority][EventClass] = nil
+    self:RemoveEvent( EventClass, EventID )
   end
 
   return self
@@ -878,12 +1010,14 @@ end
 
 
 
---- Create an OnDead event handler for a group
+--- Set a new listener for an event for the units of a group template.
+-- Note: The unit names are not used. The subscription is bound to EventClass, and the event is only dispatched
+-- if EventClass is a UNIT whose name matches the unit of the event. So this works only with a UNIT as EventClass.
 -- @param #EVENT self
--- @param #table EventTemplate
+-- @param #table EventTemplate The group template.
 -- @param #function EventFunction The function to be called when the event occurs for the unit.
--- @param EventClass The instance of the class for which the event is.
--- @param #function OnEventFunction
+-- @param Wrapper.Unit#UNIT EventClass The UNIT for which the event is.
+-- @param #number EventID Event ID.
 -- @return #EVENT self
 function EVENT:OnEventForTemplate( EventTemplate, EventFunction, EventClass, EventID )
   self:F2( EventTemplate.name )
@@ -896,10 +1030,10 @@ end
 
 --- Set a new listener for an `S_EVENT_X` event independent from a unit or a weapon.
 -- @param #EVENT self
--- @param #function EventFunction The function to be called when the event occurs for the unit.
+-- @param #function EventFunction (Optional) The function to be called when the event occurs. Without it, the OnEvent method of EventClass is called.
 -- @param Core.Base#BASE EventClass The self instance of the class for which the event is captured. When the event happens, the event process will be called in this class provided.
--- @param EventID
--- @return #EVENT
+-- @param #number EventID Event ID.
+-- @return #EVENT self
 function EVENT:OnEventGeneric( EventFunction, EventClass, EventID )
   self:F2( { EventID, EventClass, EventFunction } )
 
@@ -911,11 +1045,12 @@ end
 
 
 --- Set a new listener for an `S_EVENT_X` event for a UNIT.
+-- The event is dispatched if the name of EventClass (a UNIT) matches the initiator (target for Hit) of the event.
 -- @param #EVENT self
--- @param #string UnitName The name of the UNIT.
--- @param #function EventFunction The function to be called when the event occurs for the GROUP.
--- @param Core.Base#BASE EventClass The self instance of the class for which the event is.
--- @param EventID
+-- @param #string UnitName The UNIT name for tracing. Dispatch uses the name of `EventClass`.
+-- @param #function EventFunction (Optional) The function to be called when the event occurs for the UNIT.
+-- @param Wrapper.Unit#UNIT EventClass The UNIT for which the event is.
+-- @param #number EventID Event ID.
 -- @return #EVENT self
 function EVENT:OnEventForUnit( UnitName, EventFunction, EventClass, EventID )
   self:F2( UnitName )
@@ -927,29 +1062,30 @@ function EVENT:OnEventForUnit( UnitName, EventFunction, EventClass, EventID )
 end
 
 --- Set a new listener for an S_EVENT_X event for a GROUP.
+-- The event is dispatched if the name of EventClass (a GROUP) matches the group of the initiator (target for Hit) of the event.
 -- @param #EVENT self
--- @param #string GroupName The name of the GROUP.
--- @param #function EventFunction The function to be called when the event occurs for the GROUP.
--- @param Core.Base#BASE EventClass The self instance of the class for which the event is.
+-- @param #string GroupName The name of the GROUP. Not used, the name of EventClass is used.
+-- @param #function EventFunction (Optional) The function to be called when the event occurs for the GROUP.
+-- @param Wrapper.Group#GROUP EventClass The GROUP for which the event is.
 -- @param #number EventID Event ID.
--- @param ... Optional arguments passed to the event function.
+-- @param ... (Optional) Arguments passed after the event data, including `nil` values.
 -- @return #EVENT self
 function EVENT:OnEventForGroup( GroupName, EventFunction, EventClass, EventID, ... )
 
   local Event = self:Init( EventID, EventClass )
   Event.EventGroup = true
   Event.EventFunction = EventFunction
-  Event.Params = arg
+  Event.Params = { n = select( "#", ... ), ... }
   return self
 end
 
 do -- OnBirth
 
-  --- Create an OnBirth event handler for a group
+  --- Create an OnBirth event handler for the units of a group template. See @{#EVENT.OnEventForTemplate} for the limitation.
   -- @param #EVENT self
-  -- @param Wrapper.Group#GROUP EventGroup
+  -- @param #table EventTemplate The group template.
   -- @param #function EventFunction The function to be called when the event occurs for the unit.
-  -- @param EventClass The self instance of the class for which the event is.
+  -- @param Wrapper.Unit#UNIT EventClass The UNIT for which the event is.
   -- @return #EVENT self
   function EVENT:OnBirthForTemplate( EventTemplate, EventFunction, EventClass )
     self:F2( EventTemplate.name )
@@ -963,12 +1099,12 @@ end
 
 do -- OnCrash
 
-  --- Create an OnCrash event handler for a group
+  --- Create an OnCrash event handler for the units of a group template. See @{#EVENT.OnEventForTemplate} for the limitation.
   -- @param #EVENT self
-  -- @param Wrapper.Group#GROUP EventGroup
+  -- @param #table EventTemplate The group template.
   -- @param #function EventFunction The function to be called when the event occurs for the unit.
-  -- @param EventClass The self instance of the class for which the event is.
-  -- @return #EVENT
+  -- @param Wrapper.Unit#UNIT EventClass The UNIT for which the event is.
+  -- @return #EVENT self
   function EVENT:OnCrashForTemplate( EventTemplate, EventFunction, EventClass )
     self:F2( EventTemplate.name )
 
@@ -981,11 +1117,11 @@ end
 
 do -- OnDead
 
-  --- Create an OnDead event handler for a group
+  --- Create an OnDead event handler for the units of a group template. See @{#EVENT.OnEventForTemplate} for the limitation.
   -- @param #EVENT self
-  -- @param Wrapper.Group#GROUP EventGroup The GROUP object.
+  -- @param #table EventTemplate The group template.
   -- @param #function EventFunction The function to be called when the event occurs for the unit.
-  -- @param #table EventClass The self instance of the class for which the event is.
+  -- @param Wrapper.Unit#UNIT EventClass The UNIT for which the event is.
   -- @return #EVENT self
   function EVENT:OnDeadForTemplate( EventTemplate, EventFunction, EventClass )
     self:F2( EventTemplate.name )
@@ -1000,11 +1136,11 @@ end
 
 do -- OnLand
 
-  --- Create an OnLand event handler for a group
+  --- Create an OnLand event handler for the units of a group template. See @{#EVENT.OnEventForTemplate} for the limitation.
   -- @param #EVENT self
-  -- @param #table EventTemplate
+  -- @param #table EventTemplate The group template.
   -- @param #function EventFunction The function to be called when the event occurs for the unit.
-  -- @param #table EventClass The self instance of the class for which the event is.
+  -- @param Wrapper.Unit#UNIT EventClass The UNIT for which the event is.
   -- @return #EVENT self
   function EVENT:OnLandForTemplate( EventTemplate, EventFunction, EventClass )
     self:F2( EventTemplate.name )
@@ -1018,11 +1154,11 @@ end
 
 do -- OnTakeOff
 
-  --- Create an OnTakeOff event handler for a group
+  --- Create an OnTakeOff event handler for the units of a group template. See @{#EVENT.OnEventForTemplate} for the limitation.
   -- @param #EVENT self
-  -- @param #table EventTemplate Template table.
+  -- @param #table EventTemplate The group template.
   -- @param #function EventFunction The function to be called when the event occurs for the unit.
-  -- @param #table EventClass The self instance of the class for which the event is.
+  -- @param Wrapper.Unit#UNIT EventClass The UNIT for which the event is.
   -- @return #EVENT self
   function EVENT:OnTakeOffForTemplate( EventTemplate, EventFunction, EventClass )
     self:F2( EventTemplate.name )
@@ -1036,12 +1172,12 @@ end
 
 do -- OnEngineShutDown
 
-  --- Create an OnDead event handler for a group
+  --- Create an OnEngineShutDown event handler for the units of a group template. See @{#EVENT.OnEventForTemplate} for the limitation.
   -- @param #EVENT self
-  -- @param #table EventTemplate
+  -- @param #table EventTemplate The group template.
   -- @param #function EventFunction The function to be called when the event occurs for the unit.
-  -- @param EventClass The self instance of the class for which the event is.
-  -- @return #EVENT
+  -- @param Wrapper.Unit#UNIT EventClass The UNIT for which the event is.
+  -- @return #EVENT self
   function EVENT:OnEngineShutDownForTemplate( EventTemplate, EventFunction, EventClass )
     self:F2( EventTemplate.name )
 
@@ -1071,7 +1207,7 @@ do -- Event Creation
 
   --- Creation of a Zone Deletion Event.
   -- @param #EVENT self
-  -- @param Core.Zone#ZONE_BASE Zone The Zone created.
+  -- @param Core.Zone#ZONE_BASE Zone The zone being deleted.
   function EVENT:CreateEventDeleteZone( Zone )
     self:F( { Zone } )
 
@@ -1102,7 +1238,7 @@ do -- Event Creation
 
   --- Creation of a ZoneGoal Deletion Event.
   -- @param #EVENT self
-  -- @param Functional.ZoneGoal#ZONE_GOAL ZoneGoal The ZoneGoal created.
+  -- @param Functional.ZoneGoal#ZONE_GOAL ZoneGoal The zone goal being deleted.
   function EVENT:CreateEventDeleteZoneGoal( ZoneGoal )
     self:F( { ZoneGoal } )
 
@@ -1118,7 +1254,7 @@ do -- Event Creation
 
   --- Creation of a S_EVENT_PLAYER_ENTER_UNIT Event.
   -- @param #EVENT self
-  -- @param Wrapper.Unit#UNIT PlayerUnit.
+  -- @param Wrapper.Unit#UNIT PlayerUnit The unit the player entered.
   function EVENT:CreateEventPlayerEnterUnit( PlayerUnit )
     self:F( { PlayerUnit } )
 
@@ -1204,14 +1340,15 @@ do -- Event Creation
   
 end
 
---- Main event function.
+--- Main event function, called by DCS (world.addEventHandler) and by MOOSE for its own events.
+-- Fills the EVENTDATA fields and calls the subscribed handlers in priority order.
 -- @param #EVENT self
 -- @param #EVENTDATA Event Event data table.
 function EVENT:onEvent( Event )
 
   --- Function to handle errors.
   local ErrorHandler = function( errmsg )
-    env.info( "Error in SCHEDULER function:" .. errmsg )
+    env.info( string.format( "Error in EVENT handler function for event ID %s: %s", tostring( Event and Event.id ), tostring( errmsg ) ) )
     if BASE.Debug ~= nil then
       env.info( debug.traceback() )
     end
@@ -1225,12 +1362,14 @@ function EVENT:onEvent( Event )
   -- Check if this is a known event?
   if EventMeta then
 
-    if self and self.Events and self.Events[Event.id] and self.MissionEnd==false and (Event.initiator~=nil or (Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit)) then
+    -- Events after the end of the mission are not processed. The MissionEnd event itself is processed.
+    -- The state is set even if no class subscribed to MissionEnd.
+    local MissionEnded = self.MissionEnd
+    if Event.id == EVENTS.MissionEnd then
+      self.MissionEnd = true
+    end
 
-      -- Check if mission has ended.
-      if Event.id and Event.id == EVENTS.MissionEnd then
-        self.MissionEnd = true
-      end
+    if self and self.Events and self.Events[Event.id] and MissionEnded==false and (Event.initiator~=nil or (Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit)) then
 
       if Event.initiator then
 
@@ -1513,29 +1652,97 @@ function EVENT:onEvent( Event )
         Event.ZoneName = Event.zone.ZoneName
       end
 
-      -- Priority order.
+      -- A UNIT that is born again (e.g. respawned with the same name) gets back the subscriptions that the dispatcher removed
+      -- because it was not alive. They are restored before the Birth event is dispatched, so they also get this Birth event.
+      if Event.id == EVENTS.Birth and Event.IniUnit and self.EventsDead then
+        self:Reset( Event.IniUnit )
+      end
+
+      -- Priority order. Priorities run from 1 to 10 (see BASE:SetEventPriority), reversed for events with Order -1.
       local PriorityOrder = EventMeta.Order
-      local PriorityBegin = PriorityOrder == -1 and 5 or 1
-      local PriorityEnd   = PriorityOrder == -1 and 1 or 5
+      local PriorityBegin = PriorityOrder == -1 and 10 or 1
+      local PriorityEnd   = PriorityOrder == -1 and 1 or 10
 
+      -- Collect the subscriptions of all priorities before the first handler is called.
+      -- Handlers may subscribe, unsubscribe or change the priority of classes while the event is processed.
+      -- New subscriptions get the next event. Changing a table during a pairs() traversal would skip or repeat classes.
+      local Subscriptions = {}
       for EventPriority = PriorityBegin, PriorityEnd, PriorityOrder do
+        local EventClasses = self.Events[Event.id][EventPriority]
+        if EventClasses then
+          for EventClass in pairs( EventClasses ) do
+            Subscriptions[#Subscriptions + 1] = { EventClasses = EventClasses, EventClass = EventClass, EventData = EventClasses[EventClass], EventPriority = EventPriority }
+          end
+        end
+      end
 
-        if self.Events[Event.id][EventPriority] then
+      for _, Subscription in ipairs( Subscriptions ) do
 
-          -- Okay, we got the event from DCS. Now loop the SORTED self.EventSorted[] table for the received Event.id, and for each EventData registered, check if a function needs to be called.
-          for EventClass, EventData in pairs( self.Events[Event.id][EventPriority] ) do
+        -- Skip subscriptions that an earlier handler of this event removed or moved to another priority.
+        -- A subscription that is removed or moved and then made again during this event is a new one and gets the next event.
+        -- HandleEvent() for an existing subscription on the same priority keeps the subscription and only updates its callback,
+        -- which then already applies to this event.
+        local EventClass = Subscription.EventClass
+        local EventData = Subscription.EventData
+        if Subscription.EventClasses[EventClass] == EventData then
 
-            --if Event.IniObjectCategory ~= Object.Category.STATIC then
-            --  self:E( { "Evaluating: ", EventClass:GetClassNameAndID() } )
-            --end
+          --if Event.IniObjectCategory ~= Object.Category.STATIC then
+          --  self:E( { "Evaluating: ", EventClass:GetClassNameAndID() } )
+          --end
 
-            Event.IniGroup = Event.IniGroup or GROUP:FindByName( Event.IniDCSGroupName )
-            Event.TgtGroup = Event.TgtGroup or GROUP:FindByName( Event.TgtDCSGroupName )
+          Event.IniGroup = Event.IniGroup or GROUP:FindByName( Event.IniDCSGroupName )
+          Event.TgtGroup = Event.TgtGroup or GROUP:FindByName( Event.TgtDCSGroupName )
 
-            -- If the EventData is for a UNIT, the call directly the EventClass EventFunction for that UNIT.
-            if EventData.EventUnit then
+          -- If the EventData is for a UNIT, the call directly the EventClass EventFunction for that UNIT.
+          if EventData.EventUnit then
 
-              -- So now the EventClass must be a UNIT class!!! We check if it is still "Alive".
+            -- So now the EventClass must be a UNIT class!!! We check if it is still "Alive".
+            if EventClass:IsAlive() or
+               Event.id == EVENTS.PlayerEnterUnit or
+               Event.id == EVENTS.Crash or
+               Event.id == EVENTS.Dead or
+               Event.id == EVENTS.RemoveUnit or
+               Event.id == EVENTS.UnitLost then
+
+              local UnitName = EventClass:GetName()
+
+              if ( EventMeta.Side == "I" and UnitName == Event.IniDCSUnitName ) or
+                 ( EventMeta.Side == "T" and UnitName == Event.TgtDCSUnitName ) then
+
+                -- First test if a EventFunction is Set, otherwise search for the default function
+                if EventData.EventFunction then
+
+                  local Result, Value = xpcall(
+                    function()
+                      return EventData.EventFunction( EventClass, Event )
+                    end, ErrorHandler )
+
+                else
+
+                  -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
+                  local EventFunction = EventClass[ EventMeta.Event ]
+                  if EventFunction and type( EventFunction ) == "function" then
+
+                    -- Now call the default event function.
+                    local Result, Value = xpcall(
+                      function()
+                        return EventFunction( EventClass, Event )
+                      end, ErrorHandler )
+                  end
+
+                end
+              end
+            else
+              -- The EventClass is not alive anymore, we remove it from the EventHandlers and keep it for Reset().
+              self:_RemoveDeadEvent( EventClass, Event.id, Subscription.EventPriority )
+            end
+
+          else
+
+            --- If the EventData is for a GROUP, the call directly the EventClass EventFunction for the UNIT in that GROUP.
+            if EventData.EventGroup then
+
+              -- So now the EventClass must be a GROUP class!!! We check if it is still "Alive".
               if EventClass:IsAlive() or
                  Event.id == EVENTS.PlayerEnterUnit or
                  Event.id == EVENTS.Crash or
@@ -1543,17 +1750,18 @@ function EVENT:onEvent( Event )
                  Event.id == EVENTS.RemoveUnit or
                  Event.id == EVENTS.UnitLost then
 
-                local UnitName = EventClass:GetName()
+                -- We can get the name of the EventClass, which is now always a GROUP object.
+                local GroupName = EventClass:GetName()
 
-                if ( EventMeta.Side == "I" and UnitName == Event.IniDCSUnitName ) or
-                   ( EventMeta.Side == "T" and UnitName == Event.TgtDCSUnitName ) then
-                   
+                if ( EventMeta.Side == "I" and GroupName == Event.IniDCSGroupName ) or
+                   ( EventMeta.Side == "T" and GroupName == Event.TgtDCSGroupName ) then
+
                   -- First test if a EventFunction is Set, otherwise search for the default function
                   if EventData.EventFunction then
- 
+
                     local Result, Value = xpcall(
                       function()
-                        return EventData.EventFunction( EventClass, Event )
+                        return EventData.EventFunction( EventClass, Event, unpack( EventData.Params, 1, EventData.Params.n ) )
                       end, ErrorHandler )
 
                   else
@@ -1565,94 +1773,46 @@ function EVENT:onEvent( Event )
                       -- Now call the default event function.
                       local Result, Value = xpcall(
                         function()
-                          return EventFunction( EventClass, Event )
+                          return EventFunction( EventClass, Event, unpack( EventData.Params, 1, EventData.Params.n ) )
                         end, ErrorHandler )
                     end
-                    
                   end
                 end
               else
                 -- The EventClass is not alive anymore, we remove it from the EventHandlers...
-                self:RemoveEvent( EventClass, Event.id )
+                --self:RemoveEvent( EventClass, Event.id )
               end
-
             else
 
-              --- If the EventData is for a GROUP, the call directly the EventClass EventFunction for the UNIT in that GROUP.
-              if EventData.EventGroup then
+              -- If the EventData is not bound to a specific unit, then call the EventClass EventFunction.
+              -- Note that here the EventFunction will need to implement and determine the logic for the relevant source- or target unit, or weapon.
+              if not EventData.EventUnit then
 
-                -- So now the EventClass must be a GROUP class!!! We check if it is still "Alive".
-                if EventClass:IsAlive() or
-                   Event.id == EVENTS.PlayerEnterUnit or
-                   Event.id == EVENTS.Crash or
-                   Event.id == EVENTS.Dead or
-                   Event.id == EVENTS.RemoveUnit or
-                   Event.id == EVENTS.UnitLost then
+                -- First test if a EventFunction is Set, otherwise search for the default function
+                if EventData.EventFunction then
 
-                  -- We can get the name of the EventClass, which is now always a GROUP object.
-                  local GroupName = EventClass:GetName()
-
-                  if ( EventMeta.Side == "I" and GroupName == Event.IniDCSGroupName ) or
-                     ( EventMeta.Side == "T" and GroupName == Event.TgtDCSGroupName ) then
-
-                    -- First test if a EventFunction is Set, otherwise search for the default function
-                    if EventData.EventFunction then
-
-                      local Result, Value = xpcall(
-                        function()
-                          return EventData.EventFunction( EventClass, Event, unpack( EventData.Params ) )
-                        end, ErrorHandler )
-
-                    else
-
-                      -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
-                      local EventFunction = EventClass[ EventMeta.Event ]
-                      if EventFunction and type( EventFunction ) == "function" then
-
-                        -- Now call the default event function.
-                        local Result, Value = xpcall(
-                          function()
-                            return EventFunction( EventClass, Event, unpack( EventData.Params ) )
-                          end, ErrorHandler )
-                      end
-                    end
-                  end
+                  -- There is an EventFunction defined, so call the EventFunction.
+                  local Result, Value = xpcall(
+                    function()
+                      return EventData.EventFunction( EventClass, Event )
+                    end, ErrorHandler )
                 else
-                  -- The EventClass is not alive anymore, we remove it from the EventHandlers...
-                  --self:RemoveEvent( EventClass, Event.id )
-                end
-              else
-              
-                -- If the EventData is not bound to a specific unit, then call the EventClass EventFunction.
-                -- Note that here the EventFunction will need to implement and determine the logic for the relevant source- or target unit, or weapon.
-                if not EventData.EventUnit then
 
-                  -- First test if a EventFunction is Set, otherwise search for the default function
-                  if EventData.EventFunction then
+                  -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
+                  local EventFunction = EventClass[ EventMeta.Event ]
+                  if EventFunction and type( EventFunction ) == "function" then
 
-                    -- There is an EventFunction defined, so call the EventFunction.
+                    -- Now call the default event function.
                     local Result, Value = xpcall(
                       function()
-                        return EventData.EventFunction( EventClass, Event )
+                        local Result, Value = EventFunction( EventClass, Event )
+                        return Result, Value
                       end, ErrorHandler )
-                  else
 
-                    -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
-                    local EventFunction = EventClass[ EventMeta.Event ]
-                    if EventFunction and type( EventFunction ) == "function" then
-
-                      -- Now call the default event function.
-                      local Result, Value = xpcall(
-                        function()
-                          local Result, Value = EventFunction( EventClass, Event )
-                          return Result, Value
-                        end, ErrorHandler )
-                        
-                    end
-                    
                   end
 
                 end
+
               end
             end
           end
@@ -1664,7 +1824,7 @@ function EVENT:onEvent( Event )
     end
   else
     if Event.id ~= 61 then --- TODO Event 61 is new, but seems to have no real data to be useable, something like option changed.
-      self:E(string.format("WARNING: Could not get EVENTMETA data for event ID=%d! Is this an unknown/new DCS event?", tostring(Event.id)))
+      self:E(string.format("WARNING: Could not get EVENTMETA data for event ID=%s! Is this an unknown/new DCS event?", tostring(Event.id)))
     end
   end
 

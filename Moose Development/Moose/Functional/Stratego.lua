@@ -83,7 +83,8 @@
 -- ### How the weights are calculated
 --
 --   * **Base weight** of a node: airbases = number of physical runways (rounded up, at least 1, at most `MaxRunways`), FARPs and ships = 1,
---     ports = `PortWeight` (3), POIs = `POIWeight` (1). Use whole numbers from 1 to `MaxRunways`.
+--     ports = `PortWeight` (3), POIs = `POIWeight` (1). Port/POI weights are rounded and limited to 1..`MaxRunways`, so they behave
+--     exactly like airbases of the same weight. With the defaults, ports rank like the biggest airbases (strategic, not consolidation targets).
 --   * **Routes**: every two nodes closer than `MaxDist` are connected. Each route adds `(base weight A + base weight B) * RouteFactor` to the
 --     **consolidated weight** of both nodes. Nodes without any route are linked to the closest connected node (+1 weight).
 --   * The consolidated weight (@{#STRATEGO.GetNodeWeight}()) is also the **price in points** of a target when using budgets.
@@ -192,7 +193,7 @@ STRATEGO = {
   debug = false,
   drawzone = false,
   markzone = false,
-  version = "0.3.2",
+  version = "0.3.3",
   portweight = 3,
   POIweight = 1,
   maxrunways = 3,
@@ -207,7 +208,7 @@ STRATEGO = {
   routeset = {},
   routefactor = 5,
   OpsZones = {},
-  NeutralBenefit = 100,
+  NeutralBenefit = 25,
   Budget = 0,
   usebudget = false,
   CaptureUnits = 3,
@@ -412,26 +413,35 @@ end
 --- [USER] Set weights for nodes and routes to determine their importance.
 -- @param #STRATEGO self
 -- @param #number MaxRunways (Optional) Set the maximum number of runways the big (equals strategic) airbases on the map have. Defaults to 3. The weight of an airbase node hence equals the number of runways.
--- @param #number PortWeight (Optional) Set what weight a port node has. Defaults to 3.
--- @param #number POIWeight (Optional) Set what weight a POI node has. Defaults to 1.
+-- @param #number PortWeight (Optional) Set what weight a port node has. Defaults to 3. Rounded and limited to 1..MaxRunways.
+-- @param #number POIWeight (Optional) Set what weight a POI node has. Defaults to 1. Rounded and limited to 1..MaxRunways.
 -- @param #number RouteFactor (Optional) Defines which weight each route between two defined nodes gets: Weight * RouteFactor. Defaults to 5.
 -- @return #STRATEGO self
 function STRATEGO:SetWeights(MaxRunways,PortWeight,POIWeight,RouteFactor)
   self:T(self.lid.."SetWeights")
-  self.portweight = PortWeight or 3
-  self.POIweight = POIWeight or 1
   self.maxrunways = MaxRunways or 3
+  -- Port/POI weights act like a runway count: route analysis only knows the classes 1..MaxRunways, so a weight
+  -- above MaxRunways (or a fraction) made these nodes behave differently from airbases of the same weight.
+  local portweight = PortWeight or 3
+  local poiweight = POIWeight or 1
+  self.portweight = self:_WeightClass(portweight)
+  self.POIweight = self:_WeightClass(poiweight)
+  if self.portweight ~= portweight or self.POIweight ~= poiweight then
+    self:E(self.lid..string.format("SetWeights: port/POI weights must be whole numbers 1..%d, using %d/%d",self.maxrunways,self.portweight,self.POIweight))
+  end
   self.routefactor = RouteFactor or 5
   return self
 end
 
 --- [USER] Set neutral benefit, i.e. how many points it is cheaper to decide for a neutral vs an enemy node when taking decisions.
+-- A neutral node always costs at least 1 point. Keep the value in the range of typical node weights (`GetNodeWeight`, usually 10..100),
+-- otherwise most neutral nodes cost only 1 point.
 -- @param #STRATEGO self
--- @param #number NeutralBenefit (Optional) Pointsm defaults to 100.
+-- @param #number NeutralBenefit (Optional) Points, defaults to 25.
 -- @return #STRATEGO self
 function STRATEGO:SetNeutralBenefit(NeutralBenefit)
   self:T(self.lid.."SetNeutralBenefit")
-  self.NeutralBenefit = NeutralBenefit or 100
+  self.NeutralBenefit = NeutralBenefit or 25
   return self
 end
 
@@ -604,7 +614,7 @@ function STRATEGO:AnalysePOIs(Set,Weight,Key)
       local opszone = self:GetNewOpsZone(zone)
       local tbl = { -- #STRATEGO.Data
         name = zname,
-        baseweight = Weight,
+        baseweight = self:_WeightClass(Weight), -- same classes 1..MaxRunways as airbases
         weight = 0,
         coalition = coalition.side.NEUTRAL,
         port = true,
@@ -954,12 +964,12 @@ end
 --- [USER] Set the base weight of a single node found by its name manually.
 -- @param #STRATEGO self
 -- @param #string Name The name to look for.
--- @param #number Weight The weight to be set.
+-- @param #number Weight The weight to be set, rounded and limited to 1..MaxRunways. Note: routes and consolidated weights are not recalculated.
 -- @return #boolean success
 function STRATEGO:SetNodeBaseWeight(Name,Weight)
   self:T(self.lid.."SetNodeBaseWeight")
   if Name and Weight and self.airbasetable[Name] then
-    self.airbasetable[Name].baseweight = Weight or 0
+    self.airbasetable[Name].baseweight = self:_WeightClass(Weight)
     return true
   else
     return false
@@ -1164,7 +1174,7 @@ end
 --- [USER] Get the next best strategic target node with same or higher Consolidated Weight.
 -- @param #STRATEGO self
 -- @param #string Startpoint Name of start point.
--- @param #number Weight (Optional) Minimum consolidated weight of the target node, i.e. the calculated weight of the node based on number of runways, connections and a weight factor. Defaults to MaxRunways.
+-- @param #number Weight (Optional) Minimum consolidated weight of the target node, i.e. the calculated weight of the node based on number of runways, connections and a weight factor. Defaults to the consolidated weight of the start node.
 -- @return #number ShortestDist Shortest distance found.
 -- @return #string Name Name of the target node.
 -- @return #number Weight Consolidated weight of the target node, zero if none found.
@@ -1176,7 +1186,12 @@ function STRATEGO:FindClosestStrategicTarget(Startpoint,Weight)
   local target = nil
   local weight = 0
   local coa = nil
-  if not Weight then Weight = self.maxrunways end
+  if not Weight then
+    -- Weight is a consolidated weight now (was compared to base weights before). MaxRunways (e.g. 3) as default
+    -- would accept practically every node, so default to the start node's own consolidated weight.
+    local snode = self.airbasetable[Startpoint]
+    Weight = snode and snode.weight or self.maxrunways
+  end
   local startpoint = string.gsub(Startpoint,"[%p%s]",".")
   for _,_route in pairs(self.routexists) do
     local tname = self:_GetRouteTarget(_route,startpoint)
@@ -1200,7 +1215,7 @@ function STRATEGO:FindClosestStrategicTarget(Startpoint,Weight)
   return shortest,target,weight, coa
 end
 
---- [INTERNAL] Build a target entry. Neutral nodes are cheaper by `NeutralBenefit` points (minimum 0).
+--- [INTERNAL] Build a target entry. Neutral nodes are cheaper by `NeutralBenefit` points (minimum 1, so they are never free).
 -- Before, the benefit was **added**, i.e. neutral nodes were more expensive with budgets - contrary to the documentation.
 -- @param #STRATEGO self
 -- @param #string Name Node name.
@@ -1211,7 +1226,7 @@ end
 function STRATEGO:_NewTarget(Name,Dist,Points,Coalition)
   local points = Points
   if Coalition == coalition.side.NEUTRAL then
-    points = math.max(0, Points - self.NeutralBenefit)
+    points = math.max(1, Points - self.NeutralBenefit)
   end
   local tdata = { -- #STRATEGO.Target
     name = Name,

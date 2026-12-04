@@ -472,7 +472,7 @@ do -- Event Handling
   end
 
   --- Set the object's event priority for subsequent subscriptions.
-  -- The @{Core.Event} dispatcher processes priorities 1 through 5. Each subscription is stored under the priority in effect when it is registered.
+  -- The @{Core.Event} dispatcher processes priorities 1 through 10 (10 through 1 for events like Dead). Each subscription is stored under the priority in effect when it is registered.
   -- @param #BASE self
   -- @param #number EventPriority Priority used when registering events.
   -- @return #BASE self
