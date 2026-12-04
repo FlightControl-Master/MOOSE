@@ -681,6 +681,12 @@ local _EVENTMETA = {
     -- Event = "OnEventUnitTaskTimeout",
     -- Text = "S_EVENT_UNIT_TASK_TIMEOUT "
    --},
+  [EVENTS.UnitTaskComplete] = {
+     Order = 1,
+     Side = "I",
+     Event = "OnEventUnitTaskComplete",
+     Text = "S_EVENT_UNIT_TASK_COMPLETE"
+   },
   [EVENTS.UnitTaskStage] = {
      Order = 1,
      Side = "I",
@@ -836,6 +842,9 @@ function EVENT:Init( EventID, EventClass )
      self.Events[EventID][EventPriority][EventClass] = {}
   end
 
+  -- A new subscription replaces a subscription kept for Reset().
+  self:_ForgetDeadEvent( EventClass, EventID )
+
   return self.Events[EventID][EventPriority][EventClass]
 end
 
@@ -857,26 +866,79 @@ function EVENT:RemoveEvent( EventClass, EventID  )
     end
   end
 
+  -- An explicit removal is permanent: Reset() does not restore it.
+  self:_ForgetDeadEvent( EventClass, EventID )
+
+  return self
+end
+
+--- Removes a subscription of a class that is not alive anymore and keeps it, so that Reset() can restore it (e.g. after a respawn).
+-- @param #EVENT self
+-- @param Core.Base#BASE EventClass The class object.
+-- @param DCS#world.event EventID Event ID.
+-- @param #number EventPriority Priority under which the subscription is stored.
+-- @return #EVENT self
+function EVENT:_RemoveDeadEvent( EventClass, EventID, EventPriority )
+
+  local EventClasses = self.Events[EventID] and self.Events[EventID][EventPriority]
+  local EventData = EventClasses and EventClasses[EventClass]
+
+  if EventData then
+    self.EventsDead = self.EventsDead or {}
+    self.EventsDead[EventID] = self.EventsDead[EventID] or {}
+    self.EventsDead[EventID][EventPriority] = self.EventsDead[EventID][EventPriority] or setmetatable( {}, { __mode = "k" } )
+    self.EventsDead[EventID][EventPriority][EventClass] = EventData
+    EventClasses[EventClass] = nil
+  end
+
+  return self
+end
+
+--- Forgets the subscriptions of a class kept for Reset().
+-- @param #EVENT self
+-- @param Core.Base#BASE EventClass The class object.
+-- @param DCS#world.event EventID Event ID.
+-- @return #EVENT self
+function EVENT:_ForgetDeadEvent( EventClass, EventID )
+
+  local EventPriorities = self.EventsDead and self.EventsDead[EventID]
+  if EventPriorities then
+    for EventPriority, EventClasses in pairs( EventPriorities ) do
+      EventClasses[EventClass] = nil
+    end
+  end
+
   return self
 end
 
 --- Resets subscriptions.
+-- Restores the subscriptions that the dispatcher removed because the class object was not alive anymore (e.g. a UNIT before a respawn).
+-- Subscriptions removed with RemoveEvent() or RemoveAll() are not restored. A subscription made in the meantime is kept.
 -- @param #EVENT self
--- @param Core.Base#BASE EventClass The self instance of the class for which the event is.
+-- @param Core.Base#BASE EventObject The class object for which the subscriptions are restored.
 -- @return #EVENT self
 function EVENT:Reset( EventObject ) --R2.1
 
   self:F( { "Resetting subscriptions for class: ", EventObject:GetClassNameAndID() } )
 
-  local EventPriority = EventObject:GetEventPriority()
+  for EventID, EventPriorities in pairs( self.EventsDead or {} ) do
+    for EventPriority, EventClasses in pairs( EventPriorities ) do
+      local EventData = EventClasses[EventObject]
+      if EventData then
+        EventClasses[EventObject] = nil
 
-  for EventID, EventData in pairs( self.Events ) do
-    if self.EventsDead then
-      if self.EventsDead[EventID] then
-        if self.EventsDead[EventID][EventPriority] then
-          if self.EventsDead[EventID][EventPriority][EventObject] then
-            self.Events[EventID][EventPriority][EventObject] = self.EventsDead[EventID][EventPriority][EventObject]
+        -- Keep a subscription made in the meantime.
+        local Subscribed = false
+        for _, ActiveClasses in pairs( self.Events[EventID] or {} ) do
+          if ActiveClasses[EventObject] then
+            Subscribed = true
           end
+        end
+
+        if not Subscribed then
+          self.Events[EventID] = self.Events[EventID] or {}
+          self.Events[EventID][EventPriority] = self.Events[EventID][EventPriority] or setmetatable( {}, { __mode = "k" } )
+          self.Events[EventID][EventPriority][EventObject] = EventData
         end
       end
     end
@@ -962,7 +1024,7 @@ function EVENT:OnEventForGroup( GroupName, EventFunction, EventClass, EventID, .
   local Event = self:Init( EventID, EventClass )
   Event.EventGroup = true
   Event.EventFunction = EventFunction
-  Event.Params = arg
+  Event.Params = { n = select( "#", ... ), ... }
   return self
 end
 
@@ -1248,12 +1310,14 @@ function EVENT:onEvent( Event )
   -- Check if this is a known event?
   if EventMeta then
 
-    if self and self.Events and self.Events[Event.id] and self.MissionEnd==false and (Event.initiator~=nil or (Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit)) then
+    -- Events after the end of the mission are not processed. The MissionEnd event itself is processed.
+    -- The state is set even if no class subscribed to MissionEnd.
+    local MissionEnded = self.MissionEnd
+    if Event.id == EVENTS.MissionEnd then
+      self.MissionEnd = true
+    end
 
-      -- Check if mission has ended.
-      if Event.id and Event.id == EVENTS.MissionEnd then
-        self.MissionEnd = true
-      end
+    if self and self.Events and self.Events[Event.id] and MissionEnded==false and (Event.initiator~=nil or (Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit)) then
 
       if Event.initiator then
 
@@ -1549,7 +1613,7 @@ function EVENT:onEvent( Event )
         local EventClasses = self.Events[Event.id][EventPriority]
         if EventClasses then
           for EventClass in pairs( EventClasses ) do
-            Subscriptions[#Subscriptions + 1] = { EventClasses = EventClasses, EventClass = EventClass }
+            Subscriptions[#Subscriptions + 1] = { EventClasses = EventClasses, EventClass = EventClass, EventPriority = EventPriority }
           end
         end
       end
@@ -1608,8 +1672,8 @@ function EVENT:onEvent( Event )
                 end
               end
             else
-              -- The EventClass is not alive anymore, we remove it from the EventHandlers...
-              self:RemoveEvent( EventClass, Event.id )
+              -- The EventClass is not alive anymore, we remove it from the EventHandlers and keep it for Reset().
+              self:_RemoveDeadEvent( EventClass, Event.id, Subscription.EventPriority )
             end
 
           else
@@ -1636,7 +1700,7 @@ function EVENT:onEvent( Event )
 
                     local Result, Value = xpcall(
                       function()
-                        return EventData.EventFunction( EventClass, Event, unpack( EventData.Params ) )
+                        return EventData.EventFunction( EventClass, Event, unpack( EventData.Params, 1, EventData.Params.n ) )
                       end, ErrorHandler )
 
                   else
@@ -1648,7 +1712,7 @@ function EVENT:onEvent( Event )
                       -- Now call the default event function.
                       local Result, Value = xpcall(
                         function()
-                          return EventFunction( EventClass, Event, unpack( EventData.Params ) )
+                          return EventFunction( EventClass, Event, unpack( EventData.Params, 1, EventData.Params.n ) )
                         end, ErrorHandler )
                     end
                   end

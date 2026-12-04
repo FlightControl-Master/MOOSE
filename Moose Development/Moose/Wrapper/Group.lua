@@ -2282,12 +2282,12 @@ function GROUP:Respawn( Template, Reset )
     UTILS.ValidateAndRepositionGroundUnits(Template.units)
   end
 
-  -- Spawn new group.
-  self:ScheduleOnce(0.1,_DATABASE.Spawn,_DATABASE,Template)
+  -- Spawn new group and reset the events afterwards, so that the subscriptions of the new units are restored.
+  self:ScheduleOnce(0.1, function()
+    _DATABASE:Spawn(Template)
+    self:ResetEvents()
+  end)
   --_DATABASE:Spawn(Template)
-
-  -- Reset events.
-  self:ResetEvents()
   
   -- Reset options.
   self:ResetOptionCache()
