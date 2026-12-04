@@ -4,13 +4,10 @@
 --
 -- ## Features:
 --
---   * Provide a settings menu system to the players.
---   * Provide a player settings menu.
 --   * Mission settings provide default settings, while player settings override mission settings.
---   * Provide a menu to select between different coordinate formats for A2G coordinates.
---   * Provide a menu to select between different coordinate formats for A2A coordinates.
---   * Provide a menu to select between different message time duration options.
---   * Provide a menu to select between different metric systems.
+--   * Provide a player settings menu to select between different coordinate formats for A2G and A2A coordinates.
+--   * Provide a player settings menu to select between different message display times.
+--   * Provide a player settings menu to select between the metric and the imperial system.
 --
 -- ===
 --
@@ -32,6 +29,9 @@
 
 ---
 -- @type SETTINGS
+-- @field #boolean ShowPlayerMenu If *true*, players get a settings menu when they enter a slot. Only evaluated on `_SETTINGS`. Default *true*.
+-- @field #boolean MenuShort If *true*, the player menus use short texts. Only evaluated on `_SETTINGS`. Default *false*.
+-- @field #boolean MenuStatic If *true*, the player menus show all options and are not rebuilt after a change. Only evaluated on `_SETTINGS`. Default *false*.
 -- @extends Core.Base#BASE
 
 --- Takes care of various settings that influence the behavior of certain functionalities and classes within the MOOSE framework.
@@ -49,12 +49,29 @@
 -- # 1) \_SETTINGS object
 --
 -- MOOSE defines by default a singleton object called **\_SETTINGS**. Use this object to modify all the **Default settings** for a running mission.
+--
+-- The **Default settings** are:
+--
+--   - Measurement system: Metric.
+--   - A2G coordinates: BR. A2A coordinates: BRAA.
+--   - LL accuracy: 3. MGRS accuracy: 5.
+--   - Message display times: Briefing 180 s, Detailed 60 s, Information 30 s, Overview 60 s, Update 15 s.
+--   - Era: Modern. Locale: "en".
+--
 -- For each player, MOOSE will automatically allocate also a **player settings** object, and will expose a radio menu to allow the player to adapt the settings to his own preferences.
+-- The player settings are kept per player name for the whole mission, also when the player changes the slot.
+-- Values that are not set in the player settings follow the current **Default settings**, also when those are changed later.
+-- A mission script can get or create the settings of a player with @{#SETTINGS.Set}( PlayerName ).
+--
+-- Example:
+--
+--      local PlayerSettings = SETTINGS:Set( "Pilot" )
+--      PlayerSettings:SetImperial():SetA2G_MGRS()
 --
 -- # 2) SETTINGS Menu
 --
 -- Settings can be adapted by the Players through **radio menus, which are automatically available in the mission**.
--- These menus can be found **on level F10 under "Settings"**.
+-- The menu can be found **on level F10 as "Settings "<player name>"**.
 -- The **Default settings** can only be changed by the mission script, using the \_SETTINGS object.
 --
 -- ## 2.1) Player settings menu
@@ -76,17 +93,25 @@
 --      _SETTINGS:SetPlayerMenuOn() -- will enable the player menus.
 --      -- But only when a player exits and reenters the slot these settings will have effect!
 --
+-- ## 2.3) Menu layout
+--
+-- The following options apply to the player menus of all players, also when called on a player settings object:
+--
+--   - @{#SETTINGS.SetMenutextShort}(): Use short menu texts, which are better suited for VR.
+--   - @{#SETTINGS.SetMenuStatic}(): Show all options in the menu and do not rebuild the menu after a change.
 --
 -- # 3) Settings
 --
 -- There are different settings that are managed and applied within the MOOSE framework.
+-- They are evaluated, for example, by @{Core.Point#COORDINATE.ToStringA2G}(), @{Core.Point#COORDINATE.ToStringA2A}() and @{Core.Message#MESSAGE}.
+-- These methods accept a settings object as parameter. Without it, they use the settings of the player or the **Default settings**.
 -- See below a comprehensive description of each.
 --
 -- ## 3.1) **A2G coordinates** display formatting
 --
 -- ### 3.1.1) A2G coordinates setting **types**
 --
--- Will customize which display format is used to indicate A2G coordinates in text in MOOSE messages.
+-- Will customize which display format is used to indicate A2G coordinates in text.
 --
 --   - A2G BR: [Bearing Range](https://en.wikipedia.org/wiki/Bearing_\(navigation\)).
 --   - A2G MGRS: The [Military Grid Reference System](https://en.wikipedia.org/wiki/Military_Grid_Reference_System). The accuracy can also be adapted.
@@ -99,12 +124,14 @@
 --
 -- ### 3.1.3) A2G coordinates setting **methods**
 --
--- There are different methods that can be used to change the **System settings** using the \_SETTINGS object.
+-- There are different methods that can be used to change the **Default settings** using the \_SETTINGS object.
 --
 --   - @{#SETTINGS.SetA2G_BR}(): Enable the BR display formatting by default.
 --   - @{#SETTINGS.SetA2G_MGRS}(): Enable the MGRS display formatting by default. Use @{#SETTINGS.SetMGRS_Accuracy}() to adapt the accuracy of the MGRS formatting.
 --   - @{#SETTINGS.SetA2G_LL_DMS}(): Enable the LL DMS display formatting by default. Use @{#SETTINGS.SetLL_Accuracy}() to adapt the number of decimal places of the seconds.
 --   - @{#SETTINGS.SetA2G_LL_DDM}(): Enable the LL DDM display formatting by default. Use @{#SETTINGS.SetLL_Accuracy}() to adapt the number of decimal places of the minutes.
+--
+-- The current format can be checked with @{#SETTINGS.IsA2G_BR}(), @{#SETTINGS.IsA2G_MGRS}(), @{#SETTINGS.IsA2G_LL_DMS}() and @{#SETTINGS.IsA2G_LL_DDM}().
 --
 -- ### 3.1.4) A2G coordinates setting - additional notes
 --
@@ -115,7 +142,7 @@
 --
 -- ### 3.2.1) A2A coordinates setting **types**
 --
--- Will customize which display format is used to indicate A2A coordinates in text in MOOSE messages.
+-- Will customize which display format is used to indicate A2A coordinates in text.
 --
 --   - A2A BRAA: [Bearing Range Altitude Aspect](https://en.wikipedia.org/wiki/Bearing_\(navigation\)).
 --   - A2A MGRS: The [Military Grid Reference System](https://en.wikipedia.org/wiki/Military_Grid_Reference_System). The accuracy can also be adapted.
@@ -129,7 +156,7 @@
 --
 -- ### 3.2.3) A2A coordinates setting **methods**
 --
--- There are different methods that can be used to change the **System settings** using the \_SETTINGS object.
+-- There are different methods that can be used to change the **Default settings** using the \_SETTINGS object.
 --
 --   - @{#SETTINGS.SetA2A_BRAA}(): Enable the BRAA display formatting by default.
 --   - @{#SETTINGS.SetA2A_MGRS}(): Enable the MGRS display formatting by default. Use @{#SETTINGS.SetMGRS_Accuracy}() to adapt the accuracy of the MGRS formatting.
@@ -137,36 +164,49 @@
 --   - @{#SETTINGS.SetA2A_LL_DDM}(): Enable the LL DDM display formatting by default. Use @{#SETTINGS.SetLL_Accuracy}() to adapt the number of decimal places of the minutes.
 --   - @{#SETTINGS.SetA2A_BULLS}(): Enable the BULLSeye display formatting by default.
 --
+-- The current format can be checked with @{#SETTINGS.IsA2A_BRAA}(), @{#SETTINGS.IsA2A_MGRS}(), @{#SETTINGS.IsA2A_LL_DMS}(), @{#SETTINGS.IsA2A_LL_DDM}() and @{#SETTINGS.IsA2A_BULLS}().
+--
 -- ### 3.2.4) A2A coordinates settings - additional notes
 --
 -- One additional note on BRAA. In a situation when a BRAA coordinate should be given,
 -- but there isn't any player context (no player unit to reference from), the MGRS formatting will be applied!
 --
--- ## 3.3) **Measurements** formatting
+-- ## 3.3) **Coordinate accuracy**
 --
--- ### 3.3.1) Measurements setting **types**
+--   - **MGRS accuracy** (@{#SETTINGS.SetMGRS_Accuracy}(), @{#SETTINGS.GetMGRS_Accuracy}()): Number of digits per axis, 0 to 5. 5 gives a precision of 1 m, 0 shows only the grid square.
+--   - **LL accuracy** (@{#SETTINGS.SetLL_Accuracy}(), @{#SETTINGS.GetLL_Accuracy}()): Number of decimal places of the seconds (LL DMS) or of the minutes (LL DDM).
 --
--- Will customize the measurements system being used in MOOSE messages.
+-- The player settings menu offers LL accuracy 0 to 4 and MGRS accuracy 0 to 5.
 --
---   - **Metrics** system: Applies the [Metrics system](https://en.wikipedia.org/wiki/Metric_system) ...
---   - **Imperial** system: Applies the [Imperial system](https://en.wikipedia.org/wiki/Imperial_units) ...
+-- ## 3.4) **Measurements** formatting
 --
--- ### 3.3.2) Measurements setting **menu**
+-- ### 3.4.1) Measurements setting **types**
+--
+-- Will customize the measurement system used for distances, altitudes and speeds in texts, e.g. by COORDINATE, RANGE, CTLD or CSAR.
+--
+--   - **Metric** system: Applies the [Metric system](https://en.wikipedia.org/wiki/Metric_system), e.g. kilometers and meters.
+--   - **Imperial** system: Applies the [Imperial system](https://en.wikipedia.org/wiki/Imperial_units), e.g. nautical miles and feet.
+--
+-- ### 3.4.2) Measurements setting **menu**
 --
 -- The settings can be changed by using the **Player settings menu** on the Player Slot.
 --
--- ### 3.3.3) Measurements setting **methods**
+-- ### 3.4.3) Measurements setting **methods**
 --
 -- There are different methods that can be used to change the **Default settings** using the \_SETTINGS object.
 --
 --   - @{#SETTINGS.SetMetric}(): Enable the Metric system.
 --   - @{#SETTINGS.SetImperial}(): Enable the Imperial system.
 --
--- ## 3.4) **Message** display times
+-- The current system can be checked with @{#SETTINGS.IsMetric}() and @{#SETTINGS.IsImperial}().
 --
--- ### 3.4.1) Message setting **types**
+-- ## 3.5) **Message** display times
 --
--- There are various **Message Types** that will influence the duration how long a message will appear in MOOSE messages.
+-- ### 3.5.1) Message setting **types**
+--
+-- There are various **Message Types** that define how long a message is displayed.
+-- The display times apply only to messages created with a type by @{Core.Message#MESSAGE.NewType}().
+-- Messages created by @{Core.Message#MESSAGE.New}() use their own duration.
 --
 --   - **Update** message: A short update message.
 --   - **Information** message: Provides new information **while** executing a mission.
@@ -174,7 +214,10 @@
 --   - **Overview report**: Provides a short report overview, the summary of the report.
 --   - **Detailed report**: Provides a complete report.
 --
--- ### 3.4.2) Message setting **menu**
+-- A display time of 0 seconds suppresses the messages of this type.
+-- For a message type without a display time, MESSAGE uses the display time of **Information** messages.
+--
+-- ### 3.5.2) Message setting **menu**
 --
 -- The settings can be changed by using the **Player settings menu** on the Player Slot.
 --
@@ -183,14 +226,19 @@
 -- So the player can choose its own amount of seconds how long a message should be displayed of a certain type.
 -- Note that **Update** messages can be chosen not to be displayed at all!
 --
--- ### 3.4.3) Message setting **methods**
+-- ### 3.5.3) Message setting **methods**
 --
--- There are different methods that can be used to change the **System settings** using the \_SETTINGS object.
+-- There are different methods that can be used to change the **Default settings** using the \_SETTINGS object.
 --
---   - @{#SETTINGS.SetMessageTime}(): Define for a specific @{Core.Message#MESSAGE.MessageType} the duration to be displayed in seconds.
---   - @{#SETTINGS.GetMessageTime}(): Retrieves for a specific @{Core.Message#MESSAGE.MessageType} the duration to be displayed in seconds.
+--   - @{#SETTINGS.SetMessageTime}(): Define for a specific @{Core.Message#MESSAGE.Type} the duration to be displayed in seconds.
+--   - @{#SETTINGS.GetMessageTime}(): Retrieves for a specific @{Core.Message#MESSAGE.Type} the duration to be displayed in seconds.
 --
--- ## 3.5) **Era** of the battle
+-- ## 3.6) **Locale**
+--
+-- The locale defines the default language of texts, e.g. for @{Core.TextAndSound#TEXTANDSOUND}.
+-- Use @{#SETTINGS.SetLocale}() to set it and @{#SETTINGS.GetLocale}() to get it.
+--
+-- ## 3.7) **Era** of the battle
 --
 -- The era of the battle can be stored in the settings. Note that currently no MOOSE class evaluates this setting.
 -- There are 4 era defined within the settings:
