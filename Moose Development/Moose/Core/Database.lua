@@ -38,8 +38,9 @@
 -- @field #table Templates Templates: Units, Groups, Statics, ClientsByName, ClientsByID.
 -- @field #table CLIENTS Clients.
 -- @field #table STORAGES DCS warehouse storages.
--- @field #table STNS Used Link16 octal numbers for F16/15/18/AWACS planes.
--- @field #table SADL Used Link16 octal numbers for A10/C-II planes.
+-- @field #table STNS Used Link16 STNs for F16/15/18/AWACS planes. Key is the decimal value of the octal STN, value is the unit name. Use @{#DATABASE.IsSTNUsed} to look up an octal STN.
+-- @field #table SADL Used SADL TNs for A10/C-II planes. Key is the decimal value of the octal TN, value is the unit name. Use @{#DATABASE.IsSADLUsed} to look up an octal TN.
+-- @field #table UNITBIRTHS Number of birth events per unit name. Used to keep a unit that is born again before its delayed deletion.
 -- @field #table DYNAMICCARGO Dynamic Cargo objects.
 -- @extends Core.Base#BASE
 
@@ -99,6 +100,7 @@ DATABASE = {
   STNS={},
   SADL={},
   DYNAMICCARGO={},
+  UNITBIRTHS={},
 }
 
 local _DATABASECoalition =
@@ -116,6 +118,19 @@ local _DATABASECategory =
     ["ship"] = Unit.Category.SHIP,
     ["static"] = Unit.Category.STRUCTURE,
   }
+
+--- Converts the color string of a mission editor drawing into a color and an alpha value.
+-- @param #string ColorString Color in the format "0xRRGGBBAA", e.g. "0xff0000ff".
+-- @return #table Color as RGB table with values between 0 and 1.
+-- @return #number Alpha value between 0 and 1.
+local function _DrawingColor( ColorString )
+  local color = string.gsub( ColorString, "^0x", "" )
+  local r = tonumber( string.sub( color, 1, 2 ), 16 ) / 255
+  local g = tonumber( string.sub( color, 3, 4 ), 16 ) / 255
+  local b = tonumber( string.sub( color, 5, 6 ), 16 ) / 255
+  local a = tonumber( string.sub( color, 7, 8 ), 16 ) / 255
+  return { r, g, b }, a
+end
 
 
 --- Creates a new DATABASE object, building a set of units belonging to a coalitions, categories, countries, types or with defined prefix names.
@@ -201,6 +216,18 @@ end
 function DATABASE:DeleteUnit( DCSUnitName )
   self:T("DeleteUnit "..tostring(DCSUnitName))
   self.UNITS[DCSUnitName] = nil
+end
+
+--- Deletes a UNIT from the DATABASE unless a unit with the same name was born since the deletion was scheduled.
+-- @param #DATABASE self
+-- @param #string UnitName Name of the unit.
+-- @param #number BirthCount Number of births of this unit name when the deletion was scheduled. Can be `nil`.
+function DATABASE:_DeleteUnitIfNotReborn( UnitName, BirthCount )
+  if self.UNITBIRTHS[UnitName] == BirthCount then
+    self:DeleteUnit( UnitName )
+  else
+    self:T( "Keeping reborn UNIT " .. tostring( UnitName ) )
+  end
 end
 
 --- Adds a Static based on the Static Name in the DATABASE.
@@ -536,23 +563,12 @@ do -- Zones and Pathlines
             Zone:SetColor({1, 0, 0}, 0.15)
             Zone:SetFillColor({1, 0, 0}, 0.15)
             
-            if objectData.colorString then 
-              -- eg colorString = 0xff0000ff
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetColor({r, g, b}, a)
+            -- Colors of the drawing, e.g. colorString = 0xff0000ff and fillColorString = 0xff00004b.
+            if objectData.colorString then
+              Zone:SetColor( _DrawingColor( objectData.colorString ) )
             end
-            if objectData.fillColorString then 
-              -- eg fillColorString = 0xff00004b
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetFillColor({r, g, b}, a)
+            if objectData.fillColorString then
+              Zone:SetFillColor( _DrawingColor( objectData.fillColorString ) )
             end
             
             -- Store in DB.
@@ -602,23 +618,12 @@ do -- Zones and Pathlines
             -- Set color.
             Zone:SetColor({1, 0, 0}, 0.15)
             
-           if objectData.colorString then 
-              -- eg colorString = 0xff0000ff
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetColor({r, g, b}, a)
+            -- Colors of the drawing, e.g. colorString = 0xff0000ff and fillColorString = 0xff00004b.
+            if objectData.colorString then
+              Zone:SetColor( _DrawingColor( objectData.colorString ) )
             end
-            if objectData.fillColorString then 
-              -- eg fillColorString = 0xff00004b
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetFillColor({r, g, b}, a)
+            if objectData.fillColorString then
+              Zone:SetFillColor( _DrawingColor( objectData.fillColorString ) )
             end
             
             -- Store in DB.
@@ -950,7 +955,11 @@ end
 function DATABASE:SetStatusGroup( GroupName, Status )
   self:F2( Status )
 
-  self.Templates.Groups[GroupName].Status = Status
+  if self.Templates.Groups[GroupName] then
+    self.Templates.Groups[GroupName].Status = Status
+  else
+    self:E( "ERROR: Group template does not exist for group " .. tostring( GroupName ) )
+  end
 end
 
 --- Get a status to a Group within the Database, this to check crossing events for example.
@@ -961,7 +970,7 @@ function DATABASE:GetStatusGroup( GroupName )
   self:F2( GroupName )
 
   if self.Templates.Groups[GroupName] then
-    return self.Templates.Groups[GroupName].Status
+    return self.Templates.Groups[GroupName].Status or ""
   else
     return ""
   end
@@ -1058,6 +1067,30 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
             Units     = UnitNames
           }
         )
+end
+
+--- Checks if a Link16 STN is used.
+-- @param #DATABASE self
+-- @param #number Octal The STN as octal number or string, e.g. 100 or "00100".
+-- @return #string Name of the unit using the STN or `nil` if the STN is free or invalid.
+function DATABASE:IsSTNUsed( Octal )
+  local stn = UTILS.OctalToDecimal( Octal )
+  if stn then
+    return self.STNS[stn]
+  end
+  return nil
+end
+
+--- Checks if a SADL TN is used.
+-- @param #DATABASE self
+-- @param #number Octal The SADL TN as octal number or string, e.g. 100 or "0100".
+-- @return #string Name of the unit using the SADL TN or `nil` if the TN is free or invalid.
+function DATABASE:IsSADLUsed( Octal )
+  local sadl = UTILS.OctalToDecimal( Octal )
+  if sadl then
+    return self.SADL[sadl]
+  end
+  return nil
 end
 
 --- Get next (consecutive) free STN as octal number.
@@ -1336,17 +1369,25 @@ end
 --- Get coalition ID from airbase name.
 -- @param #DATABASE self
 -- @param #string AirbaseName Name of the airbase.
--- @return #number Coalition ID.
+-- @return #number Coalition ID or `nil` if the airbase is not in the DATABASE.
 function DATABASE:GetCoalitionFromAirbase( AirbaseName )
-  return self.AIRBASES[AirbaseName]:GetCoalition()
+  local airbase = self.AIRBASES[AirbaseName]
+  if airbase then
+    return airbase:GetCoalition()
+  end
+  return nil
 end
 
 --- Get category from airbase name.
 -- @param #DATABASE self
 -- @param #string AirbaseName Name of the airbase.
--- @return #number Category.
+-- @return #number Category or `nil` if the airbase is not in the DATABASE.
 function DATABASE:GetCategoryFromAirbase( AirbaseName )
-  return self.AIRBASES[AirbaseName]:GetAirbaseCategory()
+  local airbase = self.AIRBASES[AirbaseName]
+  if airbase then
+    return airbase:GetAirbaseCategory()
+  end
+  return nil
 end
 
 
@@ -1592,6 +1633,9 @@ function DATABASE:_EventOnBirth( Event )
         self:AddUnit( Event.IniDCSUnitName )
         self:AddGroup( Event.IniDCSGroupName )
 
+        -- Count the birth so a pending delayed deletion of a unit with the same name is skipped.
+        self.UNITBIRTHS[Event.IniDCSUnitName] = ( self.UNITBIRTHS[Event.IniDCSUnitName] or 0 ) + 1
+
         -- A unit can also be an airbase (e.g. ships).
         local DCSAirbase = Airbase.getByName(Event.IniDCSUnitName)
         if DCSAirbase then
@@ -1699,10 +1743,9 @@ function DATABASE:_EventOnDeadOrCrash( Event )
         -- UNITS
         ---
 
-        -- Delete unit.
+        -- Delete unit after a short delay. Keep it if a unit with the same name is born in the meantime, e.g. by SPAWN:ReSpawn().
         if self.UNITS[Event.IniDCSUnitName] then
-          self:ScheduleOnce(1,self.DeleteUnit,self,Event.IniDCSUnitName)
-          --self:DeleteUnit(Event.IniDCSUnitName)
+          self:ScheduleOnce(1, self._DeleteUnitIfNotReborn, self, Event.IniDCSUnitName, self.UNITBIRTHS[Event.IniDCSUnitName])
         end
 
         -- Remove client players.
@@ -1965,30 +2008,6 @@ function DATABASE:ForEachClient( IteratorFunction, FinalizeFunction, ... )
 
   return self
 end
-
---- Handles the OnEventNewCargo event.
--- @param #DATABASE self
--- @param Core.Event#EVENTDATA EventData
-function DATABASE:OnEventNewCargo( EventData )
-  self:F2( { EventData } )
-
-  if EventData.Cargo then
-    self:AddCargo( EventData.Cargo )
-  end
-end
-
-
---- Handles the OnEventDeleteCargo.
--- @param #DATABASE self
--- @param Core.Event#EVENTDATA EventData
-function DATABASE:OnEventDeleteCargo( EventData )
-  self:F2( { EventData } )
-
-  if EventData.Cargo then
-    self:DeleteCargo( EventData.Cargo.Name )
-  end
-end
-
 
 --- Handles the OnEventNewZone event.
 -- @param #DATABASE self
@@ -2308,45 +2327,13 @@ end
   end
 
   --- Account the destroys.
+  -- A unit or static counts as destroyed by players if a player hit it before.
   -- @param #DATABASE self
   -- @param Core.Event#EVENTDATA Event
   function DATABASE:AccountDestroys( Event )
     self:F( { Event } )
 
-    local TargetUnit = nil
-    local TargetGroup = nil
-    local TargetUnitName = ""
-    local TargetGroupName = ""
-    local TargetPlayerName = ""
-    local TargetCoalition = nil
-    local TargetCategory = nil
-    local TargetType = nil
-    local TargetUnitCoalition = nil
-    local TargetUnitCategory = nil
-    local TargetUnitType = nil
-
-    if Event.IniDCSUnit then
-
-      TargetUnit = Event.IniUnit
-      TargetUnitName = Event.IniDCSUnitName
-      TargetGroup = Event.IniDCSGroup
-      TargetGroupName = Event.IniDCSGroupName
-      TargetPlayerName = Event.IniPlayerName
-
-      TargetCoalition = Event.IniCoalition
-      TargetCategory = Event.IniCategory
-      TargetType = Event.IniTypeName
-
-      TargetUnitType = TargetType
-
-      self:T( { TargetUnitName, TargetGroupName, TargetPlayerName, TargetCoalition, TargetCategory, TargetType } )
-    end
-
-    local Destroyed = false
-
-    -- What is the player destroying?
-    if self.HITS[Event.IniUnitName] then -- Was there a hit for this unit for this player before registered???
-      self.DESTROYS[Event.IniUnitName] = self.DESTROYS[Event.IniUnitName] or {}
+    if self.HITS[Event.IniUnitName] then
       self.DESTROYS[Event.IniUnitName] = true
     end
   end

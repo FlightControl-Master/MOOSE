@@ -814,9 +814,9 @@ function SPAWN:InitSTN(Octal)
     self:E("WARNING - STN "..tostring(Octal).." is not valid!")
     return self
   end
-  -- FIX: _DATABASE.STNS is keyed by octal, not by decimal num
-  if _DATABASE.STNS[tonumber(Octal)] ~= nil then
-    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.STNS[tonumber(Octal)]))
+  local UnitName = _DATABASE:IsSTNUsed(Octal)
+  if UnitName then
+    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(UnitName))
   end
   return self
 end
@@ -833,9 +833,9 @@ function SPAWN:InitSADL(Octal)
     self:E("WARNING - SADL "..tostring(Octal).." is not valid!")
     return self
   end
-  -- FIX: _DATABASE.SADL is keyed by octal, not by decimal num
-  if _DATABASE.SADL[tonumber(Octal)] ~= nil then
-    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.SADL[tonumber(Octal)]))
+  local UnitName = _DATABASE:IsSADLUsed(Octal)
+  if UnitName then
+    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(UnitName))
   end
   return self
 end
@@ -3737,8 +3737,7 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
           -- 5 digit octal with leading 0
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16
-            -- FIX: _DATABASE.STNS is keyed by octal, not by decimal
-            if _DATABASE.STNS[tonumber(octal)] ~= nil or UnitID > 1 then -- STN taken or next unit
+            if _DATABASE:IsSTNUsed(octal) or UnitID > 1 then -- STN taken or next unit
               octal = _DATABASE:GetNextSTN(octal,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16 = string.format("%05d",octal)
@@ -3761,9 +3760,9 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN
             -- We arrived here with self.SpawnInitSADL == nil; set it so GetNextSADL has a start value.
-            -- FIX: store the octal value (as InitSADL does), not the decimal one, and look up by octal.
+            -- Store the octal value as InitSADL does.
             self.SpawnInitSADL = tonumber(octal)
-            if  _DATABASE.SADL[tonumber(octal)] ~= nil or UnitID > 1 then -- SADL taken or next unit
+            if _DATABASE:IsSADLUsed(octal) or UnitID > 1 then -- SADL taken or next unit
               octal = _DATABASE:GetNextSADL(self.SpawnInitSADL,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN = string.format("%04d",octal)
