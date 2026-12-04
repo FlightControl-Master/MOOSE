@@ -1471,9 +1471,10 @@ function SPAWN:InitArray( SpawnAngle, SpawnWidth, SpawnDeltaX, SpawnDeltaY )
 
     self.SpawnGroups[SpawnGroupID].Group = _DATABASE:Spawn( self.SpawnGroups[SpawnGroupID].SpawnTemplate )
     if not self.SpawnGroups[SpawnGroupID].Group then
-      -- Without a group, a later spawn of this index must spawn the group instead of activating it.
+      -- Without a group, a later spawn of this index must spawn the group active instead of activating it.
       self:E( string.format( "ERROR: Spawning group %s of the array failed!", tostring( self.SpawnGroups[SpawnGroupID].SpawnTemplate.name ) ) )
       self.SpawnGroups[SpawnGroupID].Visible = false
+      self.SpawnGroups[SpawnGroupID].SpawnTemplate.lateActivation = self.LateActivated or false
     end
 
     SpawnX = SpawnXIndex * SpawnDeltaX
@@ -1937,11 +1938,9 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
         self:HandleEvent( EVENTS.EngineShutdown, self._OnEngineShutDown )
       end
 
-      self.SpawnGroups[self.SpawnIndex].Group = _DATABASE:Spawn( SpawnTemplate )
+      local SpawnGroup = _DATABASE:Spawn( SpawnTemplate ) -- Wrapper.Group#GROUP
 
-      local SpawnGroup = self.SpawnGroups[self.SpawnIndex].Group -- Wrapper.Group#GROUP
-
-      -- DCS did not spawn the group.
+      -- DCS did not spawn the group. Keep the group of a previous spawn of this index.
       if not SpawnGroup then
         self:E( string.format( "ERROR: Spawning group %s failed!", tostring( SpawnTemplate.name ) ) )
         -- Release the index if this attempt reserved it, so the failed attempt does not count for InitLimit().
@@ -1952,6 +1951,8 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
         end
         return nil
       end
+
+      self.SpawnGroups[self.SpawnIndex].Group = SpawnGroup
 
       -- TODO: Need to check if this function doesn't need to be scheduled, as the group may not be immediately there!
       if SpawnGroup then
@@ -2605,6 +2606,11 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
 
   -- Set take off type. Default is hot.
   local Takeoff = SPAWN.Takeoff.Cold
+
+  -- Prepare the spawn group again if a failed spawn released this index.
+  if not self.SpawnGroups[SpawnIndex] then
+    self:_InitializeSpawnGroups( SpawnIndex )
+  end
 
   -- Get group template.
   local SpawnTemplate = self.SpawnGroups[SpawnIndex].SpawnTemplate
