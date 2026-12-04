@@ -216,14 +216,23 @@ function DATABASE:DeleteUnit( DCSUnitName )
   self.UNITS[DCSUnitName] = nil
 end
 
+--- Checks if a unit was spawned again, i.e. a DCS unit with the same name but another object exists.
+-- @param #DATABASE self
+-- @param #string UnitName Name of the unit.
+-- @param #number ObjectID Object identifier `id_` of the old DCS unit.
+-- @return #boolean If `true`, another DCS unit with this name exists.
+function DATABASE:_IsUnitReplaced( UnitName, ObjectID )
+  local DCSUnit = Unit.getByName( UnitName )
+  return DCSUnit ~= nil and DCSUnit.id_ ~= ObjectID
+end
+
 --- Deletes a UNIT from the DATABASE unless another DCS unit with the same name exists.
 -- This keeps the UNIT of a unit that was spawned again with the same name, also if the event of the old unit arrives after the birth of the new one.
 -- @param #DATABASE self
 -- @param #string UnitName Name of the unit.
--- @param #table ObjectID Object identifier `id_` of the DCS unit that was removed.
+-- @param #number ObjectID Object identifier `id_` of the DCS unit that was removed.
 function DATABASE:_DeleteUnitIfGone( UnitName, ObjectID )
-  local DCSUnit = Unit.getByName( UnitName )
-  if DCSUnit and DCSUnit.id_ ~= ObjectID then
+  if self:_IsUnitReplaced( UnitName, ObjectID ) then
     self:T( "Keeping UNIT " .. tostring( UnitName ) .. " of a new DCS unit with the same name" )
   else
     self:DeleteUnit( UnitName )
@@ -991,6 +1000,14 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
   if not self.Templates.Groups[GroupTemplateName] then
     self.Templates.Groups[GroupTemplateName] = {}
     self.Templates.Groups[GroupTemplateName].Status = nil
+  else
+    -- Remove the unit templates of the replaced group template, unless another group template uses the unit name now.
+    for _, UnitName in pairs( self.Templates.Groups[GroupTemplateName].UnitNames or {} ) do
+      local UnitTemplate = self.Templates.Units[UnitName]
+      if UnitTemplate and UnitTemplate.GroupName == GroupTemplateName then
+        self.Templates.Units[UnitName] = nil
+      end
+    end
   end
 
   -- Delete the spans from the route, it is not needed and takes memory.
@@ -1058,6 +1075,9 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
 
     UnitNames[#UnitNames+1] = self.Templates.Units[UnitTemplate.name].UnitName
   end
+
+  -- Unit names of this group template, used to remove the unit templates when the group template is replaced.
+  self.Templates.Groups[GroupTemplateName].UnitNames = UnitNames
     
   -- Debug info.
   self:T( { Group     = self.Templates.Groups[GroupTemplateName].GroupName,
@@ -1612,8 +1632,15 @@ function DATABASE:_EventOnBirth( Event )
 
     if Event.IniObjectCategory == Object.Category.STATIC then
 
-      -- Add static object to DB.
-      self:AddStatic( Event.IniDCSUnitName )
+      local Static = self.STATICS[Event.IniDCSUnitName] --Wrapper.Static#STATIC
+      if Static then
+        -- A static spawned again with the same name keeps its STATIC object. Update the values cached from the old static.
+        Static.Life0 = Event.IniDCSUnit:getLife() or 1
+        Static._vec3 = Static:GetVec3()
+      else
+        -- Add static object to DB.
+        self:AddStatic( Event.IniDCSUnitName )
+      end
     
     elseif Event.IniObjectCategory == Object.Category.CARGO and string.match(Event.IniUnitName,".+|%d%d:%d%d|PKG%d+") then
 
@@ -1629,9 +1656,11 @@ function DATABASE:_EventOnBirth( Event )
 
       if Event.IniObjectCategory == Object.Category.UNIT then
 
-        -- Add unit and group to DB.
+        -- Add unit and group to DB. The group name is empty if the group of the unit could not be determined.
         self:AddUnit( Event.IniDCSUnitName )
-        self:AddGroup( Event.IniDCSGroupName )
+        if Event.IniDCSGroupName and Event.IniDCSGroupName ~= "" then
+          self:AddGroup( Event.IniDCSGroupName )
+        end
 
         -- A unit can also be an airbase (e.g. ships).
         local DCSAirbase = Airbase.getByName(Event.IniDCSUnitName)
@@ -1706,6 +1735,12 @@ function DATABASE:_EventOnDeadOrCrash( Event )
 
     local name=Event.IniDCSUnitName
 
+    -- A unit spawned again with the same name before this event arrived keeps its UNIT, client players and airbase.
+    local replaced = Event.IniObjectCategory == Object.Category.UNIT and self:_IsUnitReplaced( name, Event.IniDCSUnit.id_ )
+    if replaced then
+      self:T( "Event of a replaced UNIT " .. tostring( name ) )
+    end
+
     if Event.IniObjectCategory == 3 then
 
       ---
@@ -1748,7 +1783,7 @@ function DATABASE:_EventOnDeadOrCrash( Event )
         -- Remove client players.
         local client=self.CLIENTS[name] --Wrapper.Client#CLIENT
 
-        if client then
+        if client and not replaced then
           client:RemovePlayers()
         end
 
@@ -1757,7 +1792,7 @@ function DATABASE:_EventOnDeadOrCrash( Event )
 
     -- Add airbase if it was spawned later in the mission.
     local airbase=self.AIRBASES[Event.IniDCSUnitName] --Wrapper.Airbase#AIRBASE
-    if airbase and (airbase:IsHelipad() or airbase:IsShip()) then
+    if airbase and not replaced and (airbase:IsHelipad() or airbase:IsShip()) then
       self:DeleteAirbase(Event.IniDCSUnitName)
     end
 
