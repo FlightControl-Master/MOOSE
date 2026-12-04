@@ -141,8 +141,9 @@ end
 -- Note that these MESSAGE objects are not yet displayed on the display panel.
 -- You must use the functions @{#MESSAGE.ToClient} or @{#MESSAGE.ToCoalition} or @{#MESSAGE.ToAll} to send these Messages to the respective recipients.
 -- The display time is determined when the message is sent, from the display time of the message type in the @{Core.Settings}.
--- @{#MESSAGE.ToGroup} and @{#MESSAGE.ToUnit} use the settings of the player in the group or unit, if no settings are given.
--- The other To functions use the given settings, otherwise the default settings `_SETTINGS`.
+-- Explicit settings take precedence. Otherwise, @{#MESSAGE.ToGroup}, @{#MESSAGE.ToUnit} and @{#MESSAGE.ToClient}
+-- use the recipient's player settings when available. @{#MESSAGE.ToSet} and @{#MESSAGE.ToSetIf} apply the same
+-- rule to each recipient. Screen messages fall back to `_SETTINGS` when no applicable settings are available.
 -- A typed message has no category, so the text is displayed without a title.
 -- @param #MESSAGE self
 -- @param #string MessageText is the text of the Message. Other values, such as numbers, are converted to a string.
