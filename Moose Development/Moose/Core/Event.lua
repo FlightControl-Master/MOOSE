@@ -1620,8 +1620,10 @@ function EVENT:onEvent( Event )
 
       for _, Subscription in ipairs( Subscriptions ) do
 
-        -- Skip subscriptions that an earlier handler of this event removed, replaced or moved to another priority.
-        -- A subscription made again during this event is a new one and gets the next event.
+        -- Skip subscriptions that an earlier handler of this event removed or moved to another priority.
+        -- A subscription that is removed or moved and then made again during this event is a new one and gets the next event.
+        -- HandleEvent() for an existing subscription on the same priority keeps the subscription and only updates its callback,
+        -- which then already applies to this event.
         local EventClass = Subscription.EventClass
         local EventData = Subscription.EventData
         if Subscription.EventClasses[EventClass] == EventData then
