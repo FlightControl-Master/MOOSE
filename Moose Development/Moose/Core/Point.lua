@@ -996,9 +996,9 @@ do -- COORDINATE
 
   --- Set the velocity of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param #string Velocity Velocity in meters per second.
+  -- @param #number Velocity Velocity in meters per second. A numeric string is converted to a number.
   function COORDINATE:SetVelocity( Velocity )
-    self.Velocity = Velocity
+    self.Velocity = tonumber( Velocity ) or Velocity
   end
 
 
@@ -3088,7 +3088,7 @@ do -- COORDINATE
   -- @param #number Month The month.
   -- @param #number Year The year.
   -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunrise time, e.g. "05:41".
+  -- @return #string Sunrise time, e.g. "05:41". "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunriseAtDate(Day, Month, Year, InSeconds)
 
     -- Day of the year.
@@ -3100,7 +3100,8 @@ do -- COORDINATE
 
     local sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, true, Tdiff)
 
-    if InSeconds then
+    -- "N/R" or "N/S" in polar night or day.
+    if InSeconds or type(sunrise) == "string" then
       return sunrise
     else
       return UTILS.SecondsToClock(sunrise, true)
@@ -3112,7 +3113,7 @@ do -- COORDINATE
   -- @param #COORDINATE self
   -- @param #number DayOfYear The day of the year.
   -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunrise time, e.g. "05:41".
+  -- @return #string Sunrise time, e.g. "05:41". "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunriseAtDayOfYear(DayOfYear, InSeconds)
 
     local Latitude, Longitude=self:GetLLDDM()
@@ -3121,7 +3122,8 @@ do -- COORDINATE
 
     local sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, true, Tdiff)
 
-    if InSeconds then
+    -- "N/R" or "N/S" in polar night or day.
+    if InSeconds or type(sunrise) == "string" then
       return sunrise
     else
       return UTILS.SecondsToClock(sunrise, true)
@@ -3272,7 +3274,7 @@ do -- COORDINATE
   -- @param #number Month The month.
   -- @param #number Year The year.
   -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunset time, e.g. "20:41".
+  -- @return #string Sunset time, e.g. "20:41". "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunsetAtDate(Day, Month, Year, InSeconds)
 
     -- Day of the year.
@@ -3284,7 +3286,8 @@ do -- COORDINATE
 
     local sunset=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, false, Tdiff)
 
-    if InSeconds then
+    -- "N/R" or "N/S" in polar night or day.
+    if InSeconds or type(sunset) == "string" then
       return sunset
     else
       return UTILS.SecondsToClock(sunset, true)
