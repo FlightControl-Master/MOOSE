@@ -239,7 +239,7 @@ do -- SETTINGS
   function SETTINGS:Set( PlayerName )
 
     if PlayerName == nil then
-      local self = BASE:Inherit( self, BASE:New() ) -- #SETTINGS
+      local self = BASE:Inherit( SETTINGS, BASE:New() ) -- #SETTINGS
       self:SetMetric() -- Defaults
       self:SetA2G_BR() -- Defaults
       self:SetA2A_BRAA() -- Defaults
@@ -256,7 +256,8 @@ do -- SETTINGS
     else
       local Settings = _DATABASE:GetPlayerSettings( PlayerName )
       if not Settings then
-        Settings = BASE:Inherit( self, BASE:New() ) -- #SETTINGS
+        -- Create the player settings from the class, so that unset values fall back to the current default settings.
+        Settings = BASE:Inherit( SETTINGS, BASE:New() ) -- #SETTINGS
         _DATABASE:SetPlayerSettings( PlayerName, Settings )
       end
       return Settings

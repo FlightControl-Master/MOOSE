@@ -204,7 +204,7 @@ end
 -- If the settings define no display time for the type, the display time of @{#MESSAGE.Type.Information} is used.
 -- @param #MESSAGE self
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings that define the display time of a typed message. Default `_SETTINGS`.
--- @return #string Text including the category, or `nil` if the message is not displayed because its display time is 0 seconds.
+-- @return #string Text including the category, or `nil` if the message is not displayed because its display time is 0 seconds or no display time is defined.
 function MESSAGE:_GetDisplayText( Settings )
 
   if self.MessageType then
@@ -212,6 +212,11 @@ function MESSAGE:_GetDisplayText( Settings )
     -- A type without a display time in the settings is shown like an information message.
     self.MessageDuration = Settings:GetMessageTime( self.MessageType ) or Settings:GetMessageTime( MESSAGE.Type.Information )
     self.MessageCategory = ""
+  end
+
+  if self.MessageDuration == nil then
+    self:E( string.format( "MESSAGE: No display time defined for message type %s. Message not shown.", tostring( self.MessageType ) ) )
+    return nil
   end
 
   if self.MessageDuration == 0 then
