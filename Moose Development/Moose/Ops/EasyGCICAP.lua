@@ -21,7 +21,7 @@
 -- 
 -------------------------------------------------------------------------
 -- Date: September 2023
--- Last Update: June 2026
+-- Last Update: December 2026
 -------------------------------------------------------------------------
 --
 --- **Ops** - Easy GCI & CAP Manager
@@ -288,7 +288,7 @@ EASYGCICAP = {
 
 --- EASYGCICAP class version.
 -- @field #string version
-EASYGCICAP.version="0.1.39"
+EASYGCICAP.version="0.1.40"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 
@@ -305,20 +305,25 @@ EASYGCICAP.version="0.1.39"
 -- @param #EASYGCICAP self
 -- @param #string Alias A Name for this GCICAP
 -- @param #string AirbaseName Name of the Home Airbase
--- @param #string Coalition Coalition, e.g. "blue" or "red"
+-- @param #string Coalition Coalition, e.g. "blue" or "red". Can also be handed as number, e.g. coalition.side.RED. Defaults to "blue".
 -- @param #string EWRName (Partial) group name of the EWR system of the coalition, e.g. "Red EWR", can be handed in as table of names, e.g.{"EWR","Radar","SAM"}
+-- @param #boolean NoStart (Internal) Used by derived classes like EASYA2G: do not schedule the start of this (parent) instance.
+-- The parent stays a separate object after BASE:Inherit(), its scheduled Start would run a second, hidden EASYGCICAP.
 -- @return #EASYGCICAP self
-function EASYGCICAP:New(Alias, AirbaseName, Coalition, EWRName)
+function EASYGCICAP:New(Alias, AirbaseName, Coalition, EWRName, NoStart)
   -- Inherit everything from FSM class.
   local self=BASE:Inherit(self, FSM:New()) -- #EASYGCICAP
-  
+
   -- defaults
-  self.alias = Alias or AirbaseName.." CAP Wing"
-      
+  self.alias = Alias or tostring(AirbaseName).." CAP Wing"
+
   -- Set some string id for output to DCS.log file.
   self.lid=string.format("EASYGCICAP %s | ", self.alias)
-  
-  self.coalitionname = string.lower(Coalition) or "blue"
+
+  if type(Coalition) == "number" then
+    Coalition = Coalition == coalition.side.RED and "red" or "blue"
+  end
+  self.coalitionname = string.lower(Coalition or "blue")
   self.coalition = self.coalitionname == "blue" and coalition.side.BLUE or coalition.side.RED
   self.wings = {}
   if type(EWRName) == "string" then EWRName = {EWRName} end
@@ -361,10 +366,15 @@ function EASYGCICAP:New(Alias, AirbaseName, Coalition, EWRName)
   self:AddTransition("Running", "Stop",   "Stopped")
   self:AddTransition("*",       "Status", "*")  
   
+  if NoStart == true then
+    -- derived class sets up and starts itself
+    return self
+  end
+
   self:AddAirwing(self.airbasename,self.alias,self.CapZoneName)
-  
+
   self:I(self.lid.."Created new instance (v"..self.version..")")
-  
+
   self:__Start(math.random(6,12))
   
   --- On Before "Start" event.
@@ -658,7 +668,7 @@ end
 -- @return #EASYGCICAP self
 function EASYGCICAP:SetDefaultNumberAlert5Standby(Airframes)
   self:T(self.lid.."SetDefaultNumberAlert5Standby")
-  self.noalert5 = math.abs(Airframes) or 2
+  self.noalert5 = math.abs(Airframes or 2)
   return self
 end
 
@@ -698,7 +708,7 @@ end
 -- @param #EASYGCICAP self
 -- @return #EASYGCICAP self
 function EASYGCICAP:SetDefaultDespawnAfterHolding()
-  self:T(self.lid.."SetDefaultDespawnAfterLanding")
+  self:T(self.lid.."SetDefaultDespawnAfterHolding")
   self.DespawnAfterLanding = false
   self.DespawnAfterHolding = true
   return self
@@ -767,15 +777,12 @@ end
 function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   self:T(self.lid.."_AddAirwing "..Airbasename)
   
-    -- Gather Some Stats
-  local function counttable(tbl)
-    local count = 0
-    for _,_data in pairs(tbl) do
-      count = count + 1
-    end
-    return count
+  -- Count the patrol points that belong to THIS wing. If an AIRWING is told to fly CAP/Tanker/AWACS/Recon but has no patrol points,
+  -- it creates random ones around its airbase - so a wing must only get the numbers for its own points.
+  local function countpoints(tbl)
+    return self:_CountPoints(tbl,Airbasename)
   end
-  
+
   local CapFormation = self.CapFormation
   local DespawnAfterLanding = self.DespawnAfterLanding
   local DespawnAfterHolding = self.DespawnAfterHolding
@@ -796,8 +803,9 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   CAP_Wing:SetRespawnAfterDestroyed()
   
   --- #DONE avoid wings with no CAP points starting CAP anyhow; AirWing uses this to start CAP and creates points when there are none.
-  local nCapPoints = counttable(self.ManagedCP)
-  if nCapPoints >0 then
+  -- Note: EASYA2G uses ManagedCP for its A2G holding points - these are no CAP points.
+  local nCapPoints = countpoints(self.ManagedCP)
+  if nCapPoints >0 and self.ClassName == "EASYGCICAP" then
     CAP_Wing:SetNumberCAP(nCapPoints,self.capgrouping)
   end
   CAP_Wing:SetCapCloseRaceTrack(true)
@@ -813,14 +821,11 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   if CapFormation then
     CAP_Wing:SetCAPFormation(CapFormation)
   end
-  if #self.ManagedTK > 0 then
-    CAP_Wing:SetNumberTankerBoom(1)
-    CAP_Wing:SetNumberTankerProbe(1)
-  end
-  if #self.ManagedEWR > 0 then
+  -- Tanker numbers (boom/probe) are set per tanker squadron in _AddTankerSquadron(), depending on its refueling system.
+  if countpoints(self.ManagedEWR) > 0 then
     CAP_Wing:SetNumberAWACS(1)
   end
-  if #self.ManagedREC > 0 then
+  if countpoints(self.ManagedREC) > 0 then
     CAP_Wing:SetNumberRecon(1)
   end
 
@@ -941,7 +946,7 @@ end
 -- @param #number LegLength (Optional) Defaults to 15 NM.
 -- @return #EASYGCICAP self
 function EASYGCICAP:AddPatrolPointRecon(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
-  self:T(self.lid.."AddPatrolPointRecon "..Coordinate:ToStringLLDDM())
+  self:T(self.lid.."AddPatrolPointRecon")
   local EntryCAP = {} -- #EASYGCICAP.CapPoint
   EntryCAP.AirbaseName = AirbaseName
   EntryCAP.Coordinate = Coordinate
@@ -951,7 +956,7 @@ function EASYGCICAP:AddPatrolPointRecon(AirbaseName,Coordinate,Altitude,Speed,He
   EntryCAP.LegLength = LegLength or 15
   self.ManagedREC[#self.ManagedREC+1] = EntryCAP
   if self.debug then
-    local mark = MARKER:New(Coordinate,self.lid.."Patrol Point Recon"):ToAll()
+    local mark = MARKER:New(self:_GetPointCoordinate(Coordinate),self.lid.."Patrol Point Recon"):ToAll()
   end
   return self
 end
@@ -966,7 +971,7 @@ end
 -- @param #number LegLength (Optional) Defaults to 15 NM.
 -- @return #EASYGCICAP self
 function EASYGCICAP:AddPatrolPointTanker(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
-  self:T(self.lid.."AddPatrolPointTanker "..Coordinate:ToStringLLDDM())
+  self:T(self.lid.."AddPatrolPointTanker")
   local EntryCAP = {} -- #EASYGCICAP.CapPoint
   EntryCAP.AirbaseName = AirbaseName
   EntryCAP.Coordinate = Coordinate
@@ -976,7 +981,7 @@ function EASYGCICAP:AddPatrolPointTanker(AirbaseName,Coordinate,Altitude,Speed,H
   EntryCAP.LegLength = LegLength or 15
   self.ManagedTK[#self.ManagedTK+1] = EntryCAP
   if self.debug then
-    local mark = MARKER:New(Coordinate,self.lid.."Patrol Point Tanker"):ToAll()
+    local mark = MARKER:New(self:_GetPointCoordinate(Coordinate),self.lid.."Patrol Point Tanker"):ToAll()
   end
   return self
 end
@@ -991,7 +996,7 @@ end
 -- @param #number LegLength (Optional) Defaults to 15 NM.
 -- @return #EASYGCICAP self
 function EASYGCICAP:AddPatrolPointAwacs(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
-  self:T(self.lid.."AddPatrolPointAwacs "..Coordinate:ToStringLLDDM())
+  self:T(self.lid.."AddPatrolPointAwacs")
   local EntryCAP = {} -- #EASYGCICAP.CapPoint
   EntryCAP.AirbaseName = AirbaseName
   EntryCAP.Coordinate = Coordinate
@@ -1001,9 +1006,20 @@ function EASYGCICAP:AddPatrolPointAwacs(AirbaseName,Coordinate,Altitude,Speed,He
   EntryCAP.LegLength = LegLength or 15
   self.ManagedEWR[#self.ManagedEWR+1] = EntryCAP
   if self.debug then
-    local mark = MARKER:New(Coordinate,self.lid.."Patrol Point AWACS"):ToAll()
+    local mark = MARKER:New(self:_GetPointCoordinate(Coordinate),self.lid.."Patrol Point AWACS"):ToAll()
   end
   return self
+end
+
+--- (Internal) Get the coordinate of a patrol point that can be handed as COORDINATE or ZONE.
+-- @param #EASYGCICAP self
+-- @param Core.Point#COORDINATE Coordinate Coordinate or Core.Zone#ZONE_BASE object.
+-- @return Core.Point#COORDINATE Coordinate
+function EASYGCICAP:_GetPointCoordinate(Coordinate)
+  if Coordinate and Coordinate.IsInstanceOf and Coordinate:IsInstanceOf("ZONE_BASE") then
+    return Coordinate:GetCoordinate()
+  end
+  return Coordinate
 end
 
 --- (Internal) Set actual Tanker Points from the list
@@ -1013,18 +1029,10 @@ function EASYGCICAP:_SetTankerPatrolPoints()
   self:T(self.lid.."_SetTankerPatrolPoints")
   for _,_data in pairs(self.ManagedTK) do
     local data = _data --#EASYGCICAP.CapPoint
-    self:T("Airbasename = "..data.AirbaseName)
-    if not self.wings[data.AirbaseName] then
-      MESSAGE:New(self.lid.."You are trying to create a TANKER point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-      return
+    local Wing = self:_GetWingForPoint(data,"TANKER point") -- Ops.Airwing#AIRWING
+    if Wing then
+      Wing:AddPatrolPointTANKER(data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
     end
-    local Wing = self.wings[data.AirbaseName][1] -- Ops.Airwing#AIRWING
-    local Coordinate = data.Coordinate
-    local Altitude = data.Altitude
-    local Speed = data.Speed 
-    local Heading = data.Heading
-    local LegLength = data.LegLength
-    Wing:AddPatrolPointTANKER(Coordinate,Altitude,Speed,Heading,LegLength)
   end
   
   return self
@@ -1037,18 +1045,10 @@ function EASYGCICAP:_SetAwacsPatrolPoints()
   self:T(self.lid.."_SetAwacsPatrolPoints")
   for _,_data in pairs(self.ManagedEWR) do
     local data = _data --#EASYGCICAP.CapPoint
-    self:T("Airbasename = "..data.AirbaseName)
-    if not self.wings[data.AirbaseName] then
-      MESSAGE:New(self.lid.."You are trying to create an AWACS point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-      return
+    local Wing = self:_GetWingForPoint(data,"AWACS point") -- Ops.Airwing#AIRWING
+    if Wing then
+      Wing:AddPatrolPointAWACS(data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
     end
-    local Wing = self.wings[data.AirbaseName][1] -- Ops.Airwing#AIRWING
-    local Coordinate = data.Coordinate
-    local Altitude = data.Altitude
-    local Speed = data.Speed 
-    local Heading = data.Heading
-    local LegLength = data.LegLength
-    Wing:AddPatrolPointAWACS(Coordinate,Altitude,Speed,Heading,LegLength)
   end
   
   return self
@@ -1061,22 +1061,10 @@ function EASYGCICAP:_SetCAPPatrolPoints()
   self:T(self.lid.."_SetCAPPatrolPoints")
   for _,_data in pairs(self.ManagedCP) do
     local data = _data --#EASYGCICAP.CapPoint
-    self:T("Airbasename = "..data.AirbaseName)
-    if not self.wings[data.AirbaseName] then
-      MESSAGE:New(self.lid.."You are trying to create a CAP point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-      return
-    end
-    local Wing = self.wings[data.AirbaseName][1] -- Ops.AirWing#AIRWING
-    local Coordinate = data.Coordinate
-    local Altitude = data.Altitude
-    local Speed = data.Speed 
-    local Heading = data.Heading
-    local LegLength = data.LegLength
-    local Zone = _data.Zone
-    if Zone then
-        Wing:AddPatrolPointCAP(Zone,Altitude,Speed,Heading,LegLength)
-    else
-        Wing:AddPatrolPointCAP(Coordinate,Altitude,Speed,Heading,LegLength)
+    local Wing = self:_GetWingForPoint(data,"CAP point") -- Ops.AirWing#AIRWING
+    if Wing then
+      -- hand over the zone if we have one, so the point can move with it
+      Wing:AddPatrolPointCAP(data.Zone or data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
     end
   end
   
@@ -1090,21 +1078,44 @@ function EASYGCICAP:_SetReconPatrolPoints()
   self:T(self.lid.."_SetReconPatrolPoints")
   for _,_data in pairs(self.ManagedREC) do
     local data = _data --#EASYGCICAP.CapPoint
-    self:T("Airbasename = "..data.AirbaseName)
-    if not self.wings[data.AirbaseName] then
-      MESSAGE:New(self.lid.."You are trying to create a RECON point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-      return
+    local Wing = self:_GetWingForPoint(data,"RECON point") -- Ops.Airwing#AIRWING
+    if Wing then
+      Wing:AddPatrolPointRecon(data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
     end
-    local Wing = self.wings[data.AirbaseName][1] -- Ops.Airwing#AIRWING
-    local Coordinate = data.Coordinate
-    local Altitude = data.Altitude
-    local Speed = data.Speed 
-    local Heading = data.Heading
-    local LegLength = data.LegLength
-    Wing:AddPatrolPointRecon(Coordinate,Altitude,Speed,Heading,LegLength)
   end
-  
+
   return self
+end
+
+--- (Internal) Count the patrol points of a list that belong to the wing on a given airbase.
+-- @param #EASYGCICAP self
+-- @param #table List List of #EASYGCICAP.CapPoint entries, e.g. self.ManagedTK.
+-- @param #string Airbasename Name of the wing's airbase.
+-- @return #number Count
+function EASYGCICAP:_CountPoints(List,Airbasename)
+  local count = 0
+  for _,_data in pairs(List or {}) do
+    if _data.AirbaseName == Airbasename then
+      count = count + 1
+    end
+  end
+  return count
+end
+
+--- (Internal) Get the AIRWING a patrol point or squadron belongs to. Logs an error if there is no wing for its airbase.
+-- Points/squadrons without a wing are skipped, the others are still processed.
+-- @param #EASYGCICAP self
+-- @param #table data Patrol point or squadron data with field AirbaseName.
+-- @param #string Type Type for the error message, e.g. "CAP".
+-- @return Ops.AirWing#AIRWING Wing or nil.
+function EASYGCICAP:_GetWingForPoint(data,Type)
+  local name = data and data.AirbaseName
+  self:T("Airbasename = "..tostring(name))
+  if name and self.wings[name] then
+    return self.wings[name][1]
+  end
+  MESSAGE:New(self.lid..string.format("You are trying to create a %s for which there is no wing! Airbase: %s",tostring(Type),tostring(name)),30,"CHECK"):ToAllIf(self.debug):ToLog()
+  return nil
 end
 
 --- (Internal) Create actual Squadrons from the list
@@ -1124,7 +1135,9 @@ function EASYGCICAP:_CreateSquads()
     local Frequeny = squad.Frequency
     local Modulation = squad.Modulation
     local TACAN = squad.TACAN
-    if squad.Tanker then
+    if not self:_GetWingForPoint(squad,"squadron "..tostring(SquadName)) then
+      -- no wing for this airbase, skip the squadron (error logged)
+    elseif squad.Tanker then
       self:_AddTankerSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Skill,Modex,Livery,Frequeny,Modulation,TACAN)
     elseif squad.AWACS then
       self:_AddAWACSSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Skill,Modex,Livery,Frequeny,Modulation)
@@ -1217,7 +1230,7 @@ function EASYGCICAP:AddTankerSquadron(TemplateName, SquadName, AirbaseName, AirF
   EntrySQ.Modex = Modex or 602
   EntrySQ.Livery = Livery
   EntrySQ.Frequency = Frequency
-  EntrySQ.Modulation = Livery
+  EntrySQ.Modulation = Modulation
   EntrySQ.TACAN = TACAN
   EntrySQ.Tanker = true
   
@@ -1250,7 +1263,7 @@ function EASYGCICAP:AddAWACSSquadron(TemplateName, SquadName, AirbaseName, AirFr
   EntrySQ.Modex = Modex or 702
   EntrySQ.Livery = Livery
   EntrySQ.Frequency = Frequency
-  EntrySQ.Modulation = Livery
+  EntrySQ.Modulation = Modulation
   EntrySQ.AWACS = true
   
   self.ManagedSQ[SquadName] = EntrySQ
@@ -1354,10 +1367,25 @@ function EASYGCICAP:_AddTankerSquadron(TemplateName, SquadName, AirbaseName, Air
   end
   
   local wing = self.wings[AirbaseName][1] -- Ops.Airwing#AIRWING
-  
+
   wing:AddSquadron(Squadron_One)
   wing:NewPayload(TemplateName,-1,{AUFTRAG.Type.TANKER},75)
-  
+
+  -- Only ask the wing for the tanker type this squadron can fly. Asking for both boom AND probe left the mission
+  -- for the other type waiting forever if the wing has only one type.
+  if self:_CountPoints(self.ManagedTK,AirbaseName) > 0 then
+    local system = Squadron_One.tankerSystem
+    if system == Unit.RefuelingSystem.BOOM_AND_RECEPTACLE then
+      wing:SetNumberTankerBoom(1)
+    elseif system == Unit.RefuelingSystem.PROBE_AND_DROGUE then
+      wing:SetNumberTankerProbe(1)
+    else
+      self:E(self.lid..string.format("Could not determine the refueling system of tanker template %s - requesting boom and probe tanker!",tostring(TemplateName)))
+      wing:SetNumberTankerBoom(1)
+      wing:SetNumberTankerProbe(1)
+    end
+  end
+
   return self
 end
 
@@ -1483,10 +1511,9 @@ end
 -- @return #boolean assigned
 -- @return #number leftover
 function EASYGCICAP:_TryAssignIntercept(ReadyFlightGroups,InterceptAuftrag,Group,WingSize)
-  self:T("_TryAssignIntercept for size "..WingSize or 1)
+  self:T("_TryAssignIntercept for size "..tostring(WingSize or 1))
   local assigned = false
   local wingsize = WingSize or 1
-  local mindist = 0
   local disttable = {}
   if Group and Group:IsAlive() then
     local gcoord = Group:GetCoordinate() or COORDINATE:New(0,0,0)
@@ -1494,10 +1521,11 @@ function EASYGCICAP:_TryAssignIntercept(ReadyFlightGroups,InterceptAuftrag,Group
     for _name,_FG in pairs(ReadyFlightGroups or {}) do
       local FG = _FG -- Ops.FlightGroup#FLIGHTGROUP
       local fcoord = FG:GetCoordinate()
-      local dist = math.floor(UTILS.Round(fcoord:Get2DDistance(gcoord)/1000,1))
-      self:T(self.lid..string.format("FG %s Distance %dkm",_name,dist))
-      disttable[#disttable+1] = { FG=FG, dist=dist}
-      if dist>mindist then mindist=dist end
+      if fcoord then
+        local dist = math.floor(UTILS.Round(fcoord:Get2DDistance(gcoord)/1000,1))
+        self:T(self.lid..string.format("FG %s Distance %dkm",_name,dist))
+        disttable[#disttable+1] = { FG=FG, dist=dist, name=_name}
+      end
     end
     
     local function sortDistance(a, b)
@@ -1507,16 +1535,22 @@ function EASYGCICAP:_TryAssignIntercept(ReadyFlightGroups,InterceptAuftrag,Group
     table.sort(disttable, sortDistance)
     
     for _,_entry in ipairs(disttable) do
+      if wingsize <= 0 then
+        assigned = true
+        break
+      end
       local FG = _entry.FG -- Ops.FlightGroup#FLIGHTGROUP
       FG:AddMission(InterceptAuftrag)
       local cm = FG:GetMissionCurrent()
       if cm then cm:Cancel() end
+      -- this group is busy now - do not hand it the next intercept before the ready list is rebuilt
+      if ReadyFlightGroups then ReadyFlightGroups[_entry.name] = nil end
       wingsize = wingsize - 1
       self:T(self.lid..string.format("Assigned to FG %s Distance %dkm",FG:GetName(),_entry.dist))
-      if wingsize == 0 then 
-        assigned = true
-        break 
-      end
+    end
+    if wingsize <= 0 then
+      assigned = true
+      wingsize = 0
     end
   end
   
@@ -1547,6 +1581,7 @@ function EASYGCICAP:_AssignIntercept(Cluster)
   if Cluster.ctype ~= INTEL.Ctype.AIRCRAFT then return end
   -- Threatlevel 0..10
   local contact = self.Intel:GetHighestThreatContact(Cluster)
+  if not (contact and contact.group) then return end
   local name = contact.groupname --#string
   local threat = contact.threatlevel --#number
   local position = self.Intel:CalcClusterFuturePosition(Cluster,300)
@@ -1555,15 +1590,15 @@ function EASYGCICAP:_AssignIntercept(Cluster)
   local targetairwing = nil -- Ops.Airwing#AIRWING
   local targetawname = "" -- #string
   local clustersize = self.Intel:ClusterCountUnits(Cluster) or 1
-  local wingsize = math.abs(overhead * (clustersize+1))
+  -- whole number of planes - a fraction (e.g. 0.75*2=1.5) never counted down to exactly 0 in _TryAssignIntercept,
+  -- so all ready flights got assigned to one intruder
+  local wingsize = math.ceil(math.abs(overhead * (clustersize+1)))
   if wingsize > maxsize then wingsize = maxsize end
   -- existing mission, and if so - done?
-  local retrymission = true
-  if Cluster.mission and (not Cluster.mission:IsOver()) then 
-    retrymission = false
-  end
+  local retrymission = self:_ClusterNeedsMission(Cluster,contact)
   if (retrymission) and (wingsize >= 1) then
-   MESSAGE:New(string.format("**** %s Interceptors need wingsize %d", UTILS.GetCoalitionName(self.coalition), wingsize),15,"CAPGCI"):ToAllIf(self.debug):ToLog()
+   -- this is called every status cycle for known clusters, so log only in debug mode
+   MESSAGE:New(string.format("**** %s Interceptors need wingsize %d", UTILS.GetCoalitionName(self.coalition), wingsize),15,"CAPGCI"):ToAllIf(self.debug):ToLogIf(self.debug)
     for _,_data in pairs (wings) do
       local airwing = _data[1] -- Ops.Airwing#AIRWING
       local zone = _data[2] -- Core.Zone#ZONE
@@ -1592,22 +1627,25 @@ function EASYGCICAP:_AssignIntercept(Cluster)
             -- refresh coordinate in case we have a (moving) zone
             zonecoord = data.Zone:GetCoordinate()
       end
-      local airwing = wings[name][1]
-      local coa = AIRBASE:FindByName(name):GetCoalition()
-      local samecoalitionab = coa == self.coalition and true or false
-      local distance = position:DistanceFromPointVec2(zonecoord)
-      local airframes = airwing:CountAssets(true)
-      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
-        bestdistance = distance
-        targetairwing = airwing -- Ops.Airwing#AIRWING
-        targetawname = name
+      -- skip points whose wing could not be created
+      if wings[name] then
+        local airwing = wings[name][1]
+        local coa = AIRBASE:FindByName(name):GetCoalition()
+        local samecoalitionab = coa == self.coalition and true or false
+        local distance = position:DistanceFromPointVec2(zonecoord)
+        local airframes = airwing:CountAssets(true)
+        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+          bestdistance = distance
+          targetairwing = airwing -- Ops.Airwing#AIRWING
+          targetawname = name
+        end
       end
     end
     local text = string.format("Closest Airwing is %s", targetawname)
-    local m = MESSAGE:New(text,10,"CAPGCI"):ToAllIf(self.debug):ToLog()
+    local m = MESSAGE:New(text,10,"CAPGCI"):ToAllIf(self.debug):ToLogIf(self.debug)
     -- Do we have a matching airwing?
     if targetairwing then
-      local AssetCount = targetairwing:CountAssetsOnMission(MissionTypes,Cohort)
+      local AssetCount = targetairwing:CountAssetsOnMission()
       local missioncount = self:_CountAliveAuftrags()
       -- Enough airframes on mission already?
       self:T(self.lid.." Assets on Mission "..AssetCount)
@@ -1660,11 +1698,54 @@ function EASYGCICAP:_AssignIntercept(Cluster)
           targetairwing:AddMission(InterceptAuftrag)
         end
         Cluster.mission = InterceptAuftrag
+        Cluster.missiongroupname = name
       end
     else
-      MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"CAPGCI"):ToAllIf(self.debug):ToLog()
+      MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"CAPGCI"):ToAllIf(self.debug):ToLogIf(self.debug)
     end
    end
+end
+
+--- (Internal) Check if an INTEL cluster needs a (new) mission. Clusters are checked when they appear and then every status cycle, so
+-- an intruder that could not be served (mission limit, no airframes) or whose mission failed gets another try.
+-- @param #EASYGCICAP self
+-- @param Ops.Intel#INTEL.Cluster Cluster The cluster.
+-- @param Ops.Intel#INTEL.Contact Contact The highest threat contact of the cluster, i.e. the target of a new mission.
+-- @return #boolean NeedsMission
+function EASYGCICAP:_ClusterNeedsMission(Cluster,Contact)
+  local mission = Cluster.mission -- Ops.Auftrag#AUFTRAG
+  -- never had one
+  if mission == nil then return true end
+  -- still running
+  if not mission:IsOver() then return false end
+  -- success against the same target - target dead or left for a no-go zone
+  if mission:IsSuccess() and Cluster.missiongroupname == Contact.groupname then return false end
+  -- failed/cancelled (or a new highest threat in the cluster): only retry while the target is alive and not in a no-go zone (unless that is a conflict zone)
+  local group = Contact.group -- Wrapper.Group#GROUP
+  if not (group and group:IsAlive()) then return false end
+  local coord = group:GetCoordinate()
+  if coord and self.NoGoZoneSet:Count() > 0 and self.NoGoZoneSet:IsCoordinateInZone(coord) then
+    if not (self.ConflictZoneSet:Count() > 0 and self.ConflictZoneSet:IsCoordinateInZone(coord)) then
+      return false
+    end
+  end
+  return true
+end
+
+--- (Internal) Re-check all known INTEL clusters for missing missions.
+-- @param #EASYGCICAP self
+-- @return #EASYGCICAP self
+function EASYGCICAP:_CheckClusters()
+  if self.Intel and self.Intel.Clusters then
+    for _,_cluster in pairs(self.Intel.Clusters) do
+      if self.ClassName == "EASYA2G" then
+        self:_AssignMission(_cluster)
+      else
+        self:_AssignIntercept(_cluster)
+      end
+    end
+  end
+  return self
 end
 
 --- (Internal) Start detection.
@@ -1786,9 +1867,11 @@ function EASYGCICAP:onafterStatus(From,Event,To)
   local reconmission = 0
   local awacsmission = 0
   local tankermission = 0
+  -- update ready groups - rebuilt for ALL wings, so reset once before the loop
+  self.ReadyFlightGroups = {}
   for _,_wing in pairs(self.wings) do
-    local count = _wing[1]:CountAssetsOnMission(MissionTypes,Cohort)
-    local count2 = _wing[1]:CountAssets(true,MissionTypes,Attributes)
+    local count = _wing[1]:CountAssetsOnMission()
+    local count2 = _wing[1]:CountAssets(true)
     capmission = capmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.GCICAP,AUFTRAG.Type.PATROLRACETRACK})
     interceptmission = interceptmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.INTERCEPT})
     reconmission = reconmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.RECON})
@@ -1797,16 +1880,14 @@ function EASYGCICAP:onafterStatus(From,Event,To)
     assets = assets + count
     instock = instock + count2
     local assetsonmission = _wing[1]:GetAssetsOnMission({AUFTRAG.Type.ALERT5, AUFTRAG.Type.GCICAP,AUFTRAG.Type.PATROLRACETRACK})
-    -- update ready groups
-    self.ReadyFlightGroups = nil
-    self.ReadyFlightGroups = {}
     for _,_asset in pairs(assetsonmission or {}) do
       local asset = _asset -- Functional.Warehouse#WAREHOUSE.Assetitem
       local FG = asset.flightgroup -- Ops.FlightGroup#FLIGHTGROUP
       if FG then
         local name = FG:GetName()
         local engage = FG:IsEngaging()
-        local hasmissiles = FG:IsOutOfMissiles() == nil and true or false
+        -- outofMissiles is nil until the first ammo check, then true/false - after a rearm it is false (= has missiles)
+        local hasmissiles = not FG:IsOutOfMissiles()
         local isalert5 = (FG:GetMissionCurrent() ~= nil and FG:GetMissionCurrent().type == AUFTRAG.Type.ALERT5) and true or false 
         local ready = hasmissiles and FG:IsFuelGood() and (FG:IsAirborne() or isalert5)
         --self:T(string.format("Flightgroup %s Engaging = %s Ready = %s",tostring(name),tostring(engage),tostring(ready)))
@@ -1816,6 +1897,8 @@ function EASYGCICAP:onafterStatus(From,Event,To)
       end
     end
   end
+  -- intruders without (successful) mission get another try
+  self:_CheckClusters()
   if self.Monitor then
     local threatcount = #self.Intel.Clusters or 0
     local text =  "GCICAP "..self.alias
@@ -1843,12 +1926,10 @@ end
 -- @return #EASYGCICAP self
 function EASYGCICAP:onafterStop(From,Event,To)
   self:T({From,Event,To})
-  self.Intel:Stop()
+  if self.Intel then self.Intel:Stop() end
   -- self.wings[Airbasename] = { CAP_Wing, AIRBASE:FindByName(Airbasename):GetZone(), Airbasename }
   for _,_wing in pairs(self.wings or {}) do
-    for _,_aw in pairs(_wing) do
-      _wing[1]:Stop()
-    end
+    _wing[1]:Stop()
   end
   return self
 end
@@ -1861,14 +1942,11 @@ end
 -- @return #EASYGCICAP self
 function EASYGCICAP:onafterRestart(From,Event,To)
   self:T({From,Event,To})
-  if self:Is("Stopped") then
-  self.Intel:Start()
+  -- Note: in onafter the state is already "Running" - the transition itself is only allowed from "Stopped"
+  if self.Intel then self.Intel:Start() end
   -- self.wings[Airbasename] = { CAP_Wing, AIRBASE:FindByName(Airbasename):GetZone(), Airbasename }
-    for _,_wing in pairs(self.wings or {}) do
-      for _,_aw in pairs(_wing) do
-        _wing[1]:Restart()
-      end
-    end
+  for _,_wing in pairs(self.wings or {}) do
+    _wing[1]:Restart()
   end
   self:__Status(5)
   return self
