@@ -22,7 +22,7 @@
 -- ===
 -- 
 -- ### Author: **Applevangelist**
--- Last Update July 2025
+-- Last Update December 2026
 --
 -- ===
 -- @module Functional.AICSAR
@@ -59,6 +59,8 @@
 -- @field #number Delay In case of UseEventEject wait this long until we spawn a landed pilot.
 -- @field #boolean UseRescueZone If true, use a rescue zone and not the max distance to FARP/MASH
 -- @field Core.Zone#ZONE_RADIUS RescueZone Use this zone as operational area for the AICSAR instance.
+-- @field #number HeloDespawnDelay Seconds a returned helo stays on the ground at the FARP before it is despawned. Default 60.
+-- @field #number HeloHomeRadius Radius in meters around the FARP in which a returned helo counts as "home". Default 1000.
 -- @extends Core.Fsm#FSM
 
 
@@ -93,12 +95,39 @@
 --  
 --            my_aicsar.maxdistance -- maximum operational distance in meters. Defaults to 50NM or 92.6km
 --            my_aicsar.rescuezoneradius -- landing zone around downed pilot. Defaults to 200m
---            my_aicsar.autoonoff -- stop operations when human helicopter pilots are around. Defaults to true.
---            my_aicsar.verbose -- text messages to own coalition about ongoing operations. Defaults to true.
+--            my_aicsar.autoonoff -- stop operations when human helicopter pilots of the own coalition are around. Defaults to true.
+--            my_aicsar.verbose -- text messages to own coalition about ongoing operations. Defaults to false.
 --            my_aicsar.limithelos -- limit available number of helos going on mission (defaults to true)
 --            my_aicsar.helonumber -- number of helos available (default: 3)
---            my_aicsar.verbose -- boolean, set to `true`for message output on-screen
--- 
+--            my_aicsar:SetUsingRescueZone(ZONE:New("CSAR Area")) -- use a zone as area of operation instead of maxdistance
+--            my_aicsar.UseEventEject = true -- workaround if the LandingAfterEjection event does not fire, see below
+--            my_aicsar:SetHeloDespawn(60,1000) -- despawn returned helos 60 s after landing within 1000 m of the FARP (defaults)
+--
+-- ## Mission flow
+--
+--  1. A pilot of the own coalition lands with the parachute (event LandingAfterEjection). If within reach (maxdistance from the FARP,
+--     or inside the rescue zone), a pilot group from the pilot template is spawned at the landing position and the parachutist object removed.
+--  2. A helicopter is spawned at the FARP (FLIGHTGROUP + OPSTRANSPORT), flies to the pilot, lands within rescuezoneradius, picks up the pilot
+--     (FSM event "PilotPickedUp"), flies to the MASH zone and unloads (FSM event "PilotUnloaded", then "PilotRescued").
+--  3. The helicopter returns to the FARP. Once its job is done and it is on the ground within `HeloHomeRadius` of the FARP, it is despawned
+--     after `HeloDespawnDelay` seconds (default 60), so returned helos do not block the helipads. See `AICSAR:SetHeloDespawn()`.
+--  4. Helicopter destroyed: "HeloDown". If the pilot was on board, "PilotKIA", otherwise a new helicopter is sent.
+--     Pilot killed while waiting: "PilotKIA", the helicopter returns to base.
+--  5. At most `helonumber` helicopters at the same time (if `limithelos`); further pilots wait in the queue and are served
+--     as soon as a helicopter is free (checked every 30 seconds).
+--
+-- ## Workaround: UseEventEject
+--
+-- If the LandingAfterEjection event does not fire in your DCS version, set `my_aicsar.UseEventEject = true`. The ejection event is used
+-- instead: the parachutist object is removed and a pilot is spawned at the ejection position (on the ground) after `my_aicsar.Delay` seconds
+-- (default 300).
+--
+-- ## Pilot names
+--
+-- The player name passed with "PilotRescued" is taken from a first-in-first-out store of ejected *player* pilots of the own coalition.
+-- With several player pilots down at the same time the order of ejection and rescue may differ, so the name is a best guess.
+-- AI pilots are reported as "John Doe".
+--
 -- ## Radio output options
 -- 
 -- Radio messages, soundfile names and (for SRS) lengths are defined in three enumerators, so you can customize, localize messages and soundfiles to your liking:
@@ -193,7 +222,7 @@
 -- @field #AICSAR
 AICSAR = {
   ClassName = "AICSAR",
-  version = "0.1.18",
+  version = "0.1.20",
   lid = "",
   coalition = coalition.side.BLUE,
   template = "",
@@ -240,6 +269,8 @@ AICSAR = {
   Delay = 100,
   UseRescueZone = false,
   RescueZone = nil,
+  HeloDespawnDelay = 60,
+  HeloHomeRadius = 1000,
 }
 
 -- TODO Messages
@@ -316,6 +347,7 @@ function AICSAR:New(Alias,Coalition,Pilottemplate,Helotemplate,FARP,MASHZone,Hel
   
     --set Coalition
   if Coalition and type(Coalition)=="string" then
+    Coalition = string.lower(Coalition) -- accept "Blue"/"BLUE" too
     if Coalition=="blue" then
       self.coalition=coalition.side.BLUE
       self.coalitiontxt = Coalition
@@ -351,7 +383,15 @@ function AICSAR:New(Alias,Coalition,Pilottemplate,Helotemplate,FARP,MASHZone,Hel
   self.helotemplate = Helotemplate
   self.farp = FARP
   self.farpzone = MASHZone
-  self.playerset = SET_CLIENT:New():FilterActive(true):FilterCategories("helicopter"):FilterStart()
+  if not (Pilottemplate and Helotemplate and FARP and MASHZone) then
+    self:E(string.format("AICSAR %s: Pilottemplate, Helotemplate, FARP and MASHZone are required - rescue operations will fail!",tostring(self.alias)))
+  end
+  -- Human helicopter pilots of the OWN coalition only (autoonoff).
+  self.playerset = SET_CLIENT:New():FilterActive(true):FilterCategories("helicopter")
+  if self.coalitiontxt then
+    self.playerset:FilterCoalitions(self.coalitiontxt)
+  end
+  self.playerset:FilterStart()
   self.UseEventEject = false
   self.Delay = 300
   
@@ -375,6 +415,10 @@ function AICSAR:New(Alias,Coalition,Pilottemplate,Helotemplate,FARP,MASHZone,Hel
   self.DCSRadioQueue = nil
   
   self.MGRS_Accuracy = 2
+
+  -- returned helos: despawn after this many seconds on the ground within this radius of the FARP
+  self.HeloDespawnDelay = 60
+  self.HeloHomeRadius = 1000
   
   -- limit number of available helos at the same time
   self.limithelos = true
@@ -510,7 +554,7 @@ function AICSAR:InitLocalization()
   self:T(self.lid .. "InitLocalization")
   -- English standard localization
   self.gettext=TEXTANDSOUND:New(self.ClassName, "en")
-  self.gettext:AddEntry("en","INITIALOK",AICSAR.Messages.EN.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.INITIALOK)
+  self.gettext:AddEntry("en","INITIALOK",AICSAR.Messages.EN.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.EN.INITIALOK)
   self.gettext:AddEntry("en","INITIALNOTOK",AICSAR.Messages.EN.INITIALNOTOK,AICSAR.RadioMessages.EN.INITIALNOTOK,AICSAR.RadioLength.EN.INITIALNOTOK)
   self.gettext:AddEntry("en","HELODOWN",AICSAR.Messages.EN.HELODOWN,AICSAR.RadioMessages.EN.HELODOWN,AICSAR.RadioLength.EN.HELODOWN)
   self.gettext:AddEntry("en","PILOTDOWN",AICSAR.Messages.EN.PILOTDOWN,AICSAR.RadioMessages.EN.PILOTDOWN,AICSAR.RadioLength.EN.PILOTDOWN)
@@ -518,7 +562,7 @@ function AICSAR:InitLocalization()
   self.gettext:AddEntry("en","PILOTKIA",AICSAR.Messages.EN.PILOTKIA,AICSAR.RadioMessages.EN.PILOTKIA,AICSAR.RadioLength.EN.PILOTKIA)
   self.gettext:AddEntry("en","PILOTRESCUED",AICSAR.Messages.EN.PILOTRESCUED,AICSAR.RadioMessages.EN.PILOTRESCUED,AICSAR.RadioLength.EN.PILOTRESCUED)
   -- German localization - we keep the sound files English
-  self.gettext:AddEntry("de","INITIALOK",AICSAR.Messages.DE.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.INITIALOK)
+  self.gettext:AddEntry("de","INITIALOK",AICSAR.Messages.DE.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.EN.INITIALOK)
   self.gettext:AddEntry("de","INITIALNOTOK",AICSAR.Messages.DE.INITIALNOTOK,AICSAR.RadioMessages.EN.INITIALNOTOK,AICSAR.RadioLength.EN.INITIALNOTOK)
   self.gettext:AddEntry("de","HELODOWN",AICSAR.Messages.DE.HELODOWN,AICSAR.RadioMessages.EN.HELODOWN,AICSAR.RadioLength.EN.HELODOWN)
   self.gettext:AddEntry("de","PILOTDOWN",AICSAR.Messages.DE.PILOTDOWN,AICSAR.RadioMessages.EN.PILOTDOWN,AICSAR.RadioLength.EN.PILOTDOWN)
@@ -526,6 +570,19 @@ function AICSAR:InitLocalization()
   self.gettext:AddEntry("de","PILOTKIA",AICSAR.Messages.DE.PILOTKIA,AICSAR.RadioMessages.EN.PILOTKIA,AICSAR.RadioLength.EN.PILOTKIA)
   self.gettext:AddEntry("de","PILOTRESCUED",AICSAR.Messages.DE.PILOTRESCUED,AICSAR.RadioMessages.EN.PILOTRESCUED,AICSAR.RadioLength.EN.PILOTRESCUED)
   self.locale = "en"
+  return self
+end
+
+--- [User] Set when returned helos are despawned. A helo whose job is done (pilot unloaded or transport cancelled) and that is
+-- on the ground within `Radius` meters of the FARP is despawned after `Delay` seconds, so it does not block the helipad.
+-- @param #AICSAR self
+-- @param #number Delay (Optional) Seconds on the ground before despawn. Default 60.
+-- @param #number Radius (Optional) Radius around the FARP in meters that counts as "home". Default 1000.
+-- @return #AICSAR self
+function AICSAR:SetHeloDespawn(Delay,Radius)
+  self:T(self.lid .. "SetHeloDespawn")
+  self.HeloDespawnDelay = Delay or 60
+  self.HeloHomeRadius = Radius or 1000
   return self
 end
 
@@ -545,7 +602,8 @@ end
 -- @param #string Path Path to your SRS Server External Audio Component, e.g. "C:\\\\Program Files\\\\DCS-SimpleRadio-Standalone\\\\ExternalAudio"
 -- @param #number Frequency (Optional) Defaults to 243 (guard)
 -- @param #number Modulation (Optional) Radio modulation. Defaults to radio.modulation.AM
--- @param #string SoundPath (Optional) Where to find the audio files. Defaults to nil, i.e. add messages via "Sound to..." in the Mission Editor.
+-- @param #string SoundPath (Optional) Where to find the audio files. Defaults to the extracted mission folder %TMP%\\DCS\\Mission\\l10n\\DEFAULT
+-- (i.e. add messages via "Sound to..." in the Mission Editor). If the `os` library is sanitized in MissionScripting.lua, pass the path explicitly.
 -- @param #number Port (Optional) Port of the SRS, defaults to 5002.
 -- @return #AICSAR self
 function AICSAR:SetSRSRadio(OnOff,Path,Frequency,Modulation,SoundPath,Port)
@@ -554,15 +612,20 @@ function AICSAR:SetSRSRadio(OnOff,Path,Frequency,Modulation,SoundPath,Port)
   self.SRSTTSRadio = false
   self.SRSFrequency = Frequency or 243
   self.SRSPath = Path or MSRS.path or "C:\\Program Files\\DCS-SimpleRadio-Standalone\\ExternalAudio"
-  self.SRS:SetLabel("ACSR")
-  self.SRS:SetCoalition(self.coalition)
   self.SRSModulation = Modulation or radio.modulation.AM
-  local soundpath = os.getenv('TMP') .. "\\DCS\\Mission\\l10n\\DEFAULT" -- defaults to "l10n/DEFAULT/", i.e. add messages by "Sound to..." in the ME
+  -- Default sound path: the mission is extracted to %TMP%\DCS\Mission. "os" is not available if sanitized.
+  local soundpath = "l10n/DEFAULT/"
+  if os and os.getenv and os.getenv('TMP') then
+    soundpath = os.getenv('TMP') .. "\\DCS\\Mission\\l10n\\DEFAULT"
+  end
   self.SRSSoundPath = SoundPath or soundpath
   self.SRSPort = Port or MSRS.port or 5002
   if OnOff then
-    self.SRS = MSRS:New(Path,Frequency,Modulation)
+    -- Create the MSRS object first, then configure it (was configured before it existed).
+    self.SRS = MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
     self.SRS:SetPort(self.SRSPort)
+    self.SRS:SetLabel("ACSR")
+    self.SRS:SetCoalition(self.coalition)
   end
   return self
 end
@@ -578,8 +641,8 @@ end
 -- @param #string Voice (Optional) The voice to be used.
 -- @param #string Culture (Optional) The culture to be used, defaults to "en-GB"
 -- @param #string Gender (Optional)  The gender to be used, defaults to "male"
--- @param #string GoogleCredentials (Optional) Path to google credentials
--- @param #string Provider (Optional) TTS Provider to be used.
+-- @param #string GoogleCredentials (Optional) Path to the google credentials json file (SRS exe/Hound backend) or the API key (DCS-gRPC backend). Switches the provider to Google if no Provider is given.
+-- @param #string Provider (Optional) TTS Provider to be used, e.g. MSRS.Provider.GOOGLE.
 -- @param #string Speaker (Optional) Use a specific speaker for a voice if Piper is used as provider (only Hound-TTS backend).
 -- @return #AICSAR self
 function AICSAR:SetSRSTTSRadio(OnOff,Path,Frequency,Modulation,Port,Voice,Culture,Gender,GoogleCredentials,Provider,Speaker)
@@ -591,7 +654,8 @@ function AICSAR:SetSRSTTSRadio(OnOff,Path,Frequency,Modulation,Port,Voice,Cultur
   self.SRSModulation = Modulation or radio.modulation.AM
   self.SRSPort = Port or MSRS.port or 5002
   if OnOff then
-    self.SRS = MSRS:New(self.SRSPath,Frequency,Modulation)
+    -- use the defaulted values (raw parameters can be nil)
+    self.SRS = MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
     self.SRS:SetPort(self.SRSPort)
     self.SRS:SetCoalition(self.coalition)
     self.SRS:SetLabel("ACSR")
@@ -601,14 +665,19 @@ function AICSAR:SetSRSTTSRadio(OnOff,Path,Frequency,Modulation,Port,Voice,Cultur
     end
     self.SRS:SetCulture(Culture)
     self.SRS:SetGender(Gender)
-    if GoogleCredentials and not Provider then
+    if GoogleCredentials then
+      -- Passed as credentials file (SRS exe/Hound) AND as API key (DCS-gRPC), as before: which one is used depends on the backend.
       self.SRS:SetProviderOptionsGoogle(GoogleCredentials,GoogleCredentials)
-      self.SRS:SetProvider(MSRS.Provider.GOOGLE)
-      self.SRSGoogle = true
+      if not Provider then
+        self.SRS:SetProvider(MSRS.Provider.GOOGLE)
+        self.SRSGoogle = true
+      end
     end
     if Provider then
       self.SRS:SetProvider(Provider)
+      self.SRSGoogle = (Provider == MSRS.Provider.GOOGLE)
     end
+    self.SRSProvider = Provider or (GoogleCredentials and MSRS.Provider.GOOGLE) or nil
     self.SRSQ = MSRSQUEUE:New(self.alias)
   end
   return self
@@ -624,9 +693,13 @@ end
 -- @return #AICSAR self
 function AICSAR:SetPilotTTSVoice(Voice,Culture,Gender,Speaker)
  self:T(self.lid .. "SetPilotTTSVoice")
+ if not self.SRS then
+  self:E(self.lid.."SetPilotTTSVoice: call SetSRSTTSRadio() first!")
+  return self
+ end
  self.SRSPilotVoice = true
  self.SRSPilot = MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
- self.SRSPilot:SetCoalition(self.coalition)
+ self:_CopySRSSettings(self.SRSPilot)
  self.SRSPilot:SetVoice(Voice)
  if Speaker then
   self.SRSPilot:SetSpeakerPiper(Speaker)
@@ -634,10 +707,27 @@ function AICSAR:SetPilotTTSVoice(Voice,Culture,Gender,Speaker)
  self.SRSPilot:SetCulture(Culture or "en-US")
  self.SRSPilot:SetGender(Gender or "male")
  self.SRSPilot:SetLabel("PILOT")
+ return self
+end
+
+--- [Internal] Copy port, coalition, backend and provider settings of the main SRS object to an additional voice.
+-- @param #AICSAR self
+-- @param Sound.SRS#MSRS Msrs The additional MSRS object.
+-- @return #AICSAR self
+function AICSAR:_CopySRSSettings(Msrs)
+ Msrs:SetPort(self.SRSPort)
+ Msrs:SetCoalition(self.coalition)
+ if self.SRS.backend then
+  Msrs:SetBackend(self.SRS.backend)
+ end
  if self.SRSGoogle then
   local poptions = self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE) -- Sound.SRS#MSRS.ProviderOptions
-  self.SRSPilot:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
-  self.SRSPilot:SetProvider(MSRS.Provider.GOOGLE)
+  if poptions then
+   Msrs:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
+  end
+  Msrs:SetProvider(MSRS.Provider.GOOGLE)
+ elseif self.SRSProvider then
+  Msrs:SetProvider(self.SRSProvider)
  end
  return self
 end
@@ -652,21 +742,20 @@ end
 -- @return #AICSAR self
 function AICSAR:SetOperatorTTSVoice(Voice,Culture,Gender,Speaker)
  self:T(self.lid .. "SetOperatorTTSVoice")
+ if not self.SRS then
+  self:E(self.lid.."SetOperatorTTSVoice: call SetSRSTTSRadio() first!")
+  return self
+ end
  self.SRSOperatorVoice = true
  self.SRSOperator = MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
- self.SRSOperator:SetCoalition(self.coalition)
+ self:_CopySRSSettings(self.SRSOperator)
  self.SRSOperator:SetVoice(Voice)
-if Speaker then
+ if Speaker then
   self.SRSOperator:SetSpeakerPiper(Speaker)
  end
  self.SRSOperator:SetCulture(Culture or "en-GB")
  self.SRSOperator:SetGender(Gender or "female")
  self.SRSOperator:SetLabel("RESCUE")
- if self.SRSGoogle then
-  local poptions = self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE) -- Sound.SRS#MSRS.ProviderOptions
-  self.SRSOperator:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
-  self.SRSOperator:SetProvider(MSRS.Provider.GOOGLE)
- end
  return self
 end
 
@@ -675,7 +764,7 @@ end
 -- @param #boolean OnOff Switch on (true) or off (false).
 -- @param #number Frequency(Optional)  Defaults to 243 (guard).
 -- @param #number Modulation (Optional) Radio modulation. Defaults to radio.modulation.AM.
--- @param Wrapper.Group#GROUP Group The group to use as sending station.
+-- @param Wrapper.Group#GROUP Group The group to use as sending station (required when switching on).
 -- @return #AICSAR self
 function AICSAR:SetDCSRadio(OnOff,Frequency,Modulation,Group)
   self:T(self.lid .. "SetDCSRadio")
@@ -684,8 +773,13 @@ function AICSAR:SetDCSRadio(OnOff,Frequency,Modulation,Group)
   self.DCSFrequency = Frequency or 243
   self.DCSModulation = Modulation or radio.modulation.AM
   self.DCSRadioGroup = Group
+  if self.DCSRadio and not Group then
+    self:E(self.lid.."SetDCSRadio: a sending GROUP is required - DCS radio stays off!")
+    self.DCSRadio = false
+  end
   if self.DCSRadio then
-    self.DCSRadioQueue = RADIOQUEUE:New(Frequency,Modulation,"AI-CSAR")
+    -- use the defaulted values (raw parameters can be nil)
+    self.DCSRadioQueue = RADIOQUEUE:New(self.DCSFrequency,self.DCSModulation,"AI-CSAR")
     self.DCSRadioQueue:Start(5,5)
     self.DCSRadioQueue:SetRadioPower(1000)
     self.DCSRadioQueue:SetSenderCoordinate(Group:GetCoordinate())
@@ -716,18 +810,28 @@ end
 -- @return #AICSAR self
 function AICSAR:_EjectEventHandler(EventData)
   local _event = EventData -- Core.Event#EVENTDATA
-  if _event.IniPlayerName then
+  if not _event.initiator then return self end
+  local _coalition = _event.IniCoalition
+  if not _coalition or _coalition == 0 then
+    -- fallback as before: coalition of the initiator's country
+    local ok, c = pcall(function() return coalition.getCountryCoalition(_event.initiator:getCountry()) end)
+    if ok then _coalition = c end
+  end
+  -- Remember player names of the OWN coalition only (other coalitions would shift the name store).
+  if _event.IniPlayerName and _coalition == self.coalition then
     self.PilotStore:Push(_event.IniPlayerName)
     self:T(self.lid.."Pilot Ejected: ".._event.IniPlayerName)
-    if self.UseEventEject then
-      -- get position and spawn in a template pilot
-      local _LandingPos = COORDINATE:NewFromVec3(_event.initiator:getPosition().p)
-      local _country = _event.initiator:getCountry()
-      local _coalition = coalition.getCountryCoalition( _country )
-      --local data = UTILS.DeepCopy(EventData)
-      Unit.destroy(_event.initiator) -- shagrat remove static Pilot model
-      self:ScheduleOnce(self.Delay,self._DelayedSpawnPilot,self,_LandingPos,_coalition)
+  end
+  -- Workaround mode: use the ejection instead of LandingAfterEjection, for players AND AI pilots.
+  if self.UseEventEject and _coalition == self.coalition then
+    -- get position and spawn in a template pilot
+    local _LandingPos = COORDINATE:NewFromVec3(_event.initiator:getPosition().p)
+    -- Remove the ejected pilot object (event target), NOT the aircraft (initiator) - destroying the aircraft
+    -- would suppress its crash/kill events (scoring etc.).
+    if _event.target then
+      pcall(function() _event.target:destroy() end)
     end
+    self:ScheduleOnce(self.Delay,self._DelayedSpawnPilot,self,_LandingPos,_coalition)
   end
   return self
 end
@@ -738,6 +842,11 @@ end
 -- @param #number _coalition Coalition side
 -- @return #AICSAR self
 function AICSAR:_DelayedSpawnPilot(_LandingPos,_coalition)
+
+  -- autorescue on off? (same rule as for LandingAfterEjection)
+  if self.autoonoff and self.playerset:CountAlive() > 0 then
+    return self
+  end
 
   local distancetofarp = _LandingPos:Get2DDistance(self.farp:GetCoordinate())
   if self.UseRescueZone == true and self.RescueZone ~= nil then
@@ -809,9 +918,11 @@ function AICSAR:_DelayedSpawnPilot(_LandingPos,_coalition)
 end
 
 --- [Internal] Catch the landing after ejection and spawn a pilot in situ.
+-- Ignored while human helicopter pilots of the own coalition are alive (autoonoff) and in UseEventEject mode
+-- (the ejection handler takes over then).
 -- @param #AICSAR self
 -- @param Core.Event#EVENTDATA EventData
--- @param #boolean FromEject
+-- @param #boolean FromEject (Internal) Not set by the event dispatcher.
 -- @return #AICSAR self
 function AICSAR:_EventHandler(EventData, FromEject)
   self:T(self.lid .. "OnEventLandingAfterEjection ID=" .. EventData.id)
@@ -924,7 +1035,8 @@ function AICSAR:_GetFlight()
   return nhelo
 end
 
---- [Internal] Create a new rescue mission
+--- [Internal] Create a new rescue mission: spawn a helo at the FARP and assign an OPSTRANSPORT
+-- (pickup zone = rescuezoneradius around the pilot, deploy zone = MASH zone).
 -- @param #AICSAR self
 -- @param Wrapper.Group#GROUP Pilot The pilot to be rescued.
 -- @param #number Index Index number of this pilot
@@ -950,10 +1062,13 @@ function AICSAR:_InitMission(Pilot,Index)
   
   -- Cargo transport assignment to first Huey group.
   helo:AddOpsTransport(opstransport)
+  helo.AICSARTransport = opstransport -- to cancel it if the pilot is lost before pickup
   
   -- callback functions
   local function AICPickedUp(Helo,Cargo,Index)
-    self:__PilotPickedUp(2,Helo,Cargo,Index)   
+    -- mark at once (the event below is delayed): the pilot group is despawned while boarding
+    Helo.AICSARLoading = true
+    self:__PilotPickedUp(2,Helo,Cargo,Index)
   end
   
   local function AICHeloDead(Helo,Index)
@@ -969,16 +1084,31 @@ function AICSAR:_InitMission(Pilot,Index)
     helo:__LoadingDone(5)  
   end
   
-  function helo:OnAfterDead(From,Event,To)
+  -- "Destroyed" = all units killed. "Dead" would also fire on the regular despawn below and
+  -- report a false "CSAR Helo Down!" after every successful mission.
+  function helo:OnAfterDestroyed(From,Event,To)
     AICHeloDead(helo,Index)
   end
-  
+
   function helo:OnAfterUnloaded(From,Event,To,OpsGroupCargo)
+    helo.AICSARDone = true -- job done, from now on the helo may be despawned at home
     AICHeloUnloaded(helo,OpsGroupCargo)
     helo:__UnloadingDone(5)
   end
-  
+
+  -- Back on the ground: despawn if the job is done and the helo is at its home FARP.
+  -- (Also covered every 30 s by _CheckHelos(), e.g. if the MASH is at the FARP and the helo never takes off again.)
+  local aicsar = self
+  function helo:OnAfterLanded(From,Event,To,airbase)
+    aicsar:_DespawnIfHome(helo)
+  end
+
+  -- NOTE: the regular return (RTB) calls FLIGHTGROUP:_LandAtAirbase() internally and does NOT trigger the
+  -- "LandAtAirbase" FSM event. This handler only applies if the event is triggered explicitly.
+  -- Dead helos are removed from the helo list by _CheckHelos().
   function helo:OnAfterLandAtAirbase(From,Event,To,airbase)
+    helo.AICSARDespawning = true
+    helo.OnAfterDestroyed = nil
     helo:Despawn(2)
   end
   
@@ -1020,7 +1150,27 @@ function AICSAR:SetDefaultAltitude(Feet)
   return self
 end
 
---- [Internal] Check helo queue 
+--- [Internal] Despawn a helo whose job is done (pilot unloaded or transport cancelled) once it is on the ground
+-- within `HeloHomeRadius` of the FARP. Despawn after `HeloDespawnDelay` seconds, without a "HeloDown" message.
+-- @param #AICSAR self
+-- @param Ops.FlightGroup#FLIGHTGROUP helo The helo.
+-- @return #boolean True if the despawn was scheduled.
+function AICSAR:_DespawnIfHome(helo)
+  if not helo or helo.AICSARDespawning or not helo.AICSARDone then return false end
+  if not helo:IsAlive() then return false end
+  local grp = helo:GetGroup()
+  if not (grp and grp:AllOnGround()) then return false end
+  local pos = helo:GetCoordinate()
+  if not (pos and self.farp) or pos:Get2DDistance(self.farp:GetCoordinate()) > (self.HeloHomeRadius or 1000) then return false end
+  helo.AICSARDespawning = true
+  helo.OnAfterDestroyed = nil -- the despawn is not a loss
+  helo:Despawn(self.HeloDespawnDelay or 60)
+  self:T(self.lid..string.format("Helo %s back at %s, despawn in %d s",helo:GetName(),self.farp:GetName(),self.HeloDespawnDelay or 60))
+  return true
+end
+
+--- [Internal] Check helo queue. Despawns returned helos at the FARP (see `_DespawnIfHome`), handles "Arrived" helos
+-- and removes dead/despawned helos, so that they no longer count against `helonumber`.
 -- @param #AICSAR self
 -- @return #AICSAR self
 function AICSAR:_CheckHelos()
@@ -1031,11 +1181,20 @@ function AICSAR:_CheckHelos()
       local state = helo:GetState()
       local name = helo:GetName()
       self:T("Helo group "..name.." in state "..state)
-      if state == "Arrived" then
-        --helo:__Stop(5)
-        helo.OnAfterDead = nil
-        helo:Despawn(35)
+      if helo:IsDead() then
+        -- despawned (or destroyed, then HeloDown handled it already).
+        -- Before, despawned helos stayed in the list and blocked new missions once helonumber was reached.
         self.helos[_index] = nil
+      elseif state == "Arrived" then
+        -- parked with engines off at the FARP
+        if not helo.AICSARDespawning then
+          helo.AICSARDespawning = true
+          helo.OnAfterDestroyed = nil
+          helo:Despawn(self.HeloDespawnDelay or 60)
+        end
+      else
+        -- on the ground at home without "Arrived" (e.g. FARP pad without parking spot, or MASH at the FARP)
+        self:_DespawnIfHome(helo)
       end
     else
       self.helos[_index] = nil
@@ -1056,29 +1215,42 @@ function AICSAR:_CountHelos()
   return count
 end
 
---- [Internal] Check pilot queue for next mission
+--- [Internal] Check pilot queue: detect rescued and killed pilots, update states and start the next mission
+-- (at most one new mission per call, respecting `helonumber`). Called on PilotDown, PilotUnloaded and every status cycle.
 -- @param #AICSAR self
--- @param Ops.OpsGroup#OPSGROUP OpsGroup
+-- @param Ops.OpsGroup#OPSGROUP OpsGroup (Optional) The unloaded cargo group, if called after unloading.
 -- @return #AICSAR self
 function AICSAR:_CheckQueue(OpsGroup)
   self:T(self.lid .. "_CheckQueue")
+  local missionstarted = false
   for _index, _pilot in pairs(self.pilotqueue) do
-    local classname = _pilot.ClassName and _pilot.ClassName or "NONE"
-    local name = _pilot.GroupName and _pilot.GroupName or "NONE"
     local playername = "John Doe"
     local helocount = self:_CountHelos()
-    --self:T("Looking at " .. classname .. " " .. name)
     -- find one w/o mission
     if _pilot and _pilot.ClassName and _pilot.ClassName == "GROUP" then
      local flightgroup = self.helos[_index] -- Ops.FlightGroup#FLIGHTGROUP
-     -- rescued?
-     if self:_CheckInMashZone(_pilot) then
-      self:T("Pilot" .. _pilot.GroupName .. " rescued!")
-      if OpsGroup then
-        --OpsGroup:Despawn(10)
-      else 
-        _pilot:Destroy(true,10)
+     -- Pilot killed while waiting for / before boarding the helo? While boarding and in transport the
+     -- pilot group is despawned by OPSTRANSPORT, so those states are excluded.
+     local boarding = (_pilot.AICSAR and _pilot.AICSAR.Boarded) or (flightgroup and flightgroup.AICSARLoading)
+     if not _pilot:IsAlive() and not boarding then
+      self:T(self.lid.."Pilot " .. tostring(_pilot.GroupName) .. " lost before pickup")
+      self.pilotqueue[_index] = nil
+      if flightgroup and flightgroup:IsAlive() then
+        -- nothing to pick up any more: cancel the transport, the helo returns to its home base (FARP)
+        flightgroup.AICSARDone = true
+        if flightgroup.AICSARTransport then
+          flightgroup.AICSARTransport:Cancel()
+        else
+          flightgroup:__RTB(2,self.farp)
+        end
       end
+      self:__PilotKIA(2)
+     -- rescued?
+     elseif self:_CheckInMashZone(_pilot) then
+      self:T("Pilot" .. _pilot.GroupName .. " rescued!")
+      -- remove the rescued pilot without a dead/crash event (was: Destroy(true), i.e. reported as killed;
+      -- and after unloading the pilot was never removed)
+      _pilot:Destroy(nil,30)
       self.pilotqueue[_index] = nil
       self.rescued[_index] = true
       if self.PilotStore:Count() > 0 then
@@ -1089,19 +1261,19 @@ function AICSAR:_CheckQueue(OpsGroup)
         flightgroup.AICSARReserved = false
       end
      end -- end rescued
+     if self.pilotqueue[_index] then
       -- has no mission assigned?
       if not _pilot.AICSAR then
-        -- helo available?
-        if self.limithelos and helocount >= self.helonumber then
-            -- none free
-            break
-        end -- end limit
-        _pilot.AICSAR = {}
-        _pilot.AICSAR.Status = "Initiated"
-        _pilot.AICSAR.Boarded = false
-        self:_InitMission(_pilot,_index)
-        break
-      else 
+        -- helo available? Start at most one mission per call, but keep looping so that
+        -- the rescued/KIA checks above still run for all other pilots (a "break" here skipped them).
+        if not missionstarted and not (self.limithelos and helocount >= self.helonumber) then
+          _pilot.AICSAR = {}
+          _pilot.AICSAR.Status = "Initiated"
+          _pilot.AICSAR.Boarded = false
+          self:_InitMission(_pilot,_index)
+          missionstarted = true
+        end
+      else
        -- update status from OPSGROUP
        if flightgroup then
          local state = flightgroup:GetState()
@@ -1109,6 +1281,7 @@ function AICSAR:_CheckQueue(OpsGroup)
        end
        --self:T("Flight for " .. _pilot.GroupName .. " in state " .. state)
       end -- end has mission
+     end -- end still in queue
     end -- end if pilot
   end -- end loop
   return self
@@ -1138,8 +1311,10 @@ end
 -- @return #AICSAR self
 function AICSAR:onafterStatus(From, Event, To)
   self:T({From, Event, To})
-  --self:_CheckQueue()
   self:_CheckHelos()
+  -- Serve waiting pilots as soon as a helo is free again (before: only on PilotDown/PilotUnloaded,
+  -- so pilots queued behind the helo limit could wait forever).
+  self:_CheckQueue()
   self:__Status(30)
   return self
 end
@@ -1153,6 +1328,7 @@ end
 function AICSAR:onafterStop(From, Event, To)
   self:T({From, Event, To})
   self:UnHandleEvent(EVENTS.LandingAfterEjection)
+  self:UnHandleEvent(EVENTS.Ejection)
   if self.DCSRadioQueue then
     self.DCSRadioQueue:Stop()
   end
@@ -1236,9 +1412,19 @@ function AICSAR:onafterPilotKIA(From, Event, To)
   elseif self.DCSRadio then
     self:DCSRadioBroadcast(Soundfile,Soundlength,text)
   elseif self.SRSTTSRadio then
-      self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
-    end
+    self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
+  end
   return self
+end
+
+--- [Internal] The MSRS object for operator messages: the operator voice if set, else the main SRS voice.
+-- @param #AICSAR self
+-- @return Sound.SRS#MSRS
+function AICSAR:_OperatorVoice()
+  if self.SRSOperatorVoice and self.SRSOperator then
+    return self.SRSOperator
+  end
+  return self.SRS
 end
 
 --- [Internal] onafterHeloDown
@@ -1283,20 +1469,31 @@ function AICSAR:onafterHeloDown(From, Event, To, Helo, Index)
       end
     end
   end
-  -- find pilot
-  if findex > 0  and not self.rescued[findex] then
-    local pilot = self.pilotqueue[findex]
+  -- the destroyed helo no longer counts against helonumber
+  if findex > 0 then
     self.helos[findex] = nil
-    if pilot.AICSAR.Boarded then
+  end
+  -- find pilot
+  local pilot = (findex > 0) and self.pilotqueue[findex] or nil
+  if pilot and not self.rescued[findex] then
+    local loadingstarted = (pilot.AICSAR and pilot.AICSAR.Boarded) or Helo.AICSARLoading
+    if pilot:IsAlive() then
+      if self:_CheckInMashZone(pilot) then
+        -- already unloaded at the MASH, helo lost on the way home: _CheckQueue() reports the rescue
+        self:T("Helo Down: Pilot ID " .. findex .. " already at the MASH")
+      else
+        -- still on the ground (not yet embarked, or walking to the helo): send a new helo
+        self:T("Helo Down: Found ALIVE Pilot ID " .. findex .. " with name " .. pilot:GetName())
+        if pilot.AICSAR then pilot.AICSAR.Boarded = false end
+        self:_InitMission(pilot,findex)
+      end
+    elseif loadingstarted then
+      -- pilot group despawned = embarked: was on board, also dead
       self:T("Helo Down: Found DEAD Pilot ID " .. findex .. " with name " .. pilot:GetName())
-      -- pilot also dead
       self:__PilotKIA(2)
       self.pilotqueue[findex] = nil
-    else
-      -- initiate new mission
-      self:T("Helo Down: Found ALIVE Pilot ID " .. findex .. " with name " .. pilot:GetName())
-      self:_InitMission(pilot,findex)
     end
+    -- pilot neither on board nor alive: handled by _CheckQueue()
   end
   return self
 end
@@ -1321,7 +1518,7 @@ function AICSAR:onafterPilotRescued(From, Event, To, PilotName)
   elseif self.DCSRadio then
     self:DCSRadioBroadcast(Soundfile,Soundlength,text)
   elseif self.SRSTTSRadio then
-      self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
+    self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
   end
   return self
 end
@@ -1362,7 +1559,7 @@ function AICSAR:onafterPilotPickedUp(From, Event, To, Helo, CargoTable, Index)
   elseif self.DCSRadio then
     self:DCSRadioBroadcast(Soundfile,Soundlength,text)
   elseif self.SRSTTSRadio then
-    self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
+    self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
   end
   local findex = 0
   local fhname = Helo:GetName()
@@ -1380,8 +1577,8 @@ function AICSAR:onafterPilotPickedUp(From, Event, To, Helo, CargoTable, Index)
     end
   end
   -- find pilot
-  if findex > 0  then
-    local pilot = self.pilotqueue[findex]
+  local pilot = (findex > 0) and self.pilotqueue[findex] or nil
+  if pilot and pilot.AICSAR then
     self:T("Boarded: Found Pilot ID " .. findex .. " with name " .. pilot:GetName())
     pilot.AICSAR.Boarded = true -- mark as boarded
   end

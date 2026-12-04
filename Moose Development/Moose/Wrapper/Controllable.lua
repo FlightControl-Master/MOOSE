@@ -60,7 +60,7 @@
 --   * @{#CONTROLLABLE.TaskHold}: (GROUND) Hold ground controllable from moving.
 --   * @{#CONTROLLABLE.TaskHoldPosition}: (AIR) Hold position at the current position of the first unit of the controllable.
 --   * @{#CONTROLLABLE.TaskLandAtVec2}: (AIR HELICOPTER) Landing at the ground. For helicopters only.
---   * @{#CONTROLLABLE.TaskLandAtZone}: (AIR) Land the controllable at a @{Core.Zone#ZONE_RADIUS).
+--   * @{#CONTROLLABLE.TaskLandAtZone}: (AIR) Land the controllable at a @{Core.Zone#ZONE_RADIUS}.
 --   * @{#CONTROLLABLE.TaskOrbitCircle}: (AIR) Orbit at the current position of the first unit of the controllable at a specified altitude.
 --   * @{#CONTROLLABLE.TaskOrbitCircleAtVec2}: (AIR) Orbit at a specified position at a specified altitude during a specified duration with a specified speed.
 --   * @{#CONTROLLABLE.TaskStrafing}: (AIR) Strafe a point Vec2 with onboard weapons.
@@ -140,16 +140,16 @@
 --   * @{#CONTROLLABLE.OptionROEWeaponFree}
 --   * @{#CONTROLLABLE.OptionROEOpenFire}
 --   * @{#CONTROLLABLE.OptionROEReturnFire}
---   * @{#CONTROLLABLE.OptionROEEvadeFire}
+--   * @{#CONTROLLABLE.OptionROEHoldFire}
 --
 -- To check whether an ROE option is valid for a specific controllable, use:
 --
 --   * @{#CONTROLLABLE.OptionROEWeaponFreePossible}
 --   * @{#CONTROLLABLE.OptionROEOpenFirePossible}
 --   * @{#CONTROLLABLE.OptionROEReturnFirePossible}
---   * @{#CONTROLLABLE.OptionROEEvadeFirePossible}
+--   * @{#CONTROLLABLE.OptionROEHoldFirePossible}
 --
--- ## 5.2) Reaction On Thread:
+-- ## 5.2) Reaction On Threat:
 --
 --   * @{#CONTROLLABLE.OptionROTNoReaction}
 --   * @{#CONTROLLABLE.OptionROTPassiveDefense}
@@ -176,9 +176,19 @@
 --
 -- ## 5.5) [AIR] Air-2-Air missile attack range:
 --   * @{#CONTROLLABLE.OptionAAAttackRange}(): Defines the usage of A2A missiles against possible targets.
---   
+--
+-- ## 5.6) Option cache
+--
+-- Options set with @{#CONTROLLABLE.SetOption}() (and all Option... methods, which use it) are cached per CONTROLLABLE object. Setting an option
+-- to the value it already has is skipped, to avoid the DCS option change event (EVENT 61) being spammed.
+-- **Caveat:** The cache only knows what MOOSE has set. Options changed elsewhere - by your own scripts via the DCS controller, or by
+-- option actions in the route of the group (mission editor waypoint actions or option tasks) - are not seen. If MOOSE then sets the value
+-- it has cached before, the call is skipped and the option stays as changed elsewhere. In such cases, call @{#CONTROLLABLE.ResetOptionCache}()
+-- before, or use `SetOption(OptionID, OptionValue, true)` to force the option.
+-- The cache is reset automatically when the DCS object behind the CONTROLLABLE changes (e.g. respawn with the same name).
+--
 -- # 6) [GROUND] IR Maker Beacons for GROUPs and UNITs
---  * @{#CONTROLLABLE:NewIRMarker}(): Create a blinking IR Marker on a GROUP or UNIT.
+--  * @{#CONTROLLABLE.NewIRMarker}(): Create a blinking IR Marker on a GROUP or UNIT.
 --  
 -- # 7) [HELICOPTER] Units prefer vertical landing and takeoffs:
 --  * @{#CONTROLLABLE.OptionPreferVerticalLanding}(): Set aircraft to prefer vertical landing and takeoff.
@@ -239,8 +249,10 @@ function CONTROLLABLE:GetLife()
 
   if DCSControllable then
     local UnitLife = 0
-    local Units = self:GetUnits()
-    if #Units == 1 then
+    local Units = self:GetUnits() or {}
+    if #Units == 0 then
+      return 0 -- avoid 0/0 = NaN
+    elseif #Units == 1 then
       local Unit = Units[1] -- Wrapper.Unit#UNIT
       UnitLife = Unit:GetLife()
     else
@@ -267,8 +279,10 @@ function CONTROLLABLE:GetLife0()
 
   if DCSControllable then
     local UnitLife = 0
-    local Units = self:GetUnits()
-    if #Units == 1 then
+    local Units = self:GetUnits() or {}
+    if #Units == 0 then
+      return 0 -- avoid 0/0 = NaN
+    elseif #Units == 1 then
       local Unit = Units[1] -- Wrapper.Unit#UNIT
       UnitLife = Unit:GetLife0()
     else
@@ -351,6 +365,8 @@ end
 
 --- Pushing Task on the queue from the controllable.
 -- @param #CONTROLLABLE self
+-- @param DCS#Task DCSTask DCS Task array.
+-- @param #number WaitTime (Optional) Time in seconds, before the task is pushed.
 -- @return #CONTROLLABLE self
 function CONTROLLABLE:PushTask( DCSTask, WaitTime )
   self:F2()
@@ -458,7 +474,7 @@ end
 -- @param #string condition Lua string.
 -- @param DCS#Time duration Duration in seconds.
 -- @param #number lastWayPoint Last waypoint.
--- return DCS#Task
+-- @return DCS#DCSStopCondition
 function CONTROLLABLE:TaskCondition( time, userFlag, userFlagValue, condition, duration, lastWayPoint )
 
   --[[
@@ -478,7 +494,7 @@ function CONTROLLABLE:TaskCondition( time, userFlag, userFlagValue, condition, d
   DCSStopCondition.userFlagValue = userFlagValue
   DCSStopCondition.condition = condition
   DCSStopCondition.duration = duration
-  DCSStopCondition.lastWayPoint = lastWayPoint
+  DCSStopCondition.lastWaypoint = lastWayPoint -- DCS key is "lastWaypoint", was "lastWayPoint" and ignored by DCS
 
   return DCSStopCondition
 end
@@ -708,7 +724,7 @@ end
 -- @param #CONTROLLABLE self
 -- @param #number UnitID (Optional) The DCS UNIT ID of the unit the ACLS system is attached to. Defaults to the UNIT itself.
 -- @param #string Name (Optional) Name of the ACLS Beacon
--- @param #number Delay (Optional) Delay in seconds before the ICLS is activated.
+-- @param #number Delay (Optional) Delay in seconds before the ACLS is activated.
 -- @return #CONTROLLABLE self
 function CONTROLLABLE:CommandActivateACLS( UnitID, Name, Delay )
 
@@ -726,8 +742,7 @@ function CONTROLLABLE:CommandActivateACLS( UnitID, Name, Delay )
   if Delay and Delay > 0 then
     SCHEDULER:New( nil, self.CommandActivateACLS, { self, UnitID, Name }, Delay )
   else
-    local controller = self:_GetController()
-    controller:setCommand( CommandActivateACLS )
+    self:SetCommand( CommandActivateACLS ) -- nil-safe, the controller is nil for a dead object
   end
 
   return self
@@ -735,11 +750,11 @@ end
 
 --- Deactivate ACLS system of the CONTROLLABLE. The controllable should be an aircraft carrier!
 -- @param #CONTROLLABLE self
--- @param #number Delay (Optional) Delay in seconds before the ICLS is deactivated.
+-- @param #number Delay (Optional) Delay in seconds before the ACLS is deactivated.
 -- @return #CONTROLLABLE self
 function CONTROLLABLE:CommandDeactivateACLS( Delay )
 
-  -- Command to activate ACLS system.
+  -- Command to deactivate ACLS system.
   local CommandDeactivateACLS= {
   id = 'DeactivateACLS',
   params = { }
@@ -748,8 +763,7 @@ function CONTROLLABLE:CommandDeactivateACLS( Delay )
   if Delay and Delay > 0 then
     SCHEDULER:New( nil, self.CommandDeactivateACLS, { self }, Delay )
   else
-    local controller = self:_GetController()
-    controller:setCommand( CommandDeactivateACLS )
+    self:SetCommand( CommandDeactivateACLS )
   end
 
   return self
@@ -810,8 +824,7 @@ function CONTROLLABLE:CommandActivateLink4(Frequency, UnitID, Callsign, Delay)
   if Delay and Delay>0 then
     SCHEDULER:New(nil, self.CommandActivateLink4, {self, Frequency, UnitID, Callsign}, Delay)
   else
-    local controller = self:_GetController()
-    controller:setCommand(CommandActivateLink4)
+    self:SetCommand(CommandActivateLink4)
   end
 
   return self
@@ -825,8 +838,6 @@ function CONTROLLABLE:CommandDeactivateBeacon( Delay )
 
   -- Command to deactivate
   local CommandDeactivateBeacon = { id = 'DeactivateBeacon', params = {} }
-
-  local CommandDeactivateBeacon={id='DeactivateBeacon', params={}}
 
   if Delay and Delay>0 then
     SCHEDULER:New(nil, self.CommandDeactivateBeacon, {self}, Delay)
@@ -849,8 +860,7 @@ function CONTROLLABLE:CommandDeactivateLink4(Delay)
   if Delay and Delay>0 then
     SCHEDULER:New(nil, self.CommandDeactivateLink4, {self}, Delay)
   else
-    local controller = self:_GetController()
-    controller:setCommand(CommandDeactivateLink4)
+    self:SetCommand(CommandDeactivateLink4)
   end
 
   return self
@@ -1369,7 +1379,7 @@ end
 -- @param #CONTROLLABLE self
 -- @param Core.Point#COORDINATE Coordinate Coordinates where AI is expecting to be picked up.
 -- @param #number Radius (Optional) Radius in meters. Default 200 m.
--- @param #string UnitType The unit type name of the carrier, e.g. "UH-1H". Must not be specified.
+-- @param #string UnitType (Optional) The unit type name of the carrier, e.g. "UH-1H".
 -- @return DCS#Task Embark to transport task.
 function CONTROLLABLE:TaskEmbarkToTransport( Coordinate, Radius, UnitType )
 
@@ -1388,8 +1398,9 @@ end
 
 --- Specifies the location infantry groups that is being transported by helicopters will be unloaded at. Used in conjunction with the EmbarkToTransport task.
 -- @param #CONTROLLABLE self
--- @param Core.Point#COORDINATE Coordinate Coordinates where AI is expecting to be picked up.
--- @return DCS#Task Embark to transport task.
+-- @param Core.Point#COORDINATE Coordinate Coordinates where the troops are unloaded.
+-- @param Core.Set#SET_GROUP GroupSetToDisembark Set of groups to disembark.
+-- @return DCS#Task Disembarking task.
 function CONTROLLABLE:TaskDisembarking( Coordinate, GroupSetToDisembark )
 
   -- Table of group IDs for disembarking.
@@ -1422,7 +1433,7 @@ end
 -- @param DCS#Vec2 Point The point to hold the position.
 -- @param #number Altitude The altitude AGL in meters to hold the position.
 -- @param #number Speed The speed [m/s] flying when holding the position.
--- @return #CONTROLLABLE self
+-- @return DCS#Task The DCS task structure.
 function CONTROLLABLE:TaskOrbitCircleAtVec2( Point, Altitude, Speed )
   --self:F2( { self.ControllableName, Point, Altitude, Speed } )
 
@@ -1442,10 +1453,10 @@ end
 --- (AIR) Orbit at a position with at a given altitude and speed. Optionally, a race track pattern can be specified.
 -- @param #CONTROLLABLE self
 -- @param Core.Point#COORDINATE Coord Coordinate at which the CONTROLLABLE orbits. Can also be given as a `DCS#Vec3` or `DCS#Vec2` object.
--- @param #number Altitude (Optional) Altitude in meters of the orbit pattern. Default y component of Coord.
+-- @param #number Altitude (Optional) Altitude in meters ASL of the orbit pattern. Default y component of Coord, for a `DCS#Vec2` 1000 m above ground.
 -- @param #number Speed (Optional) Speed [m/s] flying the orbit pattern. Default 128 m/s = 250 knots.
 -- @param Core.Point#COORDINATE CoordRaceTrack (Optional) If this coordinate is specified, the CONTROLLABLE will fly a race-track pattern using this and the initial coordinate.
--- @return #CONTROLLABLE self
+-- @return DCS#Task The DCS task structure.
 function CONTROLLABLE:TaskOrbit( Coord, Altitude, Speed, CoordRaceTrack )
 
   local Pattern = AI.Task.OrbitPattern.CIRCLE
@@ -1457,6 +1468,15 @@ function CONTROLLABLE:TaskOrbit( Coord, Altitude, Speed, CoordRaceTrack )
     P2 = {x=CoordRaceTrack.x, y=CoordRaceTrack.z or CoordRaceTrack.y}
   end
 
+  -- Default altitude. For a Vec2, y is the 2D position - it was used as altitude before.
+  if not Altitude then
+    if Coord.z then
+      Altitude = Coord.y
+    else
+      Altitude = land.getHeight( P1 ) + 1000
+    end
+  end
+
   local Task = {
     id = 'Orbit',
     params = {
@@ -1464,7 +1484,7 @@ function CONTROLLABLE:TaskOrbit( Coord, Altitude, Speed, CoordRaceTrack )
       point    = P1,
       point2   = P2,
       speed    = Speed or UTILS.KnotsToMps(250),
-      altitude = Altitude or Coord.y,
+      altitude = Altitude,
     },
   }
 
@@ -1473,10 +1493,10 @@ end
 
 --- (AIR) Orbit at the current position of the first unit of the controllable at a specified altitude.
 -- @param #CONTROLLABLE self
--- @param #number Altitude The altitude [m] to hold the position.
+-- @param #number Altitude The altitude [m] AGL to hold the position.
 -- @param #number Speed The speed [m/s] flying when holding the position.
 -- @param Core.Point#COORDINATE Coordinate (Optional) The coordinate where to orbit. If the coordinate is not given, then the current position of the controllable is used.
--- @return #CONTROLLABLE self
+-- @return DCS#Task The DCS task structure.
 function CONTROLLABLE:TaskOrbitCircle( Altitude, Speed, Coordinate )
   self:F2( { self.ControllableName, Altitude, Speed } )
 
@@ -1490,10 +1510,9 @@ function CONTROLLABLE:TaskOrbitCircle( Altitude, Speed, Coordinate )
   return nil
 end
 
---- (AIR) Hold position at the current position of the first unit of the controllable.
+--- (AIR) Hold position at the current position of the first unit of the controllable. Orbits 30 m AGL at 10 m/s, i.e. intended for helicopters.
 -- @param #CONTROLLABLE self
--- @param #number Duration The maximum duration in seconds to hold the position.
--- @return #CONTROLLABLE self
+-- @return DCS#Task The DCS task structure.
 function CONTROLLABLE:TaskHoldPosition()
   self:F2( { self.ControllableName } )
 
@@ -1601,7 +1620,7 @@ function CONTROLLABLE:TaskLandAtVec2( Vec2, Duration , CombatLanding, DirectionA
   return DCSTask
 end
 
---- (AIR) Land the controllable at a @{Core.Zone#ZONE_RADIUS).
+--- (AIR) Land the controllable at a @{Core.Zone#ZONE_RADIUS}.
 -- @param #CONTROLLABLE self
 -- @param Core.Zone#ZONE Zone The zone where to land.
 -- @param #number Duration The duration in seconds to stay on the ground.
@@ -1865,7 +1884,7 @@ function CONTROLLABLE:TaskFAC_AttackGroup( AttackGroup, WeaponType, Designation,
       groupId     = AttackGroup:GetID(),
       weaponType  = WeaponType or ENUMS.WeaponFlag.AutoDCS,
       designation = Designation or "Auto",
-      datalink    = Datalink and Datalink or true,
+      datalink    = Datalink ~= false, -- was "Datalink and Datalink or true", i.e. always true
       frequency   = (Frequency or 133)*1000000,
       modulation  = Modulation or radio.modulation.AM,
       callname    = CallsignName,
@@ -1991,9 +2010,9 @@ end
 -- @param #number WeaponType (optional) Bitmask of weapon types those allowed to use. If parameter is not defined that means no limits on weapon usage.
 -- @param DCS#AI.Task.WeaponExpend WeaponExpend (optional) Determines how much weapon will be released at each attack. If parameter is not defined the unit / controllable will choose expend on its own discretion.
 -- @param #number AttackQty (optional) This parameter limits maximal quantity of attack. The aircraft/controllable will not make more attack than allowed even if the target controllable not destroyed and the aircraft/controllable still have ammo. If not defined the aircraft/controllable will attack target until it will be destroyed or until the aircraft/controllable will run out of ammo.
--- @param DCS#Azimuth Direction (optional) Desired ingress direction from the target to the attacking aircraft. Controllable/aircraft will make its attacks from the direction. Of course if there is no way to attack from the direction due the terrain controllable/aircraft will choose another direction.
+-- @param #number Direction (optional) Desired ingress direction from the target to the attacking aircraft in **degrees** (same as all other attack tasks). Controllable/aircraft will make its attacks from the direction. Of course if there is no way to attack from the direction due the terrain controllable/aircraft will choose another direction.
 -- @param DCS#Distance Altitude (optional) Desired attack start altitude. Controllable/aircraft will make its attacks from the altitude. If the altitude is too low or too high to use weapon aircraft/controllable will choose closest altitude to the desired attack start altitude. If the desired altitude is defined controllable/aircraft will not attack from safe altitude.
--- @param #boolean AttackQtyLimit (optional) The flag determines how to interpret attackQty parameter. If the flag is true then attackQty is a limit on maximal attack quantity for "AttackGroup" and "AttackUnit" tasks. If the flag is false then attackQty is a desired attack quantity for "Bombing" and "BombingRunway" tasks.
+-- @param #boolean AttackQtyLimit (optional) Not used. attackQtyLimit is set when AttackQty is given.
 -- @return DCS#Task The DCS task structure.
 function CONTROLLABLE:EnRouteTaskEngageGroup( AttackGroup, Priority, WeaponType, WeaponExpend, AttackQty, Direction, Altitude, AttackQtyLimit )
 
@@ -2004,7 +2023,7 @@ function CONTROLLABLE:EnRouteTaskEngageGroup( AttackGroup, Priority, WeaponType,
       weaponType       = WeaponType,
       expend           = WeaponExpend or "Auto",
       directionEnabled = Direction and true or false,
-      direction        = Direction,
+      direction        = Direction and math.rad(Direction) or nil, -- was passed unconverted, unlike all other attack tasks
       altitudeEnabled  = Altitude and true or false,
       altitude         = Altitude,
       attackQtyLimit   = AttackQty and true or false,
@@ -2108,6 +2127,8 @@ end
 -- @param #number WeaponType (Optional) Bitmask of weapon types those allowed to use. Default is "Auto".
 -- @param DCS#AI.Task.Designation Designation (Optional) Designation type.
 -- @param #boolean Datalink (optional) Allows to use datalink to send the target information to attack aircraft. Enabled by default.
+-- @param #number Frequency (Optional) Frequency in MHz. Default 133 MHz.
+-- @param #number Modulation (Optional) Radio modulation. Default `radio.modulation.AM`.
 -- @param #number CallsignID CallsignID, e.g. `CALLSIGN.JTAC.Anvil` for ground or `CALLSIGN.Aircraft.Ford` for air.
 -- @param #number CallsignNumber Callsign first number, e.g. 2 for `Ford-2`.
 -- @return DCS#Task The DCS task structure.
@@ -2119,7 +2140,7 @@ function CONTROLLABLE:EnRouteTaskFAC_EngageGroup( AttackGroup, Priority, WeaponT
       groupId     = AttackGroup:GetID(),
       weaponType  = WeaponType or "Auto",
       designation = Designation,
-      datalink    = Datalink and Datalink or false,
+      datalink    = Datalink ~= false, -- default true as documented (was false)
       frequency   = (Frequency or 133)*1000000,
       modulation  = Modulation or radio.modulation.AM,
       callname    = CallsignID,
@@ -2163,7 +2184,7 @@ end
 -- @param #CONTROLLABLE self
 -- @param #string FunctionString The function name embedded as a string that will be called.
 -- @param ... The variable arguments passed to the function when called! These arguments can be of any type!
--- @return #CONTROLLABLE
+-- @return DCS#Task The DCS task structure.
 -- @usage
 --
 --  local ZoneList = {
@@ -2215,7 +2236,8 @@ function CONTROLLABLE:TaskFunction( FunctionString, ... )
     local ArgumentKey = '_' .. tostring( arg ):match( "table: (.*)" )
     self:SetState( self, ArgumentKey, arg )
     DCSScript[#DCSScript + 1] = "local Arguments = MissionControllable:GetState( MissionControllable, '" .. ArgumentKey .. "' ) "
-    DCSScript[#DCSScript + 1] = FunctionString .. "( MissionControllable, unpack( Arguments ) )"
+    -- unpack up to arg.n: plain unpack() stops at the first nil, i.e. arguments after an optional nil argument were lost.
+    DCSScript[#DCSScript + 1] = FunctionString .. "( MissionControllable, unpack( Arguments, 1, Arguments.n or #Arguments ) )"
     --DCSScript[#DCSScript + 1] = FunctionString .. "( MissionControllable, ((type(Arguments)=='table') and unpack(Arguments) or nil))" -- this doesn't work
   else
     DCSScript[#DCSScript + 1] = FunctionString .. "( MissionControllable )"
@@ -2261,6 +2283,10 @@ do -- Patrol methods
     if PatrolGroup:IsGround() or PatrolGroup:IsShip() then
 
       local Waypoints = PatrolGroup:GetTemplateRoutePoints()
+      if not Waypoints or #Waypoints == 0 then
+        self:E( "PatrolRoute: no template route points for " .. PatrolGroup:GetName() )
+        return self
+      end
 
       -- Calculate the new Route.
       local FromCoord = PatrolGroup:GetCoordinate()
@@ -2278,8 +2304,9 @@ do -- Patrol methods
 
 
       local Waypoint = Waypoints[1]
-      local Speed = Waypoint.speed or (20 / 3.6)
-       local From = FromCoord:WaypointGround( Speed )
+      -- Template speed is in m/s, WaypointGround/WaypointNaval expect km/h. Before, m/s was passed (3.6 times too slow, default 5.6 km/h).
+      local Speed = Waypoint.speed and Waypoint.speed * 3.6 or 20
+      local From = FromCoord:WaypointGround( Speed )
 
       if IsSub then
          From = FromCoord:WaypointNaval( Speed, Waypoint.alt )
@@ -2302,7 +2329,7 @@ do -- Patrol methods
   -- @param #CONTROLLABLE self
   -- @param #number Speed Speed in km/h.
   -- @param #string Formation The formation the group uses.
-  -- @param Core.Point#COORDINATE ToWaypoint The waypoint where the group should move to.
+  -- @param #number ToWaypoint (Optional) Index of the template waypoint the group is currently at (used internally), this one is not selected as next waypoint. Default 1.
   -- @return #CONTROLLABLE
   function CONTROLLABLE:PatrolRouteRandom( Speed, Formation, ToWaypoint )
 
@@ -2317,6 +2344,11 @@ do -- Patrol methods
     if PatrolGroup:IsGround() or PatrolGroup:IsShip() then
 
       local Waypoints = PatrolGroup:GetTemplateRoutePoints()
+      -- At least 2 waypoints are needed, else the selection loop below never ends (1 waypoint) or errors (0 waypoints).
+      if not Waypoints or #Waypoints < 2 then
+        self:E( "PatrolRouteRandom: at least 2 template route points needed for " .. PatrolGroup:GetName() )
+        return self
+      end
 
       -- Calculate the new Route.
       local FromCoord = PatrolGroup:GetCoordinate()
@@ -2456,13 +2488,14 @@ do -- Route methods
 
   --- (AIR + GROUND) Make the Controllable move to fly to a given point.
   -- @param #CONTROLLABLE self
-  -- @param DCS#Vec3 Point The destination point in Vec3 format.
+  -- @param DCS#Vec2 Point The destination point in Vec2 format.
   -- @param #number Speed The speed [m/s] to travel.
   -- @return #CONTROLLABLE self
   function CONTROLLABLE:RouteToVec2( Point, Speed )
     self:F2( { Point, Speed } )
 
-    local ControllablePoint = self:GetUnit( 1 ):GetVec2()
+    local ControllablePoint = self:GetVec2() -- was GetUnit(1), which crashed if unit #1 was dead
+    if not ControllablePoint then return nil end
 
     local PointFrom = {}
     PointFrom.x = ControllablePoint.x
@@ -2511,7 +2544,8 @@ do -- Route methods
   function CONTROLLABLE:RouteToVec3( Point, Speed )
     self:F2( { Point, Speed } )
 
-    local ControllableVec3 = self:GetUnit( 1 ):GetVec3()
+    local ControllableVec3 = self:GetVec3() -- was GetUnit(1), which crashed if unit #1 was dead
+    if not ControllableVec3 then return nil end
 
     local PointFrom = {}
     PointFrom.x = ControllableVec3.x
@@ -2601,6 +2635,7 @@ do -- Route methods
     local CommandStop = self:CommandStopRoute( true )
     self:SetCommand( CommandStop )
 
+    return self
   end
 
   --- Resumes the movement of the vehicle on the route.
@@ -2612,6 +2647,7 @@ do -- Route methods
     local CommandResume = self:CommandStopRoute( false )
     self:SetCommand( CommandResume )
 
+    return self
   end
 
   --- Make the GROUND Controllable to drive towards a specific point.
@@ -2753,7 +2789,7 @@ do -- Route methods
     local canroad = false
 
     -- Check if a valid path on road could be found.
-    if GotPath and LengthRoad and LengthDirect > 2000 then -- if the length of the movement is less than 1 km, drive directly.
+    if GotPath and LengthRoad and LengthDirect > 2000 then -- if the length of the movement is less than 2 km, drive directly.
       -- Check whether the road is very long compared to direct path.
       if LongRoad and Shortcut then
 
@@ -3014,23 +3050,44 @@ function CONTROLLABLE:CommandDoScript( DoScript )
   return DCSDoScript
 end
 
+--- [Internal] Get the (group) template of the controllable from the database. For a UNIT, the template of its group is returned.
+-- For spawned groups ("Name#001"), the template of the spawn template group is used if there is no own template.
+-- @param #CONTROLLABLE self
+-- @return #table The group template or nil.
+function CONTROLLABLE:_GetGroupTemplate()
+  local GroupName = self.GroupName or self.ControllableName -- UNIT stores the name of its group
+  local Template = _DATABASE:GetGroupTemplate( GroupName )
+  if not Template then
+    local SpawnName = string.match( GroupName or "", "(.*)#" )
+    if SpawnName then
+      Template = _DATABASE:GetGroupTemplate( SpawnName )
+    end
+  end
+  return Template
+end
+
 --- Return the mission template of the controllable.
 -- @param #CONTROLLABLE self
--- @return #table The MissionTemplate
--- TODO: Rework the method how to retrieve a template ...
+-- @return #table The MissionTemplate (deep copy) or nil.
 function CONTROLLABLE:GetTaskMission()
   self:F2( self.ControllableName )
 
-  return UTILS.DeepCopy( _DATABASE.Templates.Controllables[self.ControllableName].Template )
+  -- Was _DATABASE.Templates.Controllables[...], which does not exist - this method always crashed.
+  local Template = self:_GetGroupTemplate()
+  return Template and UTILS.DeepCopy( Template ) or nil
 end
 
 --- Return the mission route of the controllable.
 -- @param #CONTROLLABLE self
--- @return #table The mission route defined by points.
+-- @return #table The mission route defined by points (deep copy) or nil.
 function CONTROLLABLE:GetTaskRoute()
   self:F2( self.ControllableName )
 
-  return UTILS.DeepCopy( _DATABASE.Templates.Controllables[self.ControllableName].Template.route.points )
+  local Template = self:_GetGroupTemplate()
+  if Template and Template.route and Template.route.points then
+    return UTILS.DeepCopy( Template.route.points )
+  end
+  return nil
 end
 
 --- Return the route of a controllable by using the @{Core.Database#DATABASE} class.
@@ -3039,24 +3096,16 @@ end
 -- @param #number End The route point where the copy will end. The End point is the last point - the End point. The last point has base 0.
 -- @param #boolean Randomize Randomization of the route, when true.
 -- @param #number Radius When randomization is on, the randomization is within the radius.
+-- @return #table Route points (copies) or nil if no template was found.
 function CONTROLLABLE:CopyRoute( Begin, End, Randomize, Radius )
   self:F2( { Begin, End } )
 
   local Points = {}
 
-  -- Could be a Spawned Controllable
-  local ControllableName = string.match( self:GetName(), ".*#" )
-  if ControllableName then
-    ControllableName = ControllableName:sub( 1, -2 )
-  else
-    ControllableName = self:GetName()
-  end
+  -- Was _DATABASE.Templates.Controllables[...], which does not exist - this method always crashed.
+  local Template = self:_GetGroupTemplate()
 
-  self:T3( { ControllableName } )
-
-  local Template = _DATABASE.Templates.Controllables[ControllableName].Template
-
-  if Template then
+  if Template and Template.route and Template.route.points then
     if not Begin then
       Begin = 0
     end
@@ -3078,7 +3127,7 @@ function CONTROLLABLE:CopyRoute( Begin, End, Randomize, Radius )
     end
     return Points
   else
-    error( "Template not found for Controllable : " .. ControllableName )
+    self:E( "ERROR: Template not found for Controllable : " .. tostring( self:GetName() ) )
   end
 
   return nil
@@ -3175,6 +3224,7 @@ function CONTROLLABLE:IsTargetDetected( DCSObject, DetectVisual, DetectOptical, 
     local DetectionDLINK = (DetectDLINK and DetectDLINK == true) and Controller.Detection.DLINK or nil
 
     local Controller = self:_GetController()
+    if not Controller then return nil end -- e.g. trains have no controller
 
     local TargetIsDetected, TargetIsVisible, TargetKnowType, TargetKnowDistance, TargetLastTime, TargetLastPos, TargetLastVelocity
       = Controller:isTargetDetected( DCSObject, DetectionVisual, DetectionOptical, DetectionRadar, DetectionIRST, DetectionRWR, DetectionDLINK )
@@ -3327,28 +3377,47 @@ end
 
 -- Options
 
---- Set option.
+--- Set option. The value is cached: setting an option to the value MOOSE has set before is skipped (avoids EVENT 61 spam).
+-- See the "Option cache" section in the class documentation for the caveats.
 -- @param #CONTROLLABLE self
 -- @param #number OptionID ID/Type of the option.
 -- @param #number OptionValue Value of the option
--- @return #CONTROLLABLE self
-function CONTROLLABLE:SetOption( OptionID, OptionValue )
-  local ID = tostring(OptionID)
-  if OptionValue ~= nil and self.ControllableOptions and self.ControllableOptions[ID] == OptionValue then
-    return self
-  end
+-- @param #boolean Force (Optional) If true, set the option even if the cached value is the same.
+-- @return #CONTROLLABLE self or nil if the controllable does not exist (or has no controller).
+function CONTROLLABLE:SetOption( OptionID, OptionValue, Force )
 
   local DCSControllable = self:GetDCSObject()
-  if DCSControllable then
-    local Controller = DCSControllable:getController()
-    Controller:setOption( OptionID, OptionValue )
-    self.ControllableOptions = self.ControllableOptions or {}
-    self.ControllableOptions[ID] = OptionValue
-    self.ControllableOptionDCSObject = DCSControllable
+  if not DCSControllable then
+    return nil
+  end
+
+  local Controller = DCSControllable:getController()
+  if not Controller then
+    return nil -- e.g. trains have no controller
+  end
+
+  -- Cache belongs to another (previous) DCS object with the same name, e.g. after a respawn.
+  self:ResetOptionCacheIfDCSObjectChanged( DCSControllable )
+
+  local ID = tostring(OptionID)
+  if Force ~= true and OptionValue ~= nil and self.ControllableOptions[ID] == OptionValue then
     return self
   end
 
-  return nil
+  Controller:setOption( OptionID, OptionValue )
+  self.ControllableOptions[ID] = OptionValue
+
+  return self
+end
+
+--- [Internal] Identifier of a DCS object to detect a changed object behind the wrapper. DCS can return a new Lua table on each
+-- Group.getByName() call, so the tables are not compared directly; the object id `id_` is unique per spawned object.
+-- @param #CONTROLLABLE self
+-- @param DCS#Object DCSObject The DCS object.
+-- @return The identifier or nil.
+function CONTROLLABLE:_GetOptionCacheKey( DCSObject )
+  if DCSObject == nil then return nil end
+  return DCSObject.id_ or DCSObject
 end
 
 --- Query a (cached) option. Requires the option has been set with Moose(!) before.
@@ -3368,18 +3437,21 @@ end
 -- @return #CONTROLLABLE self
 function CONTROLLABLE:ResetOptionCache()
   self.ControllableOptions = {}
-  self.ControllableOptionDCSObject = self:GetDCSObject()
+  self.ControllableOptionDCSObject = self:_GetOptionCacheKey( self:GetDCSObject() )
   return self
 end
 
 --- Reset cached options when the underlying DCS object has changed.
 -- @param #CONTROLLABLE self
+-- @param DCS#Object DCSControllable (Optional) The current DCS object, if already known.
 -- @return #CONTROLLABLE self
-function CONTROLLABLE:ResetOptionCacheIfDCSObjectChanged()
-  local DCSControllable = self:GetDCSObject()
-  if self.ControllableOptionDCSObject ~= DCSControllable then
+function CONTROLLABLE:ResetOptionCacheIfDCSObjectChanged( DCSControllable )
+  local Key = self:_GetOptionCacheKey( DCSControllable or self:GetDCSObject() )
+  -- Before, the DCS tables were compared directly. Group.getByName() can return a new table on each call, i.e. the comparison
+  -- could report a change (and reset the cache) although the object was the same.
+  if self.ControllableOptions == nil or self.ControllableOptionDCSObject ~= Key then
     self.ControllableOptions = {}
-    self.ControllableOptionDCSObject = DCSControllable
+    self.ControllableOptionDCSObject = Key
   end
   return self
 end
@@ -4188,7 +4260,8 @@ end
 -- @param #CONTROLLABLE self
 -- @param #number WayPoint The waypoint number. Note that the start waypoint on the route is WayPoint 1!
 -- @param #number WayPointIndex When defining multiple WayPoint functions for one WayPoint, use WayPointIndex to set the sequence of actions.
--- @param #function WayPointFunction The waypoint function to be called when the controllable moves over the waypoint. The waypoint function takes variable parameters.
+-- @param #string WayPointFunction The **name** of the (global) waypoint function to be called when the controllable moves over the waypoint, see @{#CONTROLLABLE.TaskFunction}(). The function is called with the controllable and the variable parameters.
+-- @param ... Variable parameters passed to the waypoint function.
 -- @return #CONTROLLABLE self
 -- @usage Intended Workflow is:
 -- mygroup:WayPointInitialize()
@@ -4199,8 +4272,20 @@ function CONTROLLABLE:WayPointFunction( WayPoint, WayPointIndex, WayPointFunctio
   if not self.WayPoints then
     self:WayPointInitialize()
   end
-  table.insert( self.WayPoints[WayPoint].task.params.tasks, WayPointIndex )
-  self.WayPoints[WayPoint].task.params.tasks[WayPointIndex] = self:TaskFunction( WayPointFunction, arg )
+  local Point = self.WayPoints and self.WayPoints[WayPoint]
+  if not Point then
+    self:E( string.format( "ERROR: WayPointFunction - waypoint %s does not exist for %s", tostring( WayPoint ), tostring( self:GetName() ) ) )
+    return self
+  end
+  -- Make sure the waypoint has a combo task to add to.
+  if not ( Point.task and Point.task.id == "ComboTask" and Point.task.params and Point.task.params.tasks ) then
+    Point.task = self:TaskCombo( Point.task and { Point.task } or {} )
+  end
+  local Tasks = Point.task.params.tasks
+  -- Before: table.insert(Tasks, WayPointIndex) inserted the *number* WayPointIndex at the end of the list (a broken task entry), and the
+  -- function task then overwrote the task at WayPointIndex. Also, the argument table was passed as one parameter instead of the variable parameters.
+  local Task = self:TaskFunction( WayPointFunction, unpack( arg, 1, arg.n ) )
+  table.insert( Tasks, math.max( 1, math.min( WayPointIndex or ( #Tasks + 1 ), #Tasks + 1 ) ), Task )
   return self
 end
 
@@ -4269,6 +4354,7 @@ end
 --- Sets Controllable Option for Restriction of Afterburner.
 -- @param #CONTROLLABLE self
 -- @param #boolean RestrictBurner If true, restrict burner. If false or nil, allow (unrestrict) burner.
+-- @return #CONTROLLABLE self
 function CONTROLLABLE:OptionRestrictBurner( RestrictBurner )
   self:F2( { self.ControllableName } )
 
@@ -4293,6 +4379,7 @@ function CONTROLLABLE:OptionRestrictBurner( RestrictBurner )
     end
   end
 
+  return self
 end
 
 --- [AIR] Sets Controllable Option for A2A attack range for AIR FIGHTER units.
@@ -4406,11 +4493,12 @@ end
 
 --- [AIR] Set if aircraft is allowed to drop empty fuel tanks - set to true to allow, and false to forbid it.
 -- @param #CONTROLLABLE self
+-- @param #boolean Switch (Optional) If true or nil, allow. If false, forbid.
 -- @return #CONTROLLABLE self
 function CONTROLLABLE:SetOptionJettisonEmptyTanks(Switch)
   self:F2( { self.ControllableName } )
-  -- Set default if not specified.
-  Switch = Switch or true
+  -- Set default if not specified. Was "Switch or true", i.e. false could not be set.
+  Switch = Switch ~= false
   if self:IsAir() then
     self:SetOption( AI.Option.Air.id.JETT_TANKS_IF_EMPTY, Switch )
   end
@@ -4423,7 +4511,7 @@ end
 function CONTROLLABLE:SetOptionLandingStraightIn()
   self:F2( { self.ControllableName } )
   if self:IsAir() then
-    self:SetOption("36","0")
+    self:SetOption(36,0)
   end
   return self
 end
@@ -4434,7 +4522,7 @@ end
 function CONTROLLABLE:SetOptionLandingForcePair()
   self:F2( { self.ControllableName } )
   if self:IsAir() then
-    self:SetOption("36","1")
+    self:SetOption(36,1)
   end
   return self
 end
@@ -4445,7 +4533,7 @@ end
 function CONTROLLABLE:SetOptionLandingRestrictPair()
   self:F2( { self.ControllableName } )
   if self:IsAir() then
-    self:SetOption("36","2")
+    self:SetOption(36,2)
   end
   return self
 end
@@ -4456,7 +4544,7 @@ end
 function CONTROLLABLE:SetOptionLandingOverheadBreak()
   self:F2( { self.ControllableName } )
   if self:IsAir() then
-    self:SetOption("36","3")
+    self:SetOption(36,3)
   end
   return self
 end
@@ -4587,9 +4675,11 @@ end
 
 --- (GROUND) Relocate controllable to a random point within a given radius; use e.g.for evasive actions; Note that not all ground controllables can actually drive, also the alarm state of the controllable might stop it from moving.
 -- @param #CONTROLLABLE self
--- @param #number speed (Optional) Speed of the controllable, default 20
+-- Ships are not relocated (the sailing route would be replaced by a ground route).
+-- @param #CONTROLLABLE self
+-- @param #number speed (Optional) Speed of the controllable in km/h, default 20. Before, the off road path used m/s (3.6 times faster).
 -- @param #number radius (Optional) Radius of the relocation zone, default 500
--- @param #boolean onroad (Optional) If true, route on road (less problems with AI way finding), default true
+-- @param #boolean onroad (Optional) If true, route on road (less problems with AI way finding), default false (off road)
 -- @param #boolean shortcut (Optional) If true and onroad is set, take a shorter route - if available - off road, default false
 -- @param #string formation (Optional) Formation string as in the mission editor, e.g. "Vee", "Diamond", "Line abreast", etc. Defaults to "Off Road"
 -- @param #boolean onland (Optional) If true, try up to 50 times to get a coordinate on land.SurfaceType.LAND. Note - this descriptor value is not reliably implemented on all maps.
@@ -4597,9 +4687,14 @@ end
 function CONTROLLABLE:RelocateGroundRandomInRadius( speed, radius, onroad, shortcut, formation, onland )
   self:F2( { self.ControllableName } )
 
+  -- Ships: a ground route would replace the sailing route (and with onland the target could be on land near the coast).
+  if self:IsShip() then
+    return self
+  end
+
   local _coord = self:GetCoordinate()
   if not _coord then
-  return self
+    return self
   end
   local _radius = radius or 500
   local _speed = speed or 20
@@ -4611,7 +4706,6 @@ function CONTROLLABLE:RelocateGroundRandomInRadius( speed, radius, onroad, short
       _tocoord = _coord:GetRandomCoordinateInRadius( _radius, 100 )
     end
   end
-  local _onroad = onroad or true
   local _grptsk = {}
   local _candoroad = false
   local _shortcut = shortcut or false
@@ -4619,10 +4713,10 @@ function CONTROLLABLE:RelocateGroundRandomInRadius( speed, radius, onroad, short
 
   -- create a DCS Task an push it on the group
   if onroad then
-    _grptsk, _candoroad = self:TaskGroundOnRoad( _tocoord, _speed, _formation, _shortcut )
+    _grptsk, _candoroad = self:TaskGroundOnRoad( _tocoord, _speed, _formation, _shortcut ) -- km/h
     self:Route( _grptsk, 5 )
   else
-    self:TaskRouteToVec2( _tocoord:GetVec2(), _speed, _formation )
+    self:TaskRouteToVec2( _tocoord:GetVec2(), _speed / 3.6, _formation ) -- TaskRouteToVec2 takes m/s
   end
 
   return self
@@ -4751,7 +4845,7 @@ function CONTROLLABLE:TaskAerobaticsCandle(TaskAerobatics,Repeats,InitAltitude,I
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -4806,7 +4900,7 @@ function CONTROLLABLE:TaskAerobaticsEdgeFlight(TaskAerobatics,Repeats,InitAltitu
   local maxrepeats = 10
   local maxflight = 200
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -4875,7 +4969,7 @@ function CONTROLLABLE:TaskAerobaticsWingoverFlight(TaskAerobatics,Repeats,InitAl
   local maxrepeats = 10
   local maxflight = 200
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -4938,7 +5032,7 @@ function CONTROLLABLE:TaskAerobaticsLoop(TaskAerobatics,Repeats,InitAltitude,Ini
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -4992,7 +5086,7 @@ function CONTROLLABLE:TaskAerobaticsHorizontalEight(TaskAerobatics,Repeats,InitA
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5058,7 +5152,7 @@ function CONTROLLABLE:TaskAerobaticsHammerhead(TaskAerobatics,Repeats,InitAltitu
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5116,7 +5210,7 @@ function CONTROLLABLE:TaskAerobaticsSkewedLoop(TaskAerobatics,Repeats,InitAltitu
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5180,7 +5274,7 @@ function CONTROLLABLE:TaskAerobaticsTurn(TaskAerobatics,Repeats,InitAltitude,Ini
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5254,7 +5348,7 @@ function CONTROLLABLE:TaskAerobaticsDive(TaskAerobatics,Repeats,InitAltitude,Ini
 
   if angle < 15 then angle = 15 elseif angle > 90 then angle = 90 end
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5317,7 +5411,7 @@ function CONTROLLABLE:TaskAerobaticsMilitaryTurn(TaskAerobatics,Repeats,InitAlti
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5369,7 +5463,7 @@ function CONTROLLABLE:TaskAerobaticsImmelmann(TaskAerobatics,Repeats,InitAltitud
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5422,11 +5516,11 @@ function CONTROLLABLE:TaskAerobaticsStraightFlight(TaskAerobatics,Repeats,InitAl
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local maxflight = 200
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local flighttime = FlightTime or 10
 
@@ -5491,7 +5585,7 @@ function CONTROLLABLE:TaskAerobaticsClimb(TaskAerobatics,Repeats,InitAltitude,In
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5559,7 +5653,7 @@ function CONTROLLABLE:TaskAerobaticsSpiral(TaskAerobatics,Repeats,InitAltitude,I
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5637,11 +5731,11 @@ function CONTROLLABLE:TaskAerobaticsSplitS(TaskAerobatics,Repeats,InitAltitude,I
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local maxflight = 200
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local finalspeed = FinalSpeed or 500
 
@@ -5703,11 +5797,11 @@ function CONTROLLABLE:TaskAerobaticsAileronRoll(TaskAerobatics,Repeats,InitAltit
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local maxflight = 200
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5788,7 +5882,7 @@ function CONTROLLABLE:TaskAerobaticsForcedTurn(TaskAerobatics,Repeats,InitAltitu
   local maxtime = 200
   if flighttime > 200 then maxtime = flighttime end
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5865,7 +5959,7 @@ function CONTROLLABLE:TaskAerobaticsBarrelRoll(TaskAerobatics,Repeats,InitAltitu
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -5938,7 +6032,7 @@ function CONTROLLABLE:PatrolRaceTrack(Point1, Point2, Altitude, Speed, Formation
     PatrolGroup = self:GetGroup() -- Wrapper.Group#GROUP
   end
 
-  local delay = Delay or 1
+  if not PatrolGroup then return self end
 
   self:F( { PatrolGroup = PatrolGroup:GetName() } )
 
@@ -5948,7 +6042,7 @@ function CONTROLLABLE:PatrolRaceTrack(Point1, Point2, Altitude, Speed, Formation
    end
 
    local FromCoord = PatrolGroup:GetCoordinate()
-   local ToCoord = Point1:GetCoordinate()
+   local ToCoord = COORDINATE:NewFromVec3( Point1:GetVec3() ) -- copy, SetAltitude would change the caller's coordinate
 
    -- Calculate the new Route
    if Altitude then
@@ -5958,12 +6052,17 @@ function CONTROLLABLE:PatrolRaceTrack(Point1, Point2, Altitude, Speed, Formation
      ToCoord:SetAltitude(Altitude, asl)
    end
 
+   -- SetAltitude always results in an altitude ASL (for AGL it adds the land height), as does the coordinate altitude itself. So the waypoints
+   -- must be BARO. Before, AltType was an undefined (nil) variable and WaypointAir defaulted to RADIO, i.e. the land height was counted twice.
+   local AltType = COORDINATE.WaypointAltType.BARO
+
    -- Create a "air waypoint", which is a "point" structure that can be given as a parameter to a Task
    local Route = {}
-   Route[#Route + 1] = FromCoord:WaypointAir( AltType, COORDINATE.WaypointType.TurningPoint, COORDINATE.WaypointAction.TurningPoint, Speed, true, nil, DCSTasks, description, timeReFuAr )
-   Route[#Route + 1] = ToCoord:WaypointAir( AltType, COORDINATE.WaypointType.TurningPoint, COORDINATE.WaypointAction.TurningPoint, Speed, true, nil, DCSTasks, description, timeReFuAr )
+   Route[#Route + 1] = FromCoord:WaypointAir( AltType, COORDINATE.WaypointType.TurningPoint, COORDINATE.WaypointAction.TurningPoint, Speed, true )
+   Route[#Route + 1] = ToCoord:WaypointAir( AltType, COORDINATE.WaypointType.TurningPoint, COORDINATE.WaypointAction.TurningPoint, Speed, true )
 
-   local TaskRouteToZone = PatrolGroup:TaskFunction( "CONTROLLABLE.PatrolRaceTrack", Point2, Point1, Altitude, Speed, Formation, Delay )
+   -- Was called without AGL, i.e. Delay was passed as AGL and AGL was lost after the first leg.
+   local TaskRouteToZone = PatrolGroup:TaskFunction( "CONTROLLABLE.PatrolRaceTrack", Point2, Point1, Altitude, Speed, Formation, AGL, Delay )
    PatrolGroup:SetTaskWaypoint( Route[#Route], TaskRouteToZone ) -- Set for the given Route at Waypoint 2 the TaskRouteToZone.
    PatrolGroup:Route( Route, Delay ) -- Move after delay seconds to the Route. See the Route method for details.
   end
@@ -5981,11 +6080,11 @@ end
 function CONTROLLABLE:NewIRMarker(EnableImmediately, Runtime)
   self:T2("NewIRMarker")
     if self:IsInstanceOf("GROUP") then
-      if self.IRMarkerGroup == true then return end
+      if self.IRMarkerGroup == true then return self end
       self.IRMarkerGroup = true
       self.IRMarkerUnit = false
     elseif self:IsInstanceOf("UNIT") then
-      if self.IRMarkerUnit == true then return end
+      if self.IRMarkerUnit == true then return self end
       self.IRMarkerGroup = false
       self.IRMarkerUnit = true
     end
@@ -6118,11 +6217,13 @@ function CONTROLLABLE:_MarkerBlink()
 
     local _, _, unitBBHeight, _ = self:GetObjectSize()
     local unitPos = self:GetPositionVec3()
+    -- Current DCS unit. self.DCSUnit is only set when the UNIT is registered, i.e. stale after a respawn with the same name.
+    local DCSUnit = self:GetDCSObject()
 
-    if self.timer:IsRunning() then
+    if self.timer:IsRunning() and DCSUnit and unitBBHeight and unitPos then
         self:T2("Create Spot")
         local spot = Spot.createInfraRed(
-            self.DCSUnit,
+            DCSUnit,
             { x = 0, y = (unitBBHeight + 1), z = 0 },
             { x = unitPos.x, y = (unitPos.y + unitBBHeight), z = unitPos.z }
         )

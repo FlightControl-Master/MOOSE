@@ -49,7 +49,7 @@
 -- @field #table ViewZoneVisual
 -- @field #table ViewZoneLaser
 -- @field #table LaserFOV
--- @field #table LaserTarget
+-- @field #table LaserTarget Table of Wrapper.Unit#UNIT objects currently lased, indexed by player name
 -- @field Core.Set#SET_CLIENT PlayerSet
 -- @field #string Name
 -- @field #number Coalition
@@ -106,7 +106,7 @@ PLAYERRECCE = {
   ClassName          =   "PLAYERRECCE",
   verbose            =   true,
   lid                =   nil,
-  version            =   "0.1.26",
+  version            =   "0.1.27",
   ViewZone           =   {},
   ViewZoneVisual     =   {},
   ViewZoneLaser      =   {},
@@ -232,10 +232,10 @@ function PLAYERRECCE:New(Name, Coalition, PlayerSet)
   
   self.Name = Name or "Blue FACA"
   self.Coalition = Coalition or coalition.side.BLUE
-  self.CoalitionName = UTILS.GetCoalitionName(Coalition)
+  self.CoalitionName = UTILS.GetCoalitionName(self.Coalition)
   self.PlayerSet = PlayerSet
-  
-  self.lid=string.format("PlayerForwardController %s %s | ", self.Name, self.version)
+
+  self.lid=string.format("PLAYERRECCE %s %s | ", self.Name, self.version)
   
   self:SetLaserCodes( { 1688, 1130, 4785, 6547, 1465, 4578 } ) -- set self.LaserCodes
   self.lasingtime = 60
@@ -436,8 +436,13 @@ function PLAYERRECCE:_EventHandler(EventData)
       self:T(self.lid.."Event for player: "..EventData.IniPlayerName)
       if self.ClientMenus[EventData.IniPlayerName] then
         self.ClientMenus[EventData.IniPlayerName]:Remove()
-      end  
+      end
       self.ClientMenus[EventData.IniPlayerName] = nil
+      -- switch off a running laser
+      local laser = self.LaserSpots[EventData.IniPlayerName] -- Core.Spot#SPOT
+      if laser and laser:IsLasing() then
+        laser:LaseOff()
+      end
       self.LaserSpots[EventData.IniPlayerName] = nil
       self.OnStation[EventData.IniPlayerName] = false
       self.LaserFOV[EventData.IniPlayerName] = nil
@@ -456,7 +461,6 @@ function PLAYERRECCE:_EventHandler(EventData)
       self.LaserSpots[EventData.IniPlayerName] = nil
       self.OnStation[EventData.IniPlayerName] = false
       self.LaserFOV[EventData.IniPlayerName] = nil
-      self.UnitLaserCodes[EventData.IniPlayerName] = nil
       self.LaserTarget[EventData.IniPlayerName] = nil
       self.AutoLase[EventData.IniPlayerName] = false
       if self.ViewZone[EventData.IniPlayerName] then self.ViewZone[EventData.IniPlayerName]:UndrawZone() end
@@ -782,7 +786,7 @@ function PLAYERRECCE:_GetKnownTargets(client)
   local playername = client:GetPlayerName()
   for _,_target in pairs(targets) do
     local targetdata = _target.PlayerRecceDetected -- Ops.PlayerRecce#PLAYERRECCE.PlayerRecceDetected
-    if targetdata.playername == playername then
+    if targetdata and targetdata.playername == playername then
       finaltargets:Add(_target:GetName(),_target)
     end
   end
@@ -970,20 +974,21 @@ function PLAYERRECCE:_LaseTarget(client,targetset)
   -- old target
   if self.LaserTarget[playername] then
     -- still looking at target?
-    local target=self.LaserTarget[playername] -- Ops.Target#TARGET
-    local oldtarget = target:GetObject() --or laser.Target
-    self:T("Targetstate: "..target:GetState())
+    -- Note: we keep the UNIT here, not an Ops.Target#TARGET - a TARGET runs its own status loop and event handlers, which would never be stopped for targets that were only lost from sight.
+    local oldtarget = self.LaserTarget[playername] -- Wrapper.Unit#UNIT
+    local isalive = oldtarget:IsAlive() and true or false
+    local life = isalive and (oldtarget:GetLife() or 0) or 0
+    local life0 = oldtarget:GetLife0() or 0
+    local damage = (life0 > 0) and (1 - life/life0)*100 or 100
     self:T("Laser State: "..tostring(laser:IsLasing()))
-    if (not oldtarget) or targetset:IsNotInSet(oldtarget) or target:IsDead() or target:IsDestroyed() then
+    if (not isalive) or targetset:IsNotInSet(oldtarget) or life <= 1 then
       -- lost LOS or dead
       laser:LaseOff()
-      self:T(self.lid.."Target Life Points: "..target:GetLife() or "none")
-      if target:IsDead() or target:IsDestroyed() or target:GetDamage() > 79 or target:GetLife() <= 1 then
+      self:T(self.lid.."Target Life Points: "..tostring(life))
+      if (not isalive) or damage > 79 or life <= 1 then
         self:__Shack(-1,client,oldtarget)
-        --self.LaserTarget[playername] = nil
       else
         self:__TargetLOSLost(-1,client,oldtarget)
-        --self.LaserTarget[playername] = nil
       end
       self.LaserTarget[playername] = nil
       oldtarget = nil
@@ -1008,9 +1013,8 @@ function PLAYERRECCE:_LaseTarget(client,targetset)
     local lasercode = self.UnitLaserCodes[playername] or laser.LaserCode or 1688
     local lasingtime = self.lasingtime or 60
     --local targettype = target:GetTypeName()
-    laser:LaseOn(target,lasercode,lasingtime) 
-    self.LaserTarget[playername] = TARGET:New(target)
-    --self.LaserTarget[playername].TStatus = 9
+    laser:LaseOn(target,lasercode,lasingtime)
+    self.LaserTarget[playername] = target
     self:__TargetLasing(-1,client,target,lasercode,lasingtime)
   end
   return self
@@ -1063,7 +1067,7 @@ end
 -- @param #string playername
 -- @return #PLAYERRECCE self
 function PLAYERRECCE:_SwitchSmoke(client,group,playername)
-  self:T(self.lid.."_SwitchLasing")
+  self:T(self.lid.."_SwitchSmoke")
   if not self.SmokeOwn[playername] then
     self.SmokeOwn[playername] = true
     MESSAGE:New("Smoke self is now ON",10,self.Name or "FACA"):ToClient(client)
@@ -1130,7 +1134,7 @@ function PLAYERRECCE:_SwitchLasingDist(client,group,playername,mindist,maxdist)
     self.LaserFOV[playername].min=mind
     self.LaserFOV[playername].max=maxd
   end
-  MESSAGE:New(string.format("Laser distance set to %d-%dm!",mindist,maxdist),10,"FACA"):ToClient(client)
+  MESSAGE:New(string.format("Laser distance set to %d-%dm!",mind,maxd),10,self.Name or "FACA"):ToClient(client)
   if self.ClientMenus[playername] then
     self.ClientMenus[playername]:Remove()
     self.ClientMenus[playername]=nil
@@ -1160,9 +1164,14 @@ function PLAYERRECCE:_SmokeTargets(client,group,playername)
   self:T(self.lid.."_SmokeTargets")
   local cameraset = self:_GetTargetSet(client,true) -- Core.Set#SET_UNIT
   local visualset = self:_GetTargetSet(client,false) -- Core.Set#SET_UNIT
-  
-  if cameraset:CountAlive() > 0 or visualset:CountAlive() > 0 then
-    self:__TargetsSmoked(-1,client,playername,cameraset)
+  -- smoke the visual targets; if there are none, smoke what we see on camera
+  -- (camera and visual targets can be kilometers apart, so they are not mixed for the average position)
+  if visualset:CountAlive() == 0 then
+    visualset = cameraset
+  end
+
+  if visualset:CountAlive() > 0 then
+    self:__TargetsSmoked(-1,client,playername,visualset)
   else
     return self
   end
@@ -1306,9 +1315,13 @@ end
 function PLAYERRECCE:_ReportLaserTargets(client,group,playername)
 self:T(self.lid.."_ReportLaserTargets")
   local targetset, number = self:_GetTargetSet(client,true,true)
-  if number > 0 and self.AutoLase[playername] then
+  -- the one we're lasing, else the one we would lase next - can be nil if all targets are below the minimum threat level
+  local target = self.LaserTarget[playername] -- Wrapper.Unit#UNIT
+  if not (target and target:IsAlive()) then
+    target = (number > 0) and self:_GetHVTTarget(targetset) or nil
+  end
+  if target and self.AutoLase[playername] then
     local Settings = ( client and _DATABASE:GetPlayerSettings( playername  ) ) or _SETTINGS
-    local target = self:_GetHVTTarget(targetset) -- the one we're lasing
     local ThreatLevel = target:GetThreatLevel() or 1
     local ThreatLevelText = "high"
     if ThreatLevel > 3 and ThreatLevel < 8 then
@@ -1319,7 +1332,7 @@ self:T(self.lid.."_ReportLaserTargets")
     local ThreatGraph = "[" .. string.rep(  "■", ThreatLevel ) .. string.rep(  "□", 10 - ThreatLevel ) .. "]: "..ThreatLevel
     local report = REPORT:New("Lasing Report")
     report:Add(string.rep("-",15))
-    report:Add("Target type: "..target:GetTypeName() or "unknown")
+    report:Add("Target type: "..(target:GetTypeName() or "unknown"))
     report:Add("Threat Level: "..ThreatGraph.." ("..ThreatLevelText..")")
     if not self.ReferencePoint then
       report:Add("Location: "..client:GetCoordinate():ToStringBULLS(self.Coalition,Settings))
@@ -1329,7 +1342,7 @@ self:T(self.lid.."_ReportLaserTargets")
     else
       report:Add("Location: "..client:GetCoordinate():ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings))
     end
-    report:Add("Laser Code: "..self.UnitLaserCodes[playername] or 1688)
+    report:Add("Laser Code: "..tostring(self.UnitLaserCodes[playername] or 1688))
     report:Add(string.rep("-",15))
     local text = report:Text()
     self:__TargetReport(1,client,targetset,target,text)
@@ -1403,11 +1416,12 @@ function PLAYERRECCE:_BuildMenus(Client)
   if Client then clientset = {Client} end
   for _,_client in pairs(clientset) do
     local client = _client -- Wrapper.Client#CLIENT
-    if client and client:IsAlive() then
-      local playername = client:GetPlayerName()
+    local playername = client and client:IsAlive() and client:GetPlayerName() or nil
+    if playername then
       self:T("Menu for "..playername)
       if not self.UnitLaserCodes[playername] then
-        self:_SetClientLaserCode(nil,nil,playername,1688)
+        -- set directly - _SetClientLaserCode() would rebuild all menus from within this loop
+        self.UnitLaserCodes[playername] = 1688
       end
       if self.SmokeOwn[playername] == nil then
         self.SmokeOwn[playername] = self.smokeownposition
@@ -1463,12 +1477,13 @@ function PLAYERRECCE:_BuildMenus(Client)
             local lasecodemenu = MENU_GROUP:New(group,"Set Laser Code",self.ClientMenus[playername])
             local codemenu = {}
             for _,_code in pairs(self.LaserCodes) do
-              --self._SetClientLaserCode,self,client,group,playername)
+              -- keep the code a number - only the menu text gets the (*) marker
+              local codetext = tostring(_code)
               if _code == self.UnitLaserCodes[playername] then
-                _code = tostring(_code).."(*)"
+                codetext = codetext.."(*)"
               end
-              codemenu[playername.._code] = MENU_GROUP_COMMAND:New(group,tostring(_code),lasecodemenu,self._SetClientLaserCode,self,client,group,playername,_code)
-            end 
+              codemenu[playername..tostring(_code)] = MENU_GROUP_COMMAND:New(group,codetext,lasecodemenu,self._SetClientLaserCode,self,client,group,playername,_code)
+            end
           end   
         end
       end
@@ -1619,7 +1634,7 @@ end
 -- @param #string Name The name to use as the top menu designation.
 -- @return #PLAYERRECCE self
 function PLAYERRECCE:SetMenuName(Name)
- self:T(self.lid.."SetMenuName: "..Name)
+ self:T(self.lid.."SetMenuName: "..tostring(Name))
  self.MenuName = Name
  return self
 end
@@ -1661,16 +1676,16 @@ function PLAYERRECCE:DisableSmokeOwnPosition()
   return self
 end
 
---- [User] Enable smoking of average target positions, instead of all targets visible. Loses smoke per threatlevel -- each is med threat. Default is - smoke all positions.
+--- [User] Enable smoking of average target positions, instead of all targets visible. Loses smoke per threatlevel -- each is med threat. This is the default.
 -- @param #PLAYERRECCE self
 -- @return #PLAYERRECCE self
 function PLAYERRECCE:EnableSmokeAverageTargetPosition()
-  self:T(self.lid.."ENableSmokeOwnPosition")
+  self:T(self.lid.."EnableSmokeAverageTargetPosition")
   self.smokeaveragetargetpos = true
   return self
 end
 
---- [User] Disable smoking of average target positions, instead of all targets visible. Default is - smoke all positions.
+--- [User] Disable smoking of average target positions, i.e. smoke all visible targets with a color per threat level. Default is - smoke the average position.
 -- @param #PLAYERRECCE self
 -- @return #PLAYERRECCE 
 function PLAYERRECCE:DisableSmokeAverageTargetPosition()
@@ -1710,7 +1725,10 @@ end
 -- @return #PLAYERRECCE self
 function PLAYERRECCE:onafterStatus(From, Event, To)
   self:T({From, Event, To})
-  
+
+  -- "Status" is allowed from any state - end the loop once stopped
+  if self:Is("Stopped") then return self end
+
   if not self.timestamp then
     self.timestamp = timer.getTime()
   else
@@ -1759,7 +1777,7 @@ function PLAYERRECCE:onafterStatus(From, Event, To)
               if self.ViewZoneLaser[playername] then
                 self.ViewZoneLaser[playername]:UndrawZone()
               end
-              if self.debug and tzone then
+              if self.debug then
                 self.ViewZoneLaser[playername]=lzone:DrawZone(self.Coalition,{0,1,0},nil,nil,nil,1)
               end
             end
@@ -1890,22 +1908,23 @@ end
 function PLAYERRECCE:onafterTargetDetected(From, Event, To, Targetsbyclock, Client, Playername)
   self:T({From, Event, To})
 
-  local dunits = "meters"
   local Settings = Client and _DATABASE:GetPlayerSettings(Playername) or _SETTINGS -- Core.Settings#SETTINGS
   local clientcoord = Client:GetCoordinate()
- 
+
   for i=1,12 do
     local targets = Targetsbyclock[i] --#table
     local targetno = #targets
+    -- reset per clock position, else a "kilometer" from an earlier entry sticks to a short distance
+    local dunits = "meters"
     if targetno == 1 then
       -- only one
       local targetdistance = clientcoord:Get2DDistance(targets[1]:GetCoordinate()) or 100
       local Threatlvl = targets[1]:GetThreatLevel()
       local ThreatTxt = "Low"
       if Threatlvl >=7  then
-        ThreatTxt = "Medium"
-      elseif Threatlvl >=3  then
         ThreatTxt = "High"
+      elseif Threatlvl >=3  then
+        ThreatTxt = "Medium"
       end
       if Settings:IsMetric() then
        targetdistance = UTILS.Round(targetdistance,-2)
@@ -2083,10 +2102,10 @@ function PLAYERRECCE:onafterTargetsFlared(From, Event, To, Client, Playername, T
       local client = _client --Wrapper.Client#CLIENT
       if client and client:IsAlive() then
         local Settings = client and _DATABASE:GetPlayerSettings(client:GetPlayerName())  or _SETTINGS
+        local coordtext = coord:ToStringA2G(client,Settings)
         if self.ReferencePoint then
           coordtext = coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
         end
-        local coordtext = coord:ToStringA2G(client,Settings)
         local text = string.format("All stations, %s flared targets\nat %s!",callsign, coordtext)
         MESSAGE:New(text,15,self.Name or "FACA"):ToClient(client)
       end
@@ -2132,10 +2151,10 @@ function PLAYERRECCE:onafterTargetLasing(From, Event, To, Client, Target, Laserc
       local client = _client --Wrapper.Client#CLIENT
       if client and client:IsAlive() then
         local Settings = client and _DATABASE:GetPlayerSettings(client:GetPlayerName())  or _SETTINGS
+        local coordtext = coord:ToStringA2G(client,Settings)
         if self.ReferencePoint then
           coordtext = coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
         end
-        local coordtext = coord:ToStringA2G(client,Settings)
         local text = string.format("All stations, %s lasing %s\nat %s!\nCode %d, Duration %d plus seconds!",callsign, targettype, coordtext, Lasercode, Lasingtime)
         MESSAGE:New(text,15,self.Name or "FACA"):ToClient(client)
       end
@@ -2179,10 +2198,10 @@ function PLAYERRECCE:onafterShack(From, Event, To, Client, Target)
       local client = _client --Wrapper.Client#CLIENT
       if client and client:IsAlive() then
         local Settings = client and _DATABASE:GetPlayerSettings(client:GetPlayerName())  or _SETTINGS
+        local coordtext = coord:ToStringA2G(client,Settings)
         if self.ReferencePoint then
           coordtext = coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
         end
-        local coordtext = coord:ToStringA2G(client,Settings)
         local text = string.format("All stations, %s good hit on %s\nat %s!",callsign, targettype, coordtext)
         MESSAGE:New(text,15,self.Name or "FACA"):ToClient(client)
       end
@@ -2226,10 +2245,10 @@ function PLAYERRECCE:onafterTargetLOSLost(From, Event, To, Client, Target)
       local client = _client --Wrapper.Client#CLIENT
       if client and client:IsAlive() then
         local Settings = client and _DATABASE:GetPlayerSettings(client:GetPlayerName())  or _SETTINGS
+        local coordtext = coord:ToStringA2G(client,Settings)
         if self.ReferencePoint then
           coordtext = coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
         end
-        local coordtext = coord:ToStringA2G(client,Settings)
         local text = string.format("All stations, %s lost sight of %s\nat %s!",callsign, targettype, coordtext)
         MESSAGE:New(text,15,self.Name or "FACA"):ToClient(client)
       end
@@ -2314,6 +2333,17 @@ function PLAYERRECCE:onafterStop(From, Event, To)
   self:UnHandleEvent(EVENTS.Crash)
   self:UnHandleEvent(EVENTS.PilotDead)
   self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
+  -- Switch off lasers and remove the menus
+  for _playername,_laser in pairs(self.LaserSpots) do
+    local laser = _laser -- Core.Spot#SPOT
+    if laser and laser:IsLasing() then laser:LaseOff() end
+  end
+  self.LaserSpots = {}
+  self.LaserTarget = {}
+  for _playername,_menu in pairs(self.ClientMenus) do
+    if _menu then _menu:Remove() end
+  end
+  self.ClientMenus = {}
   return self
 end
 

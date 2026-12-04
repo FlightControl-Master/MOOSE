@@ -15,7 +15,7 @@
 -- 
 -- @module Functional.Stratego
 -- @image Functional.Stratego.png
--- Last Update May 2024
+-- Last Update December 2026
 
 
 ---
@@ -34,7 +34,8 @@
 -- @field #table easynames
 -- @field #number maxdist
 -- @field #table disttable
--- @field #table routexists
+-- @field #table routexists List of route keys "From;To" (both directions of each route).
+-- @field #table routeset Set of route keys "From;To" (both directions), for fast duplicate checks.
 -- @field #number routefactor
 -- @field #table OpsZones
 -- @field #number NeutralBenefit
@@ -63,9 +64,10 @@
 -- 
 -- ## Setup
 -- 
--- Setup is map indepent and works automatically. All airbases, FARPS, and ships on the map are considered. **Note:** Later spawned objects are not considered at the moment.
---          
---          -- Setup and start STRATGEO for the blue side, maximal node distance is 100km
+-- Setup is map independent and works automatically. All airbases and FARPs on the map are considered (ships are excluded by default, they cannot be conquered).
+-- **Note:** Later spawned objects are not considered at the moment. Call setup functions like @{#STRATEGO.SetWeights}() **before** `Start()`.
+--
+--          -- Setup and start STRATEGO for the blue side, maximal node distance is 100km
 --          local Bluecher = STRATEGO:New("Bluecher",coalition.side.BLUE,100)
 --          -- use budgets
 --          Bluecher:SetUsingBudget(true,500)
@@ -77,7 +79,16 @@
 -- ### Helper
 -- 
 -- @{#STRATEGO.SetWeights}(): Set weights for nodes and routes to determine their importance.
--- 
+--
+-- ### How the weights are calculated
+--
+--   * **Base weight** of a node: airbases = number of physical runways (rounded up, at least 1, at most `MaxRunways`), FARPs and ships = 1,
+--     ports = `PortWeight` (3), POIs = `POIWeight` (1). Port/POI weights are rounded and limited to 1..`MaxRunways`, so they behave
+--     exactly like airbases of the same weight. With the defaults, ports rank like the biggest airbases (strategic, not consolidation targets).
+--   * **Routes**: every two nodes closer than `MaxDist` are connected. Each route adds `(base weight A + base weight B) * RouteFactor` to the
+--     **consolidated weight** of both nodes. Nodes without any route are linked to the closest connected node (+1 weight).
+--   * The consolidated weight (@{#STRATEGO.GetNodeWeight}()) is also the **price in points** of a target when using budgets.
+--
 -- ### Hint
 --          
 -- Each node is its own @{Ops.OpsZone#OPSZONE} object to manage the coalition alignment of that node and how it can be conquered.
@@ -100,13 +111,13 @@
 -- There are two types of possible target lists, strategic and consolidation. Targets closer to the start node are chosen as possible targets. 
 -- 
 -- 
---      * Strategic targets are of higher or equal base weight from a given start point. Can also be obtained for the whole net.
---      * Consoliation targets are of smaller or equal base weight from a given start point. Can also be obtained for the whole net.  
--- 
--- 
---  @{#STRATEGO.UpdateNodeCoalitions}(): Update alls node's coalition data before takign a decision.   
---  @{#STRATEGO.FindStrategicTargets}(): Find a list of possible strategic targets in the network of the enemy or neutral coalition.   
---  @{#STRATEGO.FindConsolidationTargets}(): Find a list of possible strategic targets in the network of the enemy or neutral coalition.     
+--      * Strategic targets are directly connected nodes with a higher or equal **consolidated** weight than the own start node. Can also be obtained for the whole net.
+--      * Consolidation targets are directly connected nodes with a **base** weight smaller than `MaxRunways`, i.e. not the biggest bases. Can also be obtained for the whole net.
+--
+--
+--  @{#STRATEGO.UpdateNodeCoalitions}(): Update all node's coalition data before taking a decision (done automatically every 180 seconds).
+--  @{#STRATEGO.FindStrategicTargets}(): Find a list of possible strategic targets in the network of the enemy or neutral coalition.
+--  @{#STRATEGO.FindConsolidationTargets}(): Find a list of possible consolidation targets in the network of the enemy or neutral coalition.
 --  @{#STRATEGO.FindAffordableStrategicTarget}(): When using budgets, find **one** strategic target you can afford.   
 --  @{#STRATEGO.FindAffordableConsolidationTarget}(): When using budgets, find **one** consolidation target you can afford.   
 --  @{#STRATEGO.FindClosestStrategicTarget}(): Find closest strategic target from a given start point.   
@@ -120,7 +131,8 @@
 -- ## Using budgets
 --  
 --  Set up STRATEGO to use budgets to limit the target selection. **How** your side actually earns budgets is up to your mission design. However, when using budgets, a target will only be selected,
---  when you have more budget points available than the value points of the targeted base.
+--  when you have at least as many budget points available as the value points of the targeted base (its consolidated weight, minus the neutral benefit for neutral nodes).
+--  STRATEGO does not subtract the points itself, use @{#STRATEGO.SubtractBudget}() when you act on a target.
 --  
 --          -- use budgets
 --          Bluecher:SetUsingBudget(true,500)
@@ -181,7 +193,7 @@ STRATEGO = {
   debug = false,
   drawzone = false,
   markzone = false,
-  version = "0.3.1",
+  version = "0.3.3",
   portweight = 3,
   POIweight = 1,
   maxrunways = 3,
@@ -193,9 +205,10 @@ STRATEGO = {
   maxdist = 150, -- km
   disttable = {},
   routexists = {},
+  routeset = {},
   routefactor = 5,
   OpsZones = {},
-  NeutralBenefit = 100,
+  NeutralBenefit = 25,
   Budget = 0,
   usebudget = false,
   CaptureUnits = 3,
@@ -230,7 +243,7 @@ STRATEGO = {
 -- @field #number points
 -- @field #number coalition
 -- @field #string coalitionname  
--- @field Core.Point#COORDINATRE coordinate
+-- @field Core.Point#COORDINATE coordinate
 
 ---
 -- @type STRATEGO.Type
@@ -264,6 +277,10 @@ function STRATEGO:New(Name,Coalition,MaxDist)
   self.maxdist = MaxDist or 150 -- km
   self.disttable = {}
   self.routexists = {}
+  self.routeset = {}
+  self.airbasetable = {}
+  self.nonconnectedab = {}
+  self.easynames = {}
   self.ExcludeShips = true
   
   self.lid = string.format("STRATEGO %s %s | ",self.name,self.version) 
@@ -363,10 +380,11 @@ end
 -- @param #STRATEGO self
 -- @param #boolean Usebudget If true, use budget for advisory calculations.
 -- @param #number StartBudget (Optional) Initial budget to be used, defaults to 500.
+-- @return #STRATEGO self
 function STRATEGO:SetUsingBudget(Usebudget,StartBudget)
   self:T(self.lid.."SetUsingBudget")
   self.usebudget = Usebudget
-  self.Budget = StartBudget
+  self.Budget = StartBudget or 500 -- was nil without StartBudget, AddBudget() then crashed
   return self
 end
 
@@ -395,26 +413,35 @@ end
 --- [USER] Set weights for nodes and routes to determine their importance.
 -- @param #STRATEGO self
 -- @param #number MaxRunways (Optional) Set the maximum number of runways the big (equals strategic) airbases on the map have. Defaults to 3. The weight of an airbase node hence equals the number of runways.
--- @param #number PortWeight (Optional) Set what weight a port node has. Defaults to 3.
--- @param #number POIWeight (Optional) Set what weight a POI node has. Defaults to 1.
+-- @param #number PortWeight (Optional) Set what weight a port node has. Defaults to 3. Rounded and limited to 1..MaxRunways.
+-- @param #number POIWeight (Optional) Set what weight a POI node has. Defaults to 1. Rounded and limited to 1..MaxRunways.
 -- @param #number RouteFactor (Optional) Defines which weight each route between two defined nodes gets: Weight * RouteFactor. Defaults to 5.
 -- @return #STRATEGO self
 function STRATEGO:SetWeights(MaxRunways,PortWeight,POIWeight,RouteFactor)
   self:T(self.lid.."SetWeights")
-  self.portweight = PortWeight or 3
-  self.POIweight = POIWeight or 1
   self.maxrunways = MaxRunways or 3
+  -- Port/POI weights act like a runway count: route analysis only knows the classes 1..MaxRunways, so a weight
+  -- above MaxRunways (or a fraction) made these nodes behave differently from airbases of the same weight.
+  local portweight = PortWeight or 3
+  local poiweight = POIWeight or 1
+  self.portweight = self:_WeightClass(portweight)
+  self.POIweight = self:_WeightClass(poiweight)
+  if self.portweight ~= portweight or self.POIweight ~= poiweight then
+    self:E(self.lid..string.format("SetWeights: port/POI weights must be whole numbers 1..%d, using %d/%d",self.maxrunways,self.portweight,self.POIweight))
+  end
   self.routefactor = RouteFactor or 5
   return self
 end
 
 --- [USER] Set neutral benefit, i.e. how many points it is cheaper to decide for a neutral vs an enemy node when taking decisions.
+-- A neutral node always costs at least 1 point. Keep the value in the range of typical node weights (`GetNodeWeight`, usually 10..100),
+-- otherwise most neutral nodes cost only 1 point.
 -- @param #STRATEGO self
--- @param #number NeutralBenefit (Optional) Pointsm defaults to 100.
+-- @param #number NeutralBenefit (Optional) Points, defaults to 25.
 -- @return #STRATEGO self
 function STRATEGO:SetNeutralBenefit(NeutralBenefit)
   self:T(self.lid.."SetNeutralBenefit")
-  self.NeutralBenefit = NeutralBenefit or 100
+  self.NeutralBenefit = NeutralBenefit or 25
   return self
 end
 
@@ -456,9 +483,12 @@ function STRATEGO:AnalyseBases()
         end
       end
       local abname = ab:GetName()
+      -- MOOSE lists each runway in both directions. Before, odd counts gave 0.5/1.5 and bases with more than MaxRunways runways
+      -- got a base weight no route analysis pass matched, i.e. these nodes were never route targets.
       local runways = ab:GetRunways()
-      local numrwys = #runways
-      if numrwys >= 1 then numrwys = numrwys * 0.5 end    
+      local numrwys = math.ceil(#runways * 0.5)
+      if numrwys < 1 then numrwys = 1 end
+      if numrwys > self.maxrunways then numrwys = self.maxrunways end
       local abzone = ab:GetZone()
       if not abzone then 
         abzone = ZONE_RADIUS:New(abname,ab:GetVec2(),500)
@@ -502,23 +532,23 @@ function STRATEGO:AnalyseBases()
   return self
 end
 
---- [INTERNAL] Update node coalitions
+--- [USER] Update node coalitions. Airbases, FARPs and ships take the DCS airbase coalition, ports and POIs the owner of their OpsZone.
+-- Called automatically every 180 seconds.
 -- @param #STRATEGO self
 -- @return #STRATEGO self
 function STRATEGO:UpdateNodeCoalitions()
   self:T(self.lid.."UpdateNodeCoalitions")
-  local newtable = {}
   for _id,_data in pairs(self.airbasetable) do
     local data = _data -- #STRATEGO.Data
     if data.type == STRATEGO.Type.AIRBASE or data.type == STRATEGO.Type.FARP or data.type == STRATEGO.Type.SHIP then
-      data.coalition = AIRBASE:FindByName(data.name):GetCoalition() or 0
-    else
+      -- airbase can be gone (sunk ship, destroyed FARP) - keep the last known coalition then
+      local ab = AIRBASE:FindByName(data.name)
+      local coa = ab and ab:GetCoalition() or nil
+      if coa ~= nil then data.coalition = coa end
+    elseif data.opszone then
       data.coalition = data.opszone:GetOwner() or 0
     end
-    newtable[_id] = _data
   end
-  self.airbasetable = nil
-  self.airbasetable = newtable
   return self
 end
 
@@ -530,6 +560,10 @@ end
 function STRATEGO:GetNewOpsZone(Zone,Coalition)
   self:T(self.lid.."GetNewOpsZone")
   local opszone = OPSZONE:New(Zone,Coalition or 0)
+  if not opszone then
+    self:E(self.lid.."Could not create an OpsZone for "..tostring(type(Zone)=="table" and Zone:GetName() or Zone))
+    return nil
+  end
   opszone:SetCaptureNunits(self.CaptureUnits)
   opszone:SetCaptureThreatlevel(self.CaptureThreatlevel)
   opszone:SetObjectCategories(self.CaptureObjectCategories)
@@ -538,6 +572,11 @@ function STRATEGO:GetNewOpsZone(Zone,Coalition)
   opszone:Start()
   
   local function Captured(opszone,coalition)
+    -- Ports and POIs have no DCS coalition: update the node right away, not only with the next UpdateNodeCoalitions()
+    local node = self.airbasetable[opszone:GetName()]
+    if node and (node.type == STRATEGO.Type.PORT or node.type == STRATEGO.Type.POI) then
+      node.coalition = coalition
+    end
     self:__NodeEvent(1,opszone,coalition)
   end
   
@@ -558,11 +597,16 @@ function STRATEGO:AnalysePOIs(Set,Weight,Key)
   local airbasetable = self.airbasetable
   local nonconnectedab = self.nonconnectedab
   local easynames = self.easynames
+  local szone = self.StrategoZone -- Core.Zone#ZONE
   Set:ForEach(
     function(port)
       local zone = port -- Core.Zone#ZONE_RADIUS
       local zname = zone:GetName()
       local coord = zone:GetCoordinate()
+      -- respect SetStrategoZone() for ports/POIs, too (before: only airbases were filtered)
+      if szone ~= nil and not szone:IsCoordinateInZone(coord) then
+        return
+      end
       if debug then
         zone:DrawZone(-1,colors[1],1,colors[1],0.3,1)
         coord:TextToAll(tostring(Weight),-1,{0,0,0},1,colors[1],0.3,20)
@@ -570,7 +614,7 @@ function STRATEGO:AnalysePOIs(Set,Weight,Key)
       local opszone = self:GetNewOpsZone(zone)
       local tbl = { -- #STRATEGO.Data
         name = zname,
-        baseweight = Weight,
+        baseweight = self:_WeightClass(Weight), -- same classes 1..MaxRunways as airbases
         weight = 0,
         coalition = coalition.side.NEUTRAL,
         port = true,
@@ -602,25 +646,83 @@ function STRATEGO:GetToFrom(StartPoint,EndPoint)
   return fromto, tofrom
 end
 
+--- [INTERNAL] Get the other end of a route key "A;B".
+-- Before, routes were matched with `string.find` (substring) and cut with `string.gsub` - with node names containing each other,
+-- e.g. "POI 1" and "POI 10", wrong or non-existing targets were found, and the Find* functions crashed with a nil index.
+-- @param #STRATEGO self
+-- @param #string Route Route key, e.g. "Batumi;Kobuleti".
+-- @param #string Easyname Easy name of the node (punctuation and blanks replaced by ".").
+-- @return #string Easy name of the other end, or nil if the route does not start or end at this node.
+function STRATEGO:_GetRouteTarget(Route,Easyname)
+  local a,b = string.match(Route,"^(.-);(.*)$")
+  if a == Easyname then return b end
+  if b == Easyname then return a end
+  return nil
+end
+
+--- [INTERNAL] Check if a route between two nodes exists.
+-- @param #STRATEGO self
+-- @param #string StartPoint Name of the start node.
+-- @param #string EndPoint Name of the end node.
+-- @return #boolean Exists
+function STRATEGO:_RouteExists(StartPoint,EndPoint)
+  local fromto,tofrom = self:GetToFrom(StartPoint,EndPoint)
+  return (self.routeset[fromto] or self.routeset[tofrom]) and true or false
+end
+
+--- [INTERNAL] Register a route between two nodes (both directions).
+-- @param #STRATEGO self
+-- @param #string StartPoint Name of the start node.
+-- @param #string EndPoint Name of the end node.
+-- @param #number Dist Distance in km.
+-- @return #STRATEGO self
+function STRATEGO:_RegisterRoute(StartPoint,EndPoint,Dist)
+  local fromto,tofrom = self:GetToFrom(StartPoint,EndPoint)
+  local data = { -- #STRATEGO.DistData
+    start = StartPoint,
+    target = EndPoint,
+    dist = Dist,
+  }
+  self.disttable[fromto] = data
+  self.disttable[tofrom] = data
+  table.insert(self.routexists,fromto)
+  table.insert(self.routexists,tofrom)
+  self.routeset[fromto] = true
+  self.routeset[tofrom] = true
+  return self
+end
+
+--- [INTERNAL] Weight class of a node for route analysis: base weight rounded and clamped to 1..MaxRunways.
+-- @param #STRATEGO self
+-- @param #number BaseWeight
+-- @return #number Class
+function STRATEGO:_WeightClass(BaseWeight)
+  local c = math.floor((BaseWeight or 0) + 0.5)
+  if c < 1 then c = 1 end
+  if c > self.maxrunways then c = self.maxrunways end
+  return c
+end
+
 --- [USER] Get available connecting nodes from one start node
 -- @param #STRATEGO self
 -- @param #string StartPoint The starting name
 -- @return #boolean found
--- @return #table Nodes 
+-- @return #table Nodes Table of node names.
 function STRATEGO:GetRoutesFromNode(StartPoint)
   self:T(self.lid.."GetRoutesFromNode")
   local pstart = string.gsub(StartPoint,"[%p%s]",".")
   local found = false
-  pstart=pstart..";"
   local routes = {}
   local listed = {}
   for _,_data in pairs(self.routexists) do
-    if string.find(_data,pstart,1,true) and not listed[_data] then
-      local target = string.gsub(_data,pstart,"")
+    local target = self:_GetRouteTarget(_data,pstart)
+    if target and not listed[target] then
       local fname = self.easynames[target]
-      table.insert(routes,fname)
-      found = true
-      listed[_data] = true
+      if fname then
+        table.insert(routes,fname)
+        found = true
+      end
+      listed[target] = true
     end
   end
   return found,routes
@@ -636,26 +738,25 @@ end
 -- @return #STRATEGO self
 function STRATEGO:AddRoutesManually(Startpoint,Endpoint,Color,Linetype,Draw)
   self:T(self.lid.."AddRoutesManually")
-  local fromto,tofrom = self:GetToFrom(Startpoint,Endpoint)
+  -- unknown nodes (typo, outside the StrategoZone, called before Start) crashed with a nil index before
+  if not (Startpoint and Endpoint and self.airbasetable[Startpoint] and self.airbasetable[Endpoint]) then
+    self:E(self.lid.."AddRoutesManually: unknown node(s) "..tostring(Startpoint).." / "..tostring(Endpoint)..". Call after Start()!")
+    return self
+  end
+  if Startpoint == Endpoint or self:_RouteExists(Startpoint,Endpoint) then
+    self:T(self.lid.."AddRoutesManually: route exists already "..Startpoint.." / "..Endpoint)
+    return self
+  end
   local startcoordinate = self.airbasetable[Startpoint].coord
   local targetcoordinate = self.airbasetable[Endpoint].coord
   local dist = UTILS.Round(targetcoordinate:Get2DDistance(startcoordinate),-2)/1000
   local color = Color or {136/255,0,1}
   local linetype = Linetype or 5
-  local data = {
-      start = Startpoint,
-      target = Endpoint,
-      dist = dist,
-    }
-  --table.insert(disttable,fromto,data)
-  self.disttable[fromto] = data
-  self.disttable[tofrom] = data
-  --table.insert(disttable,tofrom,data)
-  table.insert(self.routexists,fromto)
-  table.insert(self.routexists,tofrom)
+  self:_RegisterRoute(Startpoint,Endpoint,dist)
   self.nonconnectedab[Endpoint] = false
   self.nonconnectedab[Startpoint] = false
-  local factor = self.airbasetable[Startpoint].baseweight*self.routefactor
+  -- same formula as the automatic routes
+  local factor = (self:_WeightClass(self.airbasetable[Startpoint].baseweight)+self:_WeightClass(self.airbasetable[Endpoint].baseweight))*self.routefactor
   self.airbasetable[Startpoint].weight = self.airbasetable[Startpoint].weight+factor
   self.airbasetable[Endpoint].weight = self.airbasetable[Endpoint].weight+factor
   self.airbasetable[Endpoint].connections = self.airbasetable[Endpoint].connections + 2
@@ -666,42 +767,39 @@ function STRATEGO:AddRoutesManually(Startpoint,Endpoint,Color,Linetype,Draw)
   return self
 end
 
---- [INTERNAL] Analyse routes
+--- [INTERNAL] Analyse routes to all nodes of one weight class. Called for each class from MaxRunways down to 1.
+-- Every pair of nodes closer than `maxdist` gets **one** route; it adds `(class A + class B) * routefactor` to the weight of both nodes
+-- and 2 connections to each (connection convention used by FindRoute: a node with only one route has 2 connections = dead end).
+-- Before, `routexists` (a list) was checked like a set, so every route was added twice (in both directions) - the numbers above are
+-- what the double counting produced, but routexists/LineToAll held duplicates.
 -- @param #STRATEGO self
+-- @param #number tgtrwys Weight class of the target nodes.
+-- @param #number factor Ignored, the weight per route is calculated from both nodes (kept for compatibility).
+-- @param #table color RGB color for drawing.
+-- @param #number linetype Line type for drawing.
 -- @return #STRATEGO self
 function STRATEGO:AnalyseRoutes(tgtrwys,factor,color,linetype)
   self:T(self.lid.."AnalyseRoutes")
   for _,_ab in pairs(self.airbasetable) do
-    if _ab.baseweight >= 1 then
+    if _ab.baseweight > 0 then
       local startpoint = _ab.name
       local startcoord = _ab.coord
+      local startclass = self:_WeightClass(_ab.baseweight)
       for _,_data in pairs(self.airbasetable) do
-        local fromto,tofrom = self:GetToFrom(startpoint,_data.name) 
         if _data.name == startpoint then
           -- same as we
-        elseif _data.baseweight == tgtrwys and not (self.routexists[fromto] or self.routexists[tofrom]) then
+        elseif _data.baseweight > 0 and self:_WeightClass(_data.baseweight) == tgtrwys and not self:_RouteExists(startpoint,_data.name) then
           local tgtc = _data.coord
           local dist = UTILS.Round(tgtc:Get2DDistance(startcoord),-2)/1000
           if dist <= self.maxdist then
-            --local text = string.format("Distance %s to %s is %dkm",startpoint,_data.name,dist)
-            --MESSAGE:New(text,10):ToLog()
-            local data = {
-              start = startpoint,
-              target = _data.name,
-              dist = dist,
-            }
-            --table.insert(disttable,fromto,data)
-            self.disttable[fromto] = data
-            self.disttable[tofrom] = data
-            --table.insert(disttable,tofrom,data)
-            table.insert(self.routexists,fromto)
-            table.insert(self.routexists,tofrom)
+            self:_RegisterRoute(startpoint,_data.name,dist)
+            local rfactor = (startclass + tgtrwys) * self.routefactor
             self.nonconnectedab[_data.name] = false
             self.nonconnectedab[startpoint] = false
-            self.airbasetable[startpoint].weight = self.airbasetable[startpoint].weight+factor
-            self.airbasetable[_data.name].weight = self.airbasetable[_data.name].weight+factor
-            self.airbasetable[startpoint].connections = self.airbasetable[startpoint].connections + 1
-            self.airbasetable[_data.name].connections = self.airbasetable[_data.name].connections + 1
+            self.airbasetable[startpoint].weight = self.airbasetable[startpoint].weight+rfactor
+            self.airbasetable[_data.name].weight = self.airbasetable[_data.name].weight+rfactor
+            self.airbasetable[startpoint].connections = self.airbasetable[startpoint].connections + 2
+            self.airbasetable[_data.name].connections = self.airbasetable[_data.name].connections + 2
             if self.debug then
               startcoord:LineToAll(tgtc,-1,color,1,linetype,nil,string.format("%dkm",dist))
             end
@@ -750,16 +848,7 @@ function STRATEGO:AnalyseUnconnected(Color)
        self.airbasetable[closest].weight = self.airbasetable[closest].weight+1
        self.airbasetable[startpoint].connections = self.airbasetable[startpoint].connections+2
        self.airbasetable[closest].connections = self.airbasetable[closest].connections+2
-       local data = {
-          start = startpoint,
-          target = closest,
-          dist = shortest,
-        }
-        local fromto,tofrom = self:GetToFrom(startpoint,closest)    
-        self.disttable[fromto] = data
-        self.disttable[tofrom] = data
-       table.insert(self.routexists,fromto)
-       table.insert(self.routexists,tofrom)
+       self:_RegisterRoute(startpoint,closest,shortest)
       end
     end
   end
@@ -875,12 +964,12 @@ end
 --- [USER] Set the base weight of a single node found by its name manually.
 -- @param #STRATEGO self
 -- @param #string Name The name to look for.
--- @param #number Weight The weight to be set.
+-- @param #number Weight The weight to be set, rounded and limited to 1..MaxRunways. Note: routes and consolidated weights are not recalculated.
 -- @return #boolean success
 function STRATEGO:SetNodeBaseWeight(Name,Weight)
   self:T(self.lid.."SetNodeBaseWeight")
   if Name and Weight and self.airbasetable[Name] then
-    self.airbasetable[Name].baseweight = Weight or 0
+    self.airbasetable[Name].baseweight = self:_WeightClass(Weight)
     return true
   else
     return false
@@ -1046,13 +1135,14 @@ end
 --- [USER] Get the next best consolidation target node with a lower BaseWeight.
 -- @param #STRATEGO self
 -- @param #string Startpoint Name of start point.
--- @param #number BaseWeight Base weight of the node, i.e. the number of runways of an airbase or the weight of ports or POIs.
+-- @param #number BaseWeight (Optional) Maximum base weight of the target node, i.e. the number of runways of an airbase or the weight of ports or POIs. Defaults to MaxRunways-1.
 -- @return #number ShortestDist Shortest distance found.
 -- @return #string Name Name of the target node.
 -- @return #number Weight Consolidated weight of the target node, zero if none found.
 -- @return #number Coalition Coaltion of the target.
 function STRATEGO:FindClosestConsolidationTarget(Startpoint,BaseWeight)
-  self:T(self.lid.."FindClosestConsolidationTarget for "..Startpoint.." Weight "..BaseWeight or 0)
+  -- was `.."Weight "..BaseWeight or 0` - concat binds first, i.e. crash with BaseWeight = nil
+  self:T(self.lid.."FindClosestConsolidationTarget for "..tostring(Startpoint).." Weight "..tostring(BaseWeight))
   -- find existing routes
   local shortest = 1000*1000
   local target = nil
@@ -1061,21 +1151,20 @@ function STRATEGO:FindClosestConsolidationTarget(Startpoint,BaseWeight)
   if not BaseWeight then BaseWeight = self.maxrunways-1 end
   local startpoint = string.gsub(Startpoint,"[%p%s]",".")
   for _,_route in pairs(self.routexists) do
-    if string.find(_route,startpoint,1,true) then
-      --BASE:I({_route,startpoint})
+    local tname = self:_GetRouteTarget(_route,startpoint)
+    local cname = tname and self.easynames[tname]
+    local node = cname and self.airbasetable[cname] -- #STRATEGO.Data
+    if node then
       local dist = self.disttable[_route].dist
-      local tname = string.gsub(_route,startpoint,"")
-      local tname = string.gsub(tname,";","")
-      local cname = self.easynames[tname]
-      local targetweight = self.airbasetable[cname].baseweight
-      coa = self.airbasetable[cname].coalition
-      --self:T("Start -> End: "..startpoint.." -> "..cname)
-      if (dist < shortest) and  (coa ~= self.coalition) and (BaseWeight >= targetweight) then
+      local targetweight = node.baseweight
+      -- was assigned to the outer `coa` for every route, i.e. the coalition of the last route checked was returned
+      local tcoa = node.coalition
+      if (dist < shortest) and (tcoa ~= self.coalition) and (BaseWeight >= targetweight) then
         self:T("Found Consolidation Target: "..cname)
         shortest = dist
         target = cname
-        weight = self.airbasetable[cname].weight
-        coa = coa
+        weight = node.weight
+        coa = tcoa
       end
     end
   end
@@ -1085,43 +1174,73 @@ end
 --- [USER] Get the next best strategic target node with same or higher Consolidated Weight.
 -- @param #STRATEGO self
 -- @param #string Startpoint Name of start point.
--- @param #number Weight Consolidated Weight of the node, i.e. the calculated weight of the node based on number of runways, connections and a weight factor.
+-- @param #number Weight (Optional) Minimum consolidated weight of the target node, i.e. the calculated weight of the node based on number of runways, connections and a weight factor. Defaults to the consolidated weight of the start node.
 -- @return #number ShortestDist Shortest distance found.
 -- @return #string Name Name of the target node.
 -- @return #number Weight Consolidated weight of the target node, zero if none found.
 -- @return #number Coalition Coaltion of the target.
 function STRATEGO:FindClosestStrategicTarget(Startpoint,Weight)
-  self:T(self.lid.."FindClosestStrategicTarget for "..Startpoint.." Weight "..Weight or 0)
+  self:T(self.lid.."FindClosestStrategicTarget for "..tostring(Startpoint).." Weight "..tostring(Weight))
   -- find existing routes
   local shortest = 1000*1000
   local target = nil
   local weight = 0
   local coa = nil
-  if not Weight then Weight = self.maxrunways end
+  if not Weight then
+    -- Weight is a consolidated weight now (was compared to base weights before). MaxRunways (e.g. 3) as default
+    -- would accept practically every node, so default to the start node's own consolidated weight.
+    local snode = self.airbasetable[Startpoint]
+    Weight = snode and snode.weight or self.maxrunways
+  end
   local startpoint = string.gsub(Startpoint,"[%p%s]",".")
-  for _,_route in pairs(self.routexists) do 
-    if string.find(_route,startpoint,1,true) then
+  for _,_route in pairs(self.routexists) do
+    local tname = self:_GetRouteTarget(_route,startpoint)
+    local cname = tname and self.easynames[tname]
+    local node = cname and self.airbasetable[cname] -- #STRATEGO.Data
+    if node then
       local dist = self.disttable[_route].dist
-      local tname = string.gsub(_route,startpoint,"")
-      local tname = string.gsub(tname,";","")
-      local cname = self.easynames[tname]
-      local coa = self.airbasetable[cname].coalition
-      local tweight = self.airbasetable[cname].baseweight
-      local ttweight = self.airbasetable[cname].weight
-      --self:T("Start -> End: "..startpoint.." -> "..cname)
-      if (dist < shortest) and (coa ~= self.coalition) and (tweight >=  Weight) then
+      local tcoa = node.coalition
+      local ttweight = node.weight
+      -- Before: compared the target's BASE weight (1..3) with the start's CONSOLIDATED weight (e.g. 50), i.e. FindStrategicTargets()
+      -- practically never found anything. And the returned coalition was always nil (assigned to a shadowing local).
+      if (dist < shortest) and (tcoa ~= self.coalition) and (ttweight >= Weight) then
         self:T("Found Strategic Target: "..cname)
         shortest = dist
         target = cname
-        weight = self.airbasetable[cname].weight
-        coa = self.airbasetable[cname].coalition
+        weight = ttweight
+        coa = tcoa
       end
     end
   end
   return shortest,target,weight, coa
 end
 
---- [USER] Get the next best strategic target nodes in the network.
+--- [INTERNAL] Build a target entry. Neutral nodes are cheaper by `NeutralBenefit` points (minimum 1, so they are never free).
+-- Before, the benefit was **added**, i.e. neutral nodes were more expensive with budgets - contrary to the documentation.
+-- @param #STRATEGO self
+-- @param #string Name Node name.
+-- @param #number Dist Distance in km.
+-- @param #number Points Consolidated weight of the node.
+-- @param #number Coalition Coalition of the node.
+-- @return #STRATEGO.Target Target
+function STRATEGO:_NewTarget(Name,Dist,Points,Coalition)
+  local points = Points
+  if Coalition == coalition.side.NEUTRAL then
+    points = math.max(1, Points - self.NeutralBenefit)
+  end
+  local tdata = { -- #STRATEGO.Target
+    name = Name,
+    dist = Dist,
+    points = points,
+    coalition = Coalition,
+    coalitionname = UTILS.GetCoalitionName(Coalition),
+    coordinate = self.airbasetable[Name].coord,
+  }
+  return tdata
+end
+
+--- [USER] Get the next best strategic target nodes in the network, i.e. for each own node the closest connected enemy or neutral node
+-- with the same or higher consolidated weight. The same target can be listed for more than one own node.
 -- @param #STRATEGO self
 -- @return #table of #STRATEGO.Target data points
 function STRATEGO:FindStrategicTargets()
@@ -1131,38 +1250,17 @@ function STRATEGO:FindStrategicTargets()
     local data = _data -- #STRATEGO.Data
     if data.coalition == self.coalition then
       local dist, name, points, coa = self:FindClosestStrategicTarget(data.name,data.weight)
-      if points > 0 then
+      if name and points ~= 0 then
         self:T({dist=dist, name=name, points=points, coa=coa})
-      end
-      if points ~= 0 then
-        local enemycoa = self.coalition == coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
-        self:T("Enemycoa = "..enemycoa)
-        if coa == coalition.side.NEUTRAL then
-          local tdata = {}
-          tdata.name = name
-          tdata.dist = dist
-          tdata.points = points + self.NeutralBenefit
-          tdata.coalition = coa
-          tdata.coalitionname = UTILS.GetCoalitionName(coa) 
-          tdata.coordinate = self.airbasetable[name].coord 
-          table.insert(targets,tdata)
-        else
-          local tdata = {}
-          tdata.name = name
-          tdata.dist = dist
-          tdata.points = points
-          tdata.coalition = coa
-          tdata.coalitionname = UTILS.GetCoalitionName(coa) 
-          tdata.coordinate = self.airbasetable[name].coord 
-          table.insert(targets,tdata)
-        end
+        table.insert(targets,self:_NewTarget(name,dist,points,coa))
       end
     end
   end
   return targets
 end
 
---- [USER] Get the next best consolidation target nodes in the network.
+--- [USER] Get the next best consolidation target nodes in the network, i.e. for each own node the closest connected enemy or neutral node
+-- with a base weight up to MaxRunways-1. The same target can be listed for more than one own node.
 -- @param #STRATEGO self
 -- @return #table of #STRATEGO.Target data points
 function STRATEGO:FindConsolidationTargets()
@@ -1172,31 +1270,9 @@ function STRATEGO:FindConsolidationTargets()
     local data = _data -- #STRATEGO.Data
     if data.coalition == self.coalition then
       local dist, name, points, coa = self:FindClosestConsolidationTarget(data.name,self.maxrunways-1)
-      if points > 0 then
+      if name and points ~= 0 then
         self:T({dist=dist, name=name, points=points, coa=coa})
-      end
-      if points ~= 0 then
-        local enemycoa = self.coalition == coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
-        self:T("Enemycoa = "..enemycoa)
-        if coa == coalition.side.NEUTRAL then
-          local tdata = {}
-          tdata.name = name
-          tdata.dist = dist
-          tdata.points = points + self.NeutralBenefit
-          tdata.coalition = coa
-          tdata.coalitionname = UTILS.GetCoalitionName(coa) 
-          tdata.coordinate = self.airbasetable[name].coord 
-          table.insert(targets,tdata)
-        else 
-          local tdata = {}
-          tdata.name = name
-          tdata.dist = dist
-          tdata.points = points
-          tdata.coalition = coa
-          tdata.coalitionname = UTILS.GetCoalitionName(coa) 
-          tdata.coordinate = self.airbasetable[name].coord 
-          table.insert(targets,tdata)
-        end
+        table.insert(targets,self:_NewTarget(name,dist,points,coa))
       end
     end
   end
@@ -1219,14 +1295,11 @@ function STRATEGO:FindNeighborNodes(Name,Enemies,Friends)
   local shortestdist = 1000*1000
   local nearest = nil
   for _route,_data in pairs(self.disttable) do
-    if string.find(_route,name,1,true) then
-      local dist = self.disttable[_route] -- #STRATEGO.DistData
-      --self:I({route=_route,name=name})
-      local tname = string.gsub(_route,name,"")
-      local tname = string.gsub(tname,";","")
-      --self:I({tname=tname,cname=self.easynames[tname]})
+    local tname = self:_GetRouteTarget(_route,name)
+    if tname then
+      local dist = _data -- #STRATEGO.DistData
       local cname = self.easynames[tname] -- name of target
-      if cname then
+      if cname and self.airbasetable[cname] then
         local encoa = self.coalition == coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
         if Enemies == true then
           if self.airbasetable[cname].coalition == encoa then
@@ -1285,18 +1358,22 @@ end
 -- @param #table Color (Optional) RGB color table {r, g, b}, e.g. {1,0,0} for red. Defaults to black.
 -- @param #number LineType (Optional) Line type: 0=No line, 1=Solid, 2=Dashed, 3=Dotted, 4=Dot dash, 5=Long dash, 6=Two dash. Default 6.
 -- @param #boolean NoOptimize If set to true, do not optimize (shorten) the resulting route if possible.
+-- @param #boolean _IsReverse Internal, do not use.
 -- @return #table Route Table of #string name entries of the route
 -- @return #boolean Complete If true, the route was found end-to-end.
--- @return #boolean Reverse If true, the route was found with a reverse search, the route table will be from sorted from end point to start point.
-function STRATEGO:FindRoute(Start,End,Hops,Draw,Color,LineType,NoOptimize)
+-- @return #boolean Reverse If true, the forward search failed and a reverse search was done, the route table is sorted from end point to start point.
+function STRATEGO:FindRoute(Start,End,Hops,Draw,Color,LineType,NoOptimize,_IsReverse)
   self:T(self.lid.."FindRoute")
-  --self:I({Start,End,Hops})
-  --local bases = UTILS.DeepCopy(self.airbasetable)
   local Route = {}
-  local InRoute = {}  
+  local InRoute = {}
   local hops = Hops or 4
   local routecomplete = false
   local reverse = false
+
+  if not (Start and End and self.airbasetable[Start] and self.airbasetable[End]) then
+    self:E(self.lid.."FindRoute: unknown node(s) "..tostring(Start).." / "..tostring(End))
+    return Route, false, false
+  end
   
   local function Checker(neighbors)
     for _name,_data in pairs(neighbors) do
@@ -1380,23 +1457,26 @@ function STRATEGO:FindRoute(Start,End,Hops,Draw,Color,LineType,NoOptimize)
           table.insert(newroute,Route[i])
         end
       end
-      return newroute
+      return newroute, true
     end
-    return Route, foundcut
-  end 
-  
-  if routecomplete == true and NoOptimize ~= true then
-    local foundcut = true
-    while foundcut ~= false do
-      Route, foundcut = OptimizeRoute(Route)
+    return Route, false
+  end
+
+  if routecomplete == true then
+    if NoOptimize ~= true then
+      local foundcut = true
+      while foundcut == true do
+        Route, foundcut = OptimizeRoute(Route)
+      end
     end
-  else
-    -- reverse search
-    Route, routecomplete = self:FindRoute(End,Start,Hops,Draw,Color,LineType)
+  elseif _IsReverse ~= true then
+    -- Reverse search, once. Before: a complete route with NoOptimize=true was thrown away for a reverse search, and if both
+    -- directions failed, FindRoute called itself back and forth until the stack overflowed. Drawing is done here, not in the inner call.
+    Route, routecomplete = self:FindRoute(End,Start,Hops,false,Color,LineType,NoOptimize,true)
     reverse = true
   end
-  
-  if (self.debug or Draw) then DrawRoute(Route) end
+
+  if (self.debug or Draw) and _IsReverse ~= true then DrawRoute(Route) end
   
   return Route, routecomplete, reverse
 end
@@ -1555,86 +1635,65 @@ function STRATEGO:_FloodFill(Start,ABTable)
   return filled, unfilled
 end
 
---- [INTERNAL] Internal helper function to check for islands, aka Floodtest
+--- [INTERNAL] Internal helper function to check for islands, aka Floodtest. Starts at the node with the highest weight.
 -- @param #STRATEGO self
--- @param #boolen connect If true, connect the two resulting islands at the shortest distance if necessary
--- @param #boolen draw If true, draw outer vertices of found node networks
--- @return #boolean Connected If true, all nodes are in one network
+-- @param #boolean connect If true, connect the islands to the main network at the shortest distance (repeated until all are connected, max. 25 times).
+-- @param #boolean draw If true, draw the outer vertices of found node networks.
+-- @return #boolean Connected If true, all nodes are in one network (after connecting, if `connect` is true)
 -- @return #table Network #table of node names in the network
 -- @return #table Unconnected #table of node names **not** in the network
 function STRATEGO:_FloodTest(connect,draw)
-  
-  local function GetElastic(bases)
+
+  local function DrawElastic(bases)
     local vec2table = {}
     for _name,_ in pairs(bases) do
-      local coord = self.airbasetable[_name].coord
-      local vec2 = coord:GetVec2()
-      table.insert(vec2table,vec2)
+      table.insert(vec2table,self.airbasetable[_name].coord:GetVec2())
     end
+    if #vec2table < 3 then return end -- no area to draw
     local zone = ZONE_ELASTIC:New("STRATEGO-Floodtest-"..math.random(1,10000),vec2table)
-    return zone
-  end
-  
-  local function DrawElastic(filled,drawit)
-    local zone = GetElastic(filled)
-    if drawit then
-      zone:SetColor({1,1,1},1)
-      zone:SetDrawCoalition(-1)
-      zone:Update(1,true) -- draw zone
-    end
-    return zone
+    zone:SetColor({1,1,1},1)
+    zone:SetDrawCoalition(-1)
+    zone:Update(1,true) -- draw zone
   end
 
   local _,_,weight,name = self:GetHighestWeightNodes()
   local filled, unfilled = self:_FloodFill(name)
-  local allin = true
-  if table.length(unfilled) > 0 then
+  if not filled then return false, {}, {} end -- no nodes at all
+  local allin = (table.length(unfilled) == 0)
+
+  if not allin then
     MESSAGE:New("There is at least one node island!",15,"STRATEGO"):ToAllIf(self.debug):ToLog()
-    allin = false
-    if self.debug == true then
-      local zone1 = DrawElastic(filled,draw)
-      local zone2 = DrawElastic(unfilled,draw)
-      local vertices1 = zone1:GetVerticiesVec2()
-      local vertices2 = zone2:GetVerticiesVec2()
-      -- get closest vertices
-      local corner1 = nil
-      local corner2 = nil
-      local mindist = math.huge
-      local found = false
-      for _,_edge in pairs(vertices1) do
-        for _,_edge2 in pairs(vertices2) do
-          local dist=UTILS.VecDist2D(_edge,_edge2)
-          if dist < mindist then
-            mindist = dist
-            corner1 = _edge
-            corner2 = _edge2
-            found = true
-          end
-        end  
-      end
-      if found then
-        local Corner = COORDINATE:NewFromVec2(corner1)
-        local Corner2 = COORDINATE:NewFromVec2(corner2)
-        Corner:LineToAll(Corner2,-1,{1,1,1},1,1,true,"Island2Island")
-        local cornername
-        local cornername2
-        for _name,_data in pairs(self.airbasetable) do
-          local zone = _data.zone
-          if zone:IsVec2InZone(corner1) then
-            cornername = _name
-            self:T("Corner1 = ".._name)
-          end
-          if zone:IsVec2InZone(corner2) then
-            cornername2 = _name
-            self:T("Corner2 = ".._name)
-          end
-          if cornername and cornername2 and connect == true then
-            self:AddRoutesManually(cornername,cornername2,Color,Linetype,self.debug)
-          end
+    if draw == true then
+      DrawElastic(filled)
+      DrawElastic(unfilled)
+    end
+  end
+
+  -- Before: connecting only worked with debug on, used the closest hull vertices found via zone checks and called
+  -- AddRoutesManually() again for every node checked after both ends had been found. Now: closest pair of nodes, one route per island.
+  local tries = 0
+  while connect == true and not allin and tries < 25 do
+    tries = tries + 1
+    local mindist = math.huge
+    local node1, node2
+    for _name1,_ in pairs(filled) do
+      local c1 = self.airbasetable[_name1].coord
+      for _name2,_ in pairs(unfilled) do
+        local dist = c1:Get2DDistance(self.airbasetable[_name2].coord)
+        if dist < mindist then
+          mindist = dist
+          node1 = _name1
+          node2 = _name2
         end
       end
     end
+    if not (node1 and node2) then break end
+    self:T(self.lid.."Island2Island: "..node1.." <-> "..node2)
+    self:AddRoutesManually(node1,node2,{1,1,1},1,(self.debug or draw) and true or false)
+    filled, unfilled = self:_FloodFill(name)
+    allin = (table.length(unfilled) == 0)
   end
+
   return allin, filled, unfilled
 end
 

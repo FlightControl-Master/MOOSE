@@ -32,10 +32,12 @@
 -- @field #number time Mission time (seconds) when the session was last refreshed.
 -- @field #number category Group category at session creation.
 -- @field #boolean capturing `true` while the capture loop is actively running.
--- @field #number duration Total expositions (shots) available per sortie.
+-- @field #number duration Remaining expositions (shots) for this sortie. One exposition is used per capture tick.
+-- @field #number loopID Generation counter of the capture loop. Stale timer callbacks with an old ID are ignored.
 -- @field #table targetList Targets detected this pass, not yet reported. `[unitName] = snap`.
 -- @field #number captureCount Total unique targets captured this sortie.
--- @field #boolean loop `true` while the `TARS.CaptureLoop` timer is scheduled.
+-- @field #boolean loop `true` while the `TARS_SESSION:CaptureLoop` timer is scheduled.
+-- @field #number debriefID Generation counter of the scheduled debrief. Stale debrief timers are ignored.
 -- @field #boolean standby `true` when film is paused without ending the session.
 -- @field #boolean filmExhausted `true` when `duration` reached zero.
 -- @field #boolean sessionEnded `true` after STOP or film exhaustion; awaiting debrief.
@@ -52,7 +54,7 @@
 -- validated slot. It holds the remaining film, the list of targets captured
 -- this pass, and all flags that drive the capture state-machine.
 --
--- Instances are stored in `TARS.instances[unitName]` and are reset (not
+-- Instances are stored in `TARS_Instance.instances[unitName]` and are reset (not
 -- destroyed) at the end of each successful debrief so the pilot can fly
 -- another sortie in the same slot without rejoining.
 --
@@ -92,9 +94,7 @@ TARS_SESSION.debugunitsearch = false
 -- @field #table instances Runtime map `[unitName] = #TARS_SESSION` of active sorties.
 -- @field #table groundMenus Runtime map `[playerName] = #TARS.MenuData` of open F10 menus.
 -- @field #table detectedTargets Lifetime map `[unitName] = #TARS.Snapshot` of all reported targets.
--- @field #table marks `{ blue = {}, red = {} }` — maps `[unitName] = markID`.
--- @field #number redMarkCount Next available mark ID for Red coalition marks.
--- @field #number blueMarkCount Next available mark ID for Blue coalition marks.
+-- @field #table marks `{ blue = {}, red = {} }` — maps `[unitName] = markID`. Mark IDs come from `UTILS.GetMarkID()`.
 -- @field Functional.Scoring#SCORING scoring MOOSE SCORING instance (nil if mooseScoring is false).
 -- @field #boolean PilotParameterHelper If true, there will be messages about the correct parameters to the UNIT.
 
@@ -116,6 +116,31 @@ TARS_SESSION.debugunitsearch = false
 -- Nothing else is required. Adjust the configuration fields at the top of the
 -- file (`TARS.filmLimitMax`, `TARS.parameters`, `TARS.allowedAmmo`, …) to fit
 -- your mission before loading.
+--
+-- **Important:** `TARS:New()` creates a (deep) copy of the `TARS` class table. All configuration and runtime
+-- state is read from that **instance**. So either change `TARS.*` fields **before** calling `TARS:New()`,
+-- or change the fields on the returned instance afterwards, e.g. `TARS_Instance.filmLimitMax = 10`.
+-- Changing `TARS.*` **after** `TARS:New()` has no effect on the running instance.
+--
+-- To share an existing MOOSE SCORING object instead of creating a second one, pass it to the constructor:
+--
+--          local myScoring = SCORING:New("My Mission")
+--          TARS_Instance = TARS:New("en", myScoring)
+--
+-- ## How it works
+--
+-- * **Footprint (cameras):** the camera looks forward-down at `offset` (depression angle, radians) with a full
+--   opening angle of `fov` (degrees). On flat ground this projects an ellipse ahead of the aircraft. Units and,
+--   optionally, statics inside the ellipse are captured when AGL is between `minAlt` and `maxAlt` and
+--   roll/pitch are below `maxRoll`/`maxPitch` (degrees).
+-- * **Footprint (visual helicopters, `optimalAlt` set):** a circle `AGL * tan(offset)` ahead of the helicopter
+--   (here `offset` is measured from the vertical) whose radius is interpolated from
+--   `minRange`/`optimalRange`/`maxRange` over `minAlt`/`optimalAlt`/`maxAlt`.
+-- * **Capture interval:** each tick uses one exposition (`duration`). The time to the next tick is derived from
+--   footprint size, ground speed and `overlap`, clamped to `min_interval`..120 seconds.
+-- * **Debrief:** after the film is stopped (menu, film exhausted or capture limit reached) land within
+--   `landingDistance` of a friendly airbase/FARP. Stopping the film while already on the ground at a base
+--   also starts the debrief.
 --
 -- ## Player workflow
 -- 1. Spawn into a recon-capable slot and open the **F10 › Task TARS** radio menu.   
@@ -172,6 +197,8 @@ TARS_SESSION.debugunitsearch = false
 --          ["OH-6A"]=true,}
 -- 
 -- ### Allowed weapon types on the platforms are - will be validated by the script
+--
+-- Gun ammo is always allowed and does not need to be listed.
 --  
 --        TARS.allowedAmmo = {
 --          ["AIM-9B"]=true,["AIM-9D"]=true,["AIM-9E"]=true,["AIM-9G"]=true,
@@ -225,11 +252,13 @@ TARS_SESSION.debugunitsearch = false
 -- ## Scoring
 -- Two scoring backends are supported:
 --
--- * **MOOSE SCORING** — set `TARS_Instance.mooseScoring = true`. Requires a SCORING object
---   and awards `TARS_Instance.valueScoring` points per target.
+-- * **MOOSE SCORING** — `TARS.mooseScoring = true` (default, set before `TARS:New()`). Uses the SCORING object
+--   passed to `TARS:New(locale, Scoring)` or creates one, and awards `TARS_Instance.valueScoring` points per target.
 --
--- * **DCSBot** — fallback when mooseScoring is false. Awards `ceil(count/4)` credits
+-- * **DCSBot** — used when mooseScoring is false. Awards `ceil(count/4)` credits
 --   via `dcsbot.addUserPoints()` if the DCSBot table is present.
+--
+-- No points are awarded for a debrief without (new or updated) targets.
 --
 -- ## Mission Scripting integration
 -- 
@@ -249,9 +278,11 @@ TARS = {}
 -- @field #number maxAlt Maximum AGL altitude (m) for valid detections.
 -- @field #number maxRoll Maximum bank angle (degrees) — camera must be level.
 -- @field #number maxPitch Maximum pitch angle (degrees) — camera must be level.
--- @field #number fov Camera half-angle FOV (degrees). Not used for visual-recon helis.
--- @field #number duration Remaining expositions (shots) for this sortie.
--- @field #number offset Forward look-ahead (radians).
+-- @field #number fov Camera full opening angle (degrees). Not used for visual-recon helis.
+-- @field #number duration Expositions (shots) available per sortie.
+-- @field #number offset Cameras: depression angle below the horizon (radians), footprint centre `AGL / tan(offset)` ahead.
+-- Visual-recon helis: look-ahead angle from the vertical (radians), circle centre `AGL * tan(offset)` ahead.
+-- @field #number min_interval Optional minimum seconds between two capture ticks (default 2).
 -- @field #string name Human-readable label in player messages.
 -- @field #number minRange Detection radius (m) at `minAlt` — visual-recon helis only.
 -- @field #number optimalAlt Optimal AGL (m) — triggers the dual-cone model.
@@ -260,7 +291,7 @@ TARS = {}
 -- @field #number overlap  Optional frame overlap 0–1 (default 0.5). Used by `_CalcInterval`.
 
 --- F10 menu registration data.
--- Stored in `TARS.groundMenus[playerName]`.
+-- Stored in `self.groundMenus[playerName]`.
 -- @type TARS.MenuData
 -- @field Core.Menu#MENU_GROUP menuHandle Root sub-menu. Call `:Remove()` to destroy.
 -- @field Core.Menu#MENU_GROUP_COMMAND itemValidate "TARS validation" — present in GROUND_NEW; removed after validation.
@@ -294,7 +325,7 @@ TARS = {}
 -------------------------------------------------
 
 --- @field #string version
-TARS.version = "v2.3.2"
+TARS.version = "v2.3.3"
 
 --- Active locale.
 -- @field #string locale
@@ -344,6 +375,9 @@ TARS.statics = {
 TARS.recoNameFilter = { enabled=false, keyword="Reco" }
 
 --- @field #table targetNameFilter
+-- NOTE: enabled by default! Only targets whose unit **or group** name contains one of the keywords
+-- (plain text, case-insensitive) of the **target's** coalition are captured.
+-- Set `TARS.targetNameFilter.enabled = false` to capture all enemy units.
 TARS.targetNameFilter = {
     enabled  = true,
     keywords = {
@@ -419,8 +453,6 @@ TARS.instances       = {}
 TARS.groundMenus     = {}
 TARS.detectedTargets = {}
 TARS.marks           = { blue={}, red={} }
-TARS.redMarkCount    = 150000
-TARS.blueMarkCount   = 160000
 TARS.scoring         = nil
 
 -------------------------------------------------
@@ -625,16 +657,16 @@ TARS.Messages = {
 -- TODO STATIC HELPERS
 -------------------------------------------------
 
---- [INTERNAL] Returns the aircraft's signed bank/roll angle in radians.
+--- [INTERNAL] Returns the aircraft's signed bank/roll angle in degrees.
 -- @param Wrapper.Unit#UNIT mooseUnit The recon aircraft.
--- @return #number Roll angle in radians.
+-- @return #number Roll angle in degrees.
 function TARS.getRoll(mooseUnit)
     return mooseUnit:GetRoll() or 0
 end
 
---- [INTERNAL] Returns the aircraft's pitch angle in radians.
+--- [INTERNAL] Returns the aircraft's pitch angle in degrees.
 -- @param Wrapper.Unit#UNIT mooseUnit The recon aircraft.
--- @return #number Pitch angle in radians.
+-- @return #number Pitch angle in degrees.
 function TARS.getPitch(mooseUnit)
     return mooseUnit:GetPitch() or 0
 end
@@ -645,7 +677,7 @@ end
 function TARS.life2text(life)
     if     life == nil then return "Undefined"
     elseif life > 90   then return "No damage"
-    elseif life > 70   then return "Slightly damage"
+    elseif life > 70   then return "Slightly damaged"
     elseif life > 40   then return "Damaged"
     elseif life > 20   then return "Major damage"
     elseif life > 0    then return "Destroyed"
@@ -687,13 +719,17 @@ end
 -- After a debrief reset, re-adds the validation menu item (GROUND_NEW state).
 -- @param #TARS_SESSION self
 -- @param Wrapper.Unit#UNIT unit The recon aircraft's MOOSE UNIT.
+-- @param #boolean NoMenu (Optional) If true, do not re-add the validation menu item (e.g. when airborne).
 -- @return #TARS_SESSION self
-function TARS_SESSION:SetObjectParams(unit)
+function TARS_SESSION:SetObjectParams(unit, NoMenu)
     self:T(self.lid.."SetObjectParams")
     self:_SetSharedParams(unit)
+    local params          = self.Callback and self.Callback.parameters[self.type]
     self.category         = unit:GetGroup():GetCategory()
     self.capturing        = false
-    self.duration         = TARS.parameters[self.type].duration
+    self.duration         = params and params.duration or 0
+    self.loopID           = (self.loopID or 0) + 1 -- invalidates pending capture ticks
+    self.debriefID        = (self.debriefID or 0) + 1 -- invalidates pending debriefs
     self.targetList       = {}
     self.captureCount     = 0
     self.loop             = false
@@ -702,7 +738,7 @@ function TARS_SESSION:SetObjectParams(unit)
     self.sessionEnded     = false
     self.wasCapturing     = false
     self.landingScheduled = false
-    if self.playerName and TARS.groundMenus[self.playerName] and self.Callback then
+    if (not NoMenu) and self.playerName and self.Callback and self.Callback.groundMenus[self.playerName] then
         self.Callback:_MenuAddValidation(self.playerName)
     end
     return self
@@ -712,13 +748,14 @@ end
 -- @param #TARS_SESSION self
 -- @param Wrapper.Unit#UNIT unit The recon aircraft's MOOSE UNIT.
 -- @param #TARS Callback The TARS singleton (for callbacks and config access).
+-- @param #boolean NoMenu (Optional) If true, do not (re-)add the validation menu item.
 -- @return #TARS_SESSION self The newly created session.
-function TARS_SESSION:New(unit, Callback)
+function TARS_SESSION:New(unit, Callback, NoMenu)
     local self = BASE:Inherit(self, BASE:New())
     self.lid      = string.format("TARS_SESSION %s | ", TARS.version)
     self.Callback = Callback
     self.PilotParameterHelper = Callback.PilotParameterHelper
-    self:SetObjectParams(unit)
+    self:SetObjectParams(unit, NoMenu)
     self:T("TARS_SESSION created — unit=" .. tostring(self.objectName)
         .. " type=" .. tostring(self.type))
     return self
@@ -726,18 +763,23 @@ end
 
 --- [INTERNAL] Merges a `FindTargets` result into this session's target list.
 -- Notifies the player per new detection using the active locale.
+-- Stops adding once the film limit (`filmLimitMax`) is reached.
 -- @param #TARS_SESSION self
 -- @param #table list Map of `[unitName] = Wrapper.Unit#UNIT` from `TARS_SESSION:FindTargets()`.
 function TARS_SESSION:AddToTargetList(list)
     self:T(self.lid.."AddToTargetList")
+    local cb = self.Callback
     for k, v in pairs(list) do
+        if cb.filmLimitEnabled and (self.captureCount or 0) >= cb.filmLimitMax then
+            break
+        end
         if self.targetList[k] == nil then
             self.targetList[k] = self:_FreezeUnit(v)
             self.captureCount  = (self.captureCount or 0) + 1
             local msg
-            if TARS.filmLimitEnabled then
-                msg = self.Callback:_Txt("TARS_CAPTURE_HIT_MAX",
-                    self.captureCount, TARS.filmLimitMax)
+            if cb.filmLimitEnabled then
+                msg = cb:_Txt("TARS_CAPTURE_HIT_MAX",
+                    self.captureCount, cb.filmLimitMax)
             else
                 msg = self.Callback:_Txt("TARS_CAPTURE_HIT", self.captureCount)
             end
@@ -761,8 +803,11 @@ function TARS_SESSION:ReturnReconTargets()
                 self.Callback.detectedTargets[v.name] = v
                 self:T("New target: " .. v.type .. "/" .. v.name)
             elseif existing.life ~= v.life then
-                local markID = TARS.marks.blue[v.name] or TARS.marks.red[v.name]
+                local marks  = self.Callback.marks
+                local markID = marks.blue[v.name] or marks.red[v.name]
                 if markID then trigger.action.removeMark(markID) end
+                marks.blue[v.name] = nil
+                marks.red[v.name]  = nil
                 count = count + 1
                 self.Callback:OutMark(v, self.coa)
                 self.Callback.detectedTargets[v.name] = v
@@ -789,17 +834,39 @@ function TARS_SESSION:CaptureData()
     self.capturing = true
     self.loop      = true
     self.standby   = false
-    self:T("FILM START — film=" .. self.duration .. "s")
+    self.loopID    = (self.loopID or 0) + 1 -- a new loop generation; older pending ticks are ignored
+    self:T("FILM START — film=" .. self.duration .. " expositions")
     self.Callback:_MsgUnit(
         self.Callback:_Txt("TARS_FILM_START", self.duration), 5, self.playerName)
-    timer.scheduleFunction(TARS_SESSION.CaptureLoop, self, timer.getTime() + 2)
+    self:_ScheduleLoop(2)
 end
 
---- [INTERNAL] Removes this session from the global registry.
+--- [INTERNAL] Schedules the next capture tick for the current loop generation.
+-- The tick runs protected (pcall); errors are logged instead of silently killing the timer.
+-- @param #TARS_SESSION self
+-- @param #number delay Seconds until the next tick.
+function TARS_SESSION:_ScheduleLoop(delay)
+    local loopID = self.loopID
+    timer.scheduleFunction(function()
+        if self.loopID ~= loopID then return nil end -- stale tick from an older loop
+        local ok, err = pcall(self.CaptureLoop, self)
+        if not ok then
+            self:E(self.lid .. "CaptureLoop error: " .. tostring(err))
+        end
+        return nil
+    end, nil, timer.getTime() + delay)
+end
+
+--- [INTERNAL] Stops any running capture loop and removes this session from the registry.
 -- @param #TARS_SESSION self
 function TARS_SESSION:Delete()
     self:T(self.lid.."Delete")
-    TARS.instances[self.objectName] = nil
+    self.loop      = false
+    self.capturing = false
+    self.loopID    = (self.loopID or 0) + 1
+    if self.Callback and self.Callback.instances[self.objectName] == self then
+        self.Callback.instances[self.objectName] = nil
+    end
 end
 
 --- [INTERNAL] Returns a unit's current health as a 0–100 percentage.
@@ -867,9 +934,8 @@ end
 -- @param Wrapper.Unit#UNIT _Object MOOSE UNIT or STATIC.
 -- @return #boolean
 function TARS_SESSION:_ValidateObjectFound(_Object)
-    self:T(self.lid.."_ValidateObjectFound " .. tostring(_Object:GetName()))
-
     if not (_Object and _Object:IsAlive()) then return false end
+    self:T(self.lid.."_ValidateObjectFound " .. tostring(_Object:GetName()))
     if _Object:GetCoalition() == self.coa   then return false end
 
     if self.Callback.targetNameFilter.enabled then
@@ -879,14 +945,16 @@ function TARS_SESSION:_ValidateObjectFound(_Object)
         local targetGroupName
         if _Object:IsInstanceOf("UNIT") then
           targetGroup = _Object:GetGroup()
-          if targetGroup then targetGroupName = string.lower(targetGroup:GetName()) end
+          if targetGroup then targetGroupName = string.lower(targetGroup:GetName() or "") end
         end
         if type(keywords) == "string" then keywords = { keywords } end
         local matched = false
         for _, kw in pairs(keywords or {}) do
-            if string.find(targetName, string.lower(kw)) then matched = true; break end
-            -- noob catch
-            if targetGroupName and string.find(targetName, string.lower(kw)) then matched = true; break end
+            local kwl = string.lower(kw)
+            -- plain find: names like "SA-11" must not be treated as Lua patterns
+            if string.find(targetName, kwl, 1, true) then matched = true; break end
+            -- noob catch: keyword in the group name
+            if targetGroupName and string.find(targetGroupName, kwl, 1, true) then matched = true; break end
         end
         if not matched then return false end
     end
@@ -909,14 +977,14 @@ function TARS_SESSION:_ValidateObjectFound(_Object)
             return self.Callback.units.ship
         end
     elseif objCat == Object.Category.STATIC or objCat == Object.Category.BASE then
-        if self.Callback.statics.farps and string.find(typeNameLower, "farp") then
+        if self.Callback.statics.farps and string.find(typeNameLower, "farp", 1, true) then
             return true
         end
         if self.Callback.statics.captureUnique then
             return self.Callback.statics.captureUniqueList[typeName] == true
         elseif self.Callback.statics.captureExceptions then
             for _, exName in pairs(self.Callback.statics.captureExceptionsList) do
-                if string.find(typeNameLower, string.lower(exName)) then return true end
+                if string.find(typeNameLower, string.lower(exName), 1, true) then return true end
             end
         end
     end
@@ -927,15 +995,23 @@ end
 -- The interval between ticks is calculated from the aircraft's current speed
 -- and camera footprint via `_CalcInterval()`, ensuring adequate frame overlap
 -- regardless of whether the platform is a slow helicopter or a fast jet.
--- `duration` is decremented by the actual interval each tick.
--- @param #TARS_SESSION self The active session (timer data argument).
+-- `duration` is decremented by one exposition each tick.
+-- Scheduled via `_ScheduleLoop()`; stale ticks of an older loop generation never get here.
+-- @param #TARS_SESSION self The active session.
 -- @return nil
 function TARS_SESSION:CaptureLoop()
     if not self or not self.loop then return end
 
+    -- Aircraft gone (dead/despawned): end the loop quietly
+    if not (self.unit and self.unit:IsAlive()) then
+        self.loop      = false
+        self.capturing = false
+        return
+    end
+
     -- Standby: keep the timer alive but don't capture or decrement film
     if self.capturing and self.standby then
-        timer.scheduleFunction(TARS_SESSION.CaptureLoop, self, timer.getTime() + 10)
+        self:_ScheduleLoop(10)
         return
     end
 
@@ -966,7 +1042,7 @@ function TARS_SESSION:CaptureLoop()
                 "CaptureLoop interval=%.1fs duration=%.0fs", interval, self.duration))
         end
 
-        timer.scheduleFunction(TARS_SESSION.CaptureLoop, self, timer.getTime() + interval)
+        self:_ScheduleLoop(interval)
     end
 
     if self.duration <= 0 and self.loop then
@@ -996,26 +1072,53 @@ function TARS_SESSION:_CalcVisualRange(params, altitude)
     end
 end
 
+--- [INTERNAL] Calculates the sensor footprint at a given AGL.
+-- Cameras (`fov` set): ellipse of a forward-down looking camera (depression `offset`, full opening angle `fov`);
+-- falls back to a circle if `offset - fov/2` is less than 2°, i.e. the far edge would reach the horizon.
+-- Visual-recon helicopters (`optimalAlt` set): circle with radius from `_CalcVisualRange()`. For these, `offset` is
+-- the look-ahead angle from the **vertical** (as in the pre-ellipse model), so the circle centre is `AGL * tan(offset)`
+-- ahead, i.e. close to the helicopter (6° → ~0.1 × AGL), not `AGL / tan(offset)` (~9.5 × AGL).
+-- @param #TARS_SESSION self
+-- @param #TARS.PlatformParams params Platform parameter table.
+-- @param #number alt AGL in metres.
+-- @return #number a Along-track semi-axis (m).
+-- @return #number b Cross-track semi-axis (m).
+-- @return #number center_shift Shift (m) of the footprint centre relative to the point `AGL / tan(offset)` ahead.
+function TARS_SESSION:_CalcFootprint(params, alt)
+    if params.optimalAlt then
+        local r = self:_CalcVisualRange(params, alt)
+        return r, r, alt * math.tan(params.offset) - alt / math.tan(params.offset)
+    end
+    local elev     = params.offset
+    local half_fov = math.rad((params.fov or 30) / 2)
+    local d_ground = alt / math.tan(elev)
+    local b        = d_ground * math.tan(half_fov)
+    if (elev - half_fov) > math.rad(2) then
+        local d_near = alt / math.tan(elev + half_fov)
+        local d_far  = alt / math.tan(elev - half_fov)
+        return (d_far - d_near) / 2, b, (d_far + d_near) / 2 - d_ground
+    end
+    return b, b, 0
+end
+
 --- [INTERNAL] Calculates the capture interval in seconds based on current speed and altitude.
--- Uses the camera footprint width and the configured overlap to determine how long
+-- Uses the footprint length along the flight path and the configured overlap to determine how long
 -- the aircraft needs to travel before the next frame is needed.
--- Clamped between 5 and 120 seconds to prevent extreme values.
+-- Clamped between `min_interval` (default 2) and 120 seconds to prevent extreme values.
 -- @param #TARS_SESSION self
 -- @param Wrapper.Unit#UNIT unit The recon aircraft.
 -- @param #TARS.PlatformParams params Platform parameter table.
 -- @return #number interval Capture interval in seconds.
 function TARS_SESSION:_CalcInterval(unit, params)
-    -- Current AGL from last offset calculation (reuse if available, else recalc)
+    -- Current AGL
     local vec3 = unit:GetVec3()
     local alt  = vec3.y - land.getHeight({ x = vec3.x, y = vec3.z })
     alt = math.max(alt, 1)  -- guard against on-ground edge case
 
-    -- Footprint half-width b (cross-track) at current altitude
-    local elev     = params.offset
-    local half_fov = math.rad(params.fov / 2)
-    local d_ground = alt / math.tan(elev)
-    local b        = d_ground * math.tan(half_fov)
-    local diameter = 2 * b
+    -- Footprint length along the flight path = 2a (visual helis: circle diameter).
+    -- The aircraft moves along-track, so this is the distance after which a new frame is needed.
+    local a        = self:_CalcFootprint(params, alt)
+    local diameter = 2 * a
 
     -- Current ground speed in m/s
     local vel   = unit:GetVelocityVec3()
@@ -1043,76 +1146,52 @@ function TARS_SESSION.isInEllipse(ox, oz, cx, cz, a, b, heading_rad)
     return (lx/a)^2 + (ly/b)^2 <= 1
 end
 
---- [INTERNAL] earches for targets in a sphere ahead of the aircraft.
--- @param #TARS_SESSION self
--- @return #table `[unitName] = Wrapper.Unit#UNIT`
---- [INTERNAL] Searches for targets in an elliptical footprint ahead of the aircraft.
+--- [INTERNAL] Searches for targets in the sensor footprint ahead of the aircraft.
+-- Cameras use an elliptical footprint, visual-recon helicopters a circle (see `_CalcFootprint`).
+-- Nothing is scanned while the aircraft is outside its altitude/attitude envelope.
 -- @param #TARS_SESSION self
 -- @return #table `[unitName] = Wrapper.Unit#UNIT`
 function TARS_SESSION:FindTargets()
     local unit   = self.unit
     local params = self.Callback.parameters[self.type]
+    if not (unit and unit:IsAlive() and params) then return {} end
 
-    -- Attitude check
+    -- Attitude check (degrees)
     local roll   = math.abs(TARS.getRoll(unit))
     local pitch  = math.abs(TARS.getPitch(unit))
     local isFlat = roll < params.maxRoll and pitch < params.maxPitch
 
-    -- Ellipsen-Geometrie berechnen
-    local elev     = params.offset                  -- Radians, Blickwinkel nach vorne
-    local half_fov = math.rad(params.fov / 2)
-
-    local center_shift = 0
-    local a, b
-
-    -- Offset berechnen (gibt jetzt MSL und alt mit zurück)
-    local offset_data = self:_OffsetCalc(unit, params, 0)  -- erst ohne shift
+    -- AGL at the aircraft
+    local offset_data = self:_OffsetCalc(unit, params, 0)
     local alt         = offset_data.alt
-    local MSL         = offset_data.MSL
 
-    -- Querachse b
-    local d_ground = alt / math.tan(elev)
-    b = d_ground * math.tan(half_fov)
+    -- Footprint geometry (ellipse for cameras, circle for visual helis)
+    local a, b, center_shift = self:_CalcFootprint(params, math.max(alt, 1))
+    local d_ground = alt / math.tan(params.offset)
 
-    -- Längsachse a + center_shift, nur wenn geometrisch gültig
-    if (elev - half_fov) > math.rad(2) then
-        local d_near   = alt / math.tan(elev + half_fov)
-        local d_far    = alt / math.tan(elev - half_fov)
-        a              = (d_far - d_near) / 2
-        center_shift   = (d_far + d_near) / 2 - d_ground
-    else
-        a            = b   -- Fallback: Kreis
-        center_shift = 0
-        self:T(self.lid .. "FindTargets: elev-fov margin too small, fallback to circle")
-    end
-
-    -- Offset-Punkt mit korrektem center_shift
+    -- Footprint centre point incl. center_shift
     local offset = self:_OffsetCalc(unit, params, center_shift)
 
-    -- Nach: local offset = self:_OffsetCalc(unit, params, center_shift)
-    local unit_pos = unit:GetVec3()
-    local hdg = unit:GetHeading()
-    -- Erwarteter Offset-Punkt: Flugzeug + (d_ground+shift) in Flugrichtung
-    local expected_x = unit_pos.x + math.sin(math.rad(hdg)) * (d_ground + center_shift)
-    local expected_z = unit_pos.z + math.cos(math.rad(hdg)) * (d_ground + center_shift)
-    self:T(string.format(
-        "OFFSET DRIFT: _OffsetCalc=(%.0f,%.0f)  expected=(%.0f,%.0f)  drift=(Δx=%.0f,Δz=%.0f)",
-        offset.x, offset.z,
-        expected_x, expected_z,
-        offset.x - expected_x,
-        offset.z - expected_z))
-    
+    if self.debugunitsearch then
+        -- Cross-check against the compass heading (x = north, z = east)
+        local unit_pos   = unit:GetVec3()
+        local hdg        = math.rad(unit:GetHeading())
+        local expected_x = unit_pos.x + math.cos(hdg) * (d_ground + center_shift)
+        local expected_z = unit_pos.z + math.sin(hdg) * (d_ground + center_shift)
+        self:T(string.format(
+            "OFFSET DRIFT: _OffsetCalc=(%.0f,%.0f)  expected=(%.0f,%.0f)  drift=(dx=%.0f,dz=%.0f)",
+            offset.x, offset.z, expected_x, expected_z,
+            offset.x - expected_x, offset.z - expected_z))
+    end
+
     -- Koordinate aktualisieren
     local coordinate = self.coordinate
         or COORDINATE:New(offset.x, offset.MSL, offset.z)
     coordinate = coordinate:UpdateFromVec3({ x = offset.x, y = offset.MSL, z = offset.z })
     self.coordinate = coordinate
 
-    -- Scan-Radius = längere Halbachse, deckt die Ellipse vollständig ab
+    -- Scan radius = longer semi-axis, covers the full ellipse
     local scan_radius = math.max(a, b)
-
-    -- Heading für Ellipsen-Rotation
-    local heading = unit:GetHeading()
 
     -- Debug-Visualisierung
     if self.debugunitsearch then
@@ -1140,14 +1219,13 @@ function TARS_SESSION:FindTargets()
         end
     end
 
-    -- Scan
-    local ScannedUnits   = self.Callback.detectUnits   and coordinate:ScanUnits(scan_radius)   or nil
-    local ScannedStatics = self.Callback.detectStatics and coordinate:ScanStatics(scan_radius) or nil
-
-    -- Ziele filtern
+    -- Scan and filter only inside the altitude/attitude envelope
     local targetList = {}
     if alt > params.minAlt and alt < params.maxAlt and isFlat then
-    
+
+        local ScannedUnits   = self.Callback.detectUnits   and coordinate:ScanUnits(scan_radius)   or nil
+        local ScannedStatics = self.Callback.detectStatics and coordinate:ScanStatics(scan_radius) or nil
+
         for _, u in pairs(ScannedUnits and ScannedUnits.Set or {}) do
             if self:_ValidateObjectFound(u) then
                 local uv = u:GetVec3()
@@ -1217,8 +1295,9 @@ end
 -- @return #string Resolved, formatted string.
 function TARS:_Txt(id, ...)
     local locale = self.locale or "en"
-    local text   = (TARS.Messages[locale]   and TARS.Messages[locale][id])
-                or (TARS.Messages["en"]     and TARS.Messages["en"][id])
+    local msgs   = self.Messages or TARS.Messages -- instance copy first, so added/changed texts on the instance work
+    local text   = (msgs[locale]   and msgs[locale][id])
+                or (msgs["en"]     and msgs["en"][id])
     if not text then
         BASE:E("TARS:_T — unknown locale key '" .. tostring(id) .. "'")
         return tostring(id)
@@ -1279,11 +1358,20 @@ end
 -- @param #string playerName
 -- @return Wrapper.Unit#UNIT unit or nil.
 function TARS:_GetUnitFromPlayerName(playerName)
-    local data = TARS.groundMenus[playerName]
+    local data = self.groundMenus[playerName]
     if not data or not data.unitName then return nil end
     return UNIT:FindByName(data.unitName)
 end
 
+--- [INTERNAL] Checks a group name against `recoNameFilter` (plain text, case-insensitive).
+-- @param #TARS self
+-- @param #string name Group name.
+-- @return #boolean true if the filter is disabled or the keyword is contained in the name.
+function TARS:_MatchRecoNameFilter(name)
+    if not self.recoNameFilter.enabled then return true end
+    local kw = string.lower(self.recoNameFilter.keyword or "")
+    return string.find(string.lower(name or ""), kw, 1, true) ~= nil
+end
 
 -------------------------------------------------
 -- F10 MENU CALLBACKS
@@ -1345,13 +1433,13 @@ end
 -- TODO PUBLIC METHODS
 -------------------------------------------------
 
---- [INTERNAL] Creates and registers a new TARS_SESSION.
+--- [INTERNAL] Creates and registers a new TARS_SESSION. Called on takeoff, so no validation menu item is added.
 -- @param #TARS self
 -- @param Wrapper.Unit#UNIT unit
 -- @return #TARS_SESSION
 function TARS:CreateInstance(unit)
     self:T(self.lid.."CreateInstance")
-    local inst = TARS_SESSION:New(unit, self)
+    local inst = TARS_SESSION:New(unit, self, true)
     self.instances[inst.objectName] = inst
     return inst
 end
@@ -1364,25 +1452,23 @@ end
 function TARS:CheckIfRecon(unit)
     if not unit then return false end
     local typeName = unit:GetTypeName()
-    if not TARS.reconTypes[typeName] then return false end
+    if not self.reconTypes[typeName] then return false end
 
-    if TARS.recoNameFilter.enabled then
-        local grp  = unit:GetGroup()
-        local name = (grp and grp:GetName()) or unit:GetName() or ""
-        if not string.find(string.lower(name), string.lower(TARS.recoNameFilter.keyword)) then
-            return false
-        end
+    local grp = unit:GetGroup()
+    if not self:_MatchRecoNameFilter((grp and grp:GetName()) or unit:GetName()) then
+        return false
     end
 
-    if not TARS.parameters[typeName] then return false end
+    if not self.parameters[typeName] then return false end
 
     local ammo = unit:GetAmmo()
     if type(ammo) ~= "table" then return true end
 
+    -- Gun ammo (Weapon.Category.SHELL) is always allowed; every other ammo entry must be whitelisted in `allowedAmmo`.
     for _, w in ipairs(ammo) do
-        if w and w.desc then
+        if w and w.desc and w.desc.category ~= Weapon.Category.SHELL then
             local name = w.desc.displayName or w.desc.typeName or w.desc.name
-            if name and not TARS.allowedAmmo[name] then
+            if name and not self.allowedAmmo[name] then
                 return false, name
             end
         end
@@ -1407,23 +1493,20 @@ function TARS:CheckTask(unit)
         return
     end
 
-    if self.recoNameFilter.enabled then
-        local grp       = unit:GetGroup()
-        local groupName = grp and grp:GetName() or ""
-        if not string.find(string.lower(groupName), string.lower(self.recoNameFilter.keyword)) then
-            self:_MsgUnit(
-                self:_Txt("TARS_VALID_GROUP_FILTER", self.recoNameFilter.keyword),
-                10, unit:GetPlayerName() or unit:GetName(),true)
-            return
-        end
+    local grp = unit:GetGroup()
+    if not self:_MatchRecoNameFilter(grp and grp:GetName() or "") then
+        self:_MsgUnit(
+            self:_Txt("TARS_VALID_GROUP_FILTER", self.recoNameFilter.keyword),
+            10, unit:GetPlayerName() or unit:GetName(),true)
+        return
     end
 
     local playerName             = unit:GetPlayerName() or unit:GetName()
     local reconOk, refusedWeapon = self:CheckIfRecon(unit)
 
-    TARS.groundMenus[playerName]            = TARS.groundMenus[playerName] or {}
-    TARS.groundMenus[playerName].approved   = reconOk
-    TARS.groundMenus[playerName].playerName = playerName
+    self.groundMenus[playerName]            = self.groundMenus[playerName] or {}
+    self.groundMenus[playerName].approved   = reconOk
+    self.groundMenus[playerName].playerName = playerName
 
     if reconOk then
         self:T("VALIDATE OK — " .. unit:GetName() .. " / " .. tostring(playerName))
@@ -1464,6 +1547,7 @@ function TARS:Control(instance)
 end
 
 --- [INTERNAL] Ends the capture session; marks it as awaiting debrief.
+-- If the aircraft is already on the ground (e.g. film auto-STB after landing), the debrief is scheduled right away.
 -- @param #TARS self
 -- @param #TARS_SESSION instance
 function TARS:StopCapture(instance)
@@ -1484,6 +1568,11 @@ function TARS:StopCapture(instance)
             and self:_Txt("TARS_FILM_EXHAUSTED")
             or  self:_Txt("TARS_FILM_STOP"),
         8, instance.playerName)
+    -- Stopped on the ground: no landing event will follow, so start the debrief now
+    if instance.unit and instance.unit:IsAlive() and not instance.unit:InAir(false) then
+        instance.wasCapturing = false
+        self:_ScheduleDebrief(instance)
+    end
 end
 
 --- [INTERNAL] Toggles film standby on/off.
@@ -1514,7 +1603,7 @@ end
 -- @param #TARS_SESSION instance
 function TARS:ShowPlatformInfo(instance)
     if not instance or not instance.unit or not instance.unit:IsAlive() then return end
-    local params = TARS.parameters[instance.type]
+    local params = self.parameters[instance.type]
     if not params then return end
     local msg = self:_Txt("TARS_PLATFORM_INFO") .. "\n"
         .. self:_Txt("TARS_PLATFORM_LABEL") .. " : " .. params.name .. "\n"
@@ -1528,7 +1617,7 @@ end
 -- @param #TARS self
 -- @param #TARS.Snapshot snap
 -- @param #number coa Coalition side.
--- @return #number counter Mark ID used.
+-- @return #number counter Mark ID used (from `UTILS.GetMarkID()`, so no clashes with other scripts).
 function TARS:OutMark(snap, coa)
     if not snap then return end
     local c        = COORDINATE:NewFromVec3(snap.point)
@@ -1537,17 +1626,14 @@ function TARS:OutMark(snap, coa)
     local inHg     = UTILS.Round(hPa * 0.02953, 2)
     local text     = string.format(
         "%.4f, %.4f | %.2f hPa / %.2f inHg\nTYPE: %s  STATUS: %s",
-        lat, lon, hPa, inHg, snap.type, TARS.life2text(snap.life))
+        lat, lon, hPa, inHg, tostring(snap.type), TARS.life2text(snap.life))
 
-    local markTable = (coa == 1) and self.marks.red  or self.marks.blue
-    local counter   = (coa == 1) and self.redMarkCount or self.blueMarkCount
+    local markTable = (coa == 1) and self.marks.red or self.marks.blue
+    local counter   = UTILS.GetMarkID()
 
     trigger.action.markToCoalition(counter, text, snap.point, coa, true)
     markTable[snap.name] = counter
 
-    if coa == 1 then self.redMarkCount  = self.redMarkCount  + 1
-    else             self.blueMarkCount = self.blueMarkCount + 1 end
-    
     local out = true
     if self.OnBeforeDataProcessing then out = self:OnBeforeDataProcessing(snap) end
     if out == true and self.OnAfterDataProcessing then self:OnAfterDataProcessing(snap) end
@@ -1561,10 +1647,11 @@ end
 function TARS:ProcessLanding(instance)
     if not instance or not instance.unit or not instance.unit:IsAlive() then return end
     local unit = instance.unit
+    -- Reset first, so an aborted debrief (took off again) never blocks the next one
+    instance.landingScheduled = false
     if unit:InAir(false) or not instance.sessionEnded then return end
 
     instance.wasCapturing     = false
-    instance.landingScheduled = false
 
     if not self:IsNearAlliedBase(unit) then
         self:_MsgUnit(self:_Txt("TARS_NOT_AT_BASE"), 10, instance.playerName)
@@ -1574,31 +1661,40 @@ function TARS:ProcessLanding(instance)
     local count = instance:ReturnReconTargets()
     instance:I("DEBRIEF — targets=" .. count .. " player=" .. tostring(instance.playerName))
 
-    if TARS.mooseScoring and count > 0 and TARS.scoring then
-        local pts       = count * TARS.valueScoring
-        local mooseUnit = UNIT:FindByName(instance.objectName)
-        if mooseUnit and mooseUnit:IsAlive() then
-            TARS.scoring:_AddPlayerFromUnit(mooseUnit)
-            TARS.scoring:AddGoalScore(mooseUnit,
-                string.format("RECCE_%s_T%d", instance.objectName, math.floor(timer.getTime())),
-                string.format("[TARS] %d target(s) captured +%d pts", count, pts), pts)
-            self:_MsgUnit(self:_Txt("TARS_DEBRIEF_TARGETS", count, pts), 8, instance.playerName, true)
+    if count > 0 then
+        if self.mooseScoring then
+            -- MOOSE SCORING backend (created on demand if mooseScoring was switched on after New())
+            if not self.scoring then self.scoring = SCORING:New("TARS Scoring") end
+            if self.scoring then
+                local pts = count * self.valueScoring
+                self.scoring:_AddPlayerFromUnit(unit)
+                self.scoring:AddGoalScore(unit,
+                    string.format("RECCE_%s_T%d", instance.objectName, math.floor(timer.getTime())),
+                    string.format("[TARS] %d target(s) captured +%d pts", count, pts), pts)
+                self:_MsgUnit(self:_Txt("TARS_DEBRIEF_TARGETS", count, pts), 8, instance.playerName, true)
+            end
+        else
+            -- DCSBot backend, only announce credits if they were actually awarded
+            local pts = math.ceil(count / 4)
+            if self:_AddUserPoints(instance.playerName, pts) then
+                self:_MsgUnit(self:_Txt("TARS_DEBRIEF_CREDITS", pts), 8, instance.playerName)
+            end
         end
-    else
-        local pts = math.ceil(count / 4)
-        self:_AddUserPoints(instance.playerName, pts)
-        self:_MsgUnit(self:_Txt("TARS_DEBRIEF_CREDITS", pts), 8, instance.playerName)
     end
 
     self:_MsgCoalition(
-        self:_Txt("TARS_DEBRIEF_COALITION", unit:GetPlayerName(), count),
+        self:_Txt("TARS_DEBRIEF_COALITION", tostring(instance.playerName or unit:GetPlayerName()), count),
         8, instance.coa)
 
     instance:I("SESSION RESET")
+    -- Back to GROUND_NEW: validation is required again for the next sortie
+    if instance.playerName and self.groundMenus[instance.playerName] then
+        self.groundMenus[instance.playerName].approved = false
+    end
     instance:SetObjectParams(unit)
 end
 
---- [INTERNAL] Removes F10 marks for units that no longer exist.
+--- [INTERNAL] Removes F10 marks for units and statics that no longer exist. Runs every 120 seconds.
 -- @param #TARS self
 -- @param #boolean _
 -- @param #number time
@@ -1606,7 +1702,8 @@ end
 function TARS:RemoveUnusedMarks(_, time)
     local function sweep(markTable)
         for unitName, markID in next, markTable do
-            local u = UNIT:FindByName(unitName)
+            local snap = self.detectedTargets[unitName]
+            local u    = (snap and snap.unit) or UNIT:FindByName(unitName) or STATIC:FindByName(unitName, false)
             if not u or not u:IsAlive() then
                 trigger.action.removeMark(markID)
                 markTable[unitName]            = nil
@@ -1625,9 +1722,11 @@ end
 -- @return #boolean
 function TARS:IsNearAlliedBase(unit)
     if self.debug then return true end
+    if not (unit and unit:IsAlive()) then return false end
     local pos            = unit:GetCoordinate()
-    local _, distance    = pos:GetClosestAirbase(nil, unit:GetCoalition())
-    return distance < TARS.landingDistance
+    local base, distance = pos:GetClosestAirbase(nil, unit:GetCoalition())
+    if not (base and distance) then return false end
+    return distance < self.landingDistance
 end
 
 -------------------------------------------------
@@ -1653,7 +1752,7 @@ end
 -- @param #TARS self
 -- @param #string playerName
 function TARS:_MenuAddValidation(playerName)
-    local d = TARS.groundMenus[playerName]
+    local d = self.groundMenus[playerName]
     if not d or not d.menuHandle or d.itemValidate then return end
     local grp      = d.group
     local label    = self:_Txt("TARS_MENU_VALIDATE")
@@ -1668,7 +1767,7 @@ end
 -- @param #TARS self
 -- @param #string playerName
 function TARS:_MenuRemoveValidation(playerName)
-    local d = TARS.groundMenus[playerName]
+    local d = self.groundMenus[playerName]
     if not d or not d.itemValidate then return end
     d.itemValidate:Remove()
     d.itemValidate = nil
@@ -1680,7 +1779,7 @@ end
 -- @param #TARS self
 -- @param #string playerName
 function TARS:_MenuAddFilmControls(playerName)
-    local d = TARS.groundMenus[playerName]
+    local d = self.groundMenus[playerName]
     if not d or not d.menuHandle or d.itemStart then return end
     local grp   = d.group
     d.itemStart = MENU_GROUP_COMMAND:New(grp, self:_Txt("TARS_MENU_START"),
@@ -1700,7 +1799,7 @@ end
 -- @param #TARS self
 -- @param #string playerName
 function TARS:_MenuRemoveFilmControls(playerName)
-    local d = TARS.groundMenus[playerName]
+    local d = self.groundMenus[playerName]
     if not d then return end
     if d.itemStart then d.itemStart:Remove(); d.itemStart = nil end
     if d.itemStb   then d.itemStb:Remove();   d.itemStb   = nil end
@@ -1719,28 +1818,24 @@ function TARS:AddBaseMenu(unit, playerName)
         .. " / " .. tostring(playerName))
 
     local typeName = unit:GetTypeName()
-    if not TARS.reconTypes[typeName] then return end
+    if not self.reconTypes[typeName] then return end
 
     local grp = unit:GetGroup()
     if not grp then return end
 
-    if TARS.recoNameFilter.enabled then
-        local groupName = grp:GetName() or ""
-        if not string.find(string.lower(groupName),
-                string.lower(TARS.recoNameFilter.keyword)) then
-            return
-        end
+    if not self:_MatchRecoNameFilter(grp:GetName() or "") then
+        return
     end
 
     local groupID  = grp:GetID()
     local unitName = unit:GetName()
-    local existing = TARS.groundMenus[playerName]
+    local existing = self.groundMenus[playerName]
 
     if existing and existing.menuHandle then
         if existing.groupID ~= groupID then
             self:T(self.lid .. "AddBaseMenu — group changed, rebuilding")
             existing.menuHandle:Remove()
-            TARS.groundMenus[playerName] = nil
+            self.groundMenus[playerName] = nil
         else
             if existing.unitName ~= unitName then
                 existing.unitName = unitName
@@ -1760,7 +1855,7 @@ function TARS:AddBaseMenu(unit, playerName)
         subMenu, TARS._CbInfo, self, playerName)
     itemInfo.MenuTag  = 0
 
-    TARS.groundMenus[playerName] = {
+    self.groundMenus[playerName] = {
         menuHandle   = subMenu,
         itemValidate = nil,
         itemInfo     = itemInfo,
@@ -1784,11 +1879,11 @@ end
 -- @param #TARS self
 -- @param #string playerName
 function TARS:RemoveGroundMenu(playerName)
-    local data = TARS.groundMenus[playerName]
+    local data = self.groundMenus[playerName]
     if not data or not data.menuHandle then return end
     data.menuHandle:Remove()
     self:T(self.lid .. "MENU removed — " .. tostring(playerName))
-    TARS.groundMenus[playerName] = nil
+    self.groundMenus[playerName] = nil
 end
 
 -------------------------------------------------
@@ -1837,7 +1932,10 @@ function TARS:_OnEventDead(EventData)
     if not unit then return end
     local name       = unit:GetName()
     local playerName = EventData.IniPlayerName --unit:GetPlayerName() or unit:GetName()
-    if TARS.groundMenus[playerName] then self:RemoveGroundMenu(playerName) end
+    if playerName and self.groundMenus[playerName] then self:RemoveGroundMenu(playerName) end
+    -- Recon aircraft lost: end its session (stops the capture loop, pending debrief is lost)
+    local inst = self.instances[name]
+    if inst then inst:Delete() end
     if self.detectedTargets[name] then
         local markID = self.marks.blue[name] or self.marks.red[name]
         if markID then trigger.action.removeMark(markID) end
@@ -1854,7 +1952,9 @@ function TARS:_OnEventPlayerLeaveUnit(EventData)
     local unit = EventData.IniUnit
     if not unit then return end
     local playerName = EventData.IniPlayerName --unit:GetPlayerName() or unit:GetName()
-    if TARS.groundMenus[playerName] then self:RemoveGroundMenu(playerName) end
+    if playerName and self.groundMenus[playerName] then self:RemoveGroundMenu(playerName) end
+    local inst = self.instances[unit:GetName()]
+    if inst then inst:Delete() end
 end
 
 --- [INTERNAL] Handles takeoff events (TakeOff + RunwayTakeOff share this handler).
@@ -1907,7 +2007,19 @@ function TARS:_OnEventTakeOff(EventData)
     end
     local playerName = EventData.IniPlayerName --unit:GetPlayerName() or unit:GetName()
     if playerName == nil then return end
-    local groundData = TARS.groundMenus[playerName]
+
+    -- Pending debrief (session ended, targets not yet reported, e.g. landed away from base):
+    -- keep the captured targets, do not start a new sortie.
+    if instance and instance.sessionEnded and next(instance.targetList or {}) ~= nil then
+        instance:SetObjectParamsLight(unit)
+        instance.landingScheduled = false
+        instance.debriefID        = (instance.debriefID or 0) + 1 -- cancel a debrief scheduled before this takeoff
+        instance.lastTakeoffTime  = now
+        self:_MsgUnit(self:_Txt("TARS_SESSION_ENDED"), 8, instance.playerName)
+        return
+    end
+
+    local groundData = self.groundMenus[playerName]
     if not (groundData and groundData.approved) then return end
 
     local reconOk, refused = self:CheckIfRecon(unit)
@@ -1916,8 +2028,8 @@ function TARS:_OnEventTakeOff(EventData)
         if refused then
             msg = msg .. "\n" .. self:_Txt("TARS_VALID_REFUSED_AMMO", refused)
         end
-        if TARS.groundMenus[playerName] then
-            TARS.groundMenus[playerName].approved = false
+        if self.groundMenus[playerName] then
+            self.groundMenus[playerName].approved = false
         end
         self:_MsgUnit(msg, 10, playerName)
         return
@@ -1926,7 +2038,7 @@ function TARS:_OnEventTakeOff(EventData)
     if not instance then
         instance = self:CreateInstance(unit)
     else
-        instance:SetObjectParams(unit)
+        instance:SetObjectParams(unit, true) -- airborne: no validation menu item
     end
     instance.lastTakeoffTime = now
 
@@ -1964,8 +2076,19 @@ function TARS:_OnEventLand(EventData)
 
     -- Branch 2: session ended → schedule debrief
     if not (instance and instance.sessionEnded) then return end
-    if instance.landingScheduled                then return end
-    if not TARS.reconTypes[unit:GetTypeName()]  then return end
+    if not self.reconTypes[unit:GetTypeName()]  then return end
+    self:_ScheduleDebrief(instance)
+end
+
+--- [INTERNAL] Schedules the landing validation and debrief for an ended session on the ground.
+-- Called on landing and when the film is stopped while already on the ground.
+-- A debrief generation ID makes sure that only the latest scheduled debrief is processed.
+-- @param #TARS self
+-- @param #TARS_SESSION instance
+function TARS:_ScheduleDebrief(instance)
+    if not instance or instance.landingScheduled then return end
+    local unit = instance.unit
+    if not (unit and unit:IsAlive()) then return end
 
     if not self:IsNearAlliedBase(unit) then
         self:_MsgUnit(self:_Txt("TARS_NOT_AT_BASE"), 10, instance.playerName)
@@ -1973,26 +2096,30 @@ function TARS:_OnEventLand(EventData)
     end
 
     instance.landingScheduled = true
-    local landTime = timer.getTime()
-    local inst     = instance
-  local msgTime = TARS.debriefDelay*0.98
+    instance.debriefID        = (instance.debriefID or 0) + 1
+    local debriefID = instance.debriefID
+    local landTime  = timer.getTime()
+    local inst      = instance
+    local msgTime   = self.debriefDelay * 0.98
 
     -- LANDED_DEBRIEF: remove film controls
     self:_MenuRemoveFilmControls(instance.playerName)
 
     timer.scheduleFunction(function()
+        if inst.debriefID ~= debriefID then return end
         if inst.unit:IsAlive() and not inst.unit:InAir(false) then
-            self:_MsgUnit(self:_Txt("TARS_LAND_VALIDATED"),10,instance.playerName)
+            self:_MsgUnit(self:_Txt("TARS_LAND_VALIDATED"), 10, inst.playerName)
             self:_MsgUnit(
-                self:_Txt("TARS_LAND_VALIDATED_TIME", TARS.debriefDelay),
+                self:_Txt("TARS_LAND_VALIDATED_TIME", self.debriefDelay),
                 msgTime, inst.playerName)
-            inst:I("Landing validated — debrief in " .. TARS.debriefDelay .. "s")
+            inst:I("Landing validated — debrief in " .. self.debriefDelay .. "s")
         end
-    end, nil, landTime + TARS.landingDelay)
+    end, nil, landTime + self.landingDelay)
 
     timer.scheduleFunction(function()
+        if inst.debriefID ~= debriefID then return end
         self:ProcessLanding(inst)
-    end, nil, landTime + TARS.landingDelay + TARS.debriefDelay)
+    end, nil, landTime + self.landingDelay + self.debriefDelay)
 end
 
 -------------------------------------------------
@@ -2000,15 +2127,20 @@ end
 -------------------------------------------------
 
 --- Creates the TARS singleton and wires up all event handlers.
+-- Note: the returned instance is a copy of the `TARS` class table. Set `TARS.*` options before this call,
+-- or set them on the returned instance afterwards.
 -- @param #TARS self
 -- @param #string locale (optional) Set locale for text output, defaults to "en". "fr" and "de" available out-of-the-box.
+-- @param Functional.Scoring#SCORING Scoring (optional) An existing MOOSE SCORING object to use. If not given and `mooseScoring` is true, a new SCORING object is created.
 -- @return #TARS self
-function TARS:New(locale)
+function TARS:New(locale, Scoring)
     local self = BASE:Inherit(self, BASE:New())
     self.lid = "TARS " .. TARS.version .. " | "
 
-    if TARS.mooseScoring then
-        TARS.scoring = SCORING:New("TARS Scoring")
+    if Scoring then
+        self.scoring = Scoring
+    elseif self.mooseScoring then
+        self.scoring = SCORING:New("TARS Scoring")
     end
 
     self:HandleEvent(EVENTS.Birth,           self._OnEventBirth)
@@ -2055,13 +2187,18 @@ function TARS:SetSRS(Path,Frequency,Modulation,Culture,Gender,Voice,Coalition,Po
 end
 
 
---- Set SRS Voice Speaker for Hound/Piper
+--- Set SRS Voice Speaker for Hound/Piper. Call after `TARS:SetSRS()`.
 --@param #TARS self
 --@param #number Speaker Speaker number, e.g. 11 for Speaker "318 (11)"
 --@return #TARS self
 function TARS:SetSRSPiperSpeaker(Speaker)
   self:T(self.lid.."SetSRSPiperSpeaker "..tostring(Speaker))
   self.SRSSpeaker = Speaker
+  if _MESSAGESRS and _MESSAGESRS.MSRS and _MESSAGESRS.MSRS.SetSpeakerPiper then
+    _MESSAGESRS.MSRS:SetSpeakerPiper(Speaker)
+  else
+    self:E(self.lid.."SetSRSPiperSpeaker: call SetSRS() first!")
+  end
   return self
 end
 
