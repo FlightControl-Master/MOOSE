@@ -417,7 +417,7 @@ end
 CLIENTMENUMANAGER = {
   ClassName = "CLIENTMENUMANAGER",
   lid = "",
-  version = "0.1.7",
+  version = "0.1.8",
   name = nil,
   clientset = nil,
   menutree = {},
@@ -580,6 +580,17 @@ function CLIENTMENUMANAGER:FindEntryByUUID(UUID)
   return entry
 end
 
+--- [Internal] Check if a UUID is the given parent UUID itself or one of its descendants.
+-- UUIDs are menu paths joined by ";", so a plain substring search would also match siblings sharing a prefix (e.g. "Menu;CAS" and "Menu;CAS Enhanced").
+-- @param #CLIENTMENUMANAGER self
+-- @param #string UUID UUID to check.
+-- @param #string ParentUUID UUID of the parent entry.
+-- @return #boolean IsSelfOrDescendant
+function CLIENTMENUMANAGER:_IsSelfOrDescendant(UUID, ParentUUID)
+  if UUID == nil or ParentUUID == nil then return false end
+  return UUID == ParentUUID or string.sub(UUID, 1, #ParentUUID + 1) == ParentUUID..";"
+end
+
 --- Find matching entries by text in the generic structure by UUID.
 -- @param #CLIENTMENUMANAGER self
 -- @param #string Text Text or partial text of the menu entry to find.
@@ -595,7 +606,7 @@ function CLIENTMENUMANAGER:FindUUIDsByText(Text,Parent)
   for _uuid,_entry in pairs(self.flattree) do
     local Entry = _entry -- #CLIENTMENU
     if Parent then
-      if Entry and string.find(Entry.name,Text,1,true) and string.find(Entry.UUID,Parent.UUID,1,true) then
+      if Entry and string.find(Entry.name,Text,1,true) and self:_IsSelfOrDescendant(Entry.UUID,Parent.UUID) then
         table.insert(matches,_uuid)
         table.insert(entries,Entry )
         n=n+1
@@ -637,7 +648,7 @@ function CLIENTMENUMANAGER:FindUUIDsByParent(Parent)
   for _uuid,_entry in pairs(self.flattree) do
     local Entry = _entry -- #CLIENTMENU
     if Parent then
-      if Entry and string.find(Entry.UUID,Parent.UUID,1,true) then
+      if Entry and self:_IsSelfOrDescendant(Entry.UUID,Parent.UUID) then
         table.insert(matches,_uuid)
         table.insert(entries,Entry )
         n=n+1
@@ -865,7 +876,7 @@ function CLIENTMENUMANAGER:DeleteGenericEntry(Entry)
       --self:I("Level = "..i)
       for _id,_uuid in pairs(tbl[i]) do
         self:T(_uuid)
-        if string.find(_uuid,uuid,1,true) or _uuid == uuid then
+        if self:_IsSelfOrDescendant(_uuid,uuid) then
           --self:I("Match for ".._uuid)
           self.menutree[i][_id] = nil
           self.flattree[_uuid] = nil
@@ -894,7 +905,7 @@ function CLIENTMENUMANAGER:RemoveGenericSubEntries(Entry)
       self:T("Level = "..i)
       for _id,_uuid in pairs(tbl[i]) do
         self:T(_uuid)
-        if string.find(_uuid,uuid,1,true) then
+        if self:_IsSelfOrDescendant(_uuid,uuid) then
           self:T("Match for ".._uuid)
           self.menutree[i][_id] = nil
           self.flattree[_uuid] = nil
