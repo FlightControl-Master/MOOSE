@@ -8,9 +8,8 @@
 --   * Time messages.
 --   * Send messages based on a message type, which has a pre-defined duration that can be tweaked in SETTINGS.
 --   * Send message to all players.
---   * Send messages to a coalition.
---   * Send messages to a specific group.
---   * Send messages to a specific unit or client.
+--   * Send messages to a coalition or a country.
+--   * Send messages to a specific group, unit or client, or to all objects of a set.
 -- 
 -- ===
 --
@@ -27,7 +26,7 @@
 --
 -- ## MESSAGE construction
 --
--- Messages are created with @{#MESSAGE.New}. Note that when the MESSAGE object is created, no message is sent yet.
+-- Messages are created with @{#MESSAGE.New} or @{#MESSAGE.NewType}. Note that when the MESSAGE object is created, no message is sent yet.
 -- To send messages, you need to use the To functions.
 --
 -- ## Send messages to an audience
@@ -37,10 +36,14 @@
 --   * To a @{Wrapper.Client} using @{#MESSAGE.ToClient}().
 --   * To a @{Wrapper.Group} using @{#MESSAGE.ToGroup}()
 --   * To a @{Wrapper.Unit} using @{#MESSAGE.ToUnit}()
+--   * To all groups, units or clients of a @{Core.Set} using @{#MESSAGE.ToSet}().
+--   * To a country using @{#MESSAGE.ToCountry}().
 --   * To a coalition using @{#MESSAGE.ToCoalition}().
 --   * To the red coalition using @{#MESSAGE.ToRed}().
 --   * To the blue coalition using @{#MESSAGE.ToBlue}().
 --   * To all Players using @{#MESSAGE.ToAll}().
+--
+-- A message with a display time of 0 seconds is not displayed.
 --
 -- ## Send conditionally to an audience
 --
@@ -48,6 +51,8 @@
 --
 --   * To all players using @{#MESSAGE.ToAllIf}().
 --   * To a coalition using @{#MESSAGE.ToCoalitionIf}().
+--   * To a country using @{#MESSAGE.ToCountryIf}().
+--   * To a set using @{#MESSAGE.ToSetIf}().
 --
 -- ===
 --
@@ -59,12 +64,17 @@
 -- @field #MESSAGE
 MESSAGE = {
   ClassName = "MESSAGE",
-  MessageCategory = 0,
+  MessageCategory = "",
   MessageID = 0,
 }
 
---- Message Types
+--- Message types for @{#MESSAGE.NewType}. The display time of each type is defined in the @{Core.Settings} and can be changed per player.
 -- @type MESSAGE.Type
+-- @field #string Update Short status update. Default display time 15 seconds.
+-- @field #string Information General information. Default display time 30 seconds.
+-- @field #string Briefing Briefing report. Default display time 180 seconds.
+-- @field #string Overview Overview report. Default display time 60 seconds.
+-- @field #string Detailed Detailed report. Default display time 60 seconds.
 MESSAGE.Type = {
   Update = "Update",
   Information = "Information",
@@ -74,23 +84,22 @@ MESSAGE.Type = {
 }
 
 --- Creates a new MESSAGE object. Note that these MESSAGE objects are not yet displayed on the display panel. You must use the functions @{#MESSAGE.ToClient} or @{#MESSAGE.ToCoalition} or @{#MESSAGE.ToAll} to send these Messages to the respective recipients.
--- @param self
--- @param #string Text is the text of the Message.
--- @param #number Duration Duration in seconds how long the message text is shown.
+-- @param #MESSAGE self
+-- @param #string Text is the text of the Message. Other values, such as numbers, are converted to a string.
+-- @param #number Duration (Optional) Duration in seconds how long the message text is shown. Default 5 seconds. A message with a duration of 0 seconds is not displayed.
 -- @param #string Category (Optional) String expressing the "category" of the Message. The category will be shown as the first text in the message followed by a ": ".
--- @param #boolean ClearScreen (optional) Clear all previous messages if true.
+-- @param #boolean ClearScreen (Optional) Clear all previous messages if true.
 -- @return #MESSAGE self
 -- @usage
 --
---   -- Create a series of new Messages.
---   -- MessageAll is meant to be sent to all players, for 25 seconds, and is classified as "Score".
---   -- MessageRED is meant to be sent to the RED players only, for 10 seconds, and is classified as "End of Mission", with ID "Win".
---   -- MessageClient1 is meant to be sent to a Client, for 25 seconds, and is classified as "Score", with ID "Score".
---   -- MessageClient1 is meant to be sent to a Client, for 25 seconds, and is classified as "Score", with ID "Score".
---   MessageAll = MESSAGE:New( "To all Players: BLUE has won! Each player of BLUE wins 50 points!",  25, "End of Mission" )
---   MessageRED = MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 25, "Penalty" )
---   MessageClient1 = MESSAGE:New( "Congratulations, you've just hit a target",  25, "Score" )
---   MessageClient2 = MESSAGE:New( "Congratulations, you've just killed a target", 25, "Score")
+--   -- Create a series of new Messages. They are displayed only when one of the To functions is called.
+--   -- MessageAll is meant to be sent to all players, for 25 seconds, and is classified as "End of Mission".
+--   -- MessageRED is meant to be sent to the RED players only, for 10 seconds, and is classified as "Penalty".
+--   -- MessageClient1 and MessageClient2 are meant to be sent to a Client, for 25 seconds, and are classified as "Score".
+--   local MessageAll = MESSAGE:New( "To all Players: BLUE has won! Each player of BLUE wins 50 points!", 25, "End of Mission" )
+--   local MessageRED = MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 10, "Penalty" )
+--   local MessageClient1 = MESSAGE:New( "Congratulations, you've just hit a target", 25, "Score" )
+--   local MessageClient2 = MESSAGE:New( "Congratulations, you've just killed a target", 25, "Score" )
 --
 function MESSAGE:New( Text, Duration, Category, ClearScreen )
 
@@ -100,8 +109,9 @@ function MESSAGE:New( Text, Duration, Category, ClearScreen )
 
   self.MessageType = nil
 
-  -- When no MessageCategory is given, we don't show it as a title... 
+  -- When no MessageCategory is given, we don't show it as a title...
   if Category and Category ~= "" then
+    Category = tostring( Category )
     if Category:sub( -1 ) ~= "\n" then
       self.MessageCategory = Category .. ": "
     else
@@ -118,7 +128,7 @@ function MESSAGE:New( Text, Duration, Category, ClearScreen )
 
   self.MessageDuration = Duration or 5
   self.MessageTime = timer.getTime()
-  self.MessageText = Text:gsub( "^\n", "", 1 ):gsub( "\n$", "", 1 )
+  self.MessageText = self:_CleanText( Text )
 
   self.MessageSent = false
   self.MessageGroup = false
@@ -129,13 +139,17 @@ end
 
 --- Creates a new MESSAGE object of a certain type.
 -- Note that these MESSAGE objects are not yet displayed on the display panel.
--- You must use the functions @{Core.Message#ToClient} or @{Core.Message#ToCoalition} or @{Core.Message#ToAll} to send these Messages to the respective recipients.
--- The message display times are automatically defined based on the timing settings in the @{Core.Settings} menu.
--- @param self
--- @param #string MessageText is the text of the Message.
+-- You must use the functions @{#MESSAGE.ToClient} or @{#MESSAGE.ToCoalition} or @{#MESSAGE.ToAll} to send these Messages to the respective recipients.
+-- The display time is determined when the message is sent, from the display time of the message type in the @{Core.Settings}.
+-- Explicit settings take precedence. Otherwise, @{#MESSAGE.ToGroup}, @{#MESSAGE.ToUnit} and @{#MESSAGE.ToClient}
+-- use the recipient's player settings when available. @{#MESSAGE.ToSet} and @{#MESSAGE.ToSetIf} apply the same
+-- rule to each recipient. Screen messages fall back to `_SETTINGS` when no applicable settings are available.
+-- A typed message has no category, so the text is displayed without a title.
+-- @param #MESSAGE self
+-- @param #string MessageText is the text of the Message. Other values, such as numbers, are converted to a string.
 -- @param #MESSAGE.Type MessageType The type of the message.
--- @param #boolean ClearScreen (optional) Clear all previous messages.
--- @return #MESSAGE
+-- @param #boolean ClearScreen (Optional) Clear all previous messages if true.
+-- @return #MESSAGE self
 -- @usage
 --
 --   MessageAll = MESSAGE:NewType( "To all Players: BLUE has won! Each player of BLUE wins 50 points!", MESSAGE.Type.Information )
@@ -149,6 +163,7 @@ function MESSAGE:NewType( MessageText, MessageType, ClearScreen )
   self:F( { MessageText } )
 
   self.MessageType = MessageType
+  self.MessageCategory = ""
 
   self.ClearScreen = false
   if ClearScreen ~= nil then
@@ -156,98 +171,134 @@ function MESSAGE:NewType( MessageText, MessageType, ClearScreen )
   end
 
   self.MessageTime = timer.getTime()
-  self.MessageText = MessageText:gsub( "^\n", "", 1 ):gsub( "\n$", "", 1 )
+  self.MessageText = self:_CleanText( MessageText )
 
   return self
 end
 
---- Clears all previous messages from the screen before the new message is displayed. Not that this must come before all functions starting with ToX(), e.g. ToAll(), ToGroup() etc.
+--- Converts the message text to a string and removes a leading newline and trailing newlines.
 -- @param #MESSAGE self
--- @return #MESSAGE
+-- @param #string Text Text of the message. A `nil` text is logged as an error and gives an empty text.
+-- @return #string Cleaned text.
+function MESSAGE:_CleanText( Text )
+
+  if Text == nil then
+    self:E( "MESSAGE: No text given, using an empty text." )
+    return ""
+  end
+
+  return ( tostring( Text ):gsub( "^\n", "", 1 ):gsub( "\n+$", "" ) )
+end
+
+--- Clears all previous messages from the screen before the new message is displayed. Note that this must come before all functions starting with ToX(), e.g. ToAll(), ToGroup() etc.
+-- @param #MESSAGE self
+-- @return #MESSAGE self
 function MESSAGE:Clear()
   self:F()
   self.ClearScreen = true
   return self
 end
 
---- Sends a MESSAGE to a Client Group. Note that the Group needs to be defined within the ME with the skillset "Client" or "Player".
+--- Determines the display time of the message and returns the text to display.
+-- For a typed message, the display time comes from the settings and the category is not shown.
+-- If the settings define no display time for the type, the display time of @{#MESSAGE.Type.Information} is used.
 -- @param #MESSAGE self
--- @param Wrapper.Client#CLIENT Client is the Group of the Client.
--- @param Core.Settings#SETTINGS Settings used to display the message.
--- @return #MESSAGE
+-- @param Core.Settings#SETTINGS Settings (Optional) Settings that define the display time of a typed message. Default `_SETTINGS`.
+-- @return #string Text including the category, or `nil` if the message is not displayed because its display time is 0 seconds or no display time is defined.
+function MESSAGE:_GetDisplayText( Settings )
+
+  if self.MessageType then
+    Settings = Settings or _SETTINGS -- Core.Settings#SETTINGS
+    -- A type without a display time in the settings is shown like an information message.
+    self.MessageDuration = Settings:GetMessageTime( self.MessageType ) or Settings:GetMessageTime( MESSAGE.Type.Information )
+    self.MessageCategory = ""
+  end
+
+  if self.MessageDuration == nil then
+    self:E( string.format( "MESSAGE: No display time defined for message type %s. Message not shown.", tostring( self.MessageType ) ) )
+    return nil
+  end
+
+  if self.MessageDuration == 0 then
+    return nil
+  end
+
+  local Text = self.MessageCategory .. self.MessageText
+  self:T( Text .. " / " .. self.MessageDuration )
+
+  return Text
+end
+
+--- Sends a MESSAGE to the unit of a client. Note that the unit needs to be defined within the ME with the skill "Client" or "Player".
+-- @param #MESSAGE self
+-- @param Wrapper.Client#CLIENT Client The client to which the message is displayed.
+-- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
+-- @return #MESSAGE self
 -- @usage
 --
---   -- Send the 2 messages created with the @{New} method to the Client Group.
---   -- Note that the Message of MessageClient2 is overwriting the Message of MessageClient1.
---   Client = CLIENT:FindByName("NameOfClientUnit")
+--   -- Send two messages to the Client.
+--   -- Clear() removes the first message from the screen before the second message is displayed.
+--   local Client = CLIENT:FindByName( "NameOfClientUnit" )
 --
---   MessageClient1 = MESSAGE:New( "Congratulations, you've just hit a target", 25, "Score" ):ToClient( Client )
---   MessageClient2 = MESSAGE:New( "Congratulations, you've just killed a target", 25, "Score" ):ToClient( Client )
---   or
---   MESSAGE:New( "Congratulations, you've just hit a target", 25, "Score"):ToClient( Client )
---   MESSAGE:New( "Congratulations, you've just killed a target", 25, "Score"):ToClient( Client )
---   or
---   MessageClient1 = MESSAGE:New( "Congratulations, you've just hit a target", 25, "Score")
---   MessageClient2 = MESSAGE:New( "Congratulations, you've just killed a target", 25, "Score")
---   MessageClient1:ToClient( Client )
---   MessageClient2:ToClient( Client )
+--   MESSAGE:New( "Congratulations, you've just hit a target", 25, "Score" ):ToClient( Client )
+--   MESSAGE:New( "Congratulations, you've just killed a target", 25, "Score" ):Clear():ToClient( Client )
 --
 function MESSAGE:ToClient( Client, Settings )
-  self:F( Client )
-  self:ToUnit(Client,Settings)
+  self:ToUnit( Client, Settings )
   return self
 end
 
---- Sends a MESSAGE to a SET_GROUP, SET_UNIT, or SET_CLIENT.
+--- Sends a MESSAGE to all alive groups of a SET_GROUP, or to all alive units of a SET_UNIT or SET_CLIENT.
 -- @param #MESSAGE self
--- @param Core.Set#SET_GROUP Set The set to send to.
+-- @param Core.Set#SET_BASE Set The SET_GROUP, SET_UNIT or SET_CLIENT to send to.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return self
-function MESSAGE:ToSet(Set, Settings)
- for _,_obj in pairs (Set:GetSetObjects() or {}) do
-    if _obj and _obj:IsAlive() then
-        if _obj:IsInstanceOf("SET_GROUP") then
-         self:ToGroup(_obj, Settings)
-        elseif _obj:IsInstanceOf("SET_CLIENT") or _obj:IsInstanceOf("SET_UNIT") then
-         self:ToUnit(_obj, Settings)
-        end
+-- @return #MESSAGE self
+function MESSAGE:ToSet( Set, Settings )
+
+  if Set then
+    for _, Object in pairs( Set:GetSetObjects() ) do
+      -- Groups get a group message. Units and clients get a unit message. ToGroup and ToUnit skip dead objects.
+      if Object:IsInstanceOf( "GROUP" ) then
+        self:ToGroup( Object, Settings )
+      elseif Object:IsInstanceOf( "UNIT" ) then
+        self:ToUnit( Object, Settings )
+      end
     end
- end
- return self
+  end
+
+  return self
 end
 
 --- Sends a MESSAGE to a SET_GROUP, SET_UNIT, or SET_CLIENT if a condition is true.
 -- @param #MESSAGE self
--- @param Core.Set#SET_GROUP Set The set to send to.
--- @param #boolean Condition The condition which needs to be true.
+-- @param Core.Set#SET_BASE Set The SET_GROUP, SET_UNIT or SET_CLIENT to send to.
+-- @param #boolean Condition Sends the message only if the condition is `true`. Other values, such as `1` or an object, do not send it.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return self
-function MESSAGE:ToSetIf(Set, Condition, Settings)
-    if Set and Condition == true then
-        self:ToSet(Set, Settings)
-    end
- return self
+-- @return #MESSAGE self
+function MESSAGE:ToSetIf( Set, Condition, Settings )
+  if Set and Condition == true then
+    self:ToSet( Set, Settings )
+  end
+  return self
 end
 
 --- Sends a MESSAGE to a Group.
 -- @param #MESSAGE self
 -- @param Wrapper.Group#GROUP Group to which the message is displayed.
--- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE Message object.
+-- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display. Default are the settings of the player in the group, otherwise `_SETTINGS`.
+-- @return #MESSAGE self
 function MESSAGE:ToGroup( Group, Settings )
-  self:F( Group.GroupName )
 
   if Group and Group:IsAlive() then
+    self:F( Group.GroupName )
 
-    if self.MessageType then
-      local Settings = Settings or (Group and _DATABASE:GetPlayerSettings( Group:GetPlayerName() )) or _SETTINGS -- Core.Settings#SETTINGS
-      self.MessageDuration = Settings:GetMessageTime( self.MessageType )
-      self.MessageCategory = "" -- self.MessageType .. ": "
+    if self.MessageType and not Settings then
+      Settings = _DATABASE:GetPlayerSettings( Group:GetPlayerName() )
     end
 
-    if self.MessageDuration ~= 0 then
-      self:T( self.MessageCategory .. self.MessageText:gsub( "\n$", "" ):gsub( "\n$", "" ) .. " / " .. self.MessageDuration )
-      trigger.action.outTextForGroup( Group:GetID(), self.MessageCategory .. self.MessageText:gsub( "\n$", "" ):gsub( "\n$", "" ), self.MessageDuration, self.ClearScreen )
+    local Text = self:_GetDisplayText( Settings )
+    if Text then
+      trigger.action.outTextForGroup( Group:GetID(), Text, self.MessageDuration, self.ClearScreen )
     end
   end
 
@@ -257,23 +308,20 @@ end
 --- Sends a MESSAGE to a Unit. 
 -- @param #MESSAGE self
 -- @param Wrapper.Unit#UNIT Unit to which the message is displayed.
--- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE Message object.
+-- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display. Default are the settings of the player in the unit, otherwise `_SETTINGS`.
+-- @return #MESSAGE self
 function MESSAGE:ToUnit( Unit, Settings )
-  self:F( Unit.IdentifiableName )
 
   if Unit and Unit:IsAlive() then
-    
-    if self.MessageType then
-      local Settings = Settings or ( Unit and _DATABASE:GetPlayerSettings( Unit:GetPlayerName() ) ) or _SETTINGS -- Core.Settings#SETTINGS
-      self.MessageDuration = Settings:GetMessageTime( self.MessageType )
-      self.MessageCategory = "" -- self.MessageType .. ": "
+    self:F( Unit.IdentifiableName )
+
+    if self.MessageType and not Settings then
+      Settings = _DATABASE:GetPlayerSettings( Unit:GetPlayerName() )
     end
 
-    if self.MessageDuration ~= 0 then
-      self:T( self.MessageCategory .. self.MessageText:gsub("\n$",""):gsub("\n$","") .. " / " .. self.MessageDuration )
-      local ID = Unit:GetID()
-      trigger.action.outTextForUnit( Unit:GetID(), self.MessageCategory .. self.MessageText:gsub("\n$",""):gsub("\n$",""), self.MessageDuration, self.ClearScreen )
+    local Text = self:_GetDisplayText( Settings )
+    if Text then
+      trigger.action.outTextForUnit( Unit:GetID(), Text, self.MessageDuration, self.ClearScreen )
     end
   end
   
@@ -284,31 +332,28 @@ end
 -- @param #MESSAGE self
 -- @param #number Country to which the message is displayed, e.g. country.id.GERMANY. For all country numbers see here: [Hoggit Wiki](https://wiki.hoggitworld.com/view/DCS_enum_country)
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE Message object.
+-- @return #MESSAGE self
 function MESSAGE:ToCountry( Country, Settings )
-  self:F(Country )
+  self:F( Country )
+
   if Country then   
-    if self.MessageType then
-      local Settings = Settings or _SETTINGS -- Core.Settings#SETTINGS
-      self.MessageDuration = Settings:GetMessageTime( self.MessageType )
-      self.MessageCategory = "" -- self.MessageType .. ": "
-    end
-    if self.MessageDuration ~= 0 then
-      self:T( self.MessageCategory .. self.MessageText:gsub("\n$",""):gsub("\n$","") .. " / " .. self.MessageDuration )
-      trigger.action.outTextForCountry( Country, self.MessageCategory .. self.MessageText:gsub("\n$",""):gsub("\n$",""), self.MessageDuration, self.ClearScreen )
+    local Text = self:_GetDisplayText( Settings )
+    if Text then
+      trigger.action.outTextForCountry( Country, Text, self.MessageDuration, self.ClearScreen )
     end
   end  
+
   return self
 end
 
---- Sends a MESSAGE to a Country. 
+--- Sends a MESSAGE to a Country if the given Condition is true.
 -- @param #MESSAGE self
--- @param #number Country to which the message is displayed, , e.g. country.id.GERMANY. For all country numbers see here: [Hoggit Wiki](https://wiki.hoggitworld.com/view/DCS_enum_country)
--- @param #boolean Condition Sends the message only if the condition is true.
+-- @param #number Country to which the message is displayed, e.g. country.id.GERMANY. For all country numbers see here: [Hoggit Wiki](https://wiki.hoggitworld.com/view/DCS_enum_country)
+-- @param #boolean Condition Sends the message only if the condition is `true`. Other values, such as `1` or an object, do not send it.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE Message object.
+-- @return #MESSAGE self
 function MESSAGE:ToCountryIf( Country, Condition, Settings )
-  self:F(Country )
+  self:F( Country )
   if Country and Condition == true then
     self:ToCountry( Country, Settings )
   end
@@ -317,74 +362,55 @@ end
 
 --- Sends a MESSAGE to the Blue coalition.
 -- @param #MESSAGE self
--- @return #MESSAGE
+-- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
+-- @return #MESSAGE self
 -- @usage
 --
---   -- Send a message created with the @{New} method to the BLUE coalition.
---   MessageBLUE = MESSAGE:New( "To the BLUE Players: You receive a penalty because you've killed one of your own units", 25, "Penalty"):ToBlue()
---   or
---   MESSAGE:New( "To the BLUE Players: You receive a penalty because you've killed one of your own units", 25, "Penalty"):ToBlue()
---   or
---   MessageBLUE = MESSAGE:New( "To the BLUE Players: You receive a penalty because you've killed one of your own units", 25, "Penalty")
---   MessageBLUE:ToBlue()
+--   -- Send a message created with the @{#MESSAGE.New} method to the BLUE coalition.
+--   MESSAGE:New( "To the BLUE Players: You receive a penalty because you've killed one of your own units", 25, "Penalty" ):ToBlue()
 --
-function MESSAGE:ToBlue()
+function MESSAGE:ToBlue( Settings )
   self:F()
 
-  self:ToCoalition( coalition.side.BLUE )
+  self:ToCoalition( coalition.side.BLUE, Settings )
 
   return self
 end
 
 --- Sends a MESSAGE to the Red Coalition.
 -- @param #MESSAGE self
--- @return #MESSAGE
+-- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
+-- @return #MESSAGE self
 -- @usage
 --
---   -- Send a message created with the @{New} method to the RED coalition.
---   MessageRED = MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 25, "Penalty"):ToRed()
---   or
---   MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 25, "Penalty"):ToRed()
---   or
---   MessageRED = MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 25, "Penalty")
---   MessageRED:ToRed()
+--   -- Send a message created with the @{#MESSAGE.New} method to the RED coalition.
+--   MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 25, "Penalty" ):ToRed()
 --
-function MESSAGE:ToRed()
+function MESSAGE:ToRed( Settings )
   self:F()
 
-  self:ToCoalition( coalition.side.RED )
+  self:ToCoalition( coalition.side.RED, Settings )
 
   return self
 end
 
 --- Sends a MESSAGE to a Coalition.
 -- @param #MESSAGE self
--- @param DCS#coalition.side CoalitionSide @{#DCS.coalition.side} to which the message is displayed.
+-- @param DCS#coalition.side CoalitionSide @{DCS#coalition.side} to which the message is displayed.
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @return #MESSAGE Message object.
+-- @return #MESSAGE self
 -- @usage
 --
---   -- Send a message created with the @{New} method to the RED coalition.
---   MessageRED = MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 25, "Penalty"):ToCoalition( coalition.side.RED )
---   or
---   MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 25, "Penalty"):ToCoalition( coalition.side.RED )
---   or
---   MessageRED = MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 25, "Penalty")
---   MessageRED:ToCoalition( coalition.side.RED )
+--   -- Send a message created with the @{#MESSAGE.New} method to the RED coalition.
+--   MESSAGE:New( "To the RED Players: You receive a penalty because you've killed one of your own units", 25, "Penalty" ):ToCoalition( coalition.side.RED )
 --
 function MESSAGE:ToCoalition( CoalitionSide, Settings )
   self:F( CoalitionSide )
 
-  if self.MessageType then
-    local Settings = Settings or _SETTINGS -- Core.Settings#SETTINGS
-    self.MessageDuration = Settings:GetMessageTime( self.MessageType )
-    self.MessageCategory = "" -- self.MessageType .. ": "
-  end
-
   if CoalitionSide then
-    if self.MessageDuration ~= 0 then
-      self:T( self.MessageCategory .. self.MessageText:gsub( "\n$", "" ):gsub( "\n$", "" ) .. " / " .. self.MessageDuration )
-      trigger.action.outTextForCoalition( CoalitionSide, self.MessageCategory .. self.MessageText:gsub( "\n$", "" ):gsub( "\n$", "" ), self.MessageDuration, self.ClearScreen )
+    local Text = self:_GetDisplayText( Settings )
+    if Text then
+      trigger.action.outTextForCoalition( CoalitionSide, Text, self.MessageDuration, self.ClearScreen )
     end
   end
   
@@ -395,14 +421,15 @@ end
 
 --- Sends a MESSAGE to a Coalition if the given Condition is true.
 -- @param #MESSAGE self
--- @param CoalitionSide needs to be filled out by the defined structure of the standard scripting engine @{#DCS.coalition.side}.
--- @param #boolean Condition Sends the message only if the condition is true.
+-- @param DCS#coalition.side CoalitionSide @{DCS#coalition.side} to which the message is displayed.
+-- @param #boolean Condition Sends the message only if the condition is `true`. Other values, such as `1` or an object, do not send it.
+-- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
 -- @return #MESSAGE self
-function MESSAGE:ToCoalitionIf( CoalitionSide, Condition )
+function MESSAGE:ToCoalitionIf( CoalitionSide, Condition, Settings )
   self:F( CoalitionSide )
 
-  if Condition and Condition == true then
-    self:ToCoalition( CoalitionSide )
+  if Condition == true then
+    self:ToCoalition( CoalitionSide, Settings )
   end
 
   return self
@@ -411,36 +438,23 @@ end
 --- Sends a MESSAGE to all players. 
 -- @param #MESSAGE self
 -- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
--- @param #number Delay (Optional) Delay in seconds before the message is send. Default instantly (`nil`).
+-- @param #number Delay (Optional) Delay in seconds before the message is sent. Default instantly (`nil`).
 -- @return #MESSAGE self
 -- @usage
 --
---   -- Send a message created to all players.
---   MessageAll = MESSAGE:New( "To all Players: BLUE has won! Each player of BLUE wins 50 points!", 25, "End of Mission"):ToAll()
---   or
---   MESSAGE:New( "To all Players: BLUE has won! Each player of BLUE wins 50 points!", 25, "End of Mission"):ToAll()
---   or
---   MessageAll = MESSAGE:New( "To all Players: BLUE has won! Each player of BLUE wins 50 points!", 25, "End of Mission")
---   MessageAll:ToAll()
+--   -- Send a message to all players.
+--   MESSAGE:New( "To all Players: BLUE has won! Each player of BLUE wins 50 points!", 25, "End of Mission" ):ToAll()
 --
 function MESSAGE:ToAll( Settings, Delay )
   self:F()
 
-  if Delay and Delay>0 then
-    self:ScheduleOnce(Delay, MESSAGE.ToAll, self, Settings, 0)
+  if Delay and Delay > 0 then
+    self:ScheduleOnce( Delay, MESSAGE.ToAll, self, Settings, 0 )
   else
-
-    if self.MessageType then
-      local Settings = Settings or _SETTINGS -- Core.Settings#SETTINGS
-      self.MessageDuration = Settings:GetMessageTime( self.MessageType )
-      self.MessageCategory = "" -- self.MessageType .. ": "
+    local Text = self:_GetDisplayText( Settings )
+    if Text then
+      trigger.action.outText( Text, self.MessageDuration, self.ClearScreen )
     end
-  
-    if self.MessageDuration ~= 0 then
-      self:T( self.MessageCategory .. self.MessageText:gsub( "\n$", "" ):gsub( "\n$", "" ) .. " / " .. self.MessageDuration )
-      trigger.action.outText( self.MessageCategory .. self.MessageText:gsub( "\n$", "" ):gsub( "\n$", "" ), self.MessageDuration, self.ClearScreen )
-    end
-    
   end
 
   return self
@@ -448,12 +462,14 @@ end
 
 --- Sends a MESSAGE to all players if the given Condition is true.
 -- @param #MESSAGE self
--- @param #boolean Condition
--- @return #MESSAGE
-function MESSAGE:ToAllIf( Condition )
+-- @param #boolean Condition Sends the message only if the condition is `true`. Other values, such as `1` or an object, do not send it.
+-- @param Core.Settings#SETTINGS Settings (Optional) Settings for message display.
+-- @param #number Delay (Optional) Delay in seconds before the message is sent. Default instantly (`nil`).
+-- @return #MESSAGE self
+function MESSAGE:ToAllIf( Condition, Settings, Delay )
 
-  if Condition and Condition == true then
-    self:ToAll()
+  if Condition == true then
+    self:ToAll( Settings, Delay )
   end
 
   return self
@@ -464,21 +480,23 @@ end
 -- @return #MESSAGE self
 function MESSAGE:ToLog()
 
-  env.info(self.MessageCategory .. self.MessageText:gsub( "\n$", "" ):gsub( "\n$", "" ))
+  env.info( self.MessageCategory .. self.MessageText )
 
   return self
 end
 
 --- Sends a MESSAGE to DCS log file if the given Condition is true.
 -- @param #MESSAGE self
+-- @param #boolean Condition Sends the message only if the condition is `true`. Other values, such as `1` or an object, do not send it.
 -- @return #MESSAGE self
 function MESSAGE:ToLogIf( Condition )
   
-  if Condition and Condition == true then
-    env.info(self.MessageCategory .. self.MessageText:gsub( "\n$", "" ):gsub( "\n$", "" ))
+  if Condition == true then
+    self:ToLog()
   end
   return self
 end
+
 
 _MESSAGESRS = {}
 
