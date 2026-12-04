@@ -7977,7 +7977,12 @@ function OPSGROUP:_Spawn(Delay, Template)
     end
 
     -- Spawn new group.
-    self.group=_DATABASE:Spawn(Template)
+    local group=_DATABASE:Spawn(Template)
+    if not group then
+      self:E(self.lid..string.format("ERROR: Spawning group %s failed!", tostring(Template.name)))
+      return self
+    end
+    self.group=group
     self.group:SetValidateAndRepositionGroundUnits(self.ValidateAndRepositionGroundUnits)
     --local countryID=self.group:GetCountry()
     --local categoryID=self.group:GetCategory()

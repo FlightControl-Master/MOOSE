@@ -1470,6 +1470,9 @@ function SPAWN:InitArray( SpawnAngle, SpawnWidth, SpawnDeltaX, SpawnDeltaY )
     end
 
     self.SpawnGroups[SpawnGroupID].Group = _DATABASE:Spawn( self.SpawnGroups[SpawnGroupID].SpawnTemplate )
+    if not self.SpawnGroups[SpawnGroupID].Group then
+      self:E( string.format( "ERROR: Spawning group %s of the array failed!", tostring( self.SpawnGroups[SpawnGroupID].SpawnTemplate.name ) ) )
+    end
 
     SpawnX = SpawnXIndex * SpawnDeltaX
     SpawnY = SpawnYIndex * SpawnDeltaY
@@ -1935,6 +1938,12 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
       self.SpawnGroups[self.SpawnIndex].Group = _DATABASE:Spawn( SpawnTemplate )
 
       local SpawnGroup = self.SpawnGroups[self.SpawnIndex].Group -- Wrapper.Group#GROUP
+
+      -- DCS did not spawn the group.
+      if not SpawnGroup then
+        self:E( string.format( "ERROR: Spawning group %s failed!", tostring( SpawnTemplate.name ) ) )
+        return nil
+      end
 
       -- TODO: Need to check if this function doesn't need to be scheduled, as the group may not be immediately there!
       if SpawnGroup then

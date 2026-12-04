@@ -216,14 +216,15 @@ function DATABASE:DeleteUnit( DCSUnitName )
   self.UNITS[DCSUnitName] = nil
 end
 
---- Checks if a unit was spawned again, i.e. a DCS unit with the same name but another object exists.
+--- Checks if a unit or static was spawned again, i.e. a DCS object with the same name but another object identifier exists.
 -- @param #DATABASE self
--- @param #string UnitName Name of the unit.
--- @param #number ObjectID Object identifier `id_` of the old DCS unit.
--- @return #boolean If `true`, another DCS unit with this name exists.
-function DATABASE:_IsUnitReplaced( UnitName, ObjectID )
-  local DCSUnit = Unit.getByName( UnitName )
-  return DCSUnit ~= nil and DCSUnit.id_ ~= ObjectID
+-- @param #string Name Name of the unit or static.
+-- @param #number ObjectID Object identifier `id_` of the old DCS object.
+-- @param #table DCSClass (Optional) DCS class to look up the name, `Unit` or `StaticObject`. Default `Unit`.
+-- @return #boolean If `true`, another DCS object with this name exists.
+function DATABASE:_IsReplaced( Name, ObjectID, DCSClass )
+  local DCSObject = ( DCSClass or Unit ).getByName( Name )
+  return DCSObject ~= nil and DCSObject.id_ ~= ObjectID
 end
 
 --- Deletes a UNIT from the DATABASE unless another DCS unit with the same name exists.
@@ -232,7 +233,7 @@ end
 -- @param #string UnitName Name of the unit.
 -- @param #number ObjectID Object identifier `id_` of the DCS unit that was removed.
 function DATABASE:_DeleteUnitIfGone( UnitName, ObjectID )
-  if self:_IsUnitReplaced( UnitName, ObjectID ) then
+  if self:_IsReplaced( UnitName, ObjectID ) then
     self:T( "Keeping UNIT " .. tostring( UnitName ) .. " of a new DCS unit with the same name" )
   else
     self:DeleteUnit( UnitName )
@@ -920,9 +921,10 @@ end
 -- This method expects EXACTLY the same structure as a structure within the ME, and needs 2 additional fields defined:
 -- SpawnCountryID, SpawnCategoryID
 -- This method is used by the SPAWN class.
+-- If DCS does not spawn the group, the previous registration of the group template is restored and no GROUP or UNIT objects are added.
 -- @param #DATABASE self
 -- @param #table SpawnTemplate Template of the group to spawn.
--- @return Wrapper.Group#GROUP Spawned group.
+-- @return Wrapper.Group#GROUP Spawned group or `nil` if DCS could not spawn the group.
 function DATABASE:Spawn( SpawnTemplate )
   self:F( SpawnTemplate.name )
 
@@ -938,15 +940,25 @@ function DATABASE:Spawn( SpawnTemplate )
   SpawnTemplate.CountryID = nil
   SpawnTemplate.CategoryID = nil
 
+  -- Save the current registration of the group. The template is registered before the spawn, because the birth event handlers use it.
+  local Backup = self:_BackupGroupTemplate( SpawnTemplate, SpawnTemplate.name )
+
   self:_RegisterGroupTemplate( SpawnTemplate, SpawnCoalitionID, SpawnCategoryID, SpawnCountryID, SpawnTemplate.name  )
 
   self:T3( SpawnTemplate )
-  coalition.addGroup( SpawnCountryID, SpawnCategoryID, SpawnTemplate )
+  local DCSGroup = coalition.addGroup( SpawnCountryID, SpawnCategoryID, SpawnTemplate )
 
   -- Restore
   SpawnTemplate.CoalitionID = SpawnCoalitionID
   SpawnTemplate.CountryID = SpawnCountryID
   SpawnTemplate.CategoryID = SpawnCategoryID
+
+  -- DCS did not spawn the group. Keep the previous registration.
+  if not DCSGroup then
+    self:E( string.format( "ERROR: DCS could not spawn group %s!", tostring( SpawnTemplate.name ) ) )
+    self:_RestoreGroupTemplate( Backup )
+    return nil
+  end
 
   -- Ensure that for the spawned group and its units, there are GROUP and UNIT objects created in the DATABASE.
   local SpawnGroup = self:AddGroup( SpawnTemplate.name )
@@ -955,6 +967,69 @@ function DATABASE:Spawn( SpawnTemplate )
   end
 
   return SpawnGroup
+end
+
+--- Saves the DATABASE entries that the registration of a group template changes, so they can be restored if the spawn fails.
+-- @param #DATABASE self
+-- @param #table GroupTemplate Group template that will be registered.
+-- @param #string GroupName Name of the group.
+-- @return #table Saved entries. Each entry holds a table, a key and the value before the registration.
+function DATABASE:_BackupGroupTemplate( GroupTemplate, GroupName )
+
+  local Backup = {}
+  local function Save( Table, Key )
+    if Key ~= nil then
+      Backup[#Backup + 1] = { Table = Table, Key = Key, Value = Table[Key] }
+    end
+  end
+
+  -- The group entry is changed in place, so save a copy of it.
+  local GroupEntry = self.Templates.Groups[GroupName]
+  local GroupCopy = nil
+  if GroupEntry then
+    GroupCopy = {}
+    for Key, Value in pairs( GroupEntry ) do
+      GroupCopy[Key] = Value
+    end
+  end
+  Backup[#Backup + 1] = { Table = self.Templates.Groups, Key = GroupName, Value = GroupCopy }
+
+  -- Unit and client templates of the current units, which are removed when the group template is replaced.
+  for _, UnitName in pairs( GroupEntry and GroupEntry.UnitNames or {} ) do
+    Save( self.Templates.Units, UnitName )
+    local ClientTemplate = self.Templates.ClientsByName[UnitName]
+    Save( self.Templates.ClientsByName, UnitName )
+    if ClientTemplate then
+      Save( self.Templates.ClientsByID, ClientTemplate.unitId )
+    end
+  end
+
+  -- Unit, client, STN and SADL entries of the new units.
+  for _, UnitTemplate in pairs( GroupTemplate.units ) do
+    local UnitName = env.getValueDictByKey( UnitTemplate.name )
+    Save( self.Templates.Units, UnitName )
+    Save( self.Templates.ClientsByName, UnitName )
+    Save( self.Templates.ClientsByID, UnitTemplate.unitId )
+    local AddProps = UnitTemplate.AddPropAircraft
+    if AddProps and AddProps.STN_L16 then
+      Save( self.STNS, UTILS.OctalToDecimal( AddProps.STN_L16 ) )
+    end
+    if AddProps and AddProps.SADL_TN then
+      Save( self.SADL, UTILS.OctalToDecimal( AddProps.SADL_TN ) )
+    end
+  end
+
+  return Backup
+end
+
+--- Restores the DATABASE entries saved by @{#DATABASE._BackupGroupTemplate}.
+-- @param #DATABASE self
+-- @param #table Backup Saved entries.
+function DATABASE:_RestoreGroupTemplate( Backup )
+  for i = #Backup, 1, -1 do
+    local Entry = Backup[i]
+    Entry.Table[Entry.Key] = Entry.Value
+  end
 end
 
 --- Set a status to a Group within the Database, this to check crossing events for example.
@@ -1001,10 +1076,17 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
     self.Templates.Groups[GroupTemplateName] = {}
     self.Templates.Groups[GroupTemplateName].Status = nil
   else
-    -- Remove the unit templates of the replaced group template, unless another group template uses the unit name now.
+    -- Remove the unit and client templates of the replaced group template, unless another group template uses the unit name now.
     for _, UnitName in pairs( self.Templates.Groups[GroupTemplateName].UnitNames or {} ) do
       local UnitTemplate = self.Templates.Units[UnitName]
       if UnitTemplate and UnitTemplate.GroupName == GroupTemplateName then
+        local ClientTemplate = self.Templates.ClientsByName[UnitName]
+        if ClientTemplate and ClientTemplate == UnitTemplate.Template then
+          self.Templates.ClientsByName[UnitName] = nil
+          if ClientTemplate.unitId and self.Templates.ClientsByID[ClientTemplate.unitId] == ClientTemplate then
+            self.Templates.ClientsByID[ClientTemplate.unitId] = nil
+          end
+        end
         self.Templates.Units[UnitName] = nil
       end
     end
@@ -1735,10 +1817,15 @@ function DATABASE:_EventOnDeadOrCrash( Event )
 
     local name=Event.IniDCSUnitName
 
-    -- A unit spawned again with the same name before this event arrived keeps its UNIT, client players and airbase.
-    local replaced = Event.IniObjectCategory == Object.Category.UNIT and self:_IsUnitReplaced( name, Event.IniDCSUnit.id_ )
+    -- A unit or static spawned again with the same name before this event arrived keeps its DATABASE entries, client players and airbase.
+    local replaced = false
+    if Event.IniObjectCategory == Object.Category.UNIT then
+      replaced = self:_IsReplaced( name, Event.IniDCSUnit.id_, Unit )
+    elseif Event.IniObjectCategory == Object.Category.STATIC then
+      replaced = self:_IsReplaced( name, Event.IniDCSUnit.id_, StaticObject )
+    end
     if replaced then
-      self:T( "Event of a replaced UNIT " .. tostring( name ) )
+      self:T( "Event of a replaced object " .. tostring( name ) )
     end
 
     if Event.IniObjectCategory == 3 then
@@ -1747,7 +1834,7 @@ function DATABASE:_EventOnDeadOrCrash( Event )
       -- STATICS 
       ---
 
-      if self.STATICS[Event.IniDCSUnitName] then
+      if self.STATICS[Event.IniDCSUnitName] and not replaced then
         self:DeleteStatic( Event.IniDCSUnitName )
       end
 
