@@ -1247,7 +1247,7 @@ function ZONE_RADIUS:Scan( ObjectCategories, UnitCategories, UseZoneCenterSnapsh
         self.ScanData.Scenery[SceneryType] = self.ScanData.Scenery[SceneryType] or {}
         self.ScanData.Scenery[SceneryType][SceneryName] = SCENERY:Register( tostring(SceneryName), ZoneObject)
         table.insert(self.ScanData.SceneryTable,self.ScanData.Scenery[SceneryType][SceneryName] )
-        --self:T( { SCENERY =  self.ScanData.Scenery[SceneryType][SceneryName] } )
+        --BASE:I( { SCENERY =  self.ScanData.Scenery[SceneryType][SceneryName] } )
       end
 
     end
@@ -1429,12 +1429,27 @@ end
 
 --- Get set of scanned scenery objects
 -- @param #ZONE_RADIUS self
+-- @param #boolean HasKey If true, the zone has a property name "Skey" which "Value" part will be searched in the Scenery type name.
 -- @return #table Table of Wrapper.Scenery#SCENERY scenery objects.
-function ZONE_RADIUS:GetScannedSetScenery()
+function ZONE_RADIUS:GetScannedSetScenery(HasKey)
   local scenery = SET_SCENERY:New()
   local objects = self:GetScannedSceneryObjects()
-  for _,_obj in pairs (objects) do
-    scenery:AddScenery(_obj)
+  local skey = self:GetProperty("SKey")
+  
+  if HasKey ~= true then
+    for _,_obj in pairs (objects) do
+      scenery:AddScenery(_obj)
+    end
+  elseif skey ~= nil then    
+    for _,_obj in pairs (objects) do
+      local tname = _obj:GetTypeName() or "none"
+      tname = string.lower(tname)
+      skey = string.lower(skey)      
+      if string.find(tname,skey,1,true) then
+        --BASE:I("Add to SET: "..tname.." (key="..skey..")")
+        scenery:AddScenery(_obj)
+      end
+    end
   end
   return scenery
 end
