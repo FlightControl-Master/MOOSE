@@ -20,7 +20,7 @@
 -- 
 -- @module Core.ClientMenu
 -- @image Core_Menu.JPG
--- last change: Sept 2025
+-- last change: Dec 2026
 
 -- TODO
 ----------------------------------------------------------------------------------------------------------------
@@ -44,14 +44,14 @@
 -- @field #number ID Entry ID
 -- @field Wrapper.Group#GROUP group
 -- @field #string UUID Unique ID based on path+name
--- @field #string Function
--- @field #table Functionargs
--- @field #table Children
+-- @field #function Function
+-- @field #table Functionargs Function arguments, field `n` holds the number of arguments (incl. nil values).
+-- @field #table Children Child entries, keyed by their ID.
 -- @field #boolean Once
 -- @field #boolean Generic
 -- @field #boolean debug
 -- @field #CLIENTMENUMANAGER Controller
--- @field #active boolean
+-- @field #boolean active
 -- @extends Core.Base#BASE
 
 ---
@@ -59,7 +59,7 @@
 CLIENTMENU = {
   ClassName = "CLIENTMENU",
   lid = "",
-  version = "0.1.3",
+  version = "0.1.4",
   name = nil,
   path = nil,
   group = nil,
@@ -83,9 +83,9 @@ CLIENTMENU_ID = 0
 -- @param Wrapper.Client#CLIENT Client The client for whom this entry is. Leave as nil for a generic entry.
 -- @param #string Text Text of the F10 menu entry.
 -- @param #CLIENTMENU Parent The parent menu entry.
--- @param #string Function (optional) Function to call when the entry is used.
--- @param ... (optional) Arguments for the Function, comma separated
--- @return #CLIENTMENU self 
+-- @param #function Function (optional) Function to call when the entry is used.
+-- @param ... (optional) Arguments for the Function, comma separated. For client entries, GROUP and CLIENT are appended.
+-- @return #CLIENTMENU self
 function CLIENTMENU:NewEntry(Client,Text,Parent,Function,...)
   -- Inherit everything from BASE class.
   local self=BASE:Inherit(self, BASE:New()) -- #CLIENTMENU
@@ -110,9 +110,19 @@ function CLIENTMENU:NewEntry(Client,Text,Parent,Function,...)
   end
   self.Parent = Parent
   self.Function = Function
-  self.Functionargs = arg or {}
-  table.insert(self.Functionargs,self.group)
-  table.insert(self.Functionargs,self.client)
+  -- Store the arguments together with their count, so nil or false arguments keep their position.
+  -- GROUP and CLIENT are appended for client entries only (generic entries are templates).
+  local args = arg or {}
+  local nargs = args.n or #args
+  self.Functionargs = {n = nargs}
+  for i = 1, nargs do
+    self.Functionargs[i] = args[i]
+  end
+  if not self.Generic then
+    self.Functionargs[nargs+1] = self.group
+    self.Functionargs[nargs+2] = self.client
+    self.Functionargs.n = nargs + 2
+  end
   if self.Functionargs and self.debug then
     self:T({"Functionargs",self.Functionargs})
   end
@@ -126,12 +136,17 @@ function CLIENTMENU:NewEntry(Client,Text,Parent,Function,...)
         return errmsg
       end
       self.CallHandler = function()
-      local function MenuFunction() 
-        return self.Function( unpack( self.Functionargs ) )
+      local function MenuFunction()
+        return self.Function( unpack( self.Functionargs, 1, self.Functionargs.n ) )
       end
         local Status, Result = xpcall( MenuFunction, ErrorHandler)
         if self.Once == true then
-          self:Clear()
+          if self.Controller then
+            -- managed entry: remove for all clients and from the generic tree
+            self.Controller:_RemoveOnceEntry(self)
+          else
+            self:Clear()
+          end
         end
       end
       self.path = missionCommands.addCommandForGroup(self.GroupID,Text,self.parentpath, self.CallHandler)
@@ -165,7 +180,7 @@ end
 function CLIENTMENU:CreateUUID(Parent,Text)
   local path = {}
   if Parent and Parent.path then
-    path = Parent.path
+    path = UTILS.DeepCopy(Parent.path) -- don't alter the parent's path
   end
   path[#path+1] = Text
   local UUID = table.concat(path,";")
@@ -231,7 +246,8 @@ end
 -- @return #CLIENTMENU self
 function CLIENTMENU:AddChild(Child)
   self:T(self.lid.."AddChild "..Child.ID)
-  table.insert(self.Children,Child.ID,Child)
+  -- Children are keyed by their (unique) ID. NOTE: table.insert/table.remove must not be used on this sparse table.
+  self.Children[Child.ID] = Child
   return self
 end
 
@@ -241,11 +257,11 @@ end
 -- @return #CLIENTMENU self
 function CLIENTMENU:RemoveChild(Child)
   self:T(self.lid.."RemoveChild "..Child.ID)
-  table.remove(self.Children,Child.ID)
+  self.Children[Child.ID] = nil
   return self
 end
 
---- Remove all subentries (children) from this entry.
+--- Remove all subentries (children) from this entry, bottom-up.
 -- @param #CLIENTMENU self
 -- @return #CLIENTMENU self
 function CLIENTMENU:RemoveSubEntries()
@@ -256,14 +272,8 @@ function CLIENTMENU:RemoveSubEntries()
     if _entry then
       _entry:RemoveSubEntries()
       _entry:RemoveF10()
-      if _entry.Parent then
-        _entry.Parent:RemoveChild(self)
-      end
-      --if self.Controller then
-        --self.Controller:_RemoveByID(_entry.ID)
-      --end
-      --_entry = nil
     end
+    self.Children[_id] = nil
   end
   return self
 end
@@ -273,19 +283,11 @@ end
 -- @return #CLIENTMENU self
 function CLIENTMENU:Clear()
   self:T(self.lid.."Clear")
-  for _id,_entry in pairs(self.Children) do
-    if _entry then
-      _entry:RemoveSubEntries()
-      _entry = nil
-    end
-  end
+  self:RemoveSubEntries()
   self:RemoveF10()
-  if self.Parent then
+  if self.Parent and self.Parent.ClassName == "CLIENTMENU" then
     self.Parent:RemoveChild(self)
   end
-  --if self.Controller then
-    --self.Controller:_RemoveByID(self.ID)
-  --end
   return self
 end
 
@@ -304,9 +306,10 @@ end
 -- @field #string version Version string
 -- @field #string name Name
 -- @field Core.Set#SET_CLIENT clientset The set of clients this menu manager is for
--- @field #table flattree
--- @field #table rootentries
--- @field #table menutree
+-- @field #table flattree Generic entries keyed by UUID.
+-- @field #table rootentries Generic root entries (no CLIENTMENU parent).
+-- @field #table menutree UUIDs of generic entries per menu depth.
+-- @field #table playertree Client entries per player name, keyed by UUID.
 -- @field #number entrycount
 -- @field #boolean debug
 -- @field #table PlayerMenu
@@ -370,12 +373,12 @@ end
 --            
 --            menumgr:Propagate() -- propagate **once** to all clients in the SET_CLIENT
 --            
--- ## Remove a single entry's subtree
--- 
+-- ## Remove a single entry's subtree (for all clients and from the reference tree)
+--
 --            menumgr:RemoveSubEntries(mymenu_lv3a)
---            
- -- ## Remove a single entry and also it's subtree
--- 
+--
+-- ## Remove a single entry and also it's subtree (for all clients and from the reference tree)
+--
 --            menumgr:DeleteEntry(mymenu_lv3a)
 -- 
 -- ## Add a single entry
@@ -392,14 +395,13 @@ end
 --  
 --            function TestFunction( Argument1, Argument2, Group, Client)
 --            
---  **Caveat is**, that you need to ensure your arguments are not **nil** or **false**, as LUA will optimize those away. You would end up having Group and Client in wrong places in the function call. Hence,
---  if you need/ want to send **nil** or **false**, send a place holder instead and ensure your function can handle this, e.g.
---  
---            local baimenu = menumgr:NewEntry("Task Action", mymenu_lv1b, TestFunction, "nil", Argument1)
---     
--- ## Change the text of a leaf entry in the menu tree          
---            
---            menumgr:ChangeEntryTextForAll(mymenu_lv1b,"Attack")
+--  The number of arguments is stored with the entry, so **nil** or **false** arguments keep their position and Group and Client always come last, e.g.
+--
+--            local baimenu = menumgr:NewEntry("Task Action", mymenu_lv1b, TestFunction, nil, Argument1)
+--
+-- ## Change the text of a leaf entry in the menu tree for all clients - this replaces the entry, use the 2nd return value for further changes
+--
+--            local _, newentry = menumgr:ChangeEntryText(mymenu_lv1b,"Attack")
 --            
 -- ## Reset a single clients menu tree
 -- 
@@ -417,7 +419,7 @@ end
 CLIENTMENUMANAGER = {
   ClassName = "CLIENTMENUMANAGER",
   lid = "",
-  version = "0.1.7",
+  version = "0.1.9",
   name = nil,
   clientset = nil,
   menutree = {},
@@ -434,15 +436,15 @@ CLIENTMENUMANAGER = {
 -- @param #CLIENTMENUMANAGER self
 -- @param Core.Set#SET_CLIENT ClientSet The set of clients to manage.
 -- @param #string Alias The name of this manager.
--- @param #number Coalition (Optional) Coalition of this Manager, defaults to coalition.side.BLUE
+-- @param #number Coalition (Optional) Only auto-propagate (see @{#CLIENTMENUMANAGER.InitAutoPropagation}) to players of this coalition. Default: any coalition, the SET\_CLIENT filter decides.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:New(ClientSet, Alias, Coalition)
-  -- Inherit everything from FSM class.
+  -- Inherit everything from BASE class.
   local self=BASE:Inherit(self, BASE:New()) -- #CLIENTMENUMANAGER
   self.clientset = ClientSet
   self.PlayerMenu = {}
   self.name = Alias or "Nightshift"
-  self.Coalition = Coalition or coalition.side.BLUE
+  self.Coalition = Coalition
     -- Log id.
   self.lid=string.format("CLIENTMENUMANAGER %s | %s | ", self.version, self.name)
   if self.debug then
@@ -454,20 +456,28 @@ end
 --- [Internal] Event handling
 -- @param #CLIENTMENUMANAGER self
 -- @param Core.Event#EVENTDATA EventData
+-- @param #boolean Retry (Internal) Set when the call is a retry.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:_EventHandler(EventData,Retry)
   self:T(self.lid.."_EventHandler: "..EventData.id)
   --self:I(self.lid.."_EventHandler: "..tostring(EventData.IniPlayerName))
+  local coalitionOK = (self.Coalition == nil) or (EventData.IniCoalition == self.Coalition)
   if EventData.id == EVENTS.PlayerLeaveUnit or EventData.id == EVENTS.Ejection or EventData.id == EVENTS.Crash or EventData.id == EVENTS.PilotDead then
-    self:T(self.lid.."Leave event for player: "..tostring(EventData.IniPlayerName)) 
-    local Client = _DATABASE:FindClient( EventData.IniUnitName )
-    if Client then
-      self:ResetMenu(Client)
+    self:T(self.lid.."Leave event for player: "..tostring(EventData.IniPlayerName))
+    if EventData.IniPlayerName then
+      -- the unit might be dead already, so we cannot go via the (alive) client
+      self:_ResetMenuForPlayer(EventData.IniPlayerName)
+    else
+      local Client = _DATABASE:FindClient( EventData.IniUnitName )
+      if Client then
+        self:ResetMenu(Client)
+      end
     end
-  elseif (EventData.id == EVENTS.PlayerEnterAircraft) and EventData.IniCoalition == self.Coalition then
+  elseif (EventData.id == EVENTS.PlayerEnterAircraft) and coalitionOK then
     if EventData.IniPlayerName and EventData.IniGroup then
-      if (not self.clientset:IsIncludeObject(_DATABASE:FindClient( EventData.IniUnitName ))) then
-        self:T(self.lid.."Client not in SET: "..EventData.IniPlayerName)
+      local player = _DATABASE:FindClient( EventData.IniUnitName )
+      if (not player) or (not self.clientset:IsIncludeObject(player)) then
+        self:T(self.lid.."Client not (yet) in SET: "..EventData.IniPlayerName)
         if not Retry then
           -- try again in 2 secs
           self:ScheduleOnce(2,CLIENTMENUMANAGER._EventHandler,self,EventData,true)
@@ -475,13 +485,12 @@ function CLIENTMENUMANAGER:_EventHandler(EventData,Retry)
         return self
       end
       --self:I(self.lid.."Join event for player: "..EventData.IniPlayerName)
-      local player = _DATABASE:FindClient( EventData.IniUnitName )
       self:Propagate(player)
     end
-  elseif EventData.id == EVENTS.PlayerEnterUnit then
+  elseif EventData.id == EVENTS.PlayerEnterUnit and coalitionOK then
     -- special for CA slots
-    local grp = GROUP:FindByName(EventData.IniGroupName)
-    if grp:IsGround() then
+    local grp = EventData.IniGroupName and GROUP:FindByName(EventData.IniGroupName) or nil
+    if grp and grp:IsGround() and EventData.IniDCSUnit then
       self:T(string.format("Player %s entered GROUND unit %s!",EventData.IniPlayerName,EventData.IniUnitName))
       local IsPlayer = EventData.IniDCSUnit:getPlayerName()
       if IsPlayer then
@@ -509,7 +518,10 @@ function CLIENTMENUMANAGER:_EventHandler(EventData,Retry)
           Settings:SetPlayerMenu(EventData.IniUnit)
         end
         --local player = _DATABASE:FindClient( EventData.IniPlayerName )
-        self:Propagate(client)
+        -- only for clients matching the SET_CLIENT filter
+        if client and self.clientset:IsIncludeObject(client) then
+          self:Propagate(client)
+        end
       end
     end
   end
@@ -538,21 +550,77 @@ end
 -- @param #CLIENTMENUMANAGER self
 -- @param #string Text Text of the F10 menu entry.
 -- @param #CLIENTMENU Parent The parent menu entry.
--- @param #string Function (optional) Function to call when the entry is used.
--- @param ... (optional) Arguments for the Function, comma separated.
+-- @param #function Function (optional) Function to call when the entry is used.
+-- @param ... (optional) Arguments for the Function, comma separated. nil and false values are kept.
 -- @return #CLIENTMENU Entry
 function CLIENTMENUMANAGER:NewEntry(Text,Parent,Function,...)
-  self:T(self.lid.."NewEntry "..Text or "None")
-  self.entrycount = self.entrycount + 1
-  local entry = CLIENTMENU:NewEntry(nil,Text,Parent,Function,unpack(arg))
-  if not Parent then
-    self.rootentries[self.entrycount] = entry
-  end
-  local depth = #entry.path
-  if not self.menutree[depth] then self.menutree[depth] = {} end
-  table.insert(self.menutree[depth],entry.UUID)
-  self.flattree[entry.UUID] = entry
+  self:T(self.lid.."NewEntry "..(Text or "None"))
+  local entry = CLIENTMENU:NewEntry(nil,Text,Parent,Function,unpack(arg,1,arg.n))
+  self:_RegisterEntry(entry)
   return entry
+end
+
+--- [Internal] Register a generic entry in the reference tree.
+-- @param #CLIENTMENUMANAGER self
+-- @param #CLIENTMENU Entry The generic entry.
+-- @return #CLIENTMENUMANAGER self
+function CLIENTMENUMANAGER:_RegisterEntry(Entry)
+  self.entrycount = self.entrycount + 1
+  -- Root entries have no CLIENTMENU parent (no parent at all, or a MENU_BASE parent).
+  if not (Entry.Parent and Entry.Parent.ClassName == "CLIENTMENU") then
+    self.rootentries[self.entrycount] = Entry
+  end
+  local depth = #Entry.path
+  if not self.menutree[depth] then self.menutree[depth] = {} end
+  table.insert(self.menutree[depth],Entry.UUID)
+  self.flattree[Entry.UUID] = Entry
+  return self
+end
+
+--- [Internal] Resolve the parent of a generic entry for a player's menu tree.
+-- @param #CLIENTMENUMANAGER self
+-- @param #CLIENTMENU Entry The generic entry.
+-- @param #string PlayerName The player name.
+-- @return #CLIENTMENU Parent (client entry, generic entry or MENU_BASE), or nil for root entries.
+function CLIENTMENUMANAGER:_GetClientParent(Entry, PlayerName)
+  local parent = Entry.Parent
+  if parent and parent.UUID then
+    parent = self.playertree[PlayerName][parent.UUID] or self.flattree[parent.UUID] or parent
+  end
+  return parent
+end
+
+--- [Internal] Create the client entry of a generic entry for a client.
+-- @param #CLIENTMENUMANAGER self
+-- @param #CLIENTMENU Entry The generic entry.
+-- @param Wrapper.Client#CLIENT Client The client.
+-- @param #string PlayerName The player name.
+-- @return #CLIENTMENU Client entry
+function CLIENTMENUMANAGER:_CreateClientEntry(Entry, Client, PlayerName)
+  local parent = self:_GetClientParent(Entry, PlayerName)
+  local centry = CLIENTMENU:NewEntry(Client,Entry.name,parent,Entry.Function,unpack(Entry.Functionargs,1,Entry.Functionargs.n))
+  centry.Once = Entry.Once
+  centry:SetController(self)
+  self.playertree[PlayerName][Entry.UUID] = centry
+  return centry
+end
+
+--- [Internal] An entry with "Once" set has been used - remove it for all clients and from the reference tree.
+-- @param #CLIENTMENUMANAGER self
+-- @param #CLIENTMENU ClientEntry The client entry which has been used.
+-- @return #CLIENTMENUMANAGER self
+function CLIENTMENUMANAGER:_RemoveOnceEntry(ClientEntry)
+  self:T(self.lid.."_RemoveOnceEntry")
+  local generic = self.flattree[ClientEntry.UUID]
+  if generic then
+    self:DeleteF10Entry(generic)
+    self:DeleteGenericEntry(generic)
+  end
+  -- in case the client is not part of the set (any more)
+  if ClientEntry.active then
+    ClientEntry:Clear()
+  end
+  return self
 end
 
 --- Check matching entry in the generic structure by UUID.
@@ -569,15 +637,21 @@ end
 -- @param #string UUID UUID of the menu entry.
 -- @return #CLIENTMENU Entry The #CLIENTMENU object found or nil.
 function CLIENTMENUMANAGER:FindEntryByUUID(UUID)
-  self:T(self.lid.."FindEntryByUUID "..UUID or "None")
-  local entry = nil
-  for _gid,_entry in pairs(self.flattree) do
-    local Entry = _entry -- #CLIENTMENU
-    if Entry and Entry.UUID == UUID then
-      entry = Entry
-    end
-  end
-  return entry
+  self:T(self.lid.."FindEntryByUUID "..(UUID or "None"))
+  if UUID == nil then return nil end
+  -- flattree is keyed by UUID
+  return self.flattree[UUID]
+end
+
+--- [Internal] Check if a UUID is the given parent UUID itself or one of its descendants.
+-- UUIDs are menu paths joined by ";", so a plain substring search would also match siblings sharing a prefix (e.g. "Menu;CAS" and "Menu;CAS Enhanced").
+-- @param #CLIENTMENUMANAGER self
+-- @param #string UUID UUID to check.
+-- @param #string ParentUUID UUID of the parent entry.
+-- @return #boolean IsSelfOrDescendant
+function CLIENTMENUMANAGER:_IsSelfOrDescendant(UUID, ParentUUID)
+  if UUID == nil or ParentUUID == nil then return false end
+  return UUID == ParentUUID or string.sub(UUID, 1, #ParentUUID + 1) == ParentUUID..";"
 end
 
 --- Find matching entries by text in the generic structure by UUID.
@@ -588,14 +662,14 @@ end
 -- @return #table Table of matching #CLIENTMENU objects
 -- @return #number Number of matches
 function CLIENTMENUMANAGER:FindUUIDsByText(Text,Parent)
-  self:T(self.lid.."FindUUIDsByText "..Text or "None")
+  self:T(self.lid.."FindUUIDsByText "..(Text or "None"))
   local matches = {}
   local entries = {}
   local n = 0
   for _uuid,_entry in pairs(self.flattree) do
     local Entry = _entry -- #CLIENTMENU
     if Parent then
-      if Entry and string.find(Entry.name,Text,1,true) and string.find(Entry.UUID,Parent.UUID,1,true) then
+      if Entry and string.find(Entry.name,Text,1,true) and self:_IsSelfOrDescendant(Entry.UUID,Parent.UUID) then
         table.insert(matches,_uuid)
         table.insert(entries,Entry )
         n=n+1
@@ -618,7 +692,7 @@ end
 -- @return #table Table of matching #CLIENTMENU objects.
 -- @return #number Number of matches
 function CLIENTMENUMANAGER:FindEntriesByText(Text,Parent)
-  self:T(self.lid.."FindEntriesByText "..Text or "None")
+  self:T(self.lid.."FindEntriesByText "..(Text or "None"))
   local matches, objects, number = self:FindUUIDsByText(Text, Parent)
   return objects, number
 end
@@ -637,7 +711,7 @@ function CLIENTMENUMANAGER:FindUUIDsByParent(Parent)
   for _uuid,_entry in pairs(self.flattree) do
     local Entry = _entry -- #CLIENTMENU
     if Parent then
-      if Entry and string.find(Entry.UUID,Parent.UUID,1,true) then
+      if Entry and self:_IsSelfOrDescendant(Entry.UUID,Parent.UUID) then
         table.insert(matches,_uuid)
         table.insert(entries,Entry )
         n=n+1
@@ -658,32 +732,30 @@ function CLIENTMENUMANAGER:FindEntriesByParent(Parent)
   return objects, number
 end
 
---- Alter the text of a leaf entry in the generic structure and push to one specific client's F10 menu.
+--- Alter the text of a leaf entry in the generic structure and push it to the clients' F10 menus.
+-- **NOTE**: The entry is replaced by a new entry (its UUID changes with the text). The generic structure is changed for **all** clients, the F10 menu
+-- only for the given client - other clients get the change with their next @{#CLIENTMENUMANAGER.Propagate}(). Entries below the changed entry are removed.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The menu entry.
 -- @param #string Text New Text of the F10 menu entry.
--- @param Wrapper.Client#CLIENT Client (optional) The client for whom to alter the entry, if nil done for all clients.
+-- @param Wrapper.Client#CLIENT Client (optional) The client for whom to alter the F10 entry, if nil done for all clients.
 -- @return #CLIENTMENUMANAGER self
+-- @return #CLIENTMENU The new entry replacing `Entry`.
 function CLIENTMENUMANAGER:ChangeEntryText(Entry, Text, Client)
-  self:T(self.lid.."ChangeEntryText "..Text or "None")
-  local newentry = CLIENTMENU:NewEntry(nil,Text,Entry.Parent,Entry.Function,unpack(Entry.Functionargs))
+  self:T(self.lid.."ChangeEntryText "..(Text or "None"))
   self:DeleteF10Entry(Entry,Client)
   self:DeleteGenericEntry(Entry)
-  if not Entry.Parent then
-    self.rootentries[self.entrycount] = newentry
-  end
-  local depth = #newentry.path
-  if not self.menutree[depth] then self.menutree[depth] = {} end
-  table.insert(self.menutree[depth],newentry.UUID)
-  self.flattree[newentry.UUID] = newentry
+  local args = Entry.Functionargs or {}
+  local newentry = self:NewEntry(Text,Entry.Parent,Entry.Function,unpack(args,1,args.n or #args))
+  newentry.Once = Entry.Once
   self:AddEntry(newentry,Client)
-  return self
+  return self, newentry
 end
 
 --- Push the complete menu structure to each of the clients in the set - refresh the menu tree of the clients.
 -- @param #CLIENTMENUMANAGER self
 -- @param Wrapper.Client#CLIENT Client (optional) If given, propagate only for this client.
--- @return #CLIENTMENU Entry
+-- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:Propagate(Client)
   self:T(self.lid.."Propagate")
   --self:I(UTILS.PrintTableToLog(Client,1))
@@ -693,37 +765,37 @@ function CLIENTMENUMANAGER:Propagate(Client)
     Set = {Client}
   end
   self:ResetMenu(Client)
+  -- Build level by level, so parents exist before their children. The levels can have gaps (e.g. below a MENU_BASE parent),
+  -- hence neither pairs() (order) nor # (border) are used here.
+  local maxlevel = table.maxn(self.menutree)
   for _,_client in pairs(Set) do
     local client = _client -- Wrapper.Client#CLIENT
     if client and client:IsAlive() then
       local playerunit = client:GetName()
-      --local playergroup = client:GetGroup()
       local playername = client:GetPlayerName() or "none"
-      if not knownunits[playerunit] then
-        knownunits[playerunit] = true
-      else
+      if knownunits[playerunit] then
+        -- group menus are shared, menu for this unit is already built - skip this one, but not the remaining clients
         self:I("Player in multi seat unit: "..playername)
-        break -- multi seat already build
-      end
-      if not self.playertree[playername] then
-        self.playertree[playername] = {}
-      end
-      for level,branch in pairs (self.menutree) do
-        self:T("Building branch:" .. level)
-        for _,leaf in pairs(branch) do
-          self:T("Building leaf:" .. leaf)
-          local entry = self:FindEntryByUUID(leaf)
-          if entry then
-            self:T("Found generic entry:" .. entry.UUID)
-            local parent = nil
-            if entry.Parent and entry.Parent.UUID then
-              parent = self.playertree[playername][entry.Parent.UUID] or self:FindEntryByUUID(entry.Parent.UUID)
+      else
+        knownunits[playerunit] = true
+        if not self.playertree[playername] then
+          self.playertree[playername] = {}
+        end
+        for level=1,maxlevel do
+          local branch = self.menutree[level]
+          if branch then
+            self:T("Building branch:" .. level)
+            for _,leaf in pairs(branch) do
+              self:T("Building leaf:" .. leaf)
+              local entry = self.flattree[leaf]
+              if entry then
+                self:T("Found generic entry:" .. entry.UUID)
+                self:_CreateClientEntry(entry, client, playername)
+              else
+                self:T("NO generic entry for:" .. leaf)
+              end
             end
-            self.playertree[playername][entry.UUID] = CLIENTMENU:NewEntry(client,entry.name,parent,entry.Function,unpack(entry.Functionargs))
-            self.playertree[playername][entry.UUID].Once = entry.Once
-          else
-            self:T("NO generic entry for:" .. leaf)
-          end  
+          end
         end
       end
     end
@@ -732,12 +804,21 @@ function CLIENTMENUMANAGER:Propagate(Client)
 end
 
 --- Push a single previously created entry into the F10 menu structure of all clients.
+-- A stand-alone generic entry (created with `CLIENTMENU:NewEntry(nil,...)`) is added to the reference tree, too.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry to add.
--- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client. 
+-- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:AddEntry(Entry,Client)
   self:T(self.lid.."AddEntry")
+  if not Entry then
+    self:T("NO generic entry given")
+    return self
+  end
+  -- Register stand-alone generic entries in the reference tree
+  if Entry.Generic and not self.flattree[Entry.UUID] then
+    self:_RegisterEntry(Entry)
+  end
   local Set = self.clientset.Set
   local knownunits = {}
   if Client then
@@ -746,28 +827,19 @@ function CLIENTMENUMANAGER:AddEntry(Entry,Client)
   for _,_client in pairs(Set) do
     local client = _client -- Wrapper.Client#CLIENT
     if client and client:IsAlive() then
-      local playername = client:GetPlayerName() or "None"
+      local playername = client:GetPlayerName() or "none"
       local unitname = client:GetName()
-      if not knownunits[unitname] then
-        knownunits[unitname] = true
+      if knownunits[unitname] then
+        -- group menus are shared - skip this one, but not the remaining clients
+        self:I("Player in multi seat unit: "..playername)
       else
-        self:I("Player in multi seat unit: "..playername)  
-        break
-      end
-      if Entry then
+        knownunits[unitname] = true
         self:T("Adding generic entry:" .. Entry.UUID)
-        local parent = nil
         if not self.playertree[playername] then
           self.playertree[playername] = {}
         end
-        if Entry.Parent and Entry.Parent.UUID then
-          parent = self.playertree[playername][Entry.Parent.UUID] or self:FindEntryByUUID(Entry.Parent.UUID)
-        end
-        self.playertree[playername][Entry.UUID] = CLIENTMENU:NewEntry(client,Entry.name,parent,Entry.Function,unpack(Entry.Functionargs))
-        self.playertree[playername][Entry.UUID].Once = Entry.Once
-      else
-        self:T("NO generic entry given")
-      end 
+        self:_CreateClientEntry(Entry, client, playername)
+      end
     end
   end
   return self
@@ -799,29 +871,91 @@ function CLIENTMENUMANAGER:ResetMenuComplete()
       self:DeleteF10Entry(_entry)
     end
   end
-  self.playertree = nil
   self.playertree = {}
-  self.rootentries = nil
   self.rootentries = {}
-  self.menutree = nil
   self.menutree = {}
+  self.flattree = {}
   return self
 end
 
---- Remove the entry and all entries below the given entry from the client's F10 menus.
+--- [Internal] Remove the menu of a player, e.g. when leaving the unit. Works without an alive client.
+-- @param #CLIENTMENUMANAGER self
+-- @param #string PlayerName The player name.
+-- @return #CLIENTMENUMANAGER self
+function CLIENTMENUMANAGER:_ResetMenuForPlayer(PlayerName)
+  self:T(self.lid.."_ResetMenuForPlayer "..tostring(PlayerName))
+  if PlayerName and self.playertree[PlayerName] then
+    for _,_entry in pairs(self.rootentries) do
+      if _entry then
+        self:_DeleteF10EntryForPlayer(_entry, PlayerName)
+      end
+    end
+    self.playertree[PlayerName] = nil
+  end
+  return self
+end
+
+--- Remove the entry and all entries below the given entry. Without a client, this is done for all clients **and** in the generic tree,
+-- so it will not come back with the next @{#CLIENTMENUMANAGER.Propagate}(). With a client, only this client's F10 menu is changed.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry to remove
--- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client. 
+-- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client's F10 menu.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:DeleteEntry(Entry,Client)
   self:T(self.lid.."DeleteEntry")
-  return self:DeleteF10Entry(Entry,Client)
+  self:DeleteF10Entry(Entry,Client)
+  if not Client then
+    self:DeleteGenericEntry(Entry)
+  end
+  return self
 end
 
---- Remove the entry and all entries below the given entry from the client's F10 menus.
+--- Remove all entries below the given entry, the entry itself stays. Without a client, this is done for all clients **and** in the generic tree.
+-- With a client, only this client's F10 menu is changed.
+-- @param #CLIENTMENUMANAGER self
+-- @param #CLIENTMENU Entry The entry where to start. This entry stays.
+-- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client's F10 menu.
+-- @return #CLIENTMENUMANAGER self
+function CLIENTMENUMANAGER:RemoveSubEntries(Entry,Client)
+  self:T(self.lid.."RemoveSubEntries")
+  self:RemoveF10SubEntries(Entry,Client)
+  if not Client then
+    self:RemoveGenericSubEntries(Entry)
+  end
+  return self
+end
+
+--- [Internal] Remove a client entry and its sub entries from the F10 menu of a player and forget them.
+-- @param #CLIENTMENUMANAGER self
+-- @param #CLIENTMENU Entry The (generic) entry to remove.
+-- @param #string PlayerName The player name.
+-- @param #boolean KeepEntry If true, only remove the entries below `Entry`.
+-- @return #CLIENTMENUMANAGER self
+function CLIENTMENUMANAGER:_DeleteF10EntryForPlayer(Entry, PlayerName, KeepEntry)
+  local tree = PlayerName and self.playertree[PlayerName]
+  if tree then
+    local centry = tree[Entry.UUID] -- #CLIENTMENU
+    if centry then
+      if KeepEntry then
+        centry:RemoveSubEntries()
+      else
+        centry:Clear()
+      end
+    end
+    -- forget the client entries of this branch
+    for _uuid,_ in pairs(tree) do
+      if self:_IsSelfOrDescendant(_uuid, Entry.UUID) and not (KeepEntry and _uuid == Entry.UUID) then
+        tree[_uuid] = nil
+      end
+    end
+  end
+  return self
+end
+
+--- Remove the entry and all entries below the given entry from the clients' F10 menus. The generic tree is not changed.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry to remove
--- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client. 
+-- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:DeleteF10Entry(Entry,Client)
   self:T(self.lid.."DeleteF10Entry")
@@ -831,99 +965,73 @@ function CLIENTMENUMANAGER:DeleteF10Entry(Entry,Client)
   end
   for _,_client in pairs(Set) do
     if _client and _client:IsAlive() then
-      local playername = _client:GetPlayerName()
-      if self.playertree[playername] then
-        local centry = self.playertree[playername][Entry.UUID] -- #CLIENTMENU
-        if centry then
-          --self:I("Match for "..Entry.UUID)
-          centry:Clear()
-        end
-      end
+      self:_DeleteF10EntryForPlayer(Entry, _client:GetPlayerName())
     end
   end
   return self
 end
 
---- Remove the entry and all entries below the given entry from the generic tree.
+--- Remove the entry and all entries below the given entry from the generic tree. Clients' F10 menus are not changed.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry to remove
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:DeleteGenericEntry(Entry)
   self:T(self.lid.."DeleteGenericEntry")
-  
-  if Entry.Children and #Entry.Children > 0 then
-    self:RemoveGenericSubEntries(Entry)
-  end
-  
-  local depth = #Entry.path
   local uuid = Entry.UUID
-  
-  local tbl = UTILS.DeepCopy(self.menutree)
-  
-  if tbl[depth] then
-    for i=depth,#tbl do
-      --self:I("Level = "..i)
-      for _id,_uuid in pairs(tbl[i]) do
-        self:T(_uuid)
-        if string.find(_uuid,uuid,1,true) or _uuid == uuid then
-          --self:I("Match for ".._uuid)
-          self.menutree[i][_id] = nil
-          self.flattree[_uuid] = nil
-        end  
-      end 
+  -- Removing fields while traversing with pairs() is fine in Lua.
+  for _,branch in pairs(self.menutree) do
+    for _id,_uuid in pairs(branch) do
+      if self:_IsSelfOrDescendant(_uuid,uuid) then
+        branch[_id] = nil
+        self.flattree[_uuid] = nil
+      end
     end
   end
-  
+  -- Unlink
+  for _key,_entry in pairs(self.rootentries) do
+    if _entry == Entry then
+      self.rootentries[_key] = nil
+    end
+  end
+  if Entry.Parent and Entry.Parent.ClassName == "CLIENTMENU" then
+    Entry.Parent:RemoveChild(Entry)
+  end
   return self
 end
 
---- Remove all entries below the given entry from the generic tree.
+--- Remove all entries below the given entry from the generic tree. Clients' F10 menus are not changed.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry where to start. This entry stays.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:RemoveGenericSubEntries(Entry)
   self:T(self.lid.."RemoveGenericSubEntries")
-  
-  local depth = #Entry.path + 1
   local uuid = Entry.UUID
-  
-  local tbl = UTILS.DeepCopy(self.menutree)
-  
-  if tbl[depth] then
-    for i=depth,#tbl do
-      self:T("Level = "..i)
-      for _id,_uuid in pairs(tbl[i]) do
-        self:T(_uuid)
-        if string.find(_uuid,uuid,1,true) then
-          self:T("Match for ".._uuid)
-          self.menutree[i][_id] = nil
-          self.flattree[_uuid] = nil
-        end  
-      end 
+  for _,branch in pairs(self.menutree) do
+    for _id,_uuid in pairs(branch) do
+      if _uuid ~= uuid and self:_IsSelfOrDescendant(_uuid,uuid) then
+        branch[_id] = nil
+        self.flattree[_uuid] = nil
+      end
     end
-  end  
+  end
+  Entry.Children = {}
   return self
 end
 
-
---- Remove all entries below the given entry from the client's F10 menus.
+--- Remove all entries below the given entry from the clients' F10 menus. The generic tree is not changed.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry where to start. This entry stays.
--- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client. In this case the generic structure will not be touched.
+-- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:RemoveF10SubEntries(Entry,Client)
-  self:T(self.lid.."RemoveSubEntries")
+  self:T(self.lid.."RemoveF10SubEntries")
   local Set = self.clientset.Set
   if Client then
     Set = {Client}
   end
   for _,_client in pairs(Set) do
     if _client and _client:IsAlive() then
-      local playername = _client:GetPlayerName()
-      if self.playertree[playername] then
-        local centry = self.playertree[playername][Entry.UUID] -- #CLIENTMENU
-        centry:RemoveSubEntries()
-      end
+      self:_DeleteF10EntryForPlayer(Entry, _client:GetPlayerName(), true)
     end
   end
   return self

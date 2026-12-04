@@ -21,7 +21,7 @@
 -- ===
 -- @module Ops.PlayerTask
 -- @image OPS_PlayerTask.jpg
--- @date Last Update Dec 2025
+-- @date Last Update Dec 2026
 
 
 do
@@ -104,7 +104,7 @@ PLAYERTASK = {
 
 --- PLAYERTASK class version.
 -- @field #string version
-PLAYERTASK.version="0.1.31"
+PLAYERTASK.version="0.1.32"
 
 --- Generic task condition.
 -- @type PLAYERTASK.Condition
@@ -139,9 +139,9 @@ function PLAYERTASK:New(Type, Target, Repeat, Times, TTSType)
   self.TTSType = TTSType or "close air support"
   self.lastsmoketime = 0
 
-  if type(Repeat) == "boolean" and Repeat == true and type(Times) == "number" and Times > 1 then
+  if Repeat == true then
     self.Repeat = true
-    self.RepeatNo = Times or 1
+    self.RepeatNo = (type(Times) == "number" and Times >= 1) and Times or 1
   end
 
   _PlayerTaskNr = _PlayerTaskNr + 1
@@ -277,17 +277,31 @@ end
 -- @param #string TTSType TTS friendly task type name
 -- @return #PLAYERTASK self
 function PLAYERTASK:NewFromTarget(Target, Repeat, Times, TTSType)
-    return PLAYERTASK:New(self:_GetTaskTypeForTarget(Target), Target, Repeat, Times, TTSType)
+    local tasktype = PLAYERTASK:_GetTaskTypeForTarget(Target)
+    if tasktype == nil then
+      BASE:E("PLAYERTASK | NewFromTarget: Could not determine a task type for the given target!")
+    end
+    return PLAYERTASK:New(tasktype, Target, Repeat, Times, TTSType)
 end
 
 --- [Internal] Determines AUFTRAG type based on the target characteristics.
 -- @param #PLAYERTASK self
--- @param Ops.Target#TARGET Target Target for this task
--- @return #string AUFTRAG.Type 
+-- @param Ops.Target#TARGET Target Target for this task. Can also be a GROUP, SET\_GROUP, UNIT, SET\_UNIT, AIRBASE, STATIC, SET\_STATIC, SCENERY, SET\_SCENERY, OPSZONE or SET\_OPSZONE.
+-- @return #string AUFTRAG.Type or nil if the type cannot be determined.
 function PLAYERTASK:_GetTaskTypeForTarget(Target)
 
     local group = nil      --Wrapper.Group#GROUP
     local auftrag = nil
+
+    if Target == nil or Target.ClassName == nil then
+        return nil
+    end
+
+    -- A TARGET is evaluated by its first (alive) objective.
+    if Target:IsInstanceOf("TARGET") then
+        Target = Target:GetObject()
+        if Target == nil then return nil end
+    end
 
     if Target:IsInstanceOf("GROUP") then
         group = Target --Target is already a group.
@@ -296,7 +310,8 @@ function PLAYERTASK:_GetTaskTypeForTarget(Target)
     elseif Target:IsInstanceOf("UNIT") then
         group = Target:GetGroup()
     elseif Target:IsInstanceOf("SET_UNIT") then
-        group = Target:GetFirst():GetGroup()
+        local unit = Target:GetFirst()
+        group = unit and unit:GetGroup() or nil
     elseif Target:IsInstanceOf("AIRBASE") then
 
         auftrag = AUFTRAG.Type.BOMBRUNWAY
@@ -355,7 +370,7 @@ function PLAYERTASK:_GetTaskTypeForTarget(Target)
             auftrag = AUFTRAG.Type.ANTISHIP
 
         else
-            self:T(self.lid .. "ERROR: Unknown Group category!")
+            BASE:T("PLAYERTASK | ERROR: Unknown Group category!")
         end
     end
 
@@ -364,32 +379,43 @@ function PLAYERTASK:_GetTaskTypeForTarget(Target)
 end
 
 
+--- [Internal] Check if any (alive) client of this task is inside a zone.
+-- @param #PLAYERTASK self
+-- @param Core.Zone#ZONE Zone The zone to check.
+-- @return #boolean InZone
+function PLAYERTASK:_IsAnyClientInZone(Zone)
+    if Zone == nil then return false end
+    for _, client in pairs(self:GetClientObjects()) do
+        local clientCoord = client:IsAlive() and client:GetCoordinate() or nil
+        if clientCoord and Zone:IsCoordinateInZone(clientCoord) then
+            return true
+        end
+    end
+    return false
+end
+
 --- [Internal] Check OpsZone capture success condition.
 -- @param #PLAYERTASK self
 -- @param Ops.OpsZone#OPSZONE OpsZone The OpsZone target object.
--- @param #string CaptureSquadGroupNamePrefix The prefix of the group name that needs to capture the zone.
+-- @param #string CaptureSquadGroupNamePrefix The prefix of the group name that needs to capture the zone (plain text, no pattern). If nil, no capture group is required.
 -- @param #number Coalition The coalition that needs to capture the zone.
 -- @param #boolean CheckClientInZone Check if any of the clients are in zone.
--- @return #PLAYERTASK self
+-- @return #boolean Success True if the zone is owned by `Coalition` and the (optional) client and capture group conditions are met.
 function PLAYERTASK:_CheckCaptureOpsZoneSuccess(OpsZone, CaptureSquadGroupNamePrefix, Coalition, CheckClientInZone)
     local isClientInZone = true
     if CheckClientInZone then
-        isClientInZone = false
-        for _, client in ipairs(self:GetClientObjects()) do
-            local clientCoord = client:GetCoordinate()
-            if OpsZone.zone:IsCoordinateInZone(clientCoord) then
-                isClientInZone = true
-                break
-            end
-        end
+        isClientInZone = self:_IsAnyClientInZone(OpsZone.zone)
     end
 
-    local isCaptureGroupInZone = false
-    OpsZone:GetScannedGroupSet():ForEachGroup(function(group)
-        if string.find(group:GetName(), CaptureSquadGroupNamePrefix) then
-            isCaptureGroupInZone = true
-        end
-    end)
+    local isCaptureGroupInZone = CaptureSquadGroupNamePrefix == nil
+    if not isCaptureGroupInZone then
+        OpsZone:GetScannedGroupSet():ForEachGroup(function(group)
+            -- plain find, group name prefixes often contain magic characters like "-"
+            if string.find(group:GetName(), CaptureSquadGroupNamePrefix, 1, true) then
+                isCaptureGroupInZone = true
+            end
+        end)
+    end
 
     return OpsZone:GetOwner() == Coalition and isClientInZone and isCaptureGroupInZone
 end
@@ -460,7 +486,7 @@ end
 
 --- [USER] Query if a task has free text description.
 -- @param #PLAYERTASK self
--- @return #PLAYERTASK self
+-- @return #boolean HasFreetext
 function PLAYERTASK:HasFreetext()
   self:T(self.lid.."HasFreetext")
   return self.Freetext ~= nil and true or false
@@ -468,7 +494,7 @@ end
 
 --- [USER] Query if a task has free text TTS description.
 -- @param #PLAYERTASK self
--- @return #PLAYERTASK self
+-- @return #boolean HasFreetextTTS
 function PLAYERTASK:HasFreetextTTS()
   self:T(self.lid.."HasFreetextTTS")
   return self.FreetextTTS ~= nil and true or false
@@ -489,8 +515,8 @@ end
 -- @param #boolean OnOff (Optional) If true (default) it can be smoke, false if not.
 -- @return #PLAYERTASK self
 function PLAYERTASK:SetCanSmoke(OnOff)
-  self:T(self.lid.."AddSSetCanSmokeubType")
-  self.CanSmoke = OnOff
+  self:T(self.lid.."SetCanSmoke")
+  self.CanSmoke = OnOff ~= false
   return self
 end
 
@@ -500,7 +526,7 @@ end
 -- @return #PLAYERTASK self
 function PLAYERTASK:SetShowThreatDetails(OnOff)
   self:T(self.lid.."SetShowThreatDetails")
-  self.ShowThreatDetails = OnOff
+  self.ShowThreatDetails = OnOff ~= false
   return self
 end
 
@@ -549,6 +575,8 @@ function PLAYERTASK:SetMenuName(Text)
 end
 
 --- [USER] Adds task success condition for dead STATIC, SET_STATIC, SCENERY or SET_SCENERY target object.
+-- The task is a success, when **all** STATIC and SCENERY objects of the task target are destroyed or have less than 20% of their initial life left.
+-- @param #PLAYERTASK self
 -- @return #PLAYERTASK self
 -- @usage
 -- -- We can use either STATIC, SET_STATIC, SCENERY or SET_SCENERY as target objects.
@@ -563,27 +591,36 @@ function PLAYERTASK:AddStaticObjectSuccessCondition()
     -- TODO Check if the killer is one of the task clients
     task:AddConditionSuccess(
             function(target)
-                if target == nil then return false end
+                if target == nil or target.ClassName == nil then return false end
 
-                local isDead = false
-                if target:IsInstanceOf("STATIC")
-                or target:IsInstanceOf("SCENERY")
-                or target:IsInstanceOf("SET_SCENERY") then
-                    isDead = (not target) or target:GetLife() < 1 or target:GetLife() < 0.2* target:GetLife0()
-                elseif target:IsInstanceOf("SET_STATIC") then
-                    local deadCount = 0
-                    target:ForEachStatic(function(static)
-                        if static:GetLife() < 1 or static:GetLife() < 0.2* static:GetLife0() then
+                -- The condition is called with the Ops.Target#TARGET of this task. TARGET flattens SET_STATIC and SET_SCENERY
+                -- into single objectives, hence we need to look at the single objects.
+                local objects = {}
+                if target:IsInstanceOf("TARGET") then
+                    objects = target:GetObjects() or {}
+                elseif target:IsInstanceOf("SET_STATIC") or target:IsInstanceOf("SET_SCENERY") then
+                    for _, object in pairs(target.Set or {}) do
+                        table.insert(objects, object)
+                    end
+                else
+                    objects = { target }
+                end
+
+                local relevant = 0
+                local deadCount = 0
+                for _, object in pairs(objects) do
+                    if object and object.ClassName and (object:IsInstanceOf("STATIC") or object:IsInstanceOf("SCENERY")) then
+                        relevant = relevant + 1
+                        -- STATIC:GetLife() returns nil when the static is gone.
+                        local life = object:GetLife() or 0
+                        local life0 = object:GetLife0() or 0
+                        if life < 1 or life < 0.2 * life0 then
                             deadCount = deadCount + 1
                         end
-                    end)
-
-                    if deadCount == target:Count() then
-                        isDead = true
                     end
                 end
 
-                return isDead
+                return relevant > 0 and deadCount == relevant
             end, task:GetTarget()
     )
 
@@ -598,9 +635,10 @@ end
 --- [USER] Adds task success condition for AUFTRAG.Type.CAPTUREZONE for OpsZone or OpsZone set target object.
 --- At least one of the task clients and one capture group need to be inside the zone in order for the capture to be successful.
 -- @param #PLAYERTASK self
--- @param #SET_BASE CaptureSquadGroupNamePrefix The prefix of the group name that needs to capture the zone.
+-- @param #string CaptureSquadGroupNamePrefix The prefix of the group name that needs to capture the zone (plain text). If nil, no capture group is required.
 -- @param #number Coalition The coalition that needs to capture the zone.
--- @param #boolean CheckClientInZone If true, a CLIENT assigned to this task also needs to be in the zone for the task to be successful.
+-- @param #boolean CheckClientInZone (Optional) If true (default), a CLIENT assigned to this task also needs to be in the zone for the task to be successful.
+-- With multiple zones (SET\_OPSZONE), all zones need to be captured and a client needs to be in at least one of them. Set to `false` to switch off the client check.
 -- @return #PLAYERTASK self
 -- @usage
 -- -- We can use either STATIC, SET_STATIC, SCENERY or SET_SCENERY as target objects.
@@ -620,30 +658,43 @@ end
 -- playerTaskManager:AddPlayerTaskToQueue(mytask)
 function PLAYERTASK:AddOpsZoneCaptureSuccessCondition(CaptureSquadGroupNamePrefix, Coalition, CheckClientInZone)
     local task = self
+    local checkClient = CheckClientInZone ~= false
     task:AddConditionSuccess(
             function(target)
-                if target:IsInstanceOf("OPSZONE") then
-                    return task:_CheckCaptureOpsZoneSuccess(target, CaptureSquadGroupNamePrefix, Coalition, CheckClientInZone or true)
-                elseif target:IsInstanceOf("SET_OPSZONE") then
-                    local successes = 0
-                    local isClientInZone = false
-                    target:ForEachZone(function(opszone)
-                        if task:_CheckCaptureOpsZoneSuccess(opszone, CaptureSquadGroupNamePrefix, Coalition, CheckClientInZone or true) then
-                            successes = successes + 1
-                        end
+                if target == nil or target.ClassName == nil then return false end
 
-                        for _, client in ipairs(task:GetClientObjects()) do
-                            local clientCoord = client:GetCoordinate()
-                            if opszone.zone:IsCoordinateInZone(clientCoord) then
-                                isClientInZone = true
-                                break
-                            end
-                        end
-                    end)
-                    return successes == target:Count() and isClientInZone
+                -- The condition is called with the Ops.Target#TARGET of this task. TARGET flattens SET_OPSZONE
+                -- into single OPSZONE objectives, hence we need to look at the single objects.
+                local zones = {}
+                local objects = {}
+                if target:IsInstanceOf("TARGET") then
+                    objects = target:GetObjects() or {}
+                elseif target:IsInstanceOf("SET_OPSZONE") then
+                    for _, object in pairs(target.Set or {}) do
+                        table.insert(objects, object)
+                    end
+                else
+                    objects = { target }
+                end
+                for _, object in pairs(objects) do
+                    if object and object.ClassName and object:IsInstanceOf("OPSZONE") then
+                        table.insert(zones, object)
+                    end
+                end
+                if #zones == 0 then return false end
+
+                -- All zones need to be captured (client check done separately below).
+                local isClientInZone = not checkClient
+                for _, opszone in pairs(zones) do
+                    if not task:_CheckCaptureOpsZoneSuccess(opszone, CaptureSquadGroupNamePrefix, Coalition, false) then
+                        return false
+                    end
+                    if not isClientInZone then
+                        isClientInZone = task:_IsAnyClientInZone(opszone.zone)
+                    end
                 end
 
-                return false
+                return isClientInZone
             end, task:GetTarget()
     )
     return self
@@ -651,7 +702,7 @@ end
 
 --- [USER] Adds task success condition for AUFTRAG.Type.RECON when a client is at a certain LOS distance from the target.
 -- @param #PLAYERTASK self
--- @param #number MinDistance (Optional) Minimum distance in meters from client to target in LOS for success condition. (Default 5 NM)
+-- @param #number MinDistance (Optional) Client needs to be closer than this distance in **meters** to the target, and in line of sight, for success. (Default 5 NM = 9260 m)
 -- @return #PLAYERTASK self
 -- @usage
 -- -- target can be any object that has a `GetCoordinate()` function like STATIC, GROUP, ZONE...
@@ -667,15 +718,17 @@ function PLAYERTASK:AddReconSuccessCondition(MinDistance)
     local task = self
     task:AddConditionSuccess(
             function(target)
+                if target == nil then return false end
                 local targetLocation = target:GetCoordinate()
+                if targetLocation == nil then return false end
                 local minD = MinDistance or UTILS.NMToMeters(5)
-                for _, client in ipairs(task:GetClientObjects()) do
-                    local clientCoord = client:GetCoordinate()
-                    local distance = clientCoord:Get2DDistance(targetLocation)
-                    local isLos = land.isVisible(clientCoord:GetVec3(), targetLocation:GetVec3())
-
-                    if distance < minD and isLos then
-                        return true
+                for _, client in pairs(task:GetClientObjects()) do
+                    local clientCoord = client:IsAlive() and client:GetCoordinate() or nil
+                    if clientCoord then
+                        local distance = clientCoord:Get2DDistance(targetLocation)
+                        if distance < minD and land.isVisible(clientCoord:GetVec3(), targetLocation:GetVec3()) then
+                            return true
+                        end
                     end
                 end
                 return false
@@ -685,6 +738,9 @@ function PLAYERTASK:AddReconSuccessCondition(MinDistance)
 end
 
 --- [USER] Adds a time limit for the task to be completed.
+-- The clock starts when the task is executed, i.e. when the first player joins. Tasks nobody has joined do not time out.
+-- If the task is repeated after a failure, the clock is reset when the task is re-planned and starts again with the next join,
+-- or immediately if players are still assigned to the task.
 -- @param #PLAYERTASK self
 -- @param #number TimeLimit (Optional) Time limit in seconds for the task to be completed. (Default 0 = no time limit)
 -- @return #PLAYERTASK self
@@ -694,18 +750,23 @@ end
 -- mytask:AddFreetext("Locate and investigate underground weapons factory near Kovdor.")
 -- mytask:AddReconSuccessCondition(10000) -- 10 km
 --
--- -- We set the TimeLimit to 10 minutes (600 seconds) from the moment the task is started, once the time has passed and the task is not yet successful it will trigger a failure.
+-- -- We set the TimeLimit to 10 minutes (600 seconds) from the moment the first player joins the task, once the time has passed and the task is not yet successful it will trigger a failure.
 -- mytask:AddTimeLimitFailureCondition(600)
 --
 -- playerTaskManager:AddPlayerTaskToQueue(mytask)
 function PLAYERTASK:AddTimeLimitFailureCondition(TimeLimit)
     local task = self
     TimeLimit = TimeLimit or 0
+    -- StartTime -1 = clock not running. It is started in onafterExecuting() and reset in onafterPlanned().
     task.StartTime = -1
+    if task:GetState() == "Executing" then
+        -- condition added to a task which is already executed
+        task.StartTime = timer.getTime()
+    end
     task:AddConditionFailure(
             function()
-                if task.StartTime == -1 then
-                    task.StartTime = timer.getTime()
+                if task.StartTime == nil or task.StartTime == -1 then
+                    return false
                 end
                 return TimeLimit > 0 and timer.getTime() - task.StartTime > TimeLimit
             end)
@@ -914,7 +975,7 @@ end
 -- @param #number Color (Optional) Color, defaults to FLARECOLOR.Red
 -- @return #PLAYERTASK self
 function PLAYERTASK:FlareTarget(Color)
-  self:T(self.lid.."SmokeTarget")
+  self:T(self.lid.."FlareTarget")
   local color = Color or FLARECOLOR.Red
   if self.Target then
     local coordinate = self.Target:GetAverageCoordinate()
@@ -1026,8 +1087,10 @@ function PLAYERTASK:onafterStatus(From, Event, To)
   
   -- update marker in case target is moving
   if self.TargetMarker then
-    local coordinate = self.Target:GetCoordinate() 
-    self.TargetMarker:UpdateCoordinate(coordinate,0.5) 
+    local coordinate = self.Target:GetCoordinate()
+    if coordinate then
+      self.TargetMarker:UpdateCoordinate(coordinate,0.5)
+    end
   end
   
   -- Check Target status
@@ -1072,7 +1135,7 @@ function PLAYERTASK:onafterStatus(From, Event, To)
     if failureCondition and status ~= "Failed" then
       self:__Failed(-2)
       status = "Failed"
-    elseif successCondition then
+    elseif successCondition and status ~= "Failed" then
       self:__Success(-2)
       status = "Success"
     end
@@ -1131,6 +1194,11 @@ end
 function PLAYERTASK:onafterPlanned(From, Event, To)
   self:T({From, Event, To})
   self.timestamp = timer.getAbsTime()
+  -- Reset the clock of a time limit failure condition, if any, otherwise a repeated task would fail again immediately.
+  -- It restarts with the next join - or right away if clients are still assigned (they keep the task on a repeat).
+  if self.StartTime ~= nil then
+    self.StartTime = self:HasClients() and timer.getTime() or -1
+  end
   return self
 end
 
@@ -1155,6 +1223,10 @@ end
 function PLAYERTASK:onafterExecuting(From, Event, To)
   self:T({From, Event, To})
   self.timestamp = timer.getAbsTime()
+  -- Start the clock of a time limit failure condition, if any (and not yet running).
+  if self.StartTime == -1 then
+    self.StartTime = timer.getTime()
+  end
   return self
 end
 
@@ -1239,8 +1311,7 @@ function PLAYERTASK:onafterSuccess(From, Event, To)
     local clients,count = self:GetClientObjects()
     if count > 0 then
       for _,_client in pairs(clients) do
-        local auftrag = self:GetSubType()
-        self.TaskController.Scoring:AddGoalScore(_client,self.Type,nil,self.TaskController.Scores[self.Type]) 
+        self.TaskController.Scoring:AddGoalScore(_client,self.Type,nil,self.TaskController.Scores[self.Type] or 0)
       end
     end
   end 
@@ -1276,12 +1347,11 @@ function PLAYERTASK:onafterFailed(From, Event, To)
     end
     self:__Done(-1.5)
   end
-  if self.TaskController.Scoring then
+  if self.TaskController and self.TaskController.Scoring then
     local clients,count = self:GetClientObjects()
     if count > 0 then
       for _,_client in pairs(clients) do
-        local auftrag = self:GetSubType()
-        self.TaskController.Scoring:AddGoalScore(_client,self.Type,nil,-self.TaskController.Scores[self.Type]) 
+        self.TaskController.Scoring:AddGoalScore(_client,self.Type,nil,-(self.TaskController.Scores[self.Type] or 0))
       end
     end
   end 
@@ -1367,6 +1437,7 @@ do
 -- @field Core.ClientMenu#CLIENTMENU JoinMenu
 -- @field Core.ClientMenu#CLIENTMENU JoinTopMenu
 -- @field Core.ClientMenu#CLIENTMENU JoinInfoMenu
+-- @field #table TypeMenuEntries Task type sub menu entries per task type, {Join=, JoinInfo=, ActiveInfo=}.
 -- @field Core.ClientMenu#CLIENTMENUMANAGER ActiveTaskMenuTemplate
 -- @field Core.ClientMenu#CLIENTMENU ActiveTopMenu
 -- @field Core.ClientMenu#CLIENTMENU ActiveInfoMenu
@@ -1445,7 +1516,7 @@ do
 -- 
 -- `mytask:AddReconSuccessCondition(MinDistance)`  -- success if object is in line-of-sight with the given min distance in NM
 -- 
--- `mytask:AddTimeLimitSuccessCondition(TimeLimit)` -- failure if the task is not completed within the time limit in seconds given
+-- `mytask:AddTimeLimitFailureCondition(TimeLimit)` -- failure if the task is not completed within the time limit in seconds given
 -- 
 -- ## 3.2 Task chaining
 -- 
@@ -1561,7 +1632,7 @@ do
 --                MENUILLU = "Illuminate",
 --                MENUABORT = "Abort",
 --                MENUJOIN = "Join Task",
---                MENUTASKINFO = Task Info",
+--                MENUTASKINFO = "Task Info",
 --                MENUTASKNO = "TaskNo",
 --                MENUNOTASKS = "Currently no tasks available.",
 --                TASKCANCELLED = "Task #%03d %s is cancelled!",
@@ -1671,9 +1742,9 @@ do
 --          
 -- ### 7.6 TaskRepeatOnFailed. 
 --      
--- The event is triggered when a task failed and is re-planned for execution. Use @{#PLAYERTASKCONTROLLER.OnAfterRepeatOnFailed}() to link into this event:
---      
---              function taskmanager:OnAfterRepeatOnFailed(From, Event, To, Task)
+-- The event is triggered when a task failed and is re-planned for execution. Use @{#PLAYERTASKCONTROLLER.OnAfterTaskRepeatOnFailed}() to link into this event:
+--
+--              function taskmanager:OnAfterTaskRepeatOnFailed(From, Event, To, Task)
 --                ... your code here ...
 --              end
 -- 
@@ -1813,15 +1884,17 @@ PLAYERTASKCONTROLLER.TasksPersistable = {
   [AUFTRAG.Type.SEAD] = true,
 }
 
----
+--- Persistence data per task. Entries are identified by task type and target (menu) name, see @{#PLAYERTASKCONTROLLER._GetPersistenceKey}(),
+-- since task numbers can change between mission runs.
 -- @type PersistenceData
--- @field #number ID
--- @field #string Name
--- @field #string Type
--- @field #number InitialTargets
--- @field #number Targetsleft
--- @field #boolean updated
- 
+-- @field #number ID Task number (informational only, as it can change between runs).
+-- @field #string Name Target (menu) name of the task.
+-- @field #string Type Task type.
+-- @field #number InitialTargets Number of targets when the task was first created.
+-- @field #number Targetsleft Number of targets left.
+-- @field #boolean updated If true, the target state has been aligned with the saved data.
+-- @field Ops.PlayerTask#PLAYERTASK Task The matching task of this mission run, or nil if not (yet) found.
+
 --- 
 -- @type SeadAttributes
 -- @field #number SAM GROUP.Attribute.GROUND_SAM 
@@ -1889,7 +1962,7 @@ PLAYERTASKCONTROLLER.Messages = {
     TASKFAILED = "Task #%03d %s was a failure!",
     TASKFAILEDTTS = "%s, task %03d %s was a failure!",
     TASKFAILEDREPLAN = "Task #%03d %s available for reassignment!",
-    TASKFAILEDREPLANTTS = "%s, task %03d %s vailable for reassignment!",
+    TASKFAILEDREPLANTTS = "%s, task %03d %s available for reassignment!",
     TASKADDED = "%s has a new %s task available!",
     PILOTS = "\nPilot(s): ",
     PILOTSTTS = ". Pilot(s): ",
@@ -1986,7 +2059,7 @@ PLAYERTASKCONTROLLER.Messages = {
     NONE = "Keine",
     POINTEROVERTARGET = "%s, %s, Marker im Zielbereich für %03d, Laser an!",
     POINTERTARGETREPORT = "\nMarker im Zielbereich: %s\nLaser an: %s",
-    RECCETARGETREPORT = "\nSpäher % im Zielbereich: %s\nLasing: %s",
+    RECCETARGETREPORT = "\nSpäher %s im Zielbereich: %s\nLasing: %s",
     POINTERTARGETLASINGTTS = ". Marker im Zielbereich, Laser is an.",
     TARGET = "Ziel",
     FLASHON = "%s - Richtungsangaben einblenden ist EIN!",
@@ -2014,9 +2087,9 @@ PLAYERTASKCONTROLLER.Messages = {
   },
 }
   
---- PLAYERTASK class version.
+--- PLAYERTASKCONTROLLER class version.
 -- @field #string version
-PLAYERTASKCONTROLLER.version="0.1.73"
+PLAYERTASKCONTROLLER.version="0.1.74"
 
 --- Create and run a new TASKCONTROLLER instance.
 -- @param #PLAYERTASKCONTROLLER self
@@ -2032,7 +2105,7 @@ function PLAYERTASKCONTROLLER:New(Name, Coalition, Type, ClientFilter)
   
   self.Name = Name or "CentCom"
   self.Coalition = Coalition or coalition.side.BLUE
-  self.CoalitionName = UTILS.GetCoalitionName(Coalition)
+  self.CoalitionName = UTILS.GetCoalitionName(self.Coalition)
   self.Type = Type or PLAYERTASKCONTROLLER.Type.A2G
   
   self.usecluster = false
@@ -2141,7 +2214,8 @@ function PLAYERTASKCONTROLLER:New(Name, Coalition, Type, ClientFilter)
   -- @param #string Event Event.
   -- @param #string To To state.
   -- @param Ops.PlayerTask#PLAYERTASK Task
-  
+  -- @param #boolean Silent If true, no "new task" announcement was made.
+
    --- On After "TaskDone" event. Task is done.
   -- @function [parent=#PLAYERTASKCONTROLLER] OnAfterTaskDone
   -- @param #PLAYERTASKCONTROLLER self
@@ -2488,7 +2562,7 @@ end
 -- @param Core.Point#COORDINATE HoldingPoint (Optional) Point where the drone should initially circle. If not set, defaults to BullsEye of the coalition.
 -- @param #number Alt (Optional) Altitude in feet. Only applies if using a FLIGHTGROUP object! Defaults to 10000.
 -- @param #number Speed (Optional) Speed in knots. Only applies if using a FLIGHTGROUP object! Defaults to 120.
--- @param #number MaxTravelDist (Optional) Max distance to travel to traget. Only applies if using a FLIGHTGROUP object! Defaults to 100 NM.
+-- @param #number MaxTravelDist (Optional) Max distance to travel to traget. Only applies if using a FLIGHTGROUP object! Defaults to 50 NM.
 -- @return #PLAYERTASKCONTROLLER self
 -- @usage
 -- -- Set up precision bombing, FlightGroup as lasing unit
@@ -2713,7 +2787,7 @@ function PLAYERTASKCONTROLLER:SetMenuOptions(InfoMenu,ItemLimit,HoldTime)
   if self.activehasinfomenu then
     self:EnableTaskInfoMenu()
   end
-  self.menuitemlimit = ItemLimit+1 or 6
+  self.menuitemlimit = (ItemLimit or 5) + 1
   self.holdmenutime = HoldTime or 30
   return self
 end
@@ -3052,10 +3126,6 @@ function PLAYERTASKCONTROLLER:_CheckTaskQueue()
         self:_RemoveMenuEntriesForTask(task,client)
         --self:_SwitchMenuForClient(client,"Info")
       end
-      for _,client in pairs(clients) do
-       -- self:_RemoveMenuEntriesForTask(Task,client)
-        self:_SwitchMenuForClient(client,"Info",5)
-      end
       -- Follow-up tasks?
       local nexttasks = {}
       if task.FinalState == "Success" then
@@ -3064,13 +3134,23 @@ function PLAYERTASKCONTROLLER:_CheckTaskQueue()
        nexttasks = task.NextTaskFailure
       end
       local clientlist, count = task:GetClientObjects()
+      -- Assign follow-up tasks only once - the done task can survive one more check if it ended less than 5 secs ago
+      if task.NextTasksAssigned == true then count = 0 end
+      task.NextTasksAssigned = true
       if count > 0 then
         for _,_client in pairs(clientlist) do
           local client = _client --Wrapper.Client#CLIENT
           local group = client:GetGroup()
-          for _,task in pairs(nexttasks) do  
+          for _,task in pairs(nexttasks) do
             self:_JoinTask(task,true,group,client)
           end
+        end
+      end
+      -- Switch back to the join menu - but not for clients who just got a follow-up task (their "Active" menu switch would be overwritten)
+      for _,client in pairs(clients) do
+        local pname = client:GetPlayerName()
+        if not (pname and self.TasksPerPlayer:HasUniqueID(pname)) then
+          self:_SwitchMenuForClient(client,"Info",5)
         end
       end
       local TNow = timer.getAbsTime()
@@ -3122,10 +3202,10 @@ function PLAYERTASKCONTROLLER:_CheckPrecisionTasks()
   local function SelectDrone(coord)
     local selected = nil
     local mindist = math.huge
-    local dist = math.huge
     self.LasingDroneSet:ForEachGroup(
       function(grp)
         if grp.playertask and (not grp.playertask.busy) then
+          local dist = math.huge
           local gc = grp:GetCoordinate()
           if coord and gc then
             dist = coord:Get2DDistance(gc)
@@ -3143,7 +3223,11 @@ function PLAYERTASKCONTROLLER:_CheckPrecisionTasks()
   local task = self.PrecisionTasks:Pull() -- Ops.PlayerTask#PLAYERTASK
   local taskpt = task.Target:GetCoordinate() 
     
-  local SelectedDrone = SelectDrone(taskpt) -- Ops.OpsGroup#OPSGROUP
+  -- don't send a drone to a task which is already done
+  local SelectedDrone = nil -- Ops.OpsGroup#OPSGROUP
+  if not task:IsDone() then
+    SelectedDrone = SelectDrone(taskpt)
+  end
     
   -- do we have a lasing unit assignable?
   if SelectedDrone and SelectedDrone:IsAlive() then
@@ -3201,15 +3285,19 @@ function PLAYERTASKCONTROLLER:_CheckPrecisionTasks()
     end
   end
   
-  self.PrecisionTasks:Push(task,task.PlayerTaskNr)
-  
-  
+  -- Re-queue. Done tasks are only kept if a drone still holds them, so DronesWithTask() can release the drone.
+  if (not task:IsDone()) or self:_FindLasingDroneForTaskID(task.PlayerTaskNr) then
+    self.PrecisionTasks:Push(task,task.PlayerTaskNr)
+  end
+
     local function DronesWithTask(SelectedDrone)
     -- handle drones with a task
     if SelectedDrone.playertask and SelectedDrone.playertask.busy then
       -- drone is busy, set up laser when over target
       local task = self.PrecisionTasks:ReadByID(SelectedDrone.playertask.id) -- Ops.PlayerTask#PLAYERTASK
-      self:T("Looking at Task: "..task.PlayerTaskNr.." Type: "..task.Type.." State: "..task:GetState())
+      if task then
+        self:T("Looking at Task: "..task.PlayerTaskNr.." Type: "..task.Type.." State: "..task:GetState())
+      end
       if (not task) or task:GetState() == "Done" or task:GetState() == "Stopped" then
         -- we're done here
         local task = self.PrecisionTasks:PullByID(SelectedDrone.playertask.id) -- Ops.PlayerTask#PLAYERTASK
@@ -3228,8 +3316,11 @@ function PLAYERTASKCONTROLLER:_CheckPrecisionTasks()
         self:T(self.lid.."Not done yet")
         local dcoord = SelectedDrone:GetCoordinate()
         local tcoord = task.Target:GetCoordinate()
-        tcoord.y = tcoord.y + 2 
-        local dist = dcoord:Get2DDistance(tcoord)
+        local dist = math.huge
+        if dcoord and tcoord then
+          tcoord.y = tcoord.y + 2
+          dist = dcoord:Get2DDistance(tcoord)
+        end
         self:T(self.lid.."Dist "..dist)
         -- close enough?
         if dist < 3000 and not SelectedDrone:IsLasing() then
@@ -3328,8 +3419,6 @@ function PLAYERTASKCONTROLLER:_CheckTaskTypeDisallowed(Type)
         break
       end
     end
-  else
-    return true
   end
   return Outcome
 end
@@ -3426,44 +3515,30 @@ function PLAYERTASKCONTROLLER:_AddTask(Target)
     type = AUFTRAG.Type.CAS
     -- TODO: debug BAI, CAS, SEAD
     local targetobject = Target:GetObject() -- Wrapper.Positionable#POSITIONABLE
-    if targetobject:IsInstanceOf("UNIT") then
-      self:T("SEAD Check UNIT")
-      if targetobject:HasSEAD() then
-        type = AUFTRAG.Type.SEAD
-        --ttstype = "suppress air defense"
-        ttstype = self.gettext:GetEntry("SEADTTS",self.locale)
-      end
-    elseif targetobject:IsInstanceOf("GROUP") then
-      self:T("SEAD Check GROUP")
-      local attribute = targetobject:GetAttribute()
-       if self:_IsAttributeSead(attribute) then
-        type = AUFTRAG.Type.SEAD
-        --ttstype = "suppress air defense"
-        ttstype = self.gettext:GetEntry("SEADTTS",self.locale)
-       end
-    elseif targetobject:IsInstanceOf("SET_GROUP") then
-      self:T("SEAD Check SET_GROUP")
-      targetobject:ForEachGroup(
-        function (group)
-          local attribute = group:GetAttribute()
-           if self:_IsAttributeSead(attribute) then
-            type = AUFTRAG.Type.SEAD
-            --ttstype = "suppress air defense"
-            ttstype = self.gettext:GetEntry("SEADTTS",self.locale)
-           end
-        end
-      )     
-    elseif targetobject:IsInstanceOf("SET_UNIT") then
-      self:T("SEAD Check SET_UNIT")
-      targetobject:ForEachUnit(
-        function (unit)
-          if unit:HasSEAD() then
-            type = AUFTRAG.Type.SEAD
-            --ttstype = "suppress air defenses"
-            ttstype = self.gettext:GetEntry("SEADTTS",self.locale)
+    if targetobject == nil then
+      self:T(self.lid.."No alive target object found, no task created!")
+      return self
+    end
+    if targetobject:IsInstanceOf("UNIT") or targetobject:IsInstanceOf("GROUP") then
+      -- TARGET flattens SET_GROUP/SET_UNIT into single objectives, so check all of them - any SEAD relevant object makes it a SEAD task.
+      self:T("SEAD Check UNIT/GROUP")
+      for _,_object in pairs(Target:GetObjects() or {}) do
+        local object = _object -- Wrapper.Controllable#CONTROLLABLE
+        local isSead = false
+        if object and object.ClassName and object:IsAlive() then
+          if object:IsInstanceOf("UNIT") then
+            isSead = object:HasSEAD()
+          elseif object:IsInstanceOf("GROUP") then
+            isSead = self:_IsAttributeSead(object:GetAttribute())
           end
         end
-      )
+        if isSead then
+          type = AUFTRAG.Type.SEAD
+          --ttstype = "suppress air defense"
+          ttstype = self.gettext:GetEntry("SEADTTS",self.locale)
+          break
+        end
+      end
     elseif targetobject:IsInstanceOf("SET_STATIC") or targetobject:IsInstanceOf("STATIC") then
       self:T("(PRECISION-)BOMBING SET_STATIC or STATIC")
       if self.precisionbombing then
@@ -3578,21 +3653,38 @@ function PLAYERTASKCONTROLLER:_AddTask(Target)
     task:HandleEvent(EVENTS.Shot)
     function task:OnEventShot(EventData)
       local data = EventData -- Core.Event#EVENTDATA EventData
-      local wcat = Object.getCategory(data.Weapon) -- cat 2 or 3
-      local coord = data.IniUnit:GetCoordinate() or data.IniGroup:GetCoordinate()
-      local vec2 = coord:GetVec2()  or {x=0, y=0}
-      local coal = data.IniCoalition
-      local afbzone = AIRBASE:FindByName(Target:GetName()):GetZone()
-      local runways = AIRBASE:FindByName(Target:GetName()):GetRunways() or {}
+      if task:IsDone() then
+        -- no need to listen any longer
+        task:UnHandleEvent(EVENTS.Shot)
+        return
+      end
+      if data.IniCoalition ~= task.coalition then return end
+      -- Weapon category, Weapon.Category.ROCKET = 2 or Weapon.Category.BOMB = 3.
+      -- NOTE: Object.getCategory(weapon) returns the *object* category (always Object.Category.WEAPON = 2), so we use the weapon description.
+      local wcat = data.WeaponCategory
+      if wcat == nil and data.Weapon and data.Weapon.getDesc then
+        local desc = data.Weapon:getDesc()
+        wcat = desc and desc.category
+      end
+      if wcat ~= Weapon.Category.ROCKET and wcat ~= Weapon.Category.BOMB then return end
+      -- Position of the shooter at release
+      local coord = (data.IniUnit and data.IniUnit:GetCoordinate()) or (data.IniGroup and data.IniGroup:GetCoordinate())
+      if coord == nil then return end
+      local vec2 = coord:GetVec2()
+      local airbase = AIRBASE:FindByName(Target:GetName())
+      if airbase == nil then return end
+      local afbzone = airbase:GetZone()
+      local runways = airbase:GetRunways() or {}
       local inrunwayzone = false
       for _,_runway in pairs(runways) do
         local runway = _runway -- Wrapper.Airbase#AIRBASE.Runway
-        if runway.zone:IsVec2InZone(vec2) then
+        if runway.zone and runway.zone:IsVec2InZone(vec2) then
           inrunwayzone = true
+          break
         end
       end
-      local inzone = afbzone:IsVec2InZone(vec2)
-      if coal == task.coalition and (wcat == 2 or wcat == 3) and (inrunwayzone or inzone) then
+      local inzone = afbzone and afbzone:IsVec2InZone(vec2) or false
+      if inrunwayzone or inzone then
         -- bombing/rockets inside target AFB zone - well done!
         task:__Success(-20)
       end
@@ -3630,7 +3722,7 @@ end
 --          end
 --          )  
 --          
---        taskmanager:AddPlayerTaskToQueue(PlayerTask)     
+--        taskmanager:AddPlayerTaskToQueue(newtask)
 function PLAYERTASKCONTROLLER:AddPlayerTaskToQueue(PlayerTask,Silent,TaskFilter)
   self:T(self.lid.."AddPlayerTaskToQueue")
   if PlayerTask and PlayerTask.ClassName and PlayerTask.ClassName == "PLAYERTASK" then
@@ -3692,7 +3784,7 @@ function PLAYERTASKCONTROLLER:_JoinTask(Task, Force, Group, Client)
     -- Player already has a task
     if not self.NoScreenOutput then
       local text = self.gettext:GetEntry("HAVEACTIVETASK",self.locale)
-      local m=MESSAGE:New(text,"10","Tasking"):ToClient(Client)
+      local m=MESSAGE:New(text,10,"Tasking"):ToClient(Client)
     end
     return self
   end
@@ -3779,21 +3871,22 @@ function PLAYERTASKCONTROLLER:_ShowRadioInfo(Group, Client)
   return self
 end
 
---- Calculate group future position after given seconds.
+--- [Internal] Calculate group future position after given seconds (linear extrapolation).
 -- @param #PLAYERTASKCONTROLLER self
 -- @param Wrapper.Group#GROUP group The group to calculate for.
--- @param #number seconds (Optional) Time interval in seconds. Default is `self.prediction`.
--- @return Core.Point#COORDINATE Calculated future position of the cluster.
+-- @param #number seconds (Optional) Time interval in seconds. Default is `self.prediction` or 60 seconds.
+-- @return Core.Point#COORDINATE Calculated future position of the group, or nil if the group position is unknown.
 function PLAYERTASKCONTROLLER:_CalcGroupFuturePosition(group, seconds)
 
   -- Get current position of the cluster.
   local p=group:GetCoordinate()
+  if p == nil then return nil end
 
   -- Velocity vector in m/s.
-  local v=group:GetVelocityVec3()
+  local v=group:GetVelocityVec3() or {x=0, y=0, z=0}
 
   -- Time in seconds.
-  local t=seconds or self.prediction
+  local t=seconds or self.prediction or 60
 
   -- Extrapolated vec3.
   local Vec3={x=p.x+v.x*t, y=p.y+v.y*t, z=p.z+v.z*t}
@@ -3807,7 +3900,7 @@ function PLAYERTASKCONTROLLER:_CalcGroupFuturePosition(group, seconds)
     if markerID then
       COORDINATE:RemoveMark(markerID)
     end
-    markerID = p:ArrowToAll(futureposition, self.coalition, {1,0,0}, 1, {1,1,0}, 0.5, 2, true, "Position Calc")
+    markerID = p:ArrowToAll(futureposition, self.Coalition, {1,0,0}, 1, {1,1,0}, 0.5, 2, true, "Position Calc")
     group:SetProperty("PLAYERTASK_ARROW",markerID)
   end
 
@@ -3825,7 +3918,9 @@ function PLAYERTASKCONTROLLER:_FlashInfo()
         local task = self.TasksPerPlayer:ReadByID(_playername) -- Ops.PlayerTask#PLAYERTASK
         local Coordinate = task.Target:GetCoordinate() -- Core.Point#COORDINATE
         local CoordText = ""
-        if self.Type ~= PLAYERTASKCONTROLLER.Type.A2A and task.Type~=AUFTRAG.Type.INTERCEPT then
+        if Coordinate == nil then
+          -- target position unknown (e.g. all dead), nothing to flash
+        elseif self.Type ~= PLAYERTASKCONTROLLER.Type.A2A and task.Type~=AUFTRAG.Type.INTERCEPT then
           CoordText = Coordinate:ToStringA2G(_client, nil, self.ShowMagnetic)
           local targettxt = self.gettext:GetEntry("TARGET",self.locale)
           local text = targettxt..": "..CoordText
@@ -3839,15 +3934,19 @@ function PLAYERTASKCONTROLLER:_FlashInfo()
           local group = GROUP:FindByName(name)
           local clientcoord = _client:GetCoordinate()
           if group and clientcoord and group:IsAlive() and task.Type==AUFTRAG.Type.INTERCEPT then
-            local speed = math.max(UTILS.KnotsToMps(350) or _client:GetVelocityMPS())
+            -- assume at least 350 kn closure for the intercept time estimate
+            local speed = math.max(UTILS.KnotsToMps(350), _client:GetVelocityMPS() or 0)
             local dist = Coordinate:Get3DDistance(clientcoord)
             local iTime = math.floor(dist/speed)+5
-            if iTime < 10 then iTime = 10 
-            elseif iTime > 600 then iTime = 600 end 
+            if iTime < 10 then iTime = 10
+            elseif iTime > 600 then iTime = 600 end
             local npos = self:_CalcGroupFuturePosition(group,iTime)
-            local BR = npos:ToStringBearing(clientcoord,nil,self.ShowMagnetic,0 )
-            local Intercepttext = self.gettext:GetEntry("INTERCEPTCOURSE",self.locale)
-            text = text .. "\n"..Intercepttext.." "..BR
+            if npos then
+              -- bearing from client to the predicted target position
+              local BR = npos:ToStringBearing(clientcoord,nil,self.ShowMagnetic,0 )
+              local Intercepttext = self.gettext:GetEntry("INTERCEPTCOURSE",self.locale)
+              text = text .. "\n"..Intercepttext.." "..BR
+            end
           end
           local m = MESSAGE:New(text,10,"Tasking"):ToClient(_client)
         end
@@ -3968,7 +4067,7 @@ function PLAYERTASKCONTROLLER:_ActiveTaskInfo(Task, Group, Client)
       for _,_player in pairs(pset) do
         local player = _player -- Wrapper.Client#CLIENT
         local pcoord = player:GetCoordinate()
-        if pcoord:Get2DDistance(Coordinate) <= reachdist then
+        if pcoord and pcoord:Get2DDistance(Coordinate) <= reachdist then
           inreach = true
           local callsign = player:GetGroup():GetCustomCallSign(self.ShortCallsign,self.Keepnumber,self.CallsignTranslations,self.CallsignCustomFunc,self.CallsignCustomArgs)
           local playername = player:GetPlayerName()
@@ -4039,7 +4138,8 @@ function PLAYERTASKCONTROLLER:_ActiveTaskInfo(Task, Group, Client)
         CoordText = string.gsub(CoordText," BR, "," Bee, Arr; ")
       end
       if self.ShowMagnetic then
-        text=string.gsub(text,"°M|","° magnetic; ")
+        -- TTS only, screen text keeps the "°M|" notation
+        CoordText=string.gsub(CoordText,"°M|","° magnetic; ")
       end
       if string.find(CoordText,"MGRS") then
         local Text = string.gsub(CoordText,"MGRS ","")
@@ -4075,7 +4175,7 @@ function PLAYERTASKCONTROLLER:_ActiveTaskInfo(Task, Group, Client)
       elseif task.Type == AUFTRAG.Type.CTLD or task.Type == AUFTRAG.Type.CSAR then
        ttstext = textTTS
        if string.find(ttstext," BR, ") then
-        CoordText = string.gsub(ttstext," BR, "," Bee, Arr, ")
+        ttstext = string.gsub(ttstext," BR, "," Bee, Arr, ")
        end
       elseif task:HasFreetext() then
       
@@ -4119,7 +4219,7 @@ function PLAYERTASKCONTROLLER:_MarkTask(Group, Client)
     text = self.gettext:GetEntry("NOACTIVETASK",self.locale)
   end
   if not self.NoScreenOutput then
-    local m=MESSAGE:New(text,"10","Tasking"):ToClient(Client)
+    local m=MESSAGE:New(text,10,"Tasking"):ToClient(Client)
   end
   return self
 end
@@ -4203,7 +4303,7 @@ function PLAYERTASKCONTROLLER:_IlluminateTask(Group, Client)
   local text = ""
   if self.TasksPerPlayer:HasUniqueID(playername) then
     local task = self.TasksPerPlayer:ReadByID(playername) -- Ops.PlayerTask#PLAYERTASK
-    task:FlareTarget()
+    task:IlluminateTarget()
     local textmark = self.gettext:GetEntry("FLARETASK",self.locale)
     text = string.format(textmark, ttsplayername, self.MenuName or self.Name, task.PlayerTaskNr)
     self:T(self.lid..text)
@@ -4254,58 +4354,89 @@ end
 
 
 -- TODO - New Menu Manager
---- [Internal] _UpdateJoinMenuTemplate
+--- [Internal] _UpdateJoinMenuTemplate. Maintains the "no tasks" entry, adds task type sub menus for types with open tasks,
+-- removes type sub menus without open tasks and slots new tasks into their type menus (up to the item limit).
 -- @param #PLAYERTASKCONTROLLER self
 -- @return #PLAYERTASKCONTROLLER self
 function PLAYERTASKCONTROLLER:_UpdateJoinMenuTemplate()
   self:T("_UpdateJoinMenuTemplate")
-  if self.TaskQueue:Count() > 0 then
-    local taskpertype = self:_GetTasksPerType()
+
+  local controller = self.JoinTaskMenuTemplate -- Core.ClientMenu#CLIENTMENUMANAGER
+  if not controller then return self end -- menus not built yet
+
+  -- "No tasks" entry. Count open tasks only, done tasks stay in the queue for a few seconds.
+  local opentasks = 0
+  self.TaskQueue:ForEach(
+    function(_task)
+      local task = _task -- #PLAYERTASK
+      if not task:IsDone() then opentasks = opentasks + 1 end
+    end
+  )
+
+  if opentasks == 0 and self.MenuNoTask == nil then
+    local menunotasks = self.gettext:GetEntry("MENUNOTASKS",self.locale)
+    self.MenuNoTask = controller:NewEntry(menunotasks,self.JoinMenu)
+    controller:AddEntry(self.MenuNoTask)
+  elseif opentasks > 0 and self.MenuNoTask ~= nil then
+    controller:DeleteF10Entry(self.MenuNoTask)
+    controller:DeleteGenericEntry(self.MenuNoTask)
+    self.MenuNoTask = nil
+  end
+
+  local taskpertype = self:_GetTasksPerType() -- open tasks per type, sorted by threat
+  local actcontroller = self.ActiveTaskMenuTemplate -- Core.ClientMenu#CLIENTMENUMANAGER
+  local actinfomenu = self.ActiveInfoMenu
+
+  -- Task type sub menus. We keep track of them, since searching by text is ambiguous (e.g. "Bombing" is part of "Precision Bombing").
+  -- TypeMenuEntries[Type] = {Join=#CLIENTMENU, JoinInfo=#CLIENTMENU, ActiveInfo=#CLIENTMENU}
+  self.TypeMenuEntries = self.TypeMenuEntries or {}
+
+  -- Remove type sub menus without open tasks. This also removes leftover entries of done tasks below them.
+  for _type,_entries in pairs(self.TypeMenuEntries) do
+    if taskpertype[_type] == nil or #taskpertype[_type] == 0 then
+      self:T("**** Removing empty type menu: ".._type)
+      if _entries.Join then
+        controller:DeleteF10Entry(_entries.Join)
+        controller:DeleteGenericEntry(_entries.Join)
+      end
+      if _entries.JoinInfo then
+        controller:DeleteF10Entry(_entries.JoinInfo)
+        controller:DeleteGenericEntry(_entries.JoinInfo)
+      end
+      if _entries.ActiveInfo and actcontroller then
+        actcontroller:DeleteF10Entry(_entries.ActiveInfo)
+        actcontroller:DeleteGenericEntry(_entries.ActiveInfo)
+      end
+      self.TypeMenuEntries[_type] = nil
+    end
+  end
+
+  if opentasks > 0 then
     local JoinMenu = self.JoinMenu -- Core.ClientMenu#CLIENTMENU
-    --self:I(JoinMenu.UUID)
-    local controller = self.JoinTaskMenuTemplate -- Core.ClientMenu#CLIENTMENUMANAGER
-    local actcontroller = self.ActiveTaskMenuTemplate -- Core.ClientMenu#CLIENTMENUMANAGER
-    local actinfomenu = self.ActiveInfoMenu
-    --local entrynumbers = {}
-    --local existingentries = {}
-    
-    if self.TaskQueue:Count() == 0 and self.MenuNoTask == nil then
-      local menunotasks = self.gettext:GetEntry("MENUNOTASKS",self.locale)  
-      self.MenuNoTask = controller:NewEntry(menunotasks,self.JoinMenu)
-      controller:AddEntry(self.MenuNoTask)
-    end
-    
-    if self.TaskQueue:Count() > 0 and self.MenuNoTask ~= nil then
-      controller:DeleteGenericEntry(self.MenuNoTask)
-      controller:DeleteF10Entry(self.MenuNoTask)
-      self.MenuNoTask = nil
-    end
-    
-    local maxn = self.menuitemlimit
-    -- Generate task type menu items
-    for _type,_ in pairs(taskpertype) do
-      local found = controller:FindEntriesByText(_type)
-      --self:I({found})
-      if #found == 0 then
-        local newentry = controller:NewEntry(_type,JoinMenu)
-        controller:AddEntry(newentry)
+
+    -- Generate task type menu items for types with open tasks
+    for _type,_tasks in pairs(taskpertype) do
+      if #_tasks > 0 and self.TypeMenuEntries[_type] == nil then
+        local entries = {}
+        entries.Join = controller:NewEntry(_type,JoinMenu)
+        controller:AddEntry(entries.Join)
         if self.JoinInfoMenu then
-          local newentry = controller:NewEntry(_type,self.JoinInfoMenu)
-          controller:AddEntry(newentry)
+          entries.JoinInfo = controller:NewEntry(_type,self.JoinInfoMenu)
+          controller:AddEntry(entries.JoinInfo)
         end
-        if actinfomenu then
-          local newentry = actcontroller:NewEntry(_type,self.ActiveInfoMenu)
-          actcontroller:AddEntry(newentry)
+        if actinfomenu and actcontroller then
+          entries.ActiveInfo = actcontroller:NewEntry(_type,self.ActiveInfoMenu)
+          actcontroller:AddEntry(entries.ActiveInfo)
         end
+        self.TypeMenuEntries[_type] = entries
       end
     end
-    
-    local typelist = self:_GetAvailableTaskTypes()
+
     -- Slot in Tasks
-    for _tasktype,_data in pairs(typelist) do
+    for _tasktype,_tasklist in pairs(taskpertype) do
       self:T("**** Building for TaskType: ".._tasktype)
-      --local tasks = taskpertype[_tasktype] or {}
-      for _,_task in pairs(taskpertype[_tasktype]) do
+      local typeentries = self.TypeMenuEntries[_tasktype] or {}
+      for _,_task in pairs(_tasklist) do
         _task = _task -- Ops.PlayerTask#PLAYERTASK
         self:T("**** Building for Task: ".._task.Target:GetName())
         if _task.InMenu then
@@ -4321,9 +4452,9 @@ function PLAYERTASKCONTROLLER:_UpdateJoinMenuTemplate()
               text = string.format("%s (%03d)",name,_task.PlayerTaskNr)
             end
           end
-          local parenttable, number = controller:FindEntriesByText(_tasktype,JoinMenu)
-          if number > 0 then
-            local Parent = parenttable[1]
+          if typeentries.Join then
+            local Parent = typeentries.Join
+            -- count includes the parent entry itself, hence menuitemlimit = items + 1
             local matches, count = controller:FindEntriesByParent(Parent)
             self:T("***** Join Menu ".._tasktype.. " # of entries: "..count)
             if count < self.menuitemlimit then
@@ -4335,9 +4466,8 @@ function PLAYERTASKCONTROLLER:_UpdateJoinMenuTemplate()
             end
           end
           if self.JoinInfoMenu then
-            local parenttable, number = controller:FindEntriesByText(_tasktype,self.JoinInfoMenu)
-            if number > 0 then
-              local Parent = parenttable[1]
+            if typeentries.JoinInfo then
+              local Parent = typeentries.JoinInfo
               local matches, count = controller:FindEntriesByParent(Parent)
               self:T("***** Join Info Menu ".._tasktype.. " # of entries: "..count)
               if count < self.menuitemlimit then
@@ -4350,9 +4480,8 @@ function PLAYERTASKCONTROLLER:_UpdateJoinMenuTemplate()
             end      
           end
           if actinfomenu then
-            local parenttable, number = actcontroller:FindEntriesByText(_tasktype,self.ActiveInfoMenu)
-            if number > 0 then
-              local Parent = parenttable[1]
+            if typeentries.ActiveInfo then
+              local Parent = typeentries.ActiveInfo
               local matches, count = actcontroller:FindEntriesByParent(Parent)
               self:T("***** Active Info Menu ".._tasktype.. " # of entries: "..count)
                 if count < self.menuitemlimit then
@@ -4419,7 +4548,7 @@ end
 -- @param #PLAYERTASKCONTROLLER self
 -- @return #PLAYERTASKCONTROLLER self
 function PLAYERTASKCONTROLLER:_CreateJoinMenuTemplate()
-  self:T("_CreateActiveTaskMenuTemplate")
+  self:T("_CreateJoinMenuTemplate")
   
   local menujoin = self.gettext:GetEntry("MENUJOIN",self.locale)
   local menunotasks = self.gettext:GetEntry("MENUNOTASKS",self.locale)  
@@ -4799,6 +4928,7 @@ function PLAYERTASKCONTROLLER:SetMenuName(Name)
 end
 
 --- [User] Set the top menu to be a sub-menu of another MENU entry.
+-- **NOTE**: Currently without function - the client menu manager builds its own top level menu.
 -- @param #PLAYERTASKCONTROLLER self
 -- @param Core.Menu#MENU_MISSION Menu
 -- @return #PLAYERTASKCONTROLLER self
@@ -4814,7 +4944,8 @@ end
 -- @return #PLAYERTASKCONTROLLER self
 function PLAYERTASKCONTROLLER:SetupIntel(RecceName)
   self:T(self.lid.."SetupIntel")
-  self.RecceSet = SET_GROUP:New():FilterCoalitions(self.CoalitionName):FilterPrefixes(RecceName):FilterStart()
+  -- NOTE: SET filters need lower case coalition names
+  self.RecceSet = SET_GROUP:New():FilterCoalitions(string.lower(self.CoalitionName)):FilterPrefixes(RecceName):FilterStart()
   self.Intel = INTEL:New(self.RecceSet,self.Coalition,self.Name.."-Intel")
   self.Intel:SetClusterAnalysis(true,false,false)
   self.Intel:SetClusterRadius(self.ClusterRadius or 0.5)
@@ -4978,25 +5109,53 @@ function PLAYERTASKCONTROLLER:SetSRSBroadcast(Frequency,Modulation)
 end
 
 
----
+--- [Internal] Get the key identifying a task in the persistence data. Task numbers can change between mission runs, hence type and target (menu) name are used.
 -- @param #PLAYERTASKCONTROLLER self
--- @param Ops.PlayerTask#PLASERTASK Task
+-- @param #string Type Task type.
+-- @param #string Name Target (menu) name.
+-- @return #string Key
+function PLAYERTASKCONTROLLER:_GetPersistenceKey(Type,Name)
+  return string.format("%s|%s",tostring(Type),tostring(Name))
+end
+
+--- [Internal] Remove targets of a task, so the number of targets alive matches the saved number of targets left.
+-- Removal follows the counting of @{Ops.Target#TARGET.CountTargets}(), i.e. alive units of groups, alive units and statics, and scenery objects.
+-- Objects already dead are skipped.
+-- @param #PLAYERTASKCONTROLLER self
+-- @param Ops.PlayerTask#PLAYERTASK Task
 -- @param #number TargetsLeft
+-- @return #PLAYERTASKCONTROLLER self
 function PLAYERTASKCONTROLLER:_UpdateTargetsAlive(Task,TargetsLeft)
   self:T(self.lid.."_UpdateTargetsAlive")
-  local delta = Task.Target:CountTargets() - TargetsLeft
+  local delta = Task.Target:CountTargets() - (TargetsLeft or 0)
   if delta > 0 then
     self:T("Delta targets to be removed: "..delta)
     local count = 0
-    local targets = Task.Target:GetObjects()
-    for _,_object in pairs(targets or {}) do
-      if _object and _object.ClassName and (_object:IsInstanceOf("GROUP") or _object:IsInstanceOf("UNIT") or _object:IsInstanceOf("STATIC") or _object:IsInstanceOf("SCENERY")) then
-        if count < delta then
-          count = count + 1
-          if not _object:IsInstanceOf("SCENERY") then
-            _object:Destroy(true)
-          else
-            _object:Explode(self.SceneryExplosivesAmount)
+    local function Remove(Object)
+      if count >= delta then return end
+      if Object:IsInstanceOf("SCENERY") then
+        Object:Explode(self.SceneryExplosivesAmount)
+      else
+        Object:Destroy(true)
+      end
+      count = count + 1
+    end
+    for _,_object in pairs(Task.Target:GetObjects() or {}) do
+      if count >= delta then break end
+      if _object and _object.ClassName then
+        if _object:IsInstanceOf("GROUP") then
+          -- TARGET counts the alive units of a group, so remove unit by unit
+          if _object:IsAlive() then
+            for _,_unit in pairs(_object:GetUnits() or {}) do
+              if count >= delta then break end
+              if _unit and _unit:IsAlive() then
+                Remove(_unit)
+              end
+            end
+          end
+        elseif _object:IsInstanceOf("UNIT") or _object:IsInstanceOf("STATIC") or _object:IsInstanceOf("SCENERY") then
+          if _object:IsAlive() then
+            Remove(_object)
           end
         end
       end
@@ -5005,24 +5164,41 @@ function PLAYERTASKCONTROLLER:_UpdateTargetsAlive(Task,TargetsLeft)
   return self
 end
 
----
+--- [Internal] Align the targets of the matched task with the persistence data, once.
 -- @param #PLAYERTASKCONTROLLER self
+-- @param #PersistenceData Taskdata
+-- @return #PLAYERTASKCONTROLLER self
+function PLAYERTASKCONTROLLER:_ApplyPersistenceData(Taskdata)
+  if Taskdata.Task and Taskdata.updated ~= true then
+    if Taskdata.InitialTargets ~= Taskdata.Targetsleft then
+      self:_UpdateTargetsAlive(Taskdata.Task,Taskdata.Targetsleft)
+    end
+    Taskdata.updated = true
+  end
+  return self
+end
+
+--- [Internal] Load persisted task data from disk. Data is matched to tasks by type and target (menu) name.
+-- Data of tasks which have not been added (yet) is kept and applied once the task is added, see @{#PLAYERTASKCONTROLLER._AddPersistenceData}().
+-- @param #PLAYERTASKCONTROLLER self
+-- @return #PLAYERTASKCONTROLLER self
 function PLAYERTASKCONTROLLER:_LoadTasksPersisted()
   self:T(self.lid.."_LoadTasksPersisted")
-  
+
   local function MatchTask(Type,Name)
     local foundtask
     self.TaskQueue:ForEach(
       function(_task)
         local task = _task -- #PLAYERTASK
-        if task.Type == Type and task.Target.name and task.Target.name  == Name then
+        -- only tasks flagged for persistence, so auto-generated tasks with the same type and name are not touched
+        if foundtask == nil and task.PersistMe == true and task.Type == Type and task.Target and task.Target.name == Name then
           foundtask = task
         end
       end
     )
     return foundtask
   end
-  
+
   if lfs and io then
     local ok,data = UTILS.LoadFromFile(self.TaskPersistancePath,self.TaskPersistanceFilename)
     if ok == true then
@@ -5030,24 +5206,27 @@ function PLAYERTASKCONTROLLER:_LoadTasksPersisted()
       for _,_entry in pairs(data) do
         -- "--ID;;Name;;InitialTargets;;Targetsleft;;Type\n"
         local dataset = UTILS.Split(_entry,";;")
-        local Taskdata = {} -- #PersistenceData
-        Taskdata.ID = tonumber(dataset[1])
-        Taskdata.Name = tostring(dataset[2])
-        Taskdata.InitialTargets = tonumber(dataset[3])
-        Taskdata.Targetsleft = tonumber(dataset[4])
-        Taskdata.Type = tostring(dataset[5])
-        Taskdata.Task = MatchTask(Taskdata.Type,Taskdata.Name)
-        if Taskdata.Task == nil then
-          self:E(self.lid.."No actual task found for "..Taskdata.Name)
-        else
-          self:T(self.lid.."Task loaded and match found for "..Taskdata.Name)
+        if #dataset >= 5 and tonumber(dataset[1]) then
+          local Taskdata = {} -- #PersistenceData
+          Taskdata.ID = tonumber(dataset[1])
+          Taskdata.Name = tostring(dataset[2])
+          Taskdata.InitialTargets = tonumber(dataset[3]) or 0
+          Taskdata.Targetsleft = tonumber(dataset[4]) or 0
+          Taskdata.Type = tostring(dataset[5])
+          Taskdata.updated = false
+          local key = self:_GetPersistenceKey(Taskdata.Type,Taskdata.Name)
+          -- The task might have been registered already via TaskAdded
+          local existing = self.TaskPersistance[key]
+          Taskdata.Task = (existing and existing.Task) or MatchTask(Taskdata.Type,Taskdata.Name)
+          if Taskdata.Task then
+            self:T(self.lid.."Task loaded and match found for "..Taskdata.Name)
+            Taskdata.ID = Taskdata.Task.PlayerTaskNr
+            self:_ApplyPersistenceData(Taskdata)
+          else
+            self:T(self.lid.."No task (yet) found for "..Taskdata.Name.." - data will be applied when the task is added.")
+          end
+          self.TaskPersistance[key] = Taskdata
         end
-        Taskdata.updated = Taskdata.InitialTargets == Taskdata.Targetsleft and true or false
-        if Taskdata.Task and Taskdata.updated == false then
-          self:_UpdateTargetsAlive(Taskdata.Task,Taskdata.Targetsleft)
-          Taskdata.updated = true
-        end
-        self.TaskPersistance[Taskdata.ID] = Taskdata
       end
     end
   end
@@ -5064,16 +5243,24 @@ function PLAYERTASKCONTROLLER:ClearPersistedData()
   return self
 end
 
----
+--- [Internal] Save task data to disk.
 -- @param #PLAYERTASKCONTROLLER self
+-- @return #PLAYERTASKCONTROLLER self
 function PLAYERTASKCONTROLLER:_SaveTasksPersisted()
   if lfs and io then
     local text = "--ID;;Name;;InitialTargets;;Targetsleft;;Type\n"
     for _,_data in pairs(self.TaskPersistance) do
       local data = _data -- #PersistenceData
-      data.Targetsleft = data.Task.Target:CountTargets() -- recount
-      if data.Task and data.Task:IsDone() then data.Targetsleft = 0 end
-      local tasktext = string.format("%d;;%s;;%d;;%d;;%s\n",data.ID,data.Name,data.InitialTargets,data.Targetsleft,data.Type)
+      if data.Task then
+        if data.Task:IsDone() and data.Task.FinalState == "Success" then
+          -- success can also come from a success condition while targets are still "alive"
+          data.Targetsleft = 0
+        else
+          data.Targetsleft = data.Task.Target:CountTargets() -- recount
+        end
+      end
+      -- Entries without a matched task in this run are written back unchanged
+      local tasktext = string.format("%d;;%s;;%d;;%d;;%s\n",data.ID or 0,tostring(data.Name),data.InitialTargets or 0,data.Targetsleft or 0,tostring(data.Type))
       text = text..tasktext
     end
     UTILS.SaveToFile(self.TaskPersistancePath,self.TaskPersistanceFilename,text)
@@ -5081,20 +5268,33 @@ function PLAYERTASKCONTROLLER:_SaveTasksPersisted()
   return self
 end
 
----
+--- [Internal] Add a task to the persistence data. If data for this task has been loaded from disk already, the task is attached to it and the targets are aligned.
 -- @param #PLAYERTASKCONTROLLER self
 -- @param #PLAYERTASK Task
+-- @return #PLAYERTASKCONTROLLER self
 function PLAYERTASKCONTROLLER:_AddPersistenceData(Task)
-  local Taskdata = {} -- #PersistenceData
-  if not self.TaskPersistance[Task.PlayerTaskNr] then
+  local name = Task.Target.name or "none"
+  local key = self:_GetPersistenceKey(Task.Type,name)
+  local existing = self.TaskPersistance[key] -- #PersistenceData
+  if existing == nil or (existing.Task and existing.Task ~= Task and existing.Task:IsDone()) then
+    -- new entry
+    local Taskdata = {} -- #PersistenceData
     Taskdata.ID = Task.PlayerTaskNr
-    Taskdata.Name = Task.Target.name or "none"
+    Taskdata.Name = name
     Taskdata.InitialTargets = Task.Target:CountTargets()
     Taskdata.Targetsleft = Taskdata.InitialTargets
     Taskdata.Type = Task.Type
     Taskdata.updated = true
     Taskdata.Task = Task
-    self.TaskPersistance[Task.PlayerTaskNr] = Taskdata
+    self.TaskPersistance[key] = Taskdata
+  elseif existing.Task == nil then
+    -- data has been loaded from disk before this task was added
+    self:T(self.lid.."Persistence data found for "..key)
+    existing.Task = Task
+    existing.ID = Task.PlayerTaskNr
+    self:_ApplyPersistenceData(existing)
+  elseif existing.Task ~= Task then
+    self:E(self.lid..string.format("Persistence: Task #%03d has the same type and name (%s) as task #%03d and will not be persisted! Use PLAYERTASK:SetMenuName() to set a unique name.",Task.PlayerTaskNr,key,existing.Task.PlayerTaskNr))
   end
   return self
 end
@@ -5366,6 +5566,7 @@ function PLAYERTASKCONTROLLER:onafterStop(From, Event, To)
   self:UnHandleEvent(EVENTS.Crash)
   self:UnHandleEvent(EVENTS.PilotDead)
   self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
+  self:UnHandleEvent(EVENTS.UnitLost)
   return self
 end
 -------
