@@ -17,7 +17,7 @@
 -- ===
 --
 -- ### Author: **applevangelist**
--- @date Last Update Feb 2026
+-- @date Last Update Dec 2026
 -- @module Ops.AWACS
 -- @image OPS_AWACS.jpg
 
@@ -94,9 +94,9 @@ do
 -- @field #boolean callsignshort if true use short (group) callsigns, e.g. "Ghost 1", else "Ghost 1 1"
 -- @field #boolean keepnumber if true, use the full string after # for a player custom callsign
 -- @field #table callsignTranslations optional translations for callsigns
--- @field #number MeldDistance 25nm - distance for "Meld" Call , usually shortly before the actual engagement 
--- @field #number TacDistance 30nm - distance for "TAC" Call
--- @field #number ThreatDistance 15nm - distance to declare untargeted (new) threats
+-- @field #number MeldDistance 35nm (default) - distance for "Meld" Call , usually shortly before the actual engagement
+-- @field #number TacDistance 45nm (default) - distance for "TAC" Call
+-- @field #number ThreatDistance 25nm (default) - distance to declare untargeted (new) threats
 -- @field #string AOName name of the FEZ, e.g. Rock
 -- @field Core.Point#COORDINATE AOCoordinate Coordinate of bulls eye
 -- @field Utilities.FiFo#FIFO clientmenus
@@ -202,7 +202,7 @@ do
 --            Squad_Three:SetFuelLowThreshold(0.3)
 --            Squad_Three:SetTurnoverTime(10,20)
 --            Squad_Three:SetTakeoffAir()
---            Squad_Two:SetRadio(255,radio.modulation.AM)
+--            Squad_Three:SetRadio(255,radio.modulation.AM)
 --            AwacsAW:AddSquadron(Squad_Three)
 --            AwacsAW:NewPayload("Aerial-1-2",-1,{AUFTRAG.Type.ALERT5,AUFTRAG.Type.CAP, AUFTRAG.Type.GCICAP, AUFTRAG.Type.INTERCEPT},100)
 -- 
@@ -509,7 +509,7 @@ do
 -- @field #AWACS
 AWACS = {
   ClassName = "AWACS", -- #string
-  version = "0.2.74", -- #string
+  version = "0.2.75", -- #string
   lid = "", -- #string
   coalition = coalition.side.BLUE, -- #number
   coalitiontxt = "blue", -- #string
@@ -1207,7 +1207,7 @@ function AWACS:New(Name,AirWing,Coalition,AirbaseName,AwacsOrbit,OpsZone,Station
   self.TacticalBaseFreq = 130
   self.TacticalIncrFreq = 0.5
   self.TacticalModulation = radio.modulation.AM
-  self.acticalFrequencies = {}
+  self.TacticalFrequencies = {}
   self.TacticalSubscribers = {}
   self.TacticalInterval = 120
   
@@ -1478,9 +1478,10 @@ function AWACS:_RefreshMenuNonSubscribed()
       gname = Group:GetName()
       self:T(gname)
     end
-    local menustr = self.clientmenus:ReadByID(gname)
-    local menu = menustr.tactical -- Core.Menu#MENU_GROUP
-    if not self.TacticalSubscribers[gname] and menu then
+    -- groups without a menu entry (not alive or not checked in) have no tactical sub-menu
+    local menustr = gname and self.clientmenus:ReadByID(gname) or nil
+    local menu = menustr and menustr.tactical or nil -- Core.Menu#MENU_GROUP
+    if gname and menu and not self.TacticalSubscribers[gname] then
       menu:RemoveSubMenus()
       for _,_freq in UTILS.spairs(self.TacticalFrequencies) do
         local modu = UTILS.GetModulationName(self.TacticalModulation)
@@ -1543,7 +1544,7 @@ function AWACS:_SubScribeTactRadio(Group,Frequency)
     text = string.format("%s, %s, switch to %.3f %s for tactical information!",gcallsign,self.callsigntxt,Frequency,modu)
     self:_NewRadioEntry(text,text,GID,true,true,true,false,true)
     local menustr = self.clientmenus:ReadByID(gname)
-    local menu = menustr.tactical -- Core.Menu#MENU_GROUP
+    local menu = menustr and menustr.tactical or nil -- Core.Menu#MENU_GROUP
     if menu then
       menu:RemoveSubMenus()
       local text = string.format("Unsubscribe %.3f %s",Frequency,modu)
@@ -1563,7 +1564,7 @@ end
 -- @param #AWACS self
 -- @return #AWACS self
 function AWACS:_CheckSubscribers()
-   self:T(self.lid.."_InitLocalization")
+   self:T(self.lid.."_CheckSubscribers")
    
    for _name,_freq in pairs(self.TacticalSubscribers or {}) do
     local grp = GROUP:FindByName(_name)
@@ -1641,12 +1642,11 @@ end
 
 --- [User] Set this instance to act as GCI TACS Theater Air Control System
 -- @param #AWACS self
--- @param Wrapper.Group#GROUP EWR The **main** Early Warning Radar (EWR) GROUP object for GCI.
--- @param #number Delay (option) Start after this many seconds (optional).
+-- @param Wrapper.Group#GROUP EWR The **main** Early Warning Radar (EWR) GROUP object for GCI. Can also be passed as #string group name. Needs to be a GROUND or SHIP group.
+-- @param #number Delay (Optional) Currently not used, kept for backwards compatibility. Start the AWACS with `:__Start(delay)` instead.
 -- @return #AWACS self
 function AWACS:SetAsGCI(EWR,Delay)
   self:T(self.lid.."SetGCI")
-  local delay = Delay or -5
   if type(EWR) == "string" then
     self.GCIGroup = GROUP:FindByName(EWR)
   else
@@ -1757,8 +1757,9 @@ end
 --              Enfield = 'Victory',
 --              Uzi = 'Evil Eye'
 --            })
-function AWACS:SetCustomCallsigns(translationTable) 
+function AWACS:SetCustomCallsigns(translationTable)
   self.callsignTranslations = translationTable
+  return self
 end
 
 --- [Internal] Event handler
@@ -1815,9 +1816,8 @@ function AWACS:_EventHandler(EventData)
   
   if Event.id == EVENTS.PlayerLeaveUnit and Event.IniGroupName then --player left unit
     -- check known player?
-    self:T("Player group left  unit: " .. Event.IniGroupName)
-    self:T("Player name left: " .. Event.IniPlayerName)
-    self:T("Coalition = " .. UTILS.GetCoalitionName(Event.IniCoalition))
+    self:T("Player group left  unit: " .. tostring(Event.IniGroupName))
+    self:T("Player name left: " .. tostring(Event.IniPlayerName))
     if Event.IniCoalition == self.coalition then
       local Outcome, GID, CallSign = self:_GetGIDFromGroupOrName(Event.IniGroupName)
       if Outcome and GID > 0 then
@@ -1835,31 +1835,50 @@ function AWACS:_EventHandler(EventData)
       --self:T("Coalition = " .. UTILS.GetCoalitionName(Event.IniCoalition))
       local Outcome, GID, CallSign = self:_GetGIDFromGroupOrName(Event.IniGroupName)
       if Outcome and GID > 0 then
-        self:_TaskAbort(Event.IniGroupName)
-        self:_CheckOut(nil,GID,true)
+        local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
+        if managedgroup and managedgroup.IsAI then
+          -- AI flights can have more than one plane - only check out once the whole group is gone.
+          -- The dying unit might still count as alive at event time, so check again a bit later.
+          local groupname = Event.IniGroupName
+          TIMER:New(
+            function()
+              local grp = GROUP:FindByName(groupname)
+              if (not grp) or (not grp:IsAlive()) then
+                local found, gid = self:_GetGIDFromGroupOrName(groupname)
+                if found and gid == GID then
+                  self:_TaskAbort(groupname)
+                  self:_CheckOut(nil,GID,true)
+                end
+              end
+            end
+          ):Start(5)
+        else
+          self:_TaskAbort(Event.IniGroupName)
+          self:_CheckOut(nil,GID,true)
+        end
       end
     end
   end
-  
+
   if Event.id == EVENTS.Shot and self.PlayerGuidance and not self.NoMissileCalls then
-    if Event.IniCoalition ~= self.coalition then
-      self:T("Shot from: " .. Event.IniGroupName)
-      
+    if Event.IniCoalition ~= self.coalition and Event.IniGroup and EventData.Weapon then
+      self:T("Shot from: " .. tostring(Event.IniGroupName))
+
       local position = Event.IniGroup:GetCoordinate()
       if not position then return self end
-      
+
       -- Check missile type
-      local Category = Event.WeaponCategory
       local WeaponDesc = EventData.Weapon:getDesc() -- https://wiki.hoggitworld.com/view/DCS_enum_weapon
       self:T({WeaponDesc})
-      
-      if WeaponDesc.category == 1 and (WeaponDesc.missileCategory == 1 or WeaponDesc.missileCategory == 2) then
+
+      -- category 1 = missile; missileCategory 1 = AAM, 2 = SAM
+      if WeaponDesc and WeaponDesc.category == 1 and (WeaponDesc.missileCategory == 1 or WeaponDesc.missileCategory == 2) then
         self:T("AAM or SAM Missile fired")
         -- Missile fired
         -- WIP Missile Callouts
         local warndist = 25
         local Type = "SAM"
-        if WeaponDesc.category == 1 then
+        if WeaponDesc.missileCategory == 1 then
           Type = "Missile"
           -- AAM  
           local guidance = WeaponDesc.guidance or 4 -- IR=2, Radar Active=3, Radar Semi Active=4, Radar Passive = 5
@@ -1922,7 +1941,7 @@ function AWACS:SetRadarBlur(Percent)
   local percent = Percent or 15
   if percent < 0  then percent = 0 end
   if percent > 100 then percent = 100 end
-  self.RadarBlur = Percent
+  self.RadarBlur = percent
   return self
 end
 
@@ -2216,7 +2235,7 @@ function AWACS:SetSRS(PathToSRS,Gender,Culture,Port,Voice,Volume,PathToGoogleKey
   self.AwacsSRS:SetCulture(self.Culture)
   self.AwacsSRS:SetPort(self.Port)
   self.AwacsSRS:SetLabel("AWACS")
-  self.AwacsSRS:SetVolume(Volume)
+  self.AwacsSRS:SetVolume(self.Volume)
   if Speaker then
     self.AwacsSRS:SetSpeakerPiper(Speaker)
   end
@@ -2359,8 +2378,8 @@ function AWACS:_StartEscorts(Shiftchange)
     --local escort = AUFTRAG:NewESCORT(group,self.OffsetVec,self.EscortEngageMaxDistance,{"Air"})
     --escort:SetRequiredAssets(self.EscortNumber)
     escort:SetTime(nil,timeonstation)
-    if self.Escortformation then
-      escort:SetFormation(self.Escortformation)
+    if self.EscortFormation then
+      escort:SetFormation(self.EscortFormation)
     end
     escort:SetMissionRange(self.MaxMissionRange)
     
@@ -2564,8 +2583,10 @@ function AWACS:_GetCallSign(Group,GID, IsPlayer)
   
   if GID and type(GID) == "number" and GID > 0 then
     local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
-    self:T("Saved Callsign for TTS = " .. tostring(managedgroup.CallSign))
-    return managedgroup.CallSign
+    if managedgroup and managedgroup.CallSign then
+      self:T("Saved Callsign for TTS = " .. tostring(managedgroup.CallSign))
+      return managedgroup.CallSign
+    end
   end
   
   local callsign = "Ghost 1"
@@ -2605,6 +2626,7 @@ function AWACS:_UpdateContactFromCluster(CID)
   self:T(self.lid.."_UpdateContactFromCluster CID="..CID)
   
   local existingcontact = self.Contacts:PullByID(CID) -- #AWACS.ManagedContact
+  if not existingcontact then return self end
   local ContactTable = existingcontact.Cluster.Contacts or {}
   
   local function GetFirstAliveContact(table)
@@ -2618,55 +2640,106 @@ function AWACS:_UpdateContactFromCluster(CID)
   end
   
   local NewContact = GetFirstAliveContact(ContactTable)
-  
+
   if NewContact then
     existingcontact.Contact = NewContact
     self.Contacts:Push(existingcontact,existingcontact.CID)
+  else
+    -- contact dropped - stop its TARGET (status loop and event handlers) unless still in use
+    self:_StopContactTarget(existingcontact)
   end
-  
+
   return self
 end
 
---- [Internal] Check merges for Players
+--- [Internal] Stop the TARGET object of a managed contact which is removed from the contact list, so its status loop
+-- and event handlers do not run on forever. Not done if an open task or a running mission still uses this TARGET.
+-- @param #AWACS self
+-- @param #AWACS.ManagedContact Contact
+-- @return #AWACS self
+function AWACS:_StopContactTarget(Contact)
+  self:T(self.lid.."_StopContactTarget")
+  local target = Contact and Contact.Target -- Ops.Target#TARGET
+  if (not target) or target:Is("Stopped") then return self end
+  -- used by an open task?
+  for _,_entry in pairs(self.ManagedTasks:GetPointerStack() or {}) do
+    local task = _entry.data -- #AWACS.ManagedTask
+    if task and task.Target == target then
+      return self
+    end
+  end
+  -- used by a running mission, e.g. an AI INTERCEPT?
+  for _,_mission in pairs(self.CatchAllMissions or {}) do
+    local mission = _mission -- Ops.Auftrag#AUFTRAG
+    if mission and mission:IsNotOver() and mission:GetTargetData() == target then
+      return self
+    end
+  end
+  target:Stop()
+  return self
+end
+
+--- [Internal] Check merges for Players. Gives the intercept timeline calls TAC -> Meld -> Threat -> Merged.
+-- Each call is made only **once** per pilot and contact, when the pilot gets into the next (closer) range band.
+-- If the contact opens beyond TAC distance again, the next approach gets a fresh set of calls.
 -- @param #AWACS self
 -- @return #AWACS self
 function AWACS:_CheckMerges()
-  self:T(self.lid.."_CheckMerges") 
+  self:T(self.lid.."_CheckMerges")
+  -- range band already called per pilot/contact pair: 4 = TAC, 3 = Meld, 2 = Threat, 1 = Merged
+  local lastcalls = self.RangeCallsDone or {}
+  -- rebuilt every run, so pairs of checked-out pilots or removed contacts drop out automatically
+  local newcalls = {}
   for _id,_pilot in pairs (self.ManagedGrps) do
     local pilot = _pilot -- #AWACS.ManagedGroup
-    if pilot.Group and pilot.Group:IsAlive() then
+    if (pilot.IsPlayer or self.debug) and pilot.Group and pilot.Group:IsAlive() then
       local ppos = pilot.Group:GetCoordinate()
-      local pcallsign = pilot.CallSign
+      local pcallsign = pilot.CallSign or "Ghost 1"
       self:T(self.lid.."Checking for "..pcallsign)
       if ppos then
         self.Contacts:ForEach(
           function (Contact)
             local contact = Contact -- #AWACS.ManagedContact
             local cpos = contact.Cluster.coordinate or contact.Contact.position or contact.Contact.group:GetCoordinate()
+            if not cpos then return end
             local dist = ppos:Get2DDistance(cpos)
             local distnm = UTILS.Round(UTILS.MetersToNM(dist),0)
-            if (pilot.IsPlayer or self.debug) and distnm <= 5 then --and ((not contact.MergeCallDone) or (timer.getTime() - contact.MergeCallDone > 30)) then
-              --local label = contact.EngagementTag or ""
-              --if not contact.MergeCallDone or not string.find(label,pcallsign) then
-                self:T(self.lid.."Merged")
-                self:_MergedCall(_id)
-                --contact.MergeCallDone = true
-              --end
+            -- which range band are we in?
+            local band = 0
+            if distnm <= 5 then
+              band = 1
+            elseif distnm <= self.ThreatDistance then
+              band = 2
+            elseif distnm <= self.MeldDistance then
+              band = 3
+            elseif distnm <= self.TacDistance then
+              band = 4
             end
-            if (pilot.IsPlayer or self.debug) and distnm >5 and distnm <= self.ThreatDistance then 
-              self:_ThreatRangeCall(_id,Contact)
-            end
-            if (pilot.IsPlayer or self.debug) and distnm > self.ThreatDistance and distnm <= self.MeldDistance then 
-              self:_MeldRangeCall(_id,Contact)
-            end
-            if (pilot.IsPlayer or self.debug) and distnm > self.MeldDistance and distnm <= self.TacDistance then 
-              self:_TACRangeCall(_id,Contact)
+            if band > 0 then
+              local key = string.format("%d-%d",_id,contact.CID or 0)
+              local last = lastcalls[key]
+              if (not last) or band < last then
+                -- closer than before, make the call for this band
+                if band == 1 then
+                  self:T(self.lid.."Merged")
+                  self:_MergedCall(_id)
+                elseif band == 2 then
+                  self:_ThreatRangeCall(_id,Contact)
+                elseif band == 3 then
+                  self:_MeldRangeCall(_id,Contact)
+                else
+                  self:_TACRangeCall(_id,Contact)
+                end
+                last = band
+              end
+              newcalls[key] = last
             end
           end
-        )      
+        )
       end
     end
-  end  
+  end
+  self.RangeCallsDone = newcalls
   return self
 end
 
@@ -2681,30 +2754,44 @@ function AWACS:_CleanUpContacts()
     self.Contacts:ForEach(
       function (Contact)
         local contact = Contact -- #AWACS.ManagedContact
-        if not contact.Contact.group:IsAlive() or contact.Target:IsDead() or contact.Target:IsDestroyed() or contact.Target:CountTargets() == 0 then
+        -- lead group dead - is any other group of the cluster still alive? Then _UpdateContactFromCluster() below
+        -- will switch to that one; the contact is not dead yet.
+        local leaddead = not contact.Contact.group:IsAlive()
+        if leaddead and contact.Cluster and contact.Cluster.Contacts then
+          for _,_other in pairs(contact.Cluster.Contacts) do
+            if _other and _other.group and _other.group:IsAlive() then
+              leaddead = false
+              break
+            end
+          end
+        end
+        if leaddead or contact.Target:IsDead() or contact.Target:IsDestroyed() or contact.Target:CountTargets() == 0 then
           deadcontacts:Push(contact,contact.CID)
           self:T("DEAD contact CID="..contact.CID)
         end
       end
     )
 
-    -- announce VANISHED
-    if deadcontacts:Count() > 0 and (not self.NoGroupTags) then
-    
+    -- remove dead contacts, announce VANISHED unless group tags are switched off
+    if deadcontacts:Count() > 0 then
+
       self:T("DEAD count="..deadcontacts:Count())
       deadcontacts:ForEach(
-      function (Contact) 
+      function (Contact)
         local contact = Contact -- #AWACS.ManagedContact
+        if not self.NoGroupTags then
           local vanished = self.gettext:GetEntry("VANISHED",self.locale)
           local vanishedtts = self.gettext:GetEntry("VANISHEDTTS",self.locale)
           local text = string.format(vanishedtts,self.callsigntxt, contact.TargetGroupNaming)
           local textScreen = string.format(vanished, self.callsigntxt, contact.TargetGroupNaming)
           self:_NewRadioEntry(text,textScreen,0,false,self.debug,true,false,true)
-          self.Contacts:PullByID(contact.CID)
-       -- end        
+        end
+        -- always remove the dead contact, also when NoGroupTags is set
+        self.Contacts:PullByID(contact.CID)
+        self:_StopContactTarget(contact)
       end
       )
-      
+
     end
     
     if self.Contacts:Count() > 0 then
@@ -3066,7 +3153,7 @@ function AWACS:_CreateBogeyDope(Callsign,GID,Tactical)
     counter = counter + 1
     local contact = fifo:PullByID(sortedIDs[counter]) -- #AWACS.ManagedContact
     self:T({contact})
-    local position = contact.Cluster.coordinate or contact.Contact.position
+    local position = contact and (contact.Cluster.coordinate or contact.Contact.position) or nil
     if contact and position then
       local tag =  contact.TargetGroupNaming
       local reportingname = contact.ReportingName
@@ -3130,7 +3217,8 @@ function AWACS:_Picture(Group,IsGeneral)
       elseif self.OrbitZone and self.OrbitZone:IsVec2InZone(coordVec2) then
         self.PictureAO:Push(contact)
       elseif self.ControlZone:IsVec2InZone(coordVec2) then
-        local distance = math.floor((contact.Contact.position:Get2DDistance(self.ControlZone:GetCoordinate()) / 1000) + 1) -- km
+        -- distance in meters is used as (sortable) unique ID - rounded km values could collide and overwrite each other
+        local distance = contact.Contact.position:Get2DDistance(self.ControlZone:GetCoordinate()) + 1 -- m
         self.PictureEWR:Push(contact,distance)
       end
       
@@ -3150,7 +3238,9 @@ function AWACS:_Picture(Group,IsGeneral)
         weneed = clustersEWR
       end
       for i=1,weneed do
-        self.PictureAO:Push(IDstack[i])
+        if IDstack[i] then
+          self.PictureAO:Push(IDstack[i])
+        end
       end
     end
     
@@ -3282,8 +3372,8 @@ function AWACS:_BogeyDope(Group,Tactical)
   elseif self.AwacsFG then
     -- no, unknown
     local nocheckin = self.gettext:GetEntry("NOTCHECKEDIN",self.locale)
-    text = string.format(nocheckin,self:_GetCallSign(Group,GID) or "Ghost 1", self.callsigntxt) 
-    self:_NewRadioEntry(text,text,GID,Outcome,true,true,false,Tactical)
+    text = string.format(nocheckin,self:_GetCallSign(Group,GID) or "Ghost 1", self.callsigntxt)
+    self:_NewRadioEntry(text,text,GID,Outcome,true,true,false,false,Tactical)
 
   end
   return self
@@ -3339,8 +3429,8 @@ function AWACS:_VID(Group,Declaration)
     local TID = managedgroup.CurrentTask or 0
     if TID > 0 then
       local task = self.ManagedTasks:ReadByID(TID) -- #AWACS.ManagedTask
-      -- correct task?
-      if task.ToDo ~= AWACS.TaskDescription.VID then
+      -- task still there and correct task?
+      if (not task) or task.ToDo ~= AWACS.TaskDescription.VID then
         return self
       end
       -- already done?
@@ -3440,7 +3530,7 @@ function AWACS:_Declare(Group)
         local ffspades = self.gettext:GetEntry("FFSPADES",self.locale)
         
         local friendorfoe = ffneutral
-        if self.self.ModernEra then
+        if self.ModernEra then
           if ccoalition == self.coalition then
             friendorfoe = fffriend
           elseif ccoalition == coalition.side.NEUTRAL then
@@ -3489,17 +3579,17 @@ function AWACS:_Commit(Group)
   if Outcome then 
     local Pilot = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
     -- Get current task from the group
-    local currtaskid = Pilot.CurrentTask
+    local currtaskid = Pilot.CurrentTask or 0
     local managedtask = self.ManagedTasks:ReadByID(currtaskid) -- #AWACS.ManagedTask
-    self:T(string.format("TID %d(%d) | ToDo %s | Status %s",currtaskid,managedtask.TID,managedtask.ToDo,managedtask.Status))
     if managedtask then
+      self:T(string.format("TID %d(%d) | ToDo %s | Status %s",currtaskid,managedtask.TID,managedtask.ToDo,managedtask.Status))
       -- got a task, status?
       if managedtask.Status == AWACS.TaskStatus.REQUESTED then
         -- ok let's commit this one
         managedtask = self.ManagedTasks:PullByID(currtaskid)
         managedtask.Status = AWACS.TaskStatus.ASSIGNED
         self.ManagedTasks:Push(managedtask,currtaskid)
-        self:T(string.format("COMMITTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,GID,managedtask.TID,managedtask.ToDo,managedtask.Status))
+        self:T(string.format("COMMITTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,managedtask.TID,GID,managedtask.ToDo,managedtask.Status))
         -- link to Pilot
         Pilot.HasAssignedTask = true
         Pilot.CurrentTask = currtaskid
@@ -3536,7 +3626,7 @@ function AWACS:_Judy(Group)
   if Outcome then 
     local Pilot = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
     -- Get current task from the group
-    local currtaskid = Pilot.CurrentTask
+    local currtaskid = Pilot.CurrentTask or 0
     local managedtask = self.ManagedTasks:ReadByID(currtaskid) -- #AWACS.ManagedTask
     if managedtask then
       -- got a task, status?
@@ -3577,10 +3667,10 @@ function AWACS:_Unable(Group)
   if Outcome then 
     local Pilot = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
     -- Get current task from the group
-    local currtaskid = Pilot.CurrentTask
+    local currtaskid = Pilot.CurrentTask or 0
     local managedtask = self.ManagedTasks:ReadByID(currtaskid) -- #AWACS.ManagedTask
-    self:T(string.format("UNABLE for TID %d(%d) | ToDo %s | Status %s",currtaskid,managedtask.TID,managedtask.ToDo,managedtask.Status))
     if managedtask then
+      self:T(string.format("UNABLE for TID %d(%d) | ToDo %s | Status %s",currtaskid,managedtask.TID,managedtask.ToDo,managedtask.Status))
       -- got a task, status?
       if managedtask.Status == AWACS.TaskStatus.REQUESTED then
         -- ok let's commit this one
@@ -3588,7 +3678,7 @@ function AWACS:_Unable(Group)
         managedtask.IsUnassigned = true
         managedtask.Status = AWACS.TaskStatus.FAILED
         self.ManagedTasks:Push(managedtask,currtaskid)
-        self:T(string.format("REJECTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,GID,managedtask.TID,managedtask.ToDo,managedtask.Status))
+        self:T(string.format("REJECTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,managedtask.TID,GID,managedtask.ToDo,managedtask.Status))
         -- unlink group from task
         Pilot.HasAssignedTask = false
         Pilot.CurrentTask = 0
@@ -3626,7 +3716,7 @@ function AWACS:_TaskAbort(Group)
     local Pilot = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
     self:T({Pilot})
     -- Get current task from the group
-    local currtaskid = Pilot.CurrentTask
+    local currtaskid = Pilot.CurrentTask or 0
     local managedtask = self.ManagedTasks:ReadByID(currtaskid) -- #AWACS.ManagedTask
     if managedtask then
       -- got a task, status?
@@ -3638,7 +3728,7 @@ function AWACS:_TaskAbort(Group)
         managedtask.IsUnassigned = true
         self.ManagedTasks:Push(managedtask,currtaskid)
         -- unlink group
-        self:T(string.format("ABORTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,GID,managedtask.TID,managedtask.ToDo,managedtask.Status))
+        self:T(string.format("ABORTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,managedtask.TID,GID,managedtask.ToDo,managedtask.Status))
         -- unlink group from task
         Pilot.HasAssignedTask = false
         Pilot.CurrentTask = 0
@@ -3717,15 +3807,17 @@ function AWACS:_Showtask(Group)
           end
         elseif currenttask.ToDo == AWACS.TaskDescription.ANCHOR or currenttask.ToDo == AWACS.TaskDescription.REANCHOR then
           local targetpos = currenttask.Target:GetCoordinate()
-          local direction, direcTTS = self:_ToStringBR(pposition,targetpos)
-          description = description .. "\nBR "..direction
-          descTTS = descTTS .. ";BR "..direcTTS
+          if pposition and targetpos then
+            local direction, direcTTS = self:_ToStringBR(pposition,targetpos)
+            description = description .. "\nBR "..direction
+            descTTS = descTTS .. ";BR "..direcTTS
+          end
         end
         local statustxt = self.gettext:GetEntry("STATUS",self.locale)  
         --MESSAGE:New(string.format("%s\n%s %s",description,statustxt,status),30,"AWACS",true):ToGroup(Group)
         local text = string.format("%s\n%s %s",description,statustxt,status)
         local ttstext = string.format("%s. %s. %s",managedgroup.CallSign,self.callsigntxt,descTTS)
-        ttstext = string.gsub(ttstext,"\\n",";")
+        ttstext = string.gsub(ttstext,"\n",";") -- real line breaks, not the literal "\n"
         ttstext = string.gsub(ttstext,"VID","V I D")
         self:_NewRadioEntry(ttstext,text,GID,true,true,false,false,true)
       end
@@ -3818,7 +3910,8 @@ function AWACS:_CheckInAI(FlightGroup,Group,AuftragsNr)
       if self.callsignTranslations and self.callsignTranslations[callsignstring] then
         callsignstring = self.callsignTranslations[callsignstring]
       end
-      local callsignmajor = math.fmod(self.AICAPCAllNumber,9)
+      -- same number as set in _SetAIROE(), 1..9 - DCS has no flight number 0
+      local callsignmajor = math.fmod(math.max(self.AICAPCAllNumber,1)-1,9)+1
       local callsign = string.format("%s %d 1",callsignstring,callsignmajor)
       if self.callsignshort then
         callsign = string.format("%s %d",callsignstring,callsignmajor)
@@ -3879,15 +3972,26 @@ end
 
 --- [Internal] AWACS Menu for Check Out
 -- @param #AWACS self
--- @param Wrapper.Group#GROUP Group Group to use
--- @param #number GID GroupID
+-- @param Wrapper.Group#GROUP Group Group to use. Can be nil if the GID is given (e.g. group is dead or the player left).
+-- @param #number GID (Optional) Managed group ID, used if the Group is nil or not alive any longer.
 -- @param #boolean dead If true, group is dead crashed or otherwise n/a
 -- @return #AWACS self
 function AWACS:_CheckOut(Group,GID,dead)
   self:T(self.lid.."_CheckOut")
 
-  -- check if already known
-  local GID, Outcome = self:_GetManagedGrpID(Group)
+  -- check if already known - by (alive) group first, then by the given GID
+  local Outcome = false
+  if Group then
+    local gid, outcome = self:_GetManagedGrpID(Group)
+    if outcome then
+      GID = gid
+      Outcome = true
+    end
+  end
+  if (not Outcome) and type(GID) == "number" and GID > 0 and self.ManagedGrps[GID] then
+    Outcome = true
+  end
+  GID = GID or 0
   local text = ""
   if Outcome then
     -- yes, known
@@ -3898,6 +4002,7 @@ function AWACS:_CheckOut(Group,GID,dead)
     local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
     local Stack = managedgroup.AnchorStackNo
     local Angels = managedgroup.AnchorStackAngels
+    local StationName = managedgroup.AnchorStackName
     local GroupName = managedgroup.GroupName
     -- remove menus
     if managedgroup.IsPlayer then
@@ -3917,7 +4022,7 @@ function AWACS:_CheckOut(Group,GID,dead)
       self:_UpdateContactEngagementTag(managedgroup.ContactCID,"",false,false)
     end
     self.ManagedGrps[GID] = nil
-    self:__CheckedOut(1,GID,Stack,Angels)
+    self:__CheckedOut(1,GID,Stack,Angels,StationName)
   else
     -- no, unknown
     if not dead then
@@ -3960,9 +4065,9 @@ function AWACS:_SetClientMenus()
           -- full menu minus checkin
           clientcheckedin = clientcheckedin + 1
           local hasclientmenu = self.clientmenus:ReadByID(cgrpname) -- #AWACS.MenuStructure
-          local basemenu = hasclientmenu.basemenu -- Core.Menu#MENU_GROUP
-          
-          if hasclientmenu and (not hasclientmenu.menuset) then
+          local basemenu = hasclientmenu and hasclientmenu.basemenu or nil -- Core.Menu#MENU_GROUP
+
+          if hasclientmenu and basemenu and (not hasclientmenu.menuset) then
           
             self:T(self.lid.."Setting Menus for "..cgrpname)
           
@@ -4181,12 +4286,12 @@ function AWACS:_CreateAnchorStackFromMarker(Name,Coord)
   --push to AnchorStacks
   if self.debug then
     AnchorStackOne.StationZone:DrawZone(self.coalition,{0,0,1},1,{0,0,1},0.2,5,true)
-    local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+    local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
     if self.AllowMarkers then
       AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
     end
   else
-    local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+    local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
     if self.AllowMarkers then
       AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
     end
@@ -4231,12 +4336,12 @@ function AWACS:_CreateAnchorStack()
     if self.debug then
       --self.AnchorStacks:Flush()
       AnchorStackOne.StationZone:DrawZone(self.coalition,{0,0,1},1,{0,0,1},0.2,5,true)
-      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
       if self.AllowMarkers then
         AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
       end
     else
-      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
       if self.AllowMarkers then
         AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
       end
@@ -4262,12 +4367,12 @@ function AWACS:_CreateAnchorStack()
     --push to AnchorStacks
     if self.debug then
       AnchorStackOne.StationZone:DrawZone(self.coalition,{0,0,1},1,{0,0,1},0.2,5,true)
-      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
       if self.AllowMarkers then
         AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
       end
     else
-      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
       if self.AllowMarkers then
         AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
       end
@@ -4302,11 +4407,29 @@ function AWACS:_GetFreeAnchorStack()
     -- try to create another stack
     local created, number = self:_CreateAnchorStack()
     if created then
-      -- we could create a new one - phew!
-      self:_GetFreeAnchorStack()
+      -- we could create a new one - phew! Hand back the result of the new search.
+      return self:_GetFreeAnchorStack()
     end
   end
   return AnchorStackNo, Free
+end
+
+--- [Internal] AWACS get the anchor stack data of a managed group. Looks up the station by name first, as the pointer
+-- of a stack in the FIFO can change when stacks are deleted or moved.
+-- @param #AWACS self
+-- @param #AWACS.ManagedGroup managedgroup
+-- @return #AWACS.AnchorData Anchor or nil if not found
+function AWACS:_GetAnchorForGroup(managedgroup)
+  self:T(self.lid.."_GetAnchorForGroup")
+  local Anchor = nil -- #AWACS.AnchorData
+  if managedgroup then
+    if managedgroup.AnchorStackName and self.AnchorStacks:HasUniqueID(managedgroup.AnchorStackName) then
+      Anchor = self.AnchorStacks:ReadByID(managedgroup.AnchorStackName)
+    elseif managedgroup.AnchorStackNo then
+      Anchor = self.AnchorStacks:ReadByPointer(managedgroup.AnchorStackNo)
+    end
+  end
+  return Anchor
 end
 
 --- [Internal] AWACS Assign Anchor Position to a Group
@@ -4317,35 +4440,43 @@ end
 -- @return #AWACS self
 function AWACS:_AssignAnchorToID(GID, HasOwnStation, StationName)
   self:T(self.lid.."_AssignAnchorToID")
-  if not HasOwnStation then
+  -- NOTE: The anchor data is changed in place (FIFO data is a table reference). Pulling and re-pushing the stack
+  -- would move it to the end of the FIFO and invalidate the stack pointers stored with other groups.
+  local Anchor = nil -- #AWACS.AnchorData
+  local StackNo = 0
+  local freeangels = nil
+  if HasOwnStation and StationName and self.AnchorStacks:HasUniqueID(StationName) then
+    local ownanchor = self.AnchorStacks:ReadByID(StationName) -- #AWACS.AnchorData
+    if ownanchor.Anchors:IsNotEmpty() then
+      Anchor = ownanchor
+      StackNo = self.AnchorStacks.stackbyid[StationName].pointer
+      -- pull one free angels
+      freeangels = Anchor.Anchors:Pull()
+    else
+      -- station full - the former fallback to angels 25 stacked flights on top of each other and grew the stack on check-out
+      self:T(self.lid .. "Station "..tostring(StationName).." is full for GID ".. GID .. " - using any free stack.")
+    end
+  elseif HasOwnStation then
+    self:E(self.lid .. "Cannot find station "..tostring(StationName).." for GID ".. GID .. " - using any free stack.")
+  end
+  if not Anchor then
     local AnchorStackNo, Free = self:_GetFreeAnchorStack()
     if Free then
-      -- get the Anchor from the stack
-      local Anchor = self.AnchorStacks:PullByPointer(AnchorStackNo) -- #AWACS.AnchorData
+      Anchor = self.AnchorStacks:ReadByPointer(AnchorStackNo)
+      StackNo = AnchorStackNo
       -- pull one free angels
-      local freeangels = Anchor.Anchors:Pull()
-      -- push GID on anchor
-      Anchor.AnchorAssignedID:Push(GID)
-      -- push back to AnchorStacks
-      self.AnchorStacks:Push(Anchor,Anchor.StationName)
-      self:T({Anchor,freeangels})
-      self:__AssignedAnchor(5,GID,Anchor,AnchorStackNo,freeangels)
-    else
-      self:E(self.lid .. "Cannot assign free anchor stack to GID ".. GID .. " Trying again in 10secs.")
-      -- try again ...
-      self:__AssignAnchor(10,GID)
+      freeangels = Anchor and Anchor.Anchors:Pull() or nil
     end
-  else
-    local Anchor = self.AnchorStacks:PullByID(StationName) -- #AWACS.AnchorData
-    -- pull one free angels
-    local freeangels = Anchor.Anchors:Pull() or 25
-    -- push GID on anchor
-    Anchor.AnchorAssignedID:Push(GID)
-    -- push back to AnchorStacks
-    self.AnchorStacks:Push(Anchor,StationName)
+  end
+  if Anchor and freeangels then
+    -- push GID on anchor, use the GID as unique ID so it can be found again when removing it
+    Anchor.AnchorAssignedID:Push(GID,GID)
     self:T({Anchor,freeangels})
-    local StackNo = self.AnchorStacks.stackbyid[StationName].pointer
     self:__AssignedAnchor(5,GID,Anchor,StackNo,freeangels)
+  else
+    self:E(self.lid .. "Cannot assign free anchor stack to GID ".. GID .. " Trying again in 10secs.")
+    -- try again ...
+    self:__AssignAnchor(10,GID,HasOwnStation,StationName)
   end
   return self
 end
@@ -4355,21 +4486,28 @@ end
 -- @param #AWACS.ManagedGroup.GID ID
 -- @param #number AnchorStackNo
 -- @param #number Angels
+-- @param #string StationName (Optional) Name of the station, preferred over the stack number to find the anchor stack.
 -- @return #AWACS self
-function AWACS:_RemoveIDFromAnchor(GID,AnchorStackNo,Angels)
+function AWACS:_RemoveIDFromAnchor(GID,AnchorStackNo,Angels,StationName)
   local gid = GID or 0
   local stack = AnchorStackNo or 0
   local angels = Angels or 0
-  local debugstring = string.format("%s_RemoveIDFromAnchor for GID=%d Stack=%d Angels=%d",self.lid,gid,stack,angels)
+  local debugstring = string.format("%s_RemoveIDFromAnchor for GID=%d Stack=%d Angels=%d Station=%s",self.lid,gid,stack,angels,tostring(StationName))
   self:T(debugstring)
   -- pull correct anchor
-  if stack > 0 and angels > 0 then
-    local AnchorStackNo = AnchorStackNo or 1
-    local Anchor = self.AnchorStacks:ReadByPointer(AnchorStackNo) -- #AWACS.AnchorData
-    -- pull GID from stack
-    local removedID = Anchor.AnchorAssignedID:PullByID(GID)
-    -- push free angels to stack
-    Anchor.Anchors:Push(Angels)
+  if angels > 0 then
+    local Anchor = nil -- #AWACS.AnchorData
+    if StationName and self.AnchorStacks:HasUniqueID(StationName) then
+      Anchor = self.AnchorStacks:ReadByID(StationName)
+    elseif stack > 0 then
+      Anchor = self.AnchorStacks:ReadByPointer(stack)
+    end
+    if Anchor then
+      -- pull GID from stack
+      Anchor.AnchorAssignedID:PullByID(GID)
+      -- push free angels to stack
+      Anchor.Anchors:Push(Angels)
+    end
   end
   return self
 end
@@ -4560,11 +4698,11 @@ function AWACS:_ToStringBRA(FromCoordinate,ToCoordinate,Altitude)
   
   AngleDegText = string.gsub(AngleDegText,"%d","%1 ") -- "0 5 1 "
   AngleDegText = string.gsub(AngleDegText," $","") -- "0 5 1"
-  local AngleDegTextTTS = string.gsub(AngleDegText,"0","zero")
+  local zero = self.gettext:GetEntry("ZERO",self.locale)
+  local AngleDegTextTTS = string.gsub(AngleDegText,"0",zero) -- localized, as in _ToStringBR()
   local Distance = ToCoordinate:Get2DDistance( FromCoordinate ) --meters
   local distancenm = UTILS.Round(UTILS.MetersToNM(Distance),0)
-  
-  local zero = self.gettext:GetEntry("ZERO",self.locale)
+
   local miles = self.gettext:GetEntry("MILES",self.locale)
   local thsd = self.gettext:GetEntry("THOUSAND",self.locale)
   local vlow = self.gettext:GetEntry("VERYLOW",self.locale)
@@ -4630,7 +4768,7 @@ function AWACS:_CreateTaskForGroup(GroupID,Description,ScreenText,Object,TaskSta
    task.Cluster = Cluster
    task.Contact = Contact
    task.IsPlayerTask = managedgroup.IsPlayer
-   task.IsUnassigned = TaskStatus == AWACS.TaskStatus.UNASSIGNED and false or true
+   task.IsUnassigned = (TaskStatus == AWACS.TaskStatus.UNASSIGNED) -- "x and false or true" was always true
   -- task.
    if Object and Object:IsInstanceOf("TARGET") then
     task.Target = Object
@@ -4740,8 +4878,11 @@ function AWACS:_CheckTaskQueue()
     if group.Group and group.Group:IsAlive() then
       local coordinate = group.Group:GetCoordinate()
       if coordinate then
-        local NewCoordinate = COORDINATE:New(0,0,0)
-        group.LastKnownPosition = group.LastKnownPosition:UpdateFromCoordinate(coordinate)
+        if group.LastKnownPosition then
+          group.LastKnownPosition = group.LastKnownPosition:UpdateFromCoordinate(coordinate)
+        else
+          group.LastKnownPosition = coordinate
+        end
         self.ManagedGrps[_id] = group
       end
     end
@@ -4796,19 +4937,17 @@ function AWACS:_CheckTaskQueue()
       ----------------------------------------
       -- INTERCEPT
       ----------------------------------------
-        
+
+      elseif description == AWACS.TaskDescription.INTERCEPT and entry.Status == AWACS.TaskStatus.UNASSIGNED then
+        -- thou shallst not be in this list! Remove and continue with the next task (a "break" here would skip all remaining tasks)
+        self.ManagedTasks:PullByID(entry.TID)
+
       elseif description == AWACS.TaskDescription.INTERCEPT then
         -- DONE
         self:T("Open Tasks INTERCEPT")
         local taskstatus = entry.Status
         local targetstatus = entry.Target:GetState()
-        
-        if taskstatus == AWACS.TaskStatus.UNASSIGNED then
-          -- thou shallst not be in this list!      
-          self.ManagedTasks:PullByID(entry.TID)
-          break
-        end
-        
+
         local managedgroup = self.ManagedGrps[entry.AssignedGroupID] -- #AWACS.ManagedGroup
         
         -- Check ranges for TAC and MELD
@@ -4955,12 +5094,12 @@ function AWACS:_CheckTaskQueue()
           self:T("Open Tasks INTERCEPT REQUESTED for GroupID "..entry.AssignedGroupID)
           local created = entry.RequestedTimestamp or timer.getTime() - 120
           local Tnow = timer.getTime()
-          local Trunning = (Tnow-created) / 60 -- mins
-          local text = string.format("Task TID %s Requested %d minutes ago.",entry.TID,Trunning)
+          local Trunning = Tnow-created -- seconds, ReassignmentPause is in seconds, too
+          local text = string.format("Task TID %s Requested %d seconds ago.",entry.TID,Trunning)
           if Trunning > self.ReassignmentPause then
-            -- reassign if player didn't react within 3 mins
-            entry.Status = AWACS.TaskStatus.UNASSIGNED
-            self.ManagedTasks:PullByID(entry.TID)
+            -- player didn't react within ReassignmentPause (default 3 mins) - mark as FAILED, the FAILED branch
+            -- will release the pilot and the contact on the next run and re-anchor the pilot
+            entry.Status = AWACS.TaskStatus.FAILED
           end
           self:T(text)
         end
@@ -4969,16 +5108,15 @@ function AWACS:_CheckTaskQueue()
       -- VID/POLICE
       ----------------------------------------
         
+      elseif description == AWACS.TaskDescription.VID and not (self.ManagedGrps[entry.AssignedGroupID] and self.ManagedGrps[entry.AssignedGroupID].Group and self.ManagedGrps[entry.AssignedGroupID].Group:IsAlive()) then
+        -- assigned group gone or dead - remove task and continue with the next one (a "return" here would skip all remaining tasks)
+        self.ManagedTasks:PullByID(entry.TID)
+
       elseif description == AWACS.TaskDescription.VID then
        -- TODO - how to do this with AI?
        -- humans only ATM
           local managedgroup = self.ManagedGrps[entry.AssignedGroupID] -- #AWACS.ManagedGroup
-          -- check we're alive
-          if (not managedgroup) or (not managedgroup.Group:IsAlive()) then
-            self.ManagedTasks:PullByID(entry.TID)
-            return self
-          end
-          
+
           -- target dead or out of bounds?
           if entry.Target:IsDead() or entry.Target:IsDestroyed() or entry.Target:CountTargets() == 0 then
             -- success!
@@ -5026,12 +5164,12 @@ function AWACS:_CheckTaskQueue()
             self:T("Open Tasks VID REQUESTED for GroupID "..entry.AssignedGroupID)
             local created = entry.RequestedTimestamp or timer.getTime() - 120
             local Tnow = timer.getTime()
-            local Trunning = (Tnow-created) / 60 -- mins
-            local text = string.format("Task TID %s Requested %d minutes ago.",entry.TID,Trunning)
+            local Trunning = Tnow-created -- seconds, ReassignmentPause is in seconds, too
+            local text = string.format("Task TID %s Requested %d seconds ago.",entry.TID,Trunning)
             if Trunning > self.ReassignmentPause then
-              -- reassign if player didn't react within 3 mins
-              entry.Status = AWACS.TaskStatus.UNASSIGNED
-              self.ManagedTasks:PullByID(entry.TID)
+              -- player didn't react within ReassignmentPause (default 3 mins) - mark as FAILED, the FAILED branch
+              -- will release the pilot and the contact on the next run and re-anchor the pilot
+              entry.Status = AWACS.TaskStatus.FAILED
             end
             self:T(text)
           elseif entry.Status == AWACS.TaskStatus.ASSIGNED then
@@ -5116,7 +5254,7 @@ function AWACS:_CheckTaskQueue()
                   entry.IsPlayerTask = false
                 end
                 self.ManagedGrps[entry.AssignedGroupID] = managedgroup
-                if managedgroup.Group:IsAlive() or managedgroup.FlightGroup:IsAlive() then
+                if managedgroup.Group:IsAlive() or (managedgroup.FlightGroup and managedgroup.FlightGroup:IsAlive()) then
                   self:__ReAnchor(5,managedgroup.GID)
                 end
               end
@@ -5140,7 +5278,7 @@ function AWACS:_CheckTaskQueue()
                 entry.IsPlayerTask = false
               end 
               self.ManagedGrps[entry.AssignedGroupID] = managedgroup
-              if managedgroup.Group:IsAlive() or managedgroup.FlightGroup:IsAlive() then
+              if managedgroup.Group:IsAlive() or (managedgroup.FlightGroup and managedgroup.FlightGroup:IsAlive()) then
                 self:__ReAnchor(5,managedgroup.GID)
               end
             end
@@ -5209,12 +5347,12 @@ function AWACS:AddCAPAirWing(AirWing,Zone)
           --push to AnchorStacks
           if self.debug then
             AnchorStackOne.StationZone:DrawZone(self.coalition,{0,0,1},1,{0,0,1},0.2,5,true)
-            local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+            local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
             if self.AllowMarkers then
               AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
             end
           else
-            local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+            local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
             if self.AllowMarkers then
               AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
             end
@@ -5346,14 +5484,14 @@ function AWACS:_AnnounceContact(Contact,IsNew,Group,IsBogeyDope,Tag,IsPopup,Repo
       TextScreen = TextScreen .. " "..ReportingName.."."
     end
     -- High - > 40k feet
-    local height = Contact.Contact.group:GetHeight()
+    local height = Contact.Contact.group:GetHeight() or 0 -- nil if the group died meanwhile
     local height = UTILS.Round(UTILS.MetersToFeet(height)/1000,0) -- e.g, 25
     if height >= 40 then
       BRAText = BRAText .. high
       TextScreen = TextScreen .. high
     end
     -- Fast (>600kn) or Very fast (>900kn)
-    local speed = Contact.Contact.group:GetVelocityKNOTS()
+    local speed = Contact.Contact.group:GetVelocityKNOTS() or 0
     if speed > 900 then
       BRAText = BRAText .. vfast
       TextScreen = TextScreen .. vfast
@@ -5508,13 +5646,15 @@ function AWACS:_CheckAICAPOnStation()
       -- too many, send one home
       self:T(string.format("*** Onstation %d > MaxAIOnCAP %d",onstation,self.MaxAIonCAP))
       local mission = self.AICAPMissions:Pull() -- Ops.Auftrag#AUFTRAG
-      local Groups = mission:GetOpsGroups()
-      local OpsGroup = self:_GetAliveOpsGroupFromTable(Groups)
-      local GID,checkedin = self:_GetManagedGrpID(OpsGroup)
-      mission:__Cancel(30)
-      self.AIRequested = self.AIRequested - 1
-      if checkedin then
-        self:_CheckOut(OpsGroup,GID)
+      if mission then
+        local Groups = mission:GetOpsGroups()
+        local OpsGroup = self:_GetAliveOpsGroupFromTable(Groups)
+        local GID,checkedin = self:_GetManagedGrpID(OpsGroup)
+        mission:__Cancel(30)
+        self.AIRequested = self.AIRequested - 1
+        if checkedin then
+          self:_CheckOut(OpsGroup,GID)
+        end
       end
     end
     
@@ -5590,7 +5730,7 @@ function AWACS:_CheckAICAPOnStation()
           local OpsGroup = self:_GetAliveOpsGroupFromTable(OpsGroups) -- Ops.OpsGroup#OPSGROUP
           if OpsGroup then
             local OpsName = OpsGroup:GetName() or "Unknown"
-            local found,GID,OpsCallSign = self:_GetGIDFromGroupOrName(OpsGroup)
+            local found,GID,OpsCallSign = self:_GetGIDFromGroupOrName(OpsName) -- an OPSGROUP is no GROUP instance, so use the name
             report:Add(string.format("Mission FG %s",OpsName))
             report:Add(string.format("Callsign %s",OpsCallSign))
             report:Add(string.format("Mission FG State %s",OpsGroup:GetState()))
@@ -5628,11 +5768,13 @@ function AWACS:_SetAIROE(FlightGroup,Group)
   Group:OptionRTBBingoFuel(true)
   Group:OptionKeepWeaponsOnThreat()
   local callname = self.AICAPCAllName or CALLSIGN.Aircraft.Colt
-  self.AICAPCAllNumber = self.AICAPCAllNumber + 1 
-  Group:CommandSetCallsign(callname,math.fmod(self.AICAPCAllNumber,9))
+  self.AICAPCAllNumber = self.AICAPCAllNumber + 1
+  -- cycle flight numbers 1..9 (fmod alone would yield 0 for every 9th flight)
+  local callnumber = math.fmod(self.AICAPCAllNumber-1,9)+1
+  Group:CommandSetCallsign(callname,callnumber)
   -- FG level
   FlightGroup:SetDefaultAlarmstate(AI.Option.Ground.val.ALARM_STATE.GREEN)
-  FlightGroup:SetDefaultCallsign(callname,math.fmod(self.AICAPCAllNumber,9))
+  FlightGroup:SetDefaultCallsign(callname,callnumber)
   if ROE == AWACS.ROE.POLICE or ROE == AWACS.ROE.VID then
     FlightGroup:SetDefaultROE(ENUMS.ROE.WeaponHold)
   elseif ROE == AWACS.ROE.IFF then
@@ -5640,10 +5782,12 @@ function AWACS:_SetAIROE(FlightGroup,Group)
   elseif ROE == AWACS.ROE.BVR then
     FlightGroup:SetDefaultROE(ENUMS.ROE.OpenFire)
   end
-  if ROT == AWACS.ROT.BYPASSESCAPE or ROT == AWACS.ROT.PASSIVE then
-    FlightGroup:SetDefaultROT(ENUMS.ROT.PassiveDefense)
-  elseif ROT == AWACS.ROT.OPENFIRE or ROT == AWACS.ROT.RETURNFIRE then
+  -- Map the AWACS ROT to the DCS reaction on threat. "Return Fire" and "Open Fire" (aggressive) mean pressing the attack,
+  -- i.e. countermeasures only and no evasive maneuvers. Before, Bypass/Escape and the aggressive settings were swapped.
+  if ROT == AWACS.ROT.BYPASSESCAPE then
     FlightGroup:SetDefaultROT(ENUMS.ROT.BypassAndEscape)
+  elseif ROT == AWACS.ROT.PASSIVE or ROT == AWACS.ROT.OPENFIRE or ROT == AWACS.ROT.RETURNFIRE then
+    FlightGroup:SetDefaultROT(ENUMS.ROT.PassiveDefense)
   elseif ROT == AWACS.ROT.EVADE then
     FlightGroup:SetDefaultROT(ENUMS.ROT.EvadeFire)
   end
@@ -5663,15 +5807,18 @@ function AWACS:_TACRangeCall(GID,Contact)
   self:T(self.lid.."_TACRangeCall")
   -- AIC: “Enforcer 11, single group, 30 miles.”
   if not Contact then return self end
-  local pilotcallsign = self:_GetCallSign(nil,GID) 
   local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
+  if not managedgroup then return self end
+  local flightpos = managedgroup.Group:GetCoordinate() or managedgroup.LastKnownPosition
+  if not flightpos then return self end
+  local pilotcallsign = self:_GetCallSign(nil,GID)
   local contact = Contact.Contact -- Ops.Intel#INTEL.Contact
-  local contacttag = Contact.TargetGroupNaming
+  local contacttag = Contact.TargetGroupNaming or "Bogey"
   local name = managedgroup.GroupName
   if contact then --and not Contact.TACCallDone then
     local position = contact.position -- Core.Point#COORDINATE
-    if position then     
-      local distance = position:Get2DDistance(managedgroup.Group:GetCoordinate())
+    if position then
+      local distance = position:Get2DDistance(flightpos)
       distance = UTILS.Round(UTILS.MetersToNM(distance)) -- 30nm - hopefully
       local grptxt = self.gettext:GetEntry("GROUP",self.locale)
       local miles = self.gettext:GetEntry("MILES",self.locale)
@@ -5702,9 +5849,11 @@ function AWACS:_MeldRangeCall(GID,Contact)
   self:T(self.lid.."_MeldRangeCall")
   if not Contact then return self end
   -- AIC: “Heat 11, single group, BRAA 089/28, 32 thousand, hot, hostile, crow.”
-  local pilotcallsign = self:_GetCallSign(nil,GID) 
   local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
-  local flightpos = managedgroup.Group:GetCoordinate()
+  if not managedgroup then return self end
+  local flightpos = managedgroup.Group:GetCoordinate() or managedgroup.LastKnownPosition
+  if not flightpos then return self end
+  local pilotcallsign = self:_GetCallSign(nil,GID)
   local contact = Contact.Contact -- Ops.Intel#INTEL.Contact
   local contacttag = Contact.TargetGroupNaming or "Bogey"
   local name = managedgroup.GroupName
@@ -5744,9 +5893,11 @@ function AWACS:_ThreatRangeCall(GID,Contact)
   self:T(self.lid.."_ThreatRangeCall")
   if not Contact then return self end
   -- AIC: “Enforcer 11 12, east group, THREAT, BRAA 260/15, 29 thousand, hot, hostile, robin.”
-  local pilotcallsign = self:_GetCallSign(nil,GID) 
   local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
+  if not managedgroup then return self end
   local flightpos = managedgroup.Group:GetCoordinate() or managedgroup.LastKnownPosition
+  if not flightpos then return self end
+  local pilotcallsign = self:_GetCallSign(nil,GID)
   local contact = Contact.Contact -- Ops.Intel#INTEL.Contact
   local contacttag = Contact.TargetGroupNaming or "Bogey"
   local name = managedgroup.GroupName
@@ -5834,10 +5985,13 @@ function AWACS:_AssignPilotToTarget(Pilots,Targets)
   for _,_target in pairs(targets) do
       -- Check Distance
     local targetgroupcoord = _target.Contact.position
-    -- get closest pilot from target    
+    -- get closest pilot from target
     for _,_Pilot in pairs(Pilots) do
-      local pilotcoord = _Pilot.Group:GetCoordinate()
-      local targetdist = targetgroupcoord:Get2DDistance(pilotcoord)
+      local pilotcoord = _Pilot.Group:GetCoordinate() or _Pilot.LastKnownPosition
+      local targetdist = UTILS.NMToMeters(self.maxassigndistance+1)
+      if pilotcoord and targetgroupcoord then
+        targetdist = targetgroupcoord:Get2DDistance(pilotcoord)
+      end
       if UTILS.MetersToNM(targetdist) < self.maxassigndistance and targetdist < closest then
         self:T(string.format("%sTarget distance %d! Assignment %s!",self.lid,UTILS.Round(UTILS.MetersToNM(targetdist),0),_Pilot.CallSign))
         inreach = true
@@ -5859,10 +6013,13 @@ function AWACS:_AssignPilotToTarget(Pilots,Targets)
     self.ManagedTasks:PullByID(Pilot.CurrentTask)
     
     Pilot.HasAssignedTask = true
-    local TargetPosition = Target.Target:GetCoordinate()
-    local PlayerPositon = Pilot.LastKnownPosition
-    local TargetAlt = Target.Contact.altitude or Target.Cluster.altitude or Target.Contact.group:GetAltitude()
-    local TargetDirections, TargetDirectionsTTS = self:_ToStringBRA(PlayerPositon,TargetPosition,TargetAlt)
+    local TargetPosition = Target.Target:GetCoordinate() or Target.Contact.position
+    local PlayerPositon = Pilot.LastKnownPosition or Pilot.Group:GetCoordinate()
+    local TargetAlt = Target.Contact.altitude or Target.Cluster.altitude or Target.Contact.group:GetAltitude() or 8000
+    local TargetDirections, TargetDirectionsTTS = "", ""
+    if TargetPosition and PlayerPositon then
+      TargetDirections, TargetDirectionsTTS = self:_ToStringBRA(PlayerPositon,TargetPosition,TargetAlt)
+    end
     local ScreenText = ""
     local TaskType = AWACS.TaskDescription.INTERCEPT
     if self.AwacsROE == AWACS.ROE.POLICE or self.AwacsROE == AWACS.ROE.VID then
@@ -5963,8 +6120,10 @@ function AWACS:_AssignPilotToTarget(Pilots,Targets)
     Angels = Angels * 1000
     local AnchorSpeed = self.CapSpeedBase or 270
     AnchorSpeed = UTILS.KnotsToAltKIAS(AnchorSpeed,Angels)
-    local Anchor = self.AnchorStacks:ReadByPointer(Pilot.AnchorStackNo) -- #AWACS.AnchorData
-    local capauftrag = AUFTRAG:NewCAP(Anchor.StationZone,Angels,AnchorSpeed,Anchor.StationZoneCoordinate,0,15,{})
+    local Anchor = self:_GetAnchorForGroup(Pilot) -- #AWACS.AnchorData
+    local StationZone = Anchor and Anchor.StationZone or self.StationZone
+    local StationCoordinate = Anchor and Anchor.StationZoneCoordinate or self.StationZone:GetCoordinate()
+    local capauftrag = AUFTRAG:NewCAP(StationZone,Angels,AnchorSpeed,StationCoordinate,0,15,{})
     capauftrag:SetMissionRange(self.MaxMissionRange)
     capauftrag:SetTime(nil,((self.CAPTimeOnStation*3600)+(15*60)))
     Pilot.FlightGroup:AddMission(capauftrag) 
@@ -6002,9 +6161,13 @@ function AWACS:_AssignPilotToTarget(Pilots,Targets)
     local altitude = Target.Contact.altitude or Target.Contact.group:GetAltitude()
     local position = Target.Cluster.coordinate or Target.Contact.position
     if not position then
-      self.intel:GetClusterCoordinate(Target.Cluster,true)
+      position = self.intel:GetClusterCoordinate(Target.Cluster,true)
     end
-    local bratext, bratexttts = self:_ToStringBRA(Pilot.Group:GetCoordinate(),position,altitude or 8000)
+    local pilotposition = Pilot.Group:GetCoordinate() or Pilot.LastKnownPosition
+    local bratext, bratexttts = "", ""
+    if position and pilotposition then
+      bratext, bratexttts = self:_ToStringBRA(pilotposition,position,altitude or 8000)
+    end
     
     local aicomm = self.gettext:GetEntry("AICOMMIT",self.locale) 
     local text = string.format(aicomm, self.callsigntxt,Target.TargetGroupNaming,bratexttts,Pilot.CallSign)
@@ -6107,10 +6270,16 @@ function AWACS:onafterStart(From, Event, To)
     self.AwacsInZone = false -- not yet arrived or gone again
     self.AwacsReady = false
   else
+    if not self.GCIGroup then
+      self:E(self.lid.."**** No (valid) GCI group set! Check the group name used in SetAsGCI()!")
+      self:Stop()
+      return self
+    end
+
     self.AwacsInZone = true -- for GCI - arrived
     self.AwacsReady = true
     self:_StartIntel(self.GCIGroup)
-    
+
     if self.GCIGroup:IsGround() then
       self.AwacsFG = ARMYGROUP:New(self.GCIGroup)
       self.AwacsFG:SetDefaultRadio(self.Frequency,self.Modulation)
@@ -6216,7 +6385,7 @@ function AWACS:_CheckAwacsStatus()
   local awacs = nil -- Wrapper.Group#GROUP
   if self.AwacsFG then
     awacs = self.AwacsFG:GetGroup() -- Wrapper.Group#GROUP
-    local unit = awacs:GetUnit(1)
+    local unit = awacs and awacs:IsAlive() and awacs:GetUnit(1) or nil
     if unit then
       self.STN = tostring(unit:GetSTN())
     end
@@ -6389,8 +6558,8 @@ function AWACS:_CheckAwacsStatus()
         report:Add("====================")
         
         local RESMission
-        -- Check for replacement mission - if any
-        if self.ShiftChangeEscortsFlag and self.ShiftChangeEscortsRequested then -- Ops.Auftrag#AUFTRAG
+        -- Check for replacement mission - if any (could be swapped already for this escort number)
+        if self.ShiftChangeEscortsFlag and self.ShiftChangeEscortsRequested and self.EscortMissionReplacement[i] then -- Ops.Auftrag#AUFTRAG
           RESMission = self.EscortMissionReplacement[i]
           local esstatus = RESMission:GetState()
           local RESMissiontime = (timer.getTime() - self.EscortsTimeStamp)
@@ -6415,19 +6584,37 @@ function AWACS:_CheckAwacsStatus()
           end
           
           if RESMission and RESMission:IsExecuting() then
-            -- make the actual change in the queue
-            self.ShiftChangeEscortsFlag = false
-            self.ShiftChangeEscortsRequested = false
+            -- make the actual change in the queue - for this escort number only
             -- cancel old mission
             if ESmission and ESmission:IsNotOver() then
               ESmission:__Cancel(1)
             end
             self.EscortMission[i] = self.EscortMissionReplacement[i]
-              self.EscortMissionReplacement[i] = nil
-            self.EscortsTimeStamp = timer.getTime()
+            self.EscortMissionReplacement[i] = nil
             report:Add("*** Replacement DONE ***")
+          elseif RESMission and RESMission:IsOver() then
+            -- replacement failed or got cancelled, drop it - a new shift change will be triggered once the old mission is over
+            self.EscortMissionReplacement[i] = nil
+            report:Add("*** Replacement FAILED ***")
           end
           report:Add("====================")
+        end
+      end
+
+      -- Shift change is complete when ALL escort replacements have been swapped in. Resetting the flags
+      -- after the first one (as before) left the other escorts un-replaced and triggered another full shift change.
+      if self.ShiftChangeEscortsFlag and self.ShiftChangeEscortsRequested then
+        local pending = false
+        for i=1, self.EscortNumber do
+          if self.EscortMissionReplacement[i] then
+            pending = true
+            break
+          end
+        end
+        if not pending then
+          self.ShiftChangeEscortsFlag = false
+          self.ShiftChangeEscortsRequested = false
+          self.EscortsTimeStamp = timer.getTime()
         end
       end
     end
@@ -6459,7 +6646,10 @@ end
 -- @return #AWACS self
 function AWACS:onafterStatus(From, Event, To)
   self:T({From, Event, To})
-  
+
+  -- end the status loop after Stop()
+  if self:Is("Stopped") then return self end
+
   self:_SetClientMenus()
   
   local monitoringdata = self.MonitoringData -- #AWACS.MonitoringData
@@ -6482,7 +6672,7 @@ function AWACS:onafterStatus(From, Event, To)
       
     -- update coord for SRS
     
-    if self.AwacsSRS then
+    if self.AwacsSRS and self.AwacsFG then
       self.AwacsSRS:SetCoordinate(self.AwacsFG:GetCoordinate())
       if self.TacticalSRS then
         self.TacticalSRS:SetCoordinate(self.AwacsFG:GetCoordinate())
@@ -6557,8 +6747,10 @@ end
 function AWACS:onafterStop(From, Event, To)
   self:T({From, Event, To})
   -- unhandle stuff, exit intel
-  
-  self.intel:Stop()
+
+  if self.intel then
+    self.intel:Stop()
+  end
   
   local AWFiFo = self.CAPAirwings -- Utilities.FiFo#FIFO
   local AWStack = AWFiFo:GetPointerStack()
@@ -6609,10 +6801,11 @@ end
 -- @param #AWACS.ManagedGroup.GID Group ID 
 -- @param #number AnchorStackNo
 -- @param #number Angels
+-- @param #string StationName (Optional) Name of the anchor station
 -- @return #AWACS self
-function AWACS:onafterCheckedOut(From, Event, To, GID, AnchorStackNo, Angels)
+function AWACS:onafterCheckedOut(From, Event, To, GID, AnchorStackNo, Angels, StationName)
   self:T({From, Event, To, "GID = " .. GID})
-  self:_RemoveIDFromAnchor(GID,AnchorStackNo,Angels)
+  self:_RemoveIDFromAnchor(GID,AnchorStackNo,Angels,StationName)
   return self
 end
 
@@ -6634,6 +6827,7 @@ function AWACS:onafterAssignedAnchor(From, Event, To, GID, Anchor, AnchorStackNo
     return self
   end
   managedgroup.AnchorStackNo = AnchorStackNo
+  managedgroup.AnchorStackName = Anchor.StationName -- stack pointers can change, names don't
   managedgroup.AnchorStackAngels = AnchorAngels
   managedgroup.Blocked = false
   local isPlayer = managedgroup.IsPlayer
@@ -6740,8 +6934,8 @@ function AWACS:onafterNewCluster(From,Event,To,Cluster)
   managedcontact.LinkedGroup = 0
   managedcontact.LinkedTask = 0
   managedcontact.Status = AWACS.TaskStatus.IDLE
-  local phoneid = math.fmod(self.Countactcounter,27)
-  if phoneid == 0 then phoneid = 1 end
+  -- cycle Alpha..Zulu (fmod 27 yielded "Alpha" twice in a row on wrap-around)
+  local phoneid = math.fmod(self.Countactcounter-1,26)+1
   managedcontact.TargetGroupNaming = AWACS.Phonetic[phoneid]
   managedcontact.ReportingName = Contact.group:GetNatoReportingName() -- e.g. Foxbat. Bogey if unknown
   managedcontact.TACCallDone = false
@@ -6793,20 +6987,32 @@ end
 -- @return #AWACS self 
 function AWACS:onafterNewContact(From,Event,To,Contact)
   self:T({From, Event, To, Contact})
-  local tdist = self.ThreatDistance -- NM 
-  -- is any plane near-by? 
+  local tdist = self.ThreatDistance -- NM
+  -- _ThreatRangeCall() expects an #AWACS.ManagedContact, not the raw INTEL contact - use the managed one if
+  -- we have it already (CID injected in onafterNewCluster), else wrap the INTEL contact.
+  local managedcontact = nil -- #AWACS.ManagedContact
+  if Contact.CID then
+    managedcontact = self.Contacts:ReadByID(Contact.CID)
+  end
+  if not managedcontact then
+    managedcontact = { Contact = Contact, TargetGroupNaming = Contact.TargetGroupNaming }
+  end
+  -- is any plane near-by?
   for _gid,_mgroup in pairs(self.ManagedGrps) do
     local managedgroup = _mgroup -- #AWACS.ManagedGroup
     local group = managedgroup.Group
-    if group and group:IsAlive() and group:IsAirborne() then
+    -- players only (as in _CheckMerges()), AI flights don't need the radio call
+    if (managedgroup.IsPlayer or self.debug) and group and group:IsAlive() and group:IsAirborne() then
        -- contact distance
-       local cpos = Contact.position or Contact.group:GetCoordinate() -- Core.Point#COORDINATE
+       local cpos = Contact.position or (Contact.group and Contact.group:GetCoordinate()) -- Core.Point#COORDINATE
        local mpos = group:GetCoordinate()
-       local dist = cpos:Get2DDistance(mpos) -- meter
-       dist = UTILS.Round(UTILS.MetersToNM(dist),0)
-       if dist <= tdist then
-        -- threat call
-        self:_ThreatRangeCall(_gid,Contact)
+       if cpos and mpos then
+         local dist = cpos:Get2DDistance(mpos) -- meter
+         dist = UTILS.Round(UTILS.MetersToNM(dist),0)
+         if dist <= tdist then
+          -- threat call
+          self:_ThreatRangeCall(_gid,managedcontact)
+         end
        end
     end
   end
@@ -6848,10 +7054,14 @@ function AWACS:onafterCheckTacticalQueue(From,Event,To)
  self:T({From, Event, To})
  -- do we have messages queued?
  
- if self.clientset:CountAlive() ==  0 then 
+ if self.clientset:CountAlive() ==  0 then
   self:T(self.lid.."No player connected.")
-  self:__CheckTacticalQueue(-5)
-  return self 
+  -- nobody to listen, drop stale entries
+  self.TacticalQueue:Clear()
+  if not self:Is("Stopped") then
+    self:__CheckTacticalQueue(-5)
+  end
+  return self
  end
  
  for _name,_freq in pairs(self.TacticalSubscribers) do
@@ -6920,26 +7130,36 @@ function AWACS:onafterCheckRadioQueue(From,Event,To)
  -- do we have messages queued?
  
  local nextcall = 10
+
+ if self.clientset:CountAlive() ==  0 then
+   -- Nobody to listen. Drop what is queued - it would be stale when the first player joins.
+   -- (Before, one entry was pulled and discarded per call, which let a backlog of old calls build up.)
+   self:T(self.lid.."No player connected.")
+   self.RadioQueue:Clear()
+   self.PrioRadioQueue:Clear()
+   if not self:Is("Stopped") then
+     self:__CheckRadioQueue(-5)
+   end
+   return self
+ end
+
  if (self.RadioQueue:IsNotEmpty() or self.PrioRadioQueue:IsNotEmpty()) then
-  
+
   local RadioEntry = nil
-  
+
   if self.PrioRadioQueue:IsNotEmpty() then
     RadioEntry = self.PrioRadioQueue:Pull() -- #AWACS.RadioEntry
   else
     RadioEntry = self.RadioQueue:Pull() -- #AWACS.RadioEntry
   end
   self:T({RadioEntry})
-  
-  if self.clientset:CountAlive() ==  0 then 
-    self:T(self.lid.."No player connected.")
-    self:__CheckRadioQueue(-5)
-    return self 
-  end
-  
+
   if not RadioEntry.FromAI then
     -- AI AWACS Speaking
-    if self.PathToGoogleKey and self.Backend ~= MSRS.Backend.HOUND then
+    if not self.AwacsSRS then
+      -- no SRS set up (SetSRS() not called) - screen output only
+      self:T(self.lid.."No SRS set up, cannot transmit: "..tostring(RadioEntry.TextTTS))
+    elseif self.PathToGoogleKey and self.Backend ~= MSRS.Backend.HOUND then
       local gtext = RadioEntry.TextTTS
       gtext = string.format("<speak><prosody rate='medium'>%s</prosody></speak>",gtext)
       self.AwacsSRS:PlayTextExt(gtext,nil,self.MultiFrequency,self.MultiModulation,self.Gender,self.Culture,self.Voice,self.Volume,"AWACS")
@@ -7099,7 +7319,11 @@ function AWACS:onafterReAnchor(From, Event, To, GID)
           self.AIRequested = self.AIRequested - 1
         else
           -- re-establish anchor task, get anchor zone data
-          local Anchor = self.AnchorStacks:ReadByPointer(managedgroup.AnchorStackNo) -- #AWACS.AnchorData
+          local Anchor = self:_GetAnchorForGroup(managedgroup) -- #AWACS.AnchorData
+          if not Anchor then
+            self:E(self.lid.."**** ReAnchor - cannot find anchor stack for GID "..GID)
+            return self
+          end
           local StationZone = Anchor.StationZone -- Core.Zone#ZONE
           managedgroup.CurrentTask = self:_CreateTaskForGroup(GID,AWACS.TaskDescription.ANCHOR,"Re-Station AI",StationZone)
           managedgroup.HasAssignedTask = true
@@ -7146,15 +7370,20 @@ function AWACS:onafterReAnchor(From, Event, To, GID)
           
           self:_NewRadioEntry(text,textScreen,0,false,self.debug,true,false,true)
         end
-        self.ManagedGrps[GID] = nil
-      end 
+        -- check out properly, so the anchor angels are freed up again (setting ManagedGrps[GID] = nil leaked them)
+        self:_CheckOut(nil,GID,true)
+      end
     elseif managedgroup.IsPlayer then
       -- TODO
       local PLFG = managedgroup.Group -- Wrapper.Group#GROUP
       if PLFG and PLFG:IsAlive() then
           -- re-establish anchor task
           -- get anchor zone data
-          local Anchor = self.AnchorStacks:ReadByPointer(managedgroup.AnchorStackNo) -- #AWACS.AnchorData
+          local Anchor = self:_GetAnchorForGroup(managedgroup) -- #AWACS.AnchorData
+          if not Anchor then
+            self:E(self.lid.."**** ReAnchor - cannot find anchor stack for GID "..GID)
+            return self
+          end
           local AnchorName = Anchor.StationName or "unknown"
           local AnchorCoordTxt = Anchor.StationZoneCoordinateText or "unknown"
           local Angels = managedgroup.AnchorStackAngels or 25
@@ -7197,10 +7426,12 @@ function AWACS:onafterReAnchor(From, Event, To, GID)
         
           self:_NewRadioEntry(text,textScreen,0,false,self.debug,true,false,true)
         end
-        self.ManagedGrps[GID] = nil
-      end 
+        -- check out properly, so the anchor angels and menus are freed up again
+        self:_CheckOut(nil,GID,true)
+      end
     end
   end
+  return self
 end
 
 end -- end do
