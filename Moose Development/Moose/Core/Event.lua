@@ -1541,154 +1541,153 @@ function EVENT:onEvent( Event )
       local PriorityBegin = PriorityOrder == -1 and 10 or 1
       local PriorityEnd   = PriorityOrder == -1 and 1 or 10
 
+      -- Collect the subscriptions of all priorities before the first handler is called.
+      -- Handlers may subscribe, unsubscribe or change the priority of classes while the event is processed.
+      -- New subscriptions get the next event. Changing a table during a pairs() traversal would skip or repeat classes.
+      local Subscriptions = {}
       for EventPriority = PriorityBegin, PriorityEnd, PriorityOrder do
-
-        if self.Events[Event.id][EventPriority] then
-
-          -- Okay, we got the event from DCS. Now loop the SORTED self.EventSorted[] table for the received Event.id, and for each EventData registered, check if a function needs to be called.
-          -- Copy the subscribed classes first. Handlers may subscribe or unsubscribe classes while the event is processed.
-          -- Changing the table during a pairs() traversal would skip or repeat classes.
-          local EventClasses = self.Events[Event.id][EventPriority]
-          local EventClassList = {}
+        local EventClasses = self.Events[Event.id][EventPriority]
+        if EventClasses then
           for EventClass in pairs( EventClasses ) do
-            EventClassList[#EventClassList + 1] = EventClass
+            Subscriptions[#Subscriptions + 1] = { EventClasses = EventClasses, EventClass = EventClass }
           end
+        end
+      end
 
-          for _, EventClass in ipairs( EventClassList ) do
+      for _, Subscription in ipairs( Subscriptions ) do
 
-            -- Skip classes that were unsubscribed by an earlier handler of this event.
-            local EventData = EventClasses[EventClass]
-            if EventData then
+        -- Skip classes that an earlier handler of this event unsubscribed or moved to another priority.
+        local EventClass = Subscription.EventClass
+        local EventData = Subscription.EventClasses[EventClass]
+        if EventData then
 
-              --if Event.IniObjectCategory ~= Object.Category.STATIC then
-              --  self:E( { "Evaluating: ", EventClass:GetClassNameAndID() } )
-              --end
+          --if Event.IniObjectCategory ~= Object.Category.STATIC then
+          --  self:E( { "Evaluating: ", EventClass:GetClassNameAndID() } )
+          --end
 
-              Event.IniGroup = Event.IniGroup or GROUP:FindByName( Event.IniDCSGroupName )
-              Event.TgtGroup = Event.TgtGroup or GROUP:FindByName( Event.TgtDCSGroupName )
+          Event.IniGroup = Event.IniGroup or GROUP:FindByName( Event.IniDCSGroupName )
+          Event.TgtGroup = Event.TgtGroup or GROUP:FindByName( Event.TgtDCSGroupName )
 
-              -- If the EventData is for a UNIT, the call directly the EventClass EventFunction for that UNIT.
-              if EventData.EventUnit then
+          -- If the EventData is for a UNIT, the call directly the EventClass EventFunction for that UNIT.
+          if EventData.EventUnit then
 
-                -- So now the EventClass must be a UNIT class!!! We check if it is still "Alive".
-                if EventClass:IsAlive() or
-                   Event.id == EVENTS.PlayerEnterUnit or
-                   Event.id == EVENTS.Crash or
-                   Event.id == EVENTS.Dead or
-                   Event.id == EVENTS.RemoveUnit or
-                   Event.id == EVENTS.UnitLost then
+            -- So now the EventClass must be a UNIT class!!! We check if it is still "Alive".
+            if EventClass:IsAlive() or
+               Event.id == EVENTS.PlayerEnterUnit or
+               Event.id == EVENTS.Crash or
+               Event.id == EVENTS.Dead or
+               Event.id == EVENTS.RemoveUnit or
+               Event.id == EVENTS.UnitLost then
 
-                  local UnitName = EventClass:GetName()
+              local UnitName = EventClass:GetName()
 
-                  if ( EventMeta.Side == "I" and UnitName == Event.IniDCSUnitName ) or
-                     ( EventMeta.Side == "T" and UnitName == Event.TgtDCSUnitName ) then
-                   
-                    -- First test if a EventFunction is Set, otherwise search for the default function
-                    if EventData.EventFunction then
- 
-                      local Result, Value = xpcall(
-                        function()
-                          return EventData.EventFunction( EventClass, Event )
-                        end, ErrorHandler )
+              if ( EventMeta.Side == "I" and UnitName == Event.IniDCSUnitName ) or
+                 ( EventMeta.Side == "T" and UnitName == Event.TgtDCSUnitName ) then
 
-                    else
+                -- First test if a EventFunction is Set, otherwise search for the default function
+                if EventData.EventFunction then
 
-                      -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
-                      local EventFunction = EventClass[ EventMeta.Event ]
-                      if EventFunction and type( EventFunction ) == "function" then
+                  local Result, Value = xpcall(
+                    function()
+                      return EventData.EventFunction( EventClass, Event )
+                    end, ErrorHandler )
 
-                        -- Now call the default event function.
-                        local Result, Value = xpcall(
-                          function()
-                            return EventFunction( EventClass, Event )
-                          end, ErrorHandler )
-                      end
-                    
-                    end
-                  end
                 else
-                  -- The EventClass is not alive anymore, we remove it from the EventHandlers...
-                  self:RemoveEvent( EventClass, Event.id )
+
+                  -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
+                  local EventFunction = EventClass[ EventMeta.Event ]
+                  if EventFunction and type( EventFunction ) == "function" then
+
+                    -- Now call the default event function.
+                    local Result, Value = xpcall(
+                      function()
+                        return EventFunction( EventClass, Event )
+                      end, ErrorHandler )
+                  end
+
                 end
+              end
+            else
+              -- The EventClass is not alive anymore, we remove it from the EventHandlers...
+              self:RemoveEvent( EventClass, Event.id )
+            end
 
-              else
+          else
 
-                --- If the EventData is for a GROUP, the call directly the EventClass EventFunction for the UNIT in that GROUP.
-                if EventData.EventGroup then
+            --- If the EventData is for a GROUP, the call directly the EventClass EventFunction for the UNIT in that GROUP.
+            if EventData.EventGroup then
 
-                  -- So now the EventClass must be a GROUP class!!! We check if it is still "Alive".
-                  if EventClass:IsAlive() or
-                     Event.id == EVENTS.PlayerEnterUnit or
-                     Event.id == EVENTS.Crash or
-                     Event.id == EVENTS.Dead or
-                     Event.id == EVENTS.RemoveUnit or
-                     Event.id == EVENTS.UnitLost then
+              -- So now the EventClass must be a GROUP class!!! We check if it is still "Alive".
+              if EventClass:IsAlive() or
+                 Event.id == EVENTS.PlayerEnterUnit or
+                 Event.id == EVENTS.Crash or
+                 Event.id == EVENTS.Dead or
+                 Event.id == EVENTS.RemoveUnit or
+                 Event.id == EVENTS.UnitLost then
 
-                    -- We can get the name of the EventClass, which is now always a GROUP object.
-                    local GroupName = EventClass:GetName()
+                -- We can get the name of the EventClass, which is now always a GROUP object.
+                local GroupName = EventClass:GetName()
 
-                    if ( EventMeta.Side == "I" and GroupName == Event.IniDCSGroupName ) or
-                       ( EventMeta.Side == "T" and GroupName == Event.TgtDCSGroupName ) then
+                if ( EventMeta.Side == "I" and GroupName == Event.IniDCSGroupName ) or
+                   ( EventMeta.Side == "T" and GroupName == Event.TgtDCSGroupName ) then
 
-                      -- First test if a EventFunction is Set, otherwise search for the default function
-                      if EventData.EventFunction then
+                  -- First test if a EventFunction is Set, otherwise search for the default function
+                  if EventData.EventFunction then
 
-                        local Result, Value = xpcall(
-                          function()
-                            return EventData.EventFunction( EventClass, Event, unpack( EventData.Params ) )
-                          end, ErrorHandler )
+                    local Result, Value = xpcall(
+                      function()
+                        return EventData.EventFunction( EventClass, Event, unpack( EventData.Params ) )
+                      end, ErrorHandler )
 
-                      else
-
-                        -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
-                        local EventFunction = EventClass[ EventMeta.Event ]
-                        if EventFunction and type( EventFunction ) == "function" then
-
-                          -- Now call the default event function.
-                          local Result, Value = xpcall(
-                            function()
-                              return EventFunction( EventClass, Event, unpack( EventData.Params ) )
-                            end, ErrorHandler )
-                        end
-                      end
-                    end
                   else
-                    -- The EventClass is not alive anymore, we remove it from the EventHandlers...
-                    --self:RemoveEvent( EventClass, Event.id )
-                  end
-                else
-              
-                  -- If the EventData is not bound to a specific unit, then call the EventClass EventFunction.
-                  -- Note that here the EventFunction will need to implement and determine the logic for the relevant source- or target unit, or weapon.
-                  if not EventData.EventUnit then
 
-                    -- First test if a EventFunction is Set, otherwise search for the default function
-                    if EventData.EventFunction then
+                    -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
+                    local EventFunction = EventClass[ EventMeta.Event ]
+                    if EventFunction and type( EventFunction ) == "function" then
 
-                      -- There is an EventFunction defined, so call the EventFunction.
+                      -- Now call the default event function.
                       local Result, Value = xpcall(
                         function()
-                          return EventData.EventFunction( EventClass, Event )
+                          return EventFunction( EventClass, Event, unpack( EventData.Params ) )
                         end, ErrorHandler )
-                    else
-
-                      -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
-                      local EventFunction = EventClass[ EventMeta.Event ]
-                      if EventFunction and type( EventFunction ) == "function" then
-
-                        -- Now call the default event function.
-                        local Result, Value = xpcall(
-                          function()
-                            local Result, Value = EventFunction( EventClass, Event )
-                            return Result, Value
-                          end, ErrorHandler )
-                        
-                      end
-                    
                     end
-
                   end
                 end
+              else
+                -- The EventClass is not alive anymore, we remove it from the EventHandlers...
+                --self:RemoveEvent( EventClass, Event.id )
+              end
+            else
+
+              -- If the EventData is not bound to a specific unit, then call the EventClass EventFunction.
+              -- Note that here the EventFunction will need to implement and determine the logic for the relevant source- or target unit, or weapon.
+              if not EventData.EventUnit then
+
+                -- First test if a EventFunction is Set, otherwise search for the default function
+                if EventData.EventFunction then
+
+                  -- There is an EventFunction defined, so call the EventFunction.
+                  local Result, Value = xpcall(
+                    function()
+                      return EventData.EventFunction( EventClass, Event )
+                    end, ErrorHandler )
+                else
+
+                  -- There is no EventFunction defined, so try to find if a default OnEvent function is defined on the object.
+                  local EventFunction = EventClass[ EventMeta.Event ]
+                  if EventFunction and type( EventFunction ) == "function" then
+
+                    -- Now call the default event function.
+                    local Result, Value = xpcall(
+                      function()
+                        local Result, Value = EventFunction( EventClass, Event )
+                        return Result, Value
+                      end, ErrorHandler )
+
+                  end
+
+                end
+
               end
             end
           end
