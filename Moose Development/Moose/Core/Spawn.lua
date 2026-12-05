@@ -2550,8 +2550,7 @@ function SPAWN:SpawnAtAirbase( SpawnAirbase, Takeoff, TakeoffAltitude, TerminalT
       SpawnTemplate.x = PointVec3.x
       SpawnTemplate.y = PointVec3.z
 
-      -- SpawnWithIndex sets the group uncontrolled if InitUnControlled() is set and the takeoff type allows it.
-      SpawnTemplate.uncontrolled = false
+      -- SpawnWithIndex applies InitUnControlled() or the template value, if the takeoff type allows it.
 
       -- Spawn group.
       local GroupSpawned = self:SpawnWithIndex( self.SpawnIndex )
@@ -2984,12 +2983,13 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
     SpawnTemplate.x = PointVec3.x
     SpawnTemplate.y = PointVec3.z
 
-    -- Parked aircraft are always uncontrolled, independent of InitUnControlled().
+    -- Parked aircraft are always uncontrolled, independent of InitUnControlled(). This applies only to this parking spawn.
     SpawnTemplate.uncontrolled = true
-    self.SpawnGroups[SpawnIndex].ParkedUnControlled = true
 
     -- Spawn group.
+    self.SpawnParking = true
     local GroupSpawned = self:SpawnWithIndex( SpawnIndex, true )
+    self.SpawnParking = nil
 
     -- When spawned in the air, we need to generate a Takeoff Event.
     if GroupSpawned and Takeoff == GROUP.Takeoff.Air then
@@ -3330,7 +3330,7 @@ end
 -- You can use UnControlled mode to simulate planes startup and ready for take-off but aren't moving (yet).
 -- ReSpawn the plane in Controlled mode, and the plane will move...
 -- @param #SPAWN self
--- @param #boolean UnControlled true if UnControlled, false if Controlled. If nil, the setting of the template is used.
+-- @param #boolean UnControlled true if UnControlled, false if Controlled. If nil, the setting of the template is used again.
 -- @return #SPAWN self
 function SPAWN:InitUnControlled( UnControlled )
   self:F2( { self.SpawnTemplatePrefix, UnControlled } )
@@ -3562,6 +3562,8 @@ function SPAWN:_InitializeSpawnGroups( SpawnIndex )
 
     self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix = self.SpawnTemplatePrefix
     self.SpawnGroups[SpawnIndex].SpawnTemplate = self:_Prepare( self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix, SpawnIndex )
+    -- Uncontrolled value of the template, used if InitUnControlled() is not set.
+    self.SpawnGroups[SpawnIndex].TemplateUnControlled = self.SpawnGroups[SpawnIndex].SpawnTemplate.uncontrolled
   end
 
   -- Randomizes the template and the route of the group.
@@ -3940,13 +3942,18 @@ end
 function SPAWN:_RandomizeTemplate( SpawnIndex )
   --self:F( { self.SpawnTemplatePrefix, SpawnIndex, self.SpawnRandomizeTemplate } )
 
-  if self.SpawnRandomizeTemplate then
+  -- A group of InitArray() already exists in DCS with its template and is only activated later. Its template is kept.
+  local SpawnGroup = self.SpawnGroups[SpawnIndex]
+  local IsArrayGroup = SpawnGroup.Group ~= nil and not SpawnGroup.Spawned
+
+  if self.SpawnRandomizeTemplate and not IsArrayGroup then
     -- The template prepared before is replaced. Release its STNs and SADL TNs if it was not spawned.
-    if not self.SpawnGroups[SpawnIndex].Spawned then
+    if not SpawnGroup.Spawned then
       self:_ReleaseTemplateNumbers( self.SpawnGroups[SpawnIndex].SpawnTemplate )
     end
     self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix = self.SpawnTemplatePrefixTable[math.random( 1, #self.SpawnTemplatePrefixTable )]
     self.SpawnGroups[SpawnIndex].SpawnTemplate = self:_Prepare( self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix, SpawnIndex )
+    self.SpawnGroups[SpawnIndex].TemplateUnControlled = self.SpawnGroups[SpawnIndex].SpawnTemplate.uncontrolled
     self.SpawnGroups[SpawnIndex].SpawnTemplate.route = UTILS.DeepCopy( self.SpawnTemplate.route )
     self.SpawnGroups[SpawnIndex].SpawnTemplate.x = self.SpawnTemplate.x
     self.SpawnGroups[SpawnIndex].SpawnTemplate.y = self.SpawnTemplate.y
@@ -4206,20 +4213,27 @@ function SPAWN:_ReleaseTemplateNumbers( SpawnTemplate )
 end
 
 --- Applies the setting of @{#SPAWN.InitUnControlled}() to a group template.
+-- Without InitUnControlled() or with nil, the uncontrolled value of the prepared template is used again, also for a respawn.
 -- DCS supports uncontrolled aircraft only if the first waypoint is a takeoff from the parking (ramp) or from the ground.
--- For other groups and waypoint types, the group is set controlled and a warning is logged.
--- Without InitUnControlled() and for aircraft parked by @{#SPAWN.ParkAircraft}(), the template is not changed.
+-- For other groups and waypoint types, the group is set controlled. A warning is logged if InitUnControlled(true) is set.
+-- During @{#SPAWN.ParkAircraft}(), the template is not changed, parked aircraft are always uncontrolled.
 -- @param #SPAWN self
 -- @param #table SpawnTemplate The group template.
 function SPAWN:_ApplyUnControlled( SpawnTemplate )
 
-  local SpawnGroup = self.SpawnGroups[self.SpawnIndex]
-  if self.SpawnUnControlled == nil or ( SpawnGroup and SpawnGroup.ParkedUnControlled ) then
+  if self.SpawnParking then
     return
   end
 
-  if self.SpawnUnControlled == false then
-    SpawnTemplate.uncontrolled = false
+  -- Requested value: InitUnControlled() or the value of the prepared template.
+  local UnControlled = self.SpawnUnControlled
+  if UnControlled == nil then
+    local SpawnGroup = self.SpawnGroups[self.SpawnIndex]
+    UnControlled = SpawnGroup and SpawnGroup.TemplateUnControlled
+  end
+
+  if not UnControlled then
+    SpawnTemplate.uncontrolled = UnControlled
     return
   end
 
@@ -4231,7 +4245,9 @@ function SPAWN:_ApplyUnControlled( SpawnTemplate )
     SpawnTemplate.uncontrolled = true
   else
     SpawnTemplate.uncontrolled = false
-    self:E( string.format( "WARNING: Group %s cannot spawn uncontrolled. This needs an aircraft with first waypoint TakeOffParking or TakeOffGround, not %s.", tostring( SpawnTemplate.name ), tostring( PointType ) ) )
+    if self.SpawnUnControlled then
+      self:E( string.format( "WARNING: Group %s cannot spawn uncontrolled. This needs an aircraft with first waypoint TakeOffParking or TakeOffGround, not %s.", tostring( SpawnTemplate.name ), tostring( PointType ) ) )
+    end
   end
 end
 
