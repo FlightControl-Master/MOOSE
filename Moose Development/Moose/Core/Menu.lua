@@ -119,10 +119,13 @@ function MENU_INDEX:PrepareGroup( Group )
     GroupIndex.Menus = GroupIndex.Menus or {}
 
     local GroupID = Group:IsAlive() ~= nil and Group:GetID() or nil
-    if GroupID and GroupIndex.GroupID and GroupID ~= GroupIndex.GroupID then
-      self:_MoveGroupMenus( GroupIndex, GroupID )
+    if GroupID and GroupID ~= GroupIndex.GroupID then
+      local OldGroupID = GroupIndex.GroupID
+      GroupIndex.GroupID = GroupID
+      if OldGroupID then
+        self:_MoveGroupMenus( GroupIndex, GroupID )
+      end
     end
-    GroupIndex.GroupID = GroupID or GroupIndex.GroupID
   end
 end
 
@@ -144,10 +147,9 @@ function MENU_INDEX:_MoveGroupMenus( GroupIndex, GroupID )
   end
 
   -- Add the menus again for the new group ID. The top level menus refresh their sub menus.
-  -- Delayed menus that were not set yet stay unset.
+  -- Delayed menus that were not set yet stay unset, see MENU_GROUP_DELAYED:Refresh.
   for Path, Menu in pairs( GroupIndex.Menus ) do
-    local Delayed = Menu:IsInstanceOf( "MENU_GROUP_DELAYED" ) or Menu:IsInstanceOf( "MENU_GROUP_COMMAND_DELAYED" )
-    if not Menu.ParentMenu and ( Menu.MenuSet or not Delayed ) then
+    if not Menu.ParentMenu then
       Menu:Refresh()
     end
   end
@@ -217,6 +219,8 @@ function MENU_INDEX:Refresh( Group )
       end
     end
   end
+
+  self:PrepareGroup( Group )
 
   RefreshTopMenus( self.MenuMission.Menus )
   RefreshTopMenus( self.Coalition[coalition.side.BLUE].Menus )
@@ -953,6 +957,9 @@ do
   -- @param #MENU_GROUP self
   -- @return #MENU_GROUP
   function MENU_GROUP:Refresh()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
@@ -971,6 +978,9 @@ do
   -- @param #MENU_GROUP self
   -- @return #MENU_GROUP
   function MENU_GROUP:RefreshAndOrderByTag()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
 
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
@@ -1100,6 +1110,9 @@ do
   -- @param #MENU_GROUP_COMMAND self
   -- @return #MENU_GROUP_COMMAND
   function MENU_GROUP_COMMAND:Refresh()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
@@ -1195,6 +1208,9 @@ do
   --- Creates the delayed radio item for the group and its sub menus, if not done yet.
   -- @param #MENU_GROUP_DELAYED self
   function MENU_GROUP_DELAYED:Set()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
     if not self.GroupID then return end
     do
       if not self.MenuSet then
@@ -1208,14 +1224,21 @@ do
     end
   end
 
-  --- Refreshes a new radio item for a group and submenus
+  --- Refreshes the radio item for a group and its sub menus. Items that were not set yet with @{#MENU_GROUP_DELAYED.Set} stay unset.
   -- @param #MENU_GROUP_DELAYED self
   -- @return #MENU_GROUP_DELAYED
   function MENU_GROUP_DELAYED:Refresh()
+    -- A delayed item that was not set yet stays unset.
+    if not self.MenuSet then
+      return self
+    end
+
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
-      self.MenuSet = true
 
       for MenuText, Menu in pairs( self.Menus or {} ) do
         Menu:Refresh()
@@ -1329,6 +1352,9 @@ do
   --- Creates the delayed radio command item for the group, if not done yet.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
   function MENU_GROUP_COMMAND_DELAYED:Set()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
     do
       if not self.MenuSet then
         self.MenuPath = missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
@@ -1337,14 +1363,21 @@ do
     end
   end
 
-  --- Refreshes a radio item for a group
+  --- Refreshes the radio command item for a group. An item that was not set yet with @{#MENU_GROUP_COMMAND_DELAYED.Set} stays unset.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
   -- @return #MENU_GROUP_COMMAND_DELAYED
   function MENU_GROUP_COMMAND_DELAYED:Refresh()
+    -- A delayed item that was not set yet stays unset.
+    if not self.MenuSet then
+      return self
+    end
+
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       self.MenuPath = missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
-      self.MenuSet = true
     end
 
     return self
