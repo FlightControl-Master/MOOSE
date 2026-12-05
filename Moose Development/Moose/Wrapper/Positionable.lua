@@ -1677,14 +1677,19 @@ end
 -- @param #POSITIONABLE Target The target to lase.
 -- @param #number LaserCode (Optional) Laser code. Default is a random number in [1000, 9999].
 -- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
--- @return Core.Spot#SPOT The new spot. It is not lasing if this POSITIONABLE or the target is not alive.
+-- @return Core.Spot#SPOT The new spot. It is not lasing if this POSITIONABLE or the target is not alive. Nil if the running spot could not be switched off.
 function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
   self:F2()
 
   LaserCode = LaserCode or math.random( 1000, 9999 )
 
   -- Switch off a running spot, which would otherwise keep lasing without being reachable.
+  -- If a mission callback rejects this, keep the running spot and do not start a second one.
   self:LaseOff()
+  if self.Spot then
+    self:E( { "Cannot start lasing, the running spot was not switched off", Positionable = self:GetName() } )
+    return nil
+  end
 
   self:F( "building spot" )
   self.Spot = SPOT:New( self ) -- Core.Spot#SPOT
@@ -1700,14 +1705,19 @@ end
 -- @param Core.Point#COORDINATE Coordinate The coordinate where the lase is pointing at.
 -- @param #number LaserCode (Optional) Laser code. Default is a random number in [1000, 9999].
 -- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
--- @return Core.Spot#SPOT The new spot. It is not lasing if this POSITIONABLE is not alive.
+-- @return Core.Spot#SPOT The new spot. It is not lasing if this POSITIONABLE is not alive. Nil if the running spot could not be switched off.
 function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
   self:F2()
 
   LaserCode = LaserCode or math.random( 1000, 9999 )
 
   -- Switch off a running spot, which would otherwise keep lasing without being reachable.
+  -- If a mission callback rejects this, keep the running spot and do not start a second one.
   self:LaseOff()
+  if self.Spot then
+    self:E( { "Cannot start lasing, the running spot was not switched off", Positionable = self:GetName() } )
+    return nil
+  end
 
   self.Spot = SPOT:New( self ) -- Core.Spot#SPOT
   self.Spot:LaseOnCoordinate( Coordinate, LaserCode, Duration )
@@ -1717,6 +1727,7 @@ function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
 end
 
 --- Stop Lasing a POSITIONABLE.
+-- The spot is kept if it is still on afterwards, e.g. because a mission callback rejected the LaseOff event.
 -- @param #POSITIONABLE self
 -- @return #POSITIONABLE
 function POSITIONABLE:LaseOff()
@@ -1724,7 +1735,9 @@ function POSITIONABLE:LaseOff()
 
   if self.Spot then
     self.Spot:LaseOff()
-    self.Spot = nil
+    if self.Spot:Is( "Off" ) then
+      self.Spot = nil
+    end
   end
 
   return self

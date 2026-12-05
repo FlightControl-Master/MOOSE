@@ -217,7 +217,8 @@ do
   
     self:SetEventPriority( 5 )
     
-    self.Lasing = false
+    -- Lasing state. Not named "Lasing", which is the trigger of the Lasing event.
+    self.LasingActive = false
   
     return self
   end
@@ -262,8 +263,12 @@ do
     self.TargetName = Target:GetName()
     self.TargetCoord = nil
 
+    -- Resolve the target position again, a mission callback (OnBeforeLaseOn) may have removed the target after onbeforeLaseOn.
+    local TargetCoordinate = Target:IsAlive() and Target:GetPointVec3()
+    local TargetVec3 = TargetCoordinate and TargetCoordinate:AddY( 1 ):GetVec3()
+
     local RelativePosition = self.relstartpos or { x = 0, y = 2, z = 0 }
-    self:_StartLasing( Target:GetPointVec3():AddY( 1 ):GetVec3(), RelativePosition, LaserCode, Duration )
+    self:_StartLasing( TargetVec3, RelativePosition, LaserCode, Duration )
 
     return self
   end
@@ -315,8 +320,9 @@ do
   end
 
   --- Create the IR and laser spots and start the updates of their position.
+  -- If the lasing unit or the target point is not available anymore, lasing is switched off again.
   -- @param #SPOT self
-  -- @param DCS#Vec3 Vec3 Point the spots are pointing at.
+  -- @param DCS#Vec3 Vec3 Point the spots are pointing at, or nil if the target is not available anymore.
   -- @param DCS#Vec3 RelativePosition Start position of the spots relative to the lasing unit.
   -- @param #number LaserCode Laser code.
   -- @param #number Duration (Optional) Duration of lasing in seconds.
@@ -326,13 +332,22 @@ do
       self:LaseOff()
     end
 
-    self.LaserCode = LaserCode
-    self.Lasing = true
+    -- Resolve the lasing unit again, a mission callback may have removed it after the onbefore check.
+    local RecceDcsUnit = self:_IsRecceAlive() and self.Recce:GetDCSObject()
 
-    local RecceDcsUnit = self.Recce:GetDCSObject()
+    if not ( RecceDcsUnit and Vec3 ) then
+      self:E( { "Cannot lase, lasing unit or target not available anymore", Recce = self.RecceName, Target = self.TargetName } )
+      self:LaseOff()
+      return
+    end
+
+    self.LaserCode = LaserCode
 
     self.SpotIR = Spot.createInfraRed( RecceDcsUnit, RelativePosition, Vec3 )
     self.SpotLaser = Spot.createLaser( RecceDcsUnit, RelativePosition, Vec3, LaserCode )
+
+    -- Lasing is active only once both spots exist.
+    self.LasingActive = true
 
     if Duration then
       self.ScheduleID = self.LaseScheduler:Schedule( self, StopLase, {self}, Duration )
@@ -341,9 +356,25 @@ do
     -- Switch off when the target or the lasing unit dies.
     self:HandleEvent( EVENTS.Dead )
 
-    -- Each start gets its own update loop ID. Updates of an earlier loop that are still scheduled are ignored.
-    self.LasingID = ( self.LasingID or 0 ) + 1
-    self:__Lasing( 1, self.LasingID )
+    self:_ScheduleLasing( 1 )
+  end
+
+  --- Schedule the next position update (Lasing event). Replaces an update that is still scheduled, so that only one update loop runs.
+  -- @param #SPOT self
+  -- @param #number Delay Delay in seconds.
+  function SPOT:_ScheduleLasing( Delay )
+
+    local function Update( self )
+      -- This update is running now, so there is no pending one to remove anymore.
+      self.LasingScheduleID = nil
+      self:Lasing()
+    end
+
+    if self.LasingScheduleID then
+      self.LaseScheduler:Remove( self.LasingScheduleID )
+    end
+
+    self.LasingScheduleID = self.LaseScheduler:Schedule( self, Update, {}, Delay )
   end
 
   --- Check if the lasing unit is alive.
@@ -381,11 +412,10 @@ do
   -- @param #string From From state.
   -- @param #string Event Event.
   -- @param #string To To state.
-  -- @param #number LasingID ID of the update loop. Updates of an earlier loop are ignored.
-  function SPOT:onafterLasing( From, Event, To, LasingID )
+  function SPOT:onafterLasing( From, Event, To )
     self:T({From, Event, To})
 
-    if not self.Lasing or LasingID ~= self.LasingID then
+    if not self.LasingActive then
       return self
     end
 
@@ -424,7 +454,7 @@ do
 
     end
 
-    self:__Lasing( 0.2, LasingID )
+    self:_ScheduleLasing( 0.2 )
 
     return self
   end
@@ -440,7 +470,7 @@ do
 
     self:T2( {"Stopped lasing for ", self.TargetName or "coord", SpotIR = self.SpotIR, SpotLaser = self.SpotLaser } )
 
-    self.Lasing = false
+    self.LasingActive = false
 
     if self.SpotIR then
       self.SpotIR:destroy()
@@ -458,6 +488,14 @@ do
     end
     self.ScheduleID = nil
 
+    -- Remove the pending position update and the Dead subscription of this run.
+    if self.LasingScheduleID then
+      self.LaseScheduler:Remove(self.LasingScheduleID)
+    end
+    self.LasingScheduleID = nil
+
+    self:UnHandleEvent( EVENTS.Dead )
+
     self.Target = nil
     self.TargetName = nil
     self.TargetCoord = nil
@@ -469,7 +507,7 @@ do
   -- @param #SPOT self
   -- @return #boolean true if it is lasing
   function SPOT:IsLasing()
-    return self.Lasing
+    return self.LasingActive
   end
   
   --- Set laser start position relative to the lasing unit.
