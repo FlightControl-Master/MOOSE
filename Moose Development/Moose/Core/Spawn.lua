@@ -4012,19 +4012,28 @@ function SPAWN:_RandomizeZones( SpawnIndex,  RandomizePositionInZone)
       RandomizePositionInZone = self.SpawnRandomizePositionInZone
     end
 
-    -- Choose one of the zones that currently exist, e.g. a ZONE_UNIT needs an alive unit.
-    local SpawnZones = {}
+    -- Choose a zone weighted by its zone probability (see ZONE_BASE.SetZoneProbability).
+    local TotalProbability = 0
     for _, Zone in ipairs( self.SpawnZoneTable ) do
-      local ExistingZone = Zone:GetZoneMaybe()
-      if ExistingZone then
-        SpawnZones[#SpawnZones + 1] = ExistingZone
-      end
+      TotalProbability = TotalProbability + math.max( Zone:GetZoneProbability() or 0, 0 )
     end
-    if #SpawnZones == 0 then
-      self:E( string.format( "WARNING: No zone of %s exists to randomize the spawn position of index %s!", tostring( self.SpawnTemplatePrefix ), tostring( SpawnIndex ) ) )
+    if TotalProbability <= 0 then
+      self:E( string.format( "WARNING: No zone of %s has a zone probability above 0 to randomize the spawn position of index %s!", tostring( self.SpawnTemplatePrefix ), tostring( SpawnIndex ) ) )
       return self
     end
-    local SpawnZone = SpawnZones[math.random( #SpawnZones )] -- Core.Zone#ZONE_BASE
+
+    local SpawnZone = nil -- Core.Zone#ZONE_BASE
+    local Random = math.random() * TotalProbability
+    for _, Zone in ipairs( self.SpawnZoneTable ) do
+      local ZoneProbability = math.max( Zone:GetZoneProbability() or 0, 0 )
+      if ZoneProbability > 0 then
+        SpawnZone = Zone
+        Random = Random - ZoneProbability
+        if Random < 0 then
+          break
+        end
+      end
+    end
 
     --self:T2( "Preparing Spawn in Zone", SpawnZone:GetName() )
 
