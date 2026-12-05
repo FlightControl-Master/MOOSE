@@ -52,88 +52,57 @@
 -- @field #string SpawnTemplatePrefix
 -- @field #string SpawnAliasPrefix
 -- @field #number AliveUnits
--- @field #number MaxAliveUnits
+-- @field #number SpawnMaxUnitsAlive
 -- @field #number SpawnIndex
--- @field #number MaxAliveGroups
+-- @field #number SpawnMaxGroups
 -- @field #SPAWN.SpawnZoneTable SpawnZoneTable
 -- @extends Core.Base#BASE
 
---- Allows to spawn dynamically new @{Wrapper.Group}s.
+--- Spawns new @{Wrapper.Group}s dynamically.
 --
--- Each SPAWN object needs to be have related **template groups** setup in the Mission Editor (ME),
--- which is a normal group with the **Late Activation** flag set.
--- This template group will never be activated in your mission.
--- SPAWN uses that **template group** to reference to all the characteristics
--- (air, ground, livery, unit composition, formation, skill level etc) of each new group to be spawned.
---
--- Therefore, when creating a SPAWN object, the @{#SPAWN.New} and @{#SPAWN.NewWithAlias} require
--- **the name of the template group** to be given as a string to those constructor methods.
+-- SPAWN uses a group template for properties such as the unit composition, route, formation, livery and skill.
+-- @{#SPAWN.New}() and @{#SPAWN.NewWithAlias}() take the name of a group defined in the Mission Editor.
+-- Enable **Late Activation** on that group and leave it inactive if it serves only as a template.
+-- @{#SPAWN.NewFromTemplate}() takes a group template table supplied by the script.
 --
 -- Initialization settings can be applied on the SPAWN object,
 -- which modify the behavior or the way groups are spawned.
 -- These initialization methods have the prefix **Init**.
 -- There are also spawn methods with the prefix **Spawn** and will spawn new groups in various ways.
 --
--- ### IMPORTANT! The methods with prefix **Init** must be used before any methods with prefix **Spawn** method are used, or unexpected results may appear!!!
+-- Configure the SPAWN object before spawning. A positive group limit in @{#SPAWN.InitLimit}() prepares templates in advance.
+-- Set @{#SPAWN.InitKeepUnitNames}(), @{#SPAWN.InitCallSignRed}(), @{#SPAWN.InitRandomizeCallsign}(),
+-- the speed settings such as @{#SPAWN.InitSpeedMps}(), @{#SPAWN.InitSTN}() and @{#SPAWN.InitSADL}() before preparing these templates.
+-- @{#SPAWN.InitCallSign}(), @{#SPAWN.InitGrouping}() and @{#SPAWN.InitLateActivated}() can also update prepared templates
+-- before those groups are created in DCS.
 --
 -- Because SPAWN can spawn multiple groups of a template group,
 -- SPAWN has an **internal index** that keeps track
 -- which was the latest group that was spawned.
 --
--- **Limits** can be set on how many groups can be spawn in each SPAWN object,
--- using the method @{#SPAWN.InitLimit}. SPAWN has 2 kind of limits:
+-- @{#SPAWN.InitLimit}() sets two independent limits for each SPAWN object.
 --
---   * The maximum amount of @{Wrapper.Unit}s that can be **alive** at the same time...
---   * The maximum amount of @{Wrapper.Group}s that can be **spawned**... This is more of a **resource**-type of limit.
+--   * The maximum number of @{Wrapper.Unit}s alive at the same time. The check counts the units in the prepared template
+--     after @{#SPAWN.InitGrouping}() and @{#SPAWN.InitRandomizeTemplate}() have been applied.
+--   * The maximum number of new group indices. A respawn can reuse an existing index, subject to the live-unit limit.
 --
--- When new groups get spawned using the **Spawn** methods,
--- it will be evaluated whether any limits have been reached.
--- When no spawn limit is reached, a new group will be created by the spawning methods,
--- and the internal index will be increased with 1.
+-- For example, `InitLimit(100, 0)` allows up to 100 live units and unlimited new group indices.
+-- If 82 units are alive, another group of 10 units can spawn. A group of 20 units has to wait until enough units are gone.
 --
--- These limits ensure that your mission does not accidentally get flooded with spawned groups.
--- Additionally, it also guarantees that independent of the group composition,
--- at any time, the most optimal amount of groups are alive in your mission.
--- For example, if your template group has a group composition of 10 units, and you specify a limit of 100 units alive at the same time,
--- with unlimited resources = :InitLimit( 100, 0 ) and 10 groups are alive, but two groups have only one unit alive in the group,
--- then a sequent Spawn(Scheduled) will allow a new group to be spawned!!!
+-- By default, SPAWN uses the template group name or the alias as the prefix for generated names.
 --
--- ### IMPORTANT!! If a limit has been reached, it is possible that a **Spawn** method returns **nil**, meaning, no @{Wrapper.Group} had been spawned!!!
+--   * A group name such as `GroupName#001` ends with its spawn index, padded to at least three digits.
+--   * A unit name such as `GroupName#001-01` also includes its index within the group, padded to at least two digits.
+--   * With @{#SPAWN.InitKeepUnitNames}(), unit names use the template unit's base name, for example `UnitName#001-01`.
 --
--- Spawned groups get **the same name** as the name of the template group.
--- Spawned units in those groups keep _by default_ **the same name** as the name of the template group.
--- However, because multiple groups and units are created from the template group,
--- a suffix is added to each spawned group and unit.
---
--- Newly spawned groups will get the following naming structure at run-time:
---
---   1. Spawned groups will have the name _GroupName_#_nnn_, where _GroupName_ is the name of the **template group**,
---   and _nnn_ is a **counter from 0 to 999**.
---   2. Spawned units will have the name _GroupName_#_nnn_-_uu_,
---   where _uu_ is a **counter from 0 to 99** for each new spawned unit belonging to the group.
---
--- That being said, there is a way to keep the same unit names!
--- The method @{#SPAWN.InitKeepUnitNames}() will keep the same unit names as defined within the template group, thus:
---
---   3. Spawned units will have the name _UnitName_#_nnn_-_uu_,
---   where _UnitName_ is the **unit name as defined in the template group*,
---   and _uu_ is a **counter from 0 to 99** for each new spawned unit belonging to the group.
---
--- Some **additional notes that need to be considered!!**:
---
---   * templates are actually groups defined within the mission editor, with the flag "Late Activation" set.
---   As such, these groups are never used within the mission, but are used by the @{#SPAWN} module.
---   * It is important to defined BEFORE you spawn new groups, 
---   a proper initialization of the SPAWN instance is done with the options you want to use.
---   * When designing a mission, NEVER name groups using a "#" within the name of the group Spawn template(s),
---   or the SPAWN module logic won't work anymore.
+-- Keep `#` out of template group names because SPAWN uses it to delimit the generated suffix.
+-- @{#SPAWN.NewFromTemplate}() can omit the group index suffix through its `NoMooseNamingPostfix` argument.
 --
 -- ## SPAWN construction methods
 --
--- Create a new SPAWN object with the @{#SPAWN.New}() or the @{#SPAWN.NewWithAlias}() methods:
---
---   * @{#SPAWN.New}(): Creates a new SPAWN object taking the name of the group that represents the GROUP template (definition).
---   * @{#SPAWN.NewWithAlias}(): Creates a new SPAWN object taking the name of the group that represents the GROUP template (definition), and gives each spawned @{Wrapper.Group} an different name.
+--   * @{#SPAWN.New}() uses a named Mission Editor group as the template.
+--   * @{#SPAWN.NewWithAlias}() also takes an alias to use as the prefix for generated group names.
+--   * @{#SPAWN.NewFromTemplate}() uses a Lua table as the template and registers it under the supplied template name.
 --
 -- It is important to understand how the SPAWN class works internally. The SPAWN object created will contain internally a list of groups that will be spawned and that are already spawned.
 -- The initialization methods will modify this list of groups so that when a group gets spawned, ALL information is already prepared when spawning. This is done for performance reasons.
@@ -145,7 +114,7 @@
 --
 -- ### Unit Names
 --
---   * @{#SPAWN.InitKeepUnitNames}(): Keeps the unit names as defined within the mission editor, but note that anything after a # mark is ignored, and any spaces before and after the resulting name are removed. IMPORTANT! This method MUST be the first used after :New !!!
+--   * @{#SPAWN.InitKeepUnitNames}(): Uses the template unit names as the prefix for generated unit names. Set this before preparing templates.
 --
 -- ### Route randomization
 --
@@ -157,7 +126,7 @@
 --
 -- ### Uncontrolled
 --
---   * @{#SPAWN.InitUnControlled}(): Spawn plane groups uncontrolled.
+--   * @{#SPAWN.InitUnControlled}(): Spawn airplane or helicopter groups uncontrolled. DCS supports this only if the first waypoint is a takeoff from parking or from ground.
 --
 -- ### Array formation
 --
@@ -177,7 +146,7 @@
 --
 --   * @{#SPAWN.InitRandomizePosition}(): Randomizes the position of @{Wrapper.Group}s that are spawned within a **radius band**, given an Outer and Inner radius, from the point that the spawn happens.
 --   * @{#SPAWN.InitRandomizeUnits}(): Randomizes the @{Wrapper.Unit}s in the @{Wrapper.Group} that is spawned within a **radius band**, given an Outer and Inner radius.
---   * @{#SPAWN.InitRandomizeZones}(): Randomizes the spawning between a predefined list of @{Core.Zone}s that are declared using this function. Each zone can be given a probability factor.
+--   * @{#SPAWN.InitRandomizeZones}(): Randomizes the spawning between a predefined list of @{Core.Zone}s that are declared using this function. Each zone can be given a probability factor with @{Core.Zone#ZONE_BASE.SetZoneProbability}(), which is used as weight.
 --
 -- ### Enable / Disable AI when spawning a new @{Wrapper.Group}
 --
@@ -187,7 +156,7 @@
 --
 -- ### Limit scheduled spawning
 --
---   * @{#SPAWN.InitLimit}(): Limits the amount of groups that can be alive at the same time and that can be dynamically spawned.
+--   * @{#SPAWN.InitLimit}(): Limits the amount of units that can be alive at the same time and the amount of groups that can be dynamically spawned.
 --
 -- ### Delay initial scheduled spawn
 --
@@ -209,7 +178,8 @@
 -- ### Callsigns
 -- 
 --   * @{#SPAWN.InitRandomizeCallsign}(): Set a random callsign name per spawn.
---   * @{#SPAWN.SpawnInitCallSign}(): Set a specific callsign for a spawned group.
+--   * @{#SPAWN.InitCallSign}(): Set a specific callsign for a spawned group.
+--   * @{#SPAWN.InitCallSignRed}(): Set a specific callsign for a spawned red group.
 --   
 -- ### Speed
 -- 
@@ -232,13 +202,13 @@
 --   * @{#SPAWN.SpawnInZone}(): Spawn a new group in a @{Core.Zone}.
 --   * @{#SPAWN.SpawnAtAirbase}(): Spawn a new group at an @{Wrapper.Airbase}, which can be an airdrome, ship or helipad.
 --
--- Note that @{#SPAWN.Spawn} and @{#SPAWN.ReSpawn} return a @{Wrapper.Group#GROUP.New} object, that contains a reference to the DCSGroup object.
--- You can use the @{Wrapper.Group#GROUP} object to do further actions with the DCSGroup.
+-- Spawn methods return a @{Wrapper.Group#GROUP} wrapper on success and **nil** if a limit prevents the spawn or DCS cannot create the group.
+-- A spawn rejected by a limit leaves the new index available. A new index reserved for a failed spawn is released.
 --
 -- ### **Scheduled** spawning methods
 --
 --   * @{#SPAWN.SpawnScheduled}(): Spawn groups at scheduled but randomized intervals.
----  * @{#SPAWN.SpawnScheduleStart}(): Start or continue to spawn groups at scheduled time intervals.
+--   * @{#SPAWN.SpawnScheduleStart}(): Start or continue to spawn groups at scheduled time intervals.
 --   * @{#SPAWN.SpawnScheduleStop}(): Stop the spawning of groups at scheduled time intervals.
 --
 -- ## Retrieve alive GROUPs spawned by the SPAWN object
@@ -249,7 +219,7 @@
 --
 --   * @{#SPAWN.GetFirstAliveGroup}(): Will find the first alive GROUP it has spawned, and return the alive GROUP object and the first Index where the first alive GROUP object has been found.
 --   * @{#SPAWN.GetNextAliveGroup}(): Will find the next alive GROUP object from a given Index, and return a reference to the alive GROUP object and the next Index where the alive GROUP has been found.
---   * @{#SPAWN.GetLastAliveGroup}(): Will find the last alive GROUP object, and will return a reference to the last live GROUP object and the last Index where the last alive GROUP object has been found.
+--   * @{#SPAWN.GetLastAliveGroup}(): Will find the last alive GROUP object, and will return a reference to the last live GROUP object and the last Index where the last alive GROUP object has been found. The spawn index is not changed.
 --
 -- You can use the methods @{#SPAWN.GetFirstAliveGroup}() and sequently @{#SPAWN.GetNextAliveGroup}() to iterate through the alive GROUPS within the SPAWN object, and to actions... See the respective methods for an example.
 -- The method @{#SPAWN.GetGroupFromIndex}() will return the GROUP object reference from the given Index, dead or alive...
@@ -268,7 +238,7 @@
 --
 -- ## Catch the @{Wrapper.Group} Spawn Event in a callback function!
 --
--- When using the @{#SPAWN.SpawnScheduled)() method, new @{Wrapper.Group}s are created following the spawn time interval parameters.
+-- When using the @{#SPAWN.SpawnScheduled}() method, new @{Wrapper.Group}s are created following the spawn time interval parameters.
 -- When a new @{Wrapper.Group} is spawned, you maybe want to execute actions with that group spawned at the spawn event.
 -- The SPAWN class supports this functionality through the method @{#SPAWN.OnSpawnGroup}( **function( SpawnedGroup ) end ** ),
 -- which takes a function as a parameter that you can define locally.
@@ -278,7 +248,7 @@
 --
 -- ## Delay the initial spawning
 --
--- When using the @{#SPAWN.SpawnScheduled)() method, the default behavior of this method will be that it will spawn the initial (first) @{Wrapper.Group}
+-- When using the @{#SPAWN.SpawnScheduled}() method, the default behavior of this method will be that it will spawn the initial (first) @{Wrapper.Group}
 -- immediately when :SpawnScheduled() is initiated. The methods @{#SPAWN.InitDelayOnOff}() and @{#SPAWN.InitDelayOn}() can be used to
 -- activate a delay before the first @{Wrapper.Group} is spawned. For completeness, a method @{#SPAWN.InitDelayOff}() is also available, that
 -- can be used to switch off the initial delay. Because there is no delay by default, this method would only be used when a
@@ -336,7 +306,7 @@ function SPAWN:New( SpawnTemplatePrefix )
     self.SpawnRandomize = false -- Sets the randomization flag of new Spawned units to false.
     self.SpawnVisible = false -- Flag that indicates if all the Groups of the SpawnGroup need to be visible when Spawned.
     self.AIOnOff = true -- The AI is on by default when spawning a group.
-    self.SpawnUnControlled = false
+    self.SpawnUnControlled = nil -- Not set, the uncontrolled setting of the template is kept.
     self.SpawnInitKeepUnitNames = false -- Overwrite unit names by default with group name.
     self.DelayOnOff = false -- No initial delay when spawning the first group.
     self.SpawnGrouping = nil -- No grouping.
@@ -393,7 +363,7 @@ function SPAWN:NewWithAlias( SpawnTemplatePrefix, SpawnAliasPrefix )
     self.SpawnRandomize = false -- Sets the randomization flag of new Spawned units to false.
     self.SpawnVisible = false -- Flag that indicates if all the Groups of the SpawnGroup need to be visible when Spawned.
     self.AIOnOff = true -- The AI is on by default when spawning a group.
-    self.SpawnUnControlled = false
+    self.SpawnUnControlled = nil -- Not set, the uncontrolled setting of the template is kept.
     self.SpawnInitKeepUnitNames = false -- Overwrite unit names by default with group name.
     self.DelayOnOff = false -- No initial delay when spawning the first group.
     self.SpawnGrouping = nil -- No grouping.
@@ -424,7 +394,7 @@ end
 -- @param #table SpawnTemplate is the Template of the Group. This must be a valid Group Template structure - see [Hoggit Wiki](https://wiki.hoggitworld.com/view/DCS_func_addGroup)!
 -- @param #string SpawnTemplatePrefix [Mandatory] is the name of the template and the prefix of the GROUP on spawn. The name in the template **will** be overwritten!
 -- @param #string SpawnAliasPrefix [Optional] is the prefix that will be given to the GROUP on spawn.
--- @param #boolean NoMooseNamingPostfix [Optional] If true, skip the Moose naming additions (like groupname#001-01) - **but** you need to ensure yourself no duplicate group names exist!
+-- @param #boolean NoMooseNamingPostfix (optional) If true, omit the group index suffix, such as `#001`. The caller must ensure group names are unique.
 -- @return #SPAWN self
 -- @usage
 -- -- Spawn a P51 Mustang from scratch
@@ -554,10 +524,10 @@ function SPAWN:NewFromTemplate( SpawnTemplate, SpawnTemplatePrefix, SpawnAliasPr
     self.SpawnRandomize = false -- Sets the randomization flag of new Spawned units to false.
     self.SpawnVisible = false -- Flag that indicates if all the Groups of the SpawnGroup need to be visible when Spawned.
     self.AIOnOff = true -- The AI is on by default when spawning a group.
-    self.SpawnUnControlled = false
+    self.SpawnUnControlled = nil -- Not set, the uncontrolled setting of the template is kept.
     self.SpawnInitKeepUnitNames = false -- Overwrite unit names by default with group name.
     self.DelayOnOff = false -- No initial delay when spawning the first group.
-    self.Grouping = nil -- No grouping.
+    self.SpawnGrouping = nil -- No grouping.
     self.SpawnInitLivery = nil -- No special livery.
     self.SpawnInitSkill = nil -- No special skill.
     self.SpawnInitFreq = nil -- No special frequency.
@@ -588,12 +558,14 @@ end
 -- Exceptionally powerful when combined with SpawnSchedule for Respawning.
 -- Note that this method is exceptionally important to balance the performance of the mission. Depending on the machine etc, a mission can only process a maximum amount of units.
 -- If the time interval must be short, but there should not be more Units or Groups alive than a maximum amount of units, then this method should be used...
--- When a @{#SPAWN.New} is executed and the limit of the amount of units alive is reached, then no new spawn will happen of the group, until some of these units of the spawn object will be destroyed.
+-- When the limit of the amount of units alive would be exceeded by the next group, then no new spawn will happen of the group, until some of these units of the spawn object will be destroyed.
+-- The size of the next group is counted after @{#SPAWN.InitGrouping}() and the template selection of @{#SPAWN.InitRandomizeTemplate}().
+-- A spawn attempt that is rejected by a limit returns nil and does not use up a spawn index.
+-- A positive group limit prepares the group templates in advance. Set @{#SPAWN.InitKeepUnitNames}(),
+-- red or randomized callsigns, speed, @{#SPAWN.InitSTN}() and @{#SPAWN.InitSADL}() before this method.
 -- @param #SPAWN self
--- @param #number SpawnMaxUnitsAlive The maximum amount of units that can be alive at runtime.
--- @param #number SpawnMaxGroups The maximum amount of groups that can be spawned. When the limit is reached, then no more actual spawns will happen of the group.
--- This parameter is useful to define a maximum amount of airplanes, ground troops, helicopters, ships etc within a supply area.
--- This parameter accepts the value 0, which defines that there are no maximum group limits, but there are limits on the maximum of units that can be alive at the same time.
+-- @param #number SpawnMaxUnitsAlive The maximum number of units alive at the same time. Set to 0 for no unit limit.
+-- @param #number SpawnMaxGroups The maximum number of new group indices. A respawn can reuse an existing index. Set to 0 for no group limit.
 -- @return #SPAWN self
 -- @usage
 --
@@ -616,12 +588,12 @@ function SPAWN:InitLimit( SpawnMaxUnitsAlive, SpawnMaxGroups )
   return self
 end
 
---- Keeps the unit names as defined within the mission editor, 
--- but note that anything after a # mark is ignored, 
--- and any spaces before and after the resulting name are removed.
--- IMPORTANT! This method MUST be the first used after :New !!!
+--- Uses the template unit names as the prefix for generated unit names.
+-- SPAWN discards the first `#` and everything after it, trims the base name, then adds a suffix such as `#001-01`.
+-- Unit names containing `#IFF_` are preserved as written regardless of this setting.
+-- Set this option before preparing templates, for example before @{#SPAWN.InitLimit}() with a positive group limit.
 -- @param #SPAWN self
--- @param #boolean KeepUnitNames (optional) If true, the unit names are kept, false or not provided create new unit names.
+-- @param #boolean KeepUnitNames (optional) If true, use the template unit name as the prefix. If false or omitted, use the group name or alias.
 -- @return #SPAWN self
 function SPAWN:InitKeepUnitNames( KeepUnitNames )
   --self:F()
@@ -633,14 +605,22 @@ function SPAWN:InitKeepUnitNames( KeepUnitNames )
   return self
 end
 
---- Flags that the spawned groups must be spawned late activated. 
+--- Flags that the spawned groups must be spawned late activated.
+-- The setting also applies to groups that are already prepared, e.g. by @{#SPAWN.InitLimit}(), and not spawned yet.
 -- @param #SPAWN self
--- @param #boolean LateActivated (optional) If true, the spawned groups are late activated.
+-- @param #boolean LateActivated (optional) If true or nil, the spawned groups are late activated. If false, they are not.
 -- @return #SPAWN self
 function SPAWN:InitLateActivated( LateActivated )
   --self:F()
 
-  self.LateActivated = LateActivated or true
+  self.LateActivated = LateActivated ~= false
+
+  -- Update the prepared templates of pending spawns. Groups with a DCS group, e.g. of InitArray(), are kept.
+  for _, SpawnGroup in pairs( self.SpawnGroups or {} ) do
+    if SpawnGroup.SpawnTemplate and not SpawnGroup.Spawned and not SpawnGroup.Group then
+      SpawnGroup.SpawnTemplate.lateActivation = self.LateActivated
+    end
+  end
 
   return self
 end
@@ -667,7 +647,7 @@ end
 -- The heading can be given as one fixed degree, or can be randomized between minimum and maximum degrees.
 -- @param #SPAWN self
 -- @param #number HeadingMin The minimum or fixed heading in degrees.
--- @param #number HeadingMax (optional) The maximum heading in degrees. This there is no maximum heading, then the heading will be fixed for all units using minimum heading.
+-- @param #number HeadingMax (optional) The maximum heading in degrees. If there is no maximum heading, then the heading will be fixed for all units using minimum heading.
 -- @return #SPAWN self
 -- @usage
 --
@@ -693,9 +673,10 @@ end
 -- The Group's formation as laid out in its template will be rotated around the first unit in the group
 -- Group individual units facings will rotate to match.  If InitHeading is also applied to this SPAWN then that will take precedence for individual unit facings.
 -- Note that InitGroupHeading does *not* rotate the groups route; only its initial facing!
+-- A @{#SPAWN.ReSpawn}() rotates the original formation of the index again, it does not add a second rotation.
 -- @param #SPAWN self
 -- @param #number HeadingMin The minimum or fixed heading in degrees.
--- @param #number HeadingMax (optional) The maximum heading in degrees. This there is no maximum heading, then the heading for the group will be HeadingMin.
+-- @param #number HeadingMax (optional) The maximum heading in degrees. If there is no maximum heading, then the heading for the group will be HeadingMin.
 -- @param #number unitVar (optional) Individual units within the group will have their heading randomized by +/- unitVar degrees.  Default is zero.
 -- @return #SPAWN self
 -- @usage
@@ -781,19 +762,20 @@ end
 
 --- Sets skill of the group.
 -- @param #SPAWN self
--- @param #string Skill Skill, possible values "Cadet, "Average", "Good", "High", "Excellent" or "Random".
+-- @param #string Skill Skill, possible values "Cadet, "Average", "Good", "High", "Excellent" or "Random". Other values and nil set "High".
 -- @return #SPAWN self
 function SPAWN:InitSkill( Skill )
   --self:F( { skill = Skill } )
-  if Skill:lower() == "average" then
+  local skill = tostring( Skill or "" ):lower()
+  if skill == "average" then
     self.SpawnInitSkill = "Average"
-  elseif Skill:lower() == "good" then
+  elseif skill == "good" then
     self.SpawnInitSkill = "Good"
-  elseif Skill:lower() == "excellent" then
+  elseif skill == "excellent" then
     self.SpawnInitSkill = "Excellent"
-  elseif Skill:lower() == "random" then
+  elseif skill == "random" then
     self.SpawnInitSkill = "Random"
-  elseif Skill:lower() == "cadet" then
+  elseif skill == "cadet" then
     self.SpawnInitSkill = "Cadet"
   else
     self.SpawnInitSkill = "High"
@@ -805,6 +787,7 @@ end
 --- [Airplane - F15/16/18/AWACS/B1B/Tanker only] Sets the starting Link 16 STN for the group.
 -- The first unit uses the requested STN. Subsequent units receive the next available STNs.
 -- A warning is logged if the requested STN is already assigned.
+-- Set this before preparing group templates, for example before @{#SPAWN.InitLimit}() with a positive group limit.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 5 digits, i.e. 1..77777, cannot be zero) to set the STN to. Every STN needs to be unique!
 -- @return #SPAWN self
@@ -826,6 +809,7 @@ end
 --- [Airplane - A10-C II only] Sets the starting SADL TN for the group.
 -- The first unit uses the requested TN. Subsequent units receive the next available TNs.
 -- A warning is logged if the requested TN is already assigned.
+-- Set this before preparing group templates, for example before @{#SPAWN.InitLimit}() with a positive group limit.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 4 digits, i.e. 1..7777, cannot be zero) to set the SADL to. Every SADL needs to be unique!
 -- @return #SPAWN self
@@ -886,11 +870,11 @@ end
 
 --- Sets the radio communication on or off. Same as checking/unchecking the COMM box in the mission editor.
 -- @param #SPAWN self
--- @param #number switch If true (or nil), enables the radio communication. If false, disables the radio for the spawned group.
+-- @param #boolean switch If true (or nil), enables the radio communication. If false, disables the radio for the spawned group.
 -- @return #SPAWN self
 function SPAWN:InitRadioCommsOnOff( switch )
   --self:F( { switch = switch } )
-  self.SpawnInitRadio = switch or true
+  self.SpawnInitRadio = switch ~= false
   return self
 end
 
@@ -980,13 +964,10 @@ end
 function SPAWN:InitRandomizePosition( RandomizePosition, OuterRadius, InnerRadius )
   --self:F( { self.SpawnTemplatePrefix, RandomizePosition, OuterRadius, InnerRadius } )
 
+  -- The position is randomized when the group spawns.
   self.SpawnRandomizePosition = RandomizePosition or false
   self.SpawnRandomizePositionOuterRadius = OuterRadius or 0
   self.SpawnRandomizePositionInnerRadius = InnerRadius or 0
-
-  for GroupID = 1, self.SpawnMaxGroups do
-    self:_RandomizeRoute( GroupID )
-  end
 
   return self
 end
@@ -1006,13 +987,10 @@ end
 function SPAWN:InitRandomizeUnits( RandomizeUnits, OuterRadius, InnerRadius )
   --self:F( { self.SpawnTemplatePrefix, RandomizeUnits, OuterRadius, InnerRadius } )
 
+  -- The unit positions are randomized when the group spawns.
   self.SpawnRandomizeUnits = RandomizeUnits or false
   self.SpawnOuterRadius = OuterRadius or 0
   self.SpawnInnerRadius = InnerRadius or 0
-
-  for GroupID = 1, self.SpawnMaxGroups do
-    self:_RandomizeRoute( GroupID )
-  end
 
   return self
 end
@@ -1078,8 +1056,10 @@ end
 -- This method becomes useful when you need to spawn groups with random templates of groups defined within the mission editor,
 -- but they will all follow the same Template route and have the same prefix name.
 -- In other words, this method randomizes between a defined set of groups the template to be used for each new spawn of a group.
+-- Array groups already created by @{#SPAWN.InitArray}() and awaiting activation retain their template, route and spawn zone.
 -- @param #SPAWN self
--- @param #list<#string> SpawnTemplatePrefixTable A table with the names of the groups defined within the mission editor, from which one will be chosen when a new group will be spawned.
+-- @param #list<#string> SpawnTemplatePrefixTable A non-empty list of template group names to choose from.
+-- @param #boolean RandomizePositionInZone (Optional) Used with @{#SPAWN.InitRandomizeZones}(). If true, the position inside the selected random zone is randomized. If false, the center of the zone is used. If nil, the setting is not changed.
 -- @return #SPAWN
 -- @usage
 --
@@ -1094,8 +1074,12 @@ end
 --   Spawn_US_Platoon_Left = SPAWN:New( 'US Tank Platoon Left' ):InitLimit( 12, 150 ):SpawnScheduled( 200, 0.4 ):InitRandomizeTemplate( Spawn_US_Platoon ):InitRandomizeRoute( 3, 3, 2000 )
 --   Spawn_US_Platoon_Middle = SPAWN:New( 'US Tank Platoon Middle' ):InitLimit( 12, 150 ):SpawnScheduled( 200, 0.4 ):InitRandomizeTemplate( Spawn_US_Platoon ):InitRandomizeRoute( 3, 3, 2000 )
 --   Spawn_US_Platoon_Right = SPAWN:New( 'US Tank Platoon Right' ):InitLimit( 12, 150 ):SpawnScheduled( 200, 0.4 ):InitRandomizeTemplate( Spawn_US_Platoon ):InitRandomizeRoute( 3, 3, 2000 )
-function SPAWN:InitRandomizeTemplate( SpawnTemplatePrefixTable )
+function SPAWN:InitRandomizeTemplate( SpawnTemplatePrefixTable, RandomizePositionInZone )
   --self:F( { self.SpawnTemplatePrefix, SpawnTemplatePrefixTable } )
+
+  if RandomizePositionInZone ~= nil then
+    self.SpawnRandomizePositionInZone = RandomizePositionInZone
+  end
   
   local temptable = {}
   for _,_temp in pairs(SpawnTemplatePrefixTable) do
@@ -1106,7 +1090,7 @@ function SPAWN:InitRandomizeTemplate( SpawnTemplatePrefixTable )
   self.SpawnRandomizeTemplate = true
 
   for SpawnGroupID = 1, self.SpawnMaxGroups do
-    self:_RandomizeTemplate( SpawnGroupID, RandomizePositionInZone )
+    self:_RandomizeTemplate( SpawnGroupID )
   end
 
   return self
@@ -1118,7 +1102,7 @@ end
 -- In other words, this method randomizes between a defined set of groups the template to be used for each new spawn of a group.
 -- @param #SPAWN self
 -- @param Core.Set#SET_GROUP SpawnTemplateSet A SET_GROUP object set, that contains the groups that are possible unit representatives of the group to be spawned.
--- @param #boolean RandomizePositionInZone If nil or true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone.
+-- @param #boolean RandomizePositionInZone (Optional) Used with @{#SPAWN.InitRandomizeZones}(). If true, the position inside the selected random zone is randomized. If false, the center of the zone is used. If nil, the setting is not changed.
 -- @return #SPAWN
 -- @usage
 --
@@ -1152,7 +1136,7 @@ end
 -- In other words, this method randomizes between a defined set of groups the template to be used for each new spawn of a group.
 -- @param #SPAWN self
 -- @param #string SpawnTemplatePrefixes A string or a list of string that contains the prefixes of the groups that are possible unit representatives of the group to be spawned.
--- @param #boolean RandomizePositionInZone If nil or true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone. 
+-- @param #boolean RandomizePositionInZone (Optional) Used with @{#SPAWN.InitRandomizeZones}(). If true, the position inside the selected random zone is randomized. If false, the center of the zone is used. If nil, the setting is not changed.
 -- @return #SPAWN
 -- @usage
 --
@@ -1179,22 +1163,37 @@ function SPAWN:InitRandomizeTemplatePrefixes( SpawnTemplatePrefixes, RandomizePo
 end
 
 --- When spawning a new group, make the grouping of the units according the InitGrouping setting.
+-- Groups that are already prepared, e.g. by @{#SPAWN.InitLimit}(), and not spawned yet are prepared again with the new size.
 -- @param #SPAWN self
--- @param #number Grouping Indicates the maximum amount of units in the group.
+-- @param #number Grouping Indicates the amount of units in the group.
 -- @return #SPAWN
 function SPAWN:InitGrouping( Grouping ) -- R2.2
   --self:F( { self.SpawnTemplatePrefix, Grouping } )
 
   self.SpawnGrouping = Grouping
 
+  -- Prepare the groups again that were prepared with the previous size. Groups with a DCS group, e.g. of InitArray(), are kept.
+  local SpawnIndices = {}
+  for SpawnIndex, SpawnGroup in pairs( self.SpawnGroups ) do
+    if not SpawnGroup.Spawned and not SpawnGroup.Group then
+      SpawnIndices[#SpawnIndices + 1] = SpawnIndex
+    end
+  end
+  for _, SpawnIndex in ipairs( SpawnIndices ) do
+    self:_ReleaseTemplateNumbers( self.SpawnGroups[SpawnIndex].SpawnTemplate )
+    self.SpawnGroups[SpawnIndex] = nil
+    self:_InitializeSpawnGroups( SpawnIndex )
+  end
+
   return self
 end
 
---- This method provides the functionality to randomize the spawning of the Groups at a given list of zones of different types.
+--- Chooses a spawn zone at random from a list of zones.
+-- The probability set by @{Core.Zone#ZONE_BASE.SetZoneProbability}() is used as a selection weight when positive.
+-- If the list is empty or has no positive weights, the prepared spawn position is kept.
 -- @param #SPAWN self
--- @param #table SpawnZoneTable A table with @{Core.Zone} objects. If nil or empty, the method returns self without effect.
--- @param #table SpawnZoneTable A table with @{Core.Zone} objects. If this table is given, then each spawn will be executed within the given list of @{Core.Zone}s objects.
--- @param #boolean RandomizePositionInZone If nil or true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone.
+-- @param #table SpawnZoneTable A list of @{Core.Zone} objects. If nil, the previous configuration is kept.
+-- @param #boolean RandomizePositionInZone (Optional) If true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone. If nil, an earlier setting is kept. By default, the position is randomized.
 -- @return #SPAWN self
 -- @usage
 --
@@ -1220,9 +1219,12 @@ function SPAWN:InitRandomizeZones( SpawnZoneTable, RandomizePositionInZone )
   
   self.SpawnZoneTable = UTILS.ShuffleTable(temptable)
   self.SpawnRandomizeZones = true
+  if RandomizePositionInZone ~= nil then
+    self.SpawnRandomizePositionInZone = RandomizePositionInZone
+  end
 
   for SpawnGroupID = 1, self.SpawnMaxGroups do
-    self:_RandomizeZones( SpawnGroupID, RandomizePositionInZone )
+    self:_RandomizeZones( SpawnGroupID )
   end
 
   return self
@@ -1373,7 +1375,6 @@ end
 --   -- RU Su-34 - AI Ship Attack
 --   -- Re-SPAWN the Group(s) after each landing and Engine Shut-Down automatically.
 --   SpawnRU_SU34 = SPAWN:New( 'Su-34' )
---                       :SpawnUncontrolled()
 --                       :InitRandomizeRoute( 1, 1, 3000 )
 --                       :InitRepeatOnEngineShutDown()
 --                       :Spawn()
@@ -1403,18 +1404,15 @@ function SPAWN:InitCleanUp( SpawnCleanUpInterval )
   self.SpawnCleanUpInterval = SpawnCleanUpInterval
   self.SpawnCleanUpTimeStamps = {}
 
-  local SpawnGroup, SpawnCursor = self:GetFirstAliveGroup()
-  --self:T2( { "CleanUp Scheduler:", SpawnGroup } )
-
   self.CleanUpScheduler = SCHEDULER:New( self, self._SpawnCleanUpScheduler, {}, 1, SpawnCleanUpInterval, 0.2 )
   return self
 end
 
---- Makes the groups visible before start (like a battalion).
--- The method will take the position of the group as the first position in the array.
--- CAUTION: this directive will NOT work with OnSpawnGroup function.
--- If DCS fails to spawn an array group, a later spawn at that index creates the group directly.
--- The group starts active by default and respects @{#SPAWN.InitLateActivated}().
+--- Creates the prepared groups as a visible, late-activated array.
+-- Call @{#SPAWN.InitLimit}() with a positive group limit first. The template's position anchors the array.
+-- A later spawn activates the existing group. Activation skips the @{#SPAWN.OnSpawnGroup}() callback.
+-- If DCS fails to create an array group, a later spawn at that index creates it directly.
+-- A group created this way starts active by default and respects @{#SPAWN.InitLateActivated}().
 -- @param #SPAWN self
 -- @param #number SpawnAngle The angle in degrees how the groups and each unit of the group will be positioned.
 -- @param #number SpawnWidth The amount of Groups that will be positioned on the X axis.
@@ -1437,6 +1435,19 @@ function SPAWN:InitArray( SpawnAngle, SpawnWidth, SpawnDeltaX, SpawnDeltaY )
   local SpawnY = 0
   local SpawnXIndex = 0
   local SpawnYIndex = 0
+
+  self:HandleEvent( EVENTS.Birth, self._OnBirth )
+  self:HandleEvent( EVENTS.Dead, self._OnDeadOrCrash )
+  self:HandleEvent( EVENTS.Crash, self._OnDeadOrCrash )
+  self:HandleEvent( EVENTS.RemoveUnit, self._OnDeadOrCrash )
+  self:HandleEvent( EVENTS.UnitLost, self._OnDeadOrCrash )
+  if self.Repeat then
+    self:HandleEvent( EVENTS.Takeoff, self._OnTakeOff )
+    self:HandleEvent( EVENTS.Land, self._OnLand )
+  end
+  if self.RepeatOnEngineShutDown then
+    self:HandleEvent( EVENTS.EngineShutdown, self._OnEngineShutDown )
+  end
 
   for SpawnGroupID = 1, self.SpawnMaxGroups do
     --self:T2( { SpawnX, SpawnY, SpawnXIndex, SpawnYIndex } )
@@ -1461,19 +1472,6 @@ function SPAWN:InitArray( SpawnAngle, SpawnWidth, SpawnDeltaX, SpawnDeltaY )
     self.SpawnGroups[SpawnGroupID].SpawnTemplate.visible = true
 
     self.SpawnGroups[SpawnGroupID].Visible = true
-
-    self:HandleEvent( EVENTS.Birth, self._OnBirth )
-    self:HandleEvent( EVENTS.Dead, self._OnDeadOrCrash )
-    self:HandleEvent( EVENTS.Crash, self._OnDeadOrCrash )
-    self:HandleEvent( EVENTS.RemoveUnit, self._OnDeadOrCrash )
-    self:HandleEvent( EVENTS.UnitLost, self._OnDeadOrCrash )
-    if self.Repeat then
-      self:HandleEvent( EVENTS.Takeoff, self._OnTakeOff )
-      self:HandleEvent( EVENTS.Land, self._OnLand )
-    end
-    if self.RepeatOnEngineShutDown then
-      self:HandleEvent( EVENTS.EngineShutdown, self._OnEngineShutDown )
-    end
 
     self.SpawnGroups[SpawnGroupID].Group = _DATABASE:Spawn( self.SpawnGroups[SpawnGroupID].SpawnTemplate )
     if not self.SpawnGroups[SpawnGroupID].Group then
@@ -1603,7 +1601,7 @@ end
 --- Will spawn a group based on the internal index.
 -- Note: This method uses the global _DATABASE object (an instance of @{Core.Database#DATABASE}), which contains ALL initial and new spawned objects in MOOSE.
 -- @param #SPAWN self
--- @return Wrapper.Group#GROUP The group that was spawned. You can use this group for further actions.
+-- @return Wrapper.Group#GROUP The group that was spawned, or nil if no group was spawned.
 function SPAWN:Spawn()
   --self:F( { self.SpawnTemplatePrefix, self.SpawnIndex, self.AliveUnits } )
 
@@ -1615,11 +1613,12 @@ function SPAWN:Spawn()
 
 end
 
---- Will re-spawn a group based on a given index.
--- Note: This method uses the global _DATABASE object (an instance of @{Core.Database#DATABASE}), which contains ALL initial and new spawned objects in MOOSE.
+--- Respawns a group at the given index.
+-- If the group exists in DCS, it is destroyed before the replacement is attempted.
+-- Settings applied at spawn time, such as @{#SPAWN.InitUnControlled}(), use their current values.
 -- @param #SPAWN self
--- @param #string SpawnIndex The index of the group to be spawned.
--- @return Wrapper.Group#GROUP The group that was spawned. You can use this group for further actions.
+-- @param #number SpawnIndex (optional) The index of the group to respawn. Defaults to 1.
+-- @return Wrapper.Group#GROUP The group that was spawned, or nil if a limit prevents the spawn or DCS cannot create the group.
 function SPAWN:ReSpawn( SpawnIndex )
   --self:F( { self.SpawnTemplatePrefix, SpawnIndex } )
 
@@ -1653,14 +1652,14 @@ function SPAWN:ReSpawn( SpawnIndex )
   return SpawnGroup
 end
 
---- Set the spawn index to a specified index number.
--- This method can be used to "reset" the spawn counter to a specific index number.
--- This will actually enable a respawn of groups from the specific index.
+--- Sets the current spawn index.
+-- The next @{#SPAWN.Spawn}() requests the following index. The spawn count and existing entries are retained.
 -- @param #SPAWN self
--- @param #string SpawnIndex (Optional) The index of the group from where the spawning will start again. The default value would be 0, which means a complete reset of the spawnindex.
+-- @param #number SpawnIndex (optional) The current index. Defaults to 0, so the next spawn requests index 1.
 -- @return #SPAWN self
 function SPAWN:SetSpawnIndex( SpawnIndex )
   self.SpawnIndex = SpawnIndex or 0
+  return self
 end
 
 --- Will spawn a group with a specified index number.
@@ -1693,7 +1692,7 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
   if self:_GetSpawnIndex( SpawnIndex ) then
     
     if self.SpawnFromNewPosition then
-     self:_SetInitialPosition( SpawnIndex )
+      self:_SetInitialPosition( self.SpawnIndex )
     end
       
       
@@ -1791,6 +1790,28 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
           local pivotX = SpawnTemplate.units[1].x -- unit #1 is the pivot point
           local pivotY = SpawnTemplate.units[1].y
 
+          -- Remember the formation before the first rotation. A respawn of this index rotates it from there and not again.
+          local SpawnGroup = self.SpawnGroups[self.SpawnIndex]
+          if not SpawnGroup.GroupHeadingBase then
+            SpawnGroup.GroupHeadingBase = {}
+            for UnitID = 1, #SpawnTemplate.units do
+              local UnitTemplate = SpawnTemplate.units[UnitID]
+              SpawnGroup.GroupHeadingBase[UnitID] = { x = UnitTemplate.x - pivotX, y = UnitTemplate.y - pivotY, heading = UnitTemplate.heading }
+            end
+          else
+            for UnitID = 1, #SpawnTemplate.units do
+              local UnitTemplate = SpawnTemplate.units[UnitID]
+              local Base = SpawnGroup.GroupHeadingBase[UnitID]
+              if Base then
+                if not self.SpawnRandomizeUnits then
+                  UnitTemplate.x = pivotX + Base.x
+                  UnitTemplate.y = pivotY + Base.y
+                end
+                UnitTemplate.heading = Base.heading
+              end
+            end
+          end
+
           local headingRad = math.rad( _RandomInRange( self.SpawnInitGroupHeadingMin or 0, self.SpawnInitGroupHeadingMax ) )
           local cosHeading = math.cos( headingRad )
           local sinHeading = math.sin( headingRad )
@@ -1882,7 +1903,7 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
         end
 
         -- Set radio comms on/off.
-        if self.SpawnInitRadio then
+        if self.SpawnInitRadio ~= nil then
           SpawnTemplate.communication = self.SpawnInitRadio
         end
 
@@ -1920,6 +1941,9 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
         SpawnTemplate.CountryID = self.SpawnInitCountry or SpawnTemplate.CountryID
         SpawnTemplate.CoalitionID = self.SpawnInitCoalition or SpawnTemplate.CoalitionID
 
+        -- Spawn aircraft uncontrolled if requested and possible.
+        self:_ApplyUnControlled( SpawnTemplate )
+
         --        if SpawnTemplate.CategoryID == Group.Category.HELICOPTER or SpawnTemplate.CategoryID == Group.Category.AIRPLANE then
         --          if SpawnTemplate.route.points[1].type == "TakeOffParking" then
         --            SpawnTemplate.uncontrolled = self.SpawnUnControlled
@@ -1928,7 +1952,7 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
 
 
         if self.BeforeTemplateSpawnFunc then
-            self:BeforeTemplateSpawnFunc(SpawnTemplate, SpawnIndex)
+            self:BeforeTemplateSpawnFunc(SpawnTemplate, self.SpawnIndex)
         end
       end
 
@@ -1952,12 +1976,7 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
       -- DCS did not spawn the group. Keep the group of a previous spawn of this index.
       if not SpawnGroup then
         self:E( string.format( "ERROR: Spawning group %s failed!", tostring( SpawnTemplate.name ) ) )
-        -- Release the index if this attempt reserved it, so the failed attempt does not count for InitLimit().
-        if self.SpawnIndex == self.SpawnCount and not self.SpawnGroups[self.SpawnIndex].Spawned then
-          self.SpawnGroups[self.SpawnIndex] = nil
-          self.SpawnCount = self.SpawnCount - 1
-          self.SpawnIndex = self.SpawnCount
-        end
+        self:_ReleaseSpawnIndex()
         return nil
       end
 
@@ -2134,10 +2153,12 @@ end
 --
 -- @param #SPAWN self
 -- @param Wrapper.Airbase#AIRBASE SpawnAirbase The @{Wrapper.Airbase} where to spawn the group.
--- @param #SPAWN.Takeoff Takeoff (optional) The location and takeoff method. Default is Hot.
--- @param #number TakeoffAltitude (optional) The altitude above the ground.
+-- @param #SPAWN.Takeoff Takeoff (optional) The takeoff method. Defaults to `Hot`.
+-- A `Cold` parking start uses @{#SPAWN.InitUnControlled}() or the template's uncontrolled setting. `Hot`, `Runway` and `Air` use controlled spawning.
+-- @param #number TakeoffAltitude (optional) The altitude in meters for a requested air start. SPAWN uses the provided altitude directly and defaults to an altitude above the local terrain.
 -- @param Wrapper.Airbase#AIRBASE.TerminalType TerminalType (optional) The terminal type the aircraft should be spawned at. See @{Wrapper.Airbase#AIRBASE.TerminalType}.
--- @param #boolean EmergencyAirSpawn (optional) If true (default), groups are spawned in air if there is no parking spot at the airbase. If false, nothing is spawned if no parking spot is available.
+-- @param #boolean EmergencyAirSpawn (optional) Allows an air start at an airfield when suitable parking is unavailable. Defaults to true.
+-- An explicit @{#SPAWN.InitUnControlled}(true) disables this fallback. A runway start can still be attempted without parking when the fallback is disabled.
 -- @param #table Parkingdata (optional) Table holding the coordinates and terminal ids for all units of the group. Spawning will be forced to happen at exactly these spots!
 -- @return Wrapper.Group#GROUP The group that was spawned or nil when nothing was spawned.
 -- @usage
@@ -2418,15 +2439,14 @@ function SPAWN:SpawnAtAirbase( SpawnAirbase, Takeoff, TakeoffAltitude, TerminalT
 
             Takeoff = GROUP.Takeoff.Air
             spawnonground = false
-          else       
-           if not Takeoff == GROUP.Takeoff.Runway then
+          elseif Takeoff ~= SPAWN.Takeoff.Runway then
             self:E( string.format( "WARNING: Group %s has no parking spots at %s ==> No emergency air start or uncontrolled spawning ==> No spawn!", self.SpawnTemplatePrefix, SpawnAirbase:GetName() ) )
+            -- Nothing is spawned, the reserved index does not count for InitLimit().
+            self:_ReleaseSpawnIndex()
             return nil
-            else
-            Takeoff = GROUP.Takeoff.Runway
+          else
             spawnonground = false
             self:E( string.format( "WARNING: Group %s set to runway spawning at %s, this only works in Single Player!", self.SpawnTemplatePrefix, SpawnAirbase:GetName() ) )
-            end
           end
         end
 
@@ -2509,7 +2529,7 @@ function SPAWN:SpawnAtAirbase( SpawnAirbase, Takeoff, TakeoffAltitude, TerminalT
       SpawnTemplate.x = PointVec3.x
       SpawnTemplate.y = PointVec3.z
 
-      SpawnTemplate.uncontrolled = self.SpawnUnControlled
+      -- SpawnWithIndex applies InitUnControlled() or the template value, if the takeoff type allows it.
 
       -- Spawn group.
       local GroupSpawned = self:SpawnWithIndex( self.SpawnIndex )
@@ -2599,6 +2619,8 @@ function SPAWN:SpawnAtParkingSpot( Airbase, Spots, Takeoff )
 end
 
 --- Will park a group at an @{Wrapper.Airbase}.
+-- The group is spawned uncontrolled at its parking spots, independent of @{#SPAWN.InitUnControlled}(). Use @{#SPAWN.InitUnControlled}( false ) and @{#SPAWN.ReSpawn}() to spawn it controlled later.
+-- If not enough parking spots are free, a warning is logged and nothing is spawned.
 --
 -- @param #SPAWN self
 -- @param Wrapper.Airbase#AIRBASE SpawnAirbase The @{Wrapper.Airbase} where to spawn the group.
@@ -2858,12 +2880,8 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
 
       -- Not enough spots ==> Prepare airstart.
       if _notenough then
-
-        if not self.SpawnUnControlled then
-        else
-          self:E( string.format( "WARNING: Group %s has no parking spots at %s ==> No emergency air start or uncontrolled spawning ==> No spawn!", self.SpawnTemplatePrefix, SpawnAirbase:GetName() ) )
-          return nil
-        end
+        self:E( string.format( "WARNING: Group %s has no parking spots at %s ==> No spawn!", self.SpawnTemplatePrefix, SpawnAirbase:GetName() ) )
+        return nil
       end
 
     else
@@ -2946,10 +2964,13 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
     SpawnTemplate.x = PointVec3.x
     SpawnTemplate.y = PointVec3.z
 
+    -- Parked aircraft are always uncontrolled, independent of InitUnControlled(). This applies only to this parking spawn.
     SpawnTemplate.uncontrolled = true
 
     -- Spawn group.
+    self.SpawnParking = true
     local GroupSpawned = self:SpawnWithIndex( SpawnIndex, true )
+    self.SpawnParking = nil
 
     -- When spawned in the air, we need to generate a Takeoff Event.
     if GroupSpawned and Takeoff == GROUP.Takeoff.Air then
@@ -3283,20 +3304,24 @@ function SPAWN:SpawnInZone( Zone, RandomizeGroup, MinHeight, MaxHeight, SpawnInd
   return nil
 end
 
---- (**AIR**) Will spawn a plane group in UnControlled or Controlled mode...
--- This will be similar to the uncontrolled flag setting in the ME.
--- You can use UnControlled mode to simulate planes startup and ready for take-off but aren't moving (yet).
--- ReSpawn the plane in Controlled mode, and the plane will move...
+--- Sets the uncontrolled mode for an airplane or helicopter group.
+-- SPAWN applies uncontrolled mode to first waypoints of type `TakeOffParking` or `TakeOffGround`.
+-- Other waypoint types use controlled spawning. An explicit true logs a warning if the group or first waypoint type does not support uncontrolled spawning.
+-- The setting is also used by @{#SPAWN.SpawnAtAirbase}() and @{#SPAWN.ReSpawn}(). @{#SPAWN.ParkAircraft}() always parks uncontrolled.
 -- @param #SPAWN self
--- @param #boolean UnControlled true if UnControlled, false if Controlled.
+-- @param #boolean UnControlled True requests uncontrolled spawning. False requests controlled spawning. Nil restores the prepared template's setting.
 -- @return #SPAWN self
 function SPAWN:InitUnControlled( UnControlled )
   self:F2( { self.SpawnTemplatePrefix, UnControlled } )
 
-  self.SpawnUnControlled = (UnControlled == true) and true or nil
+  if UnControlled == nil then
+    self.SpawnUnControlled = nil
+  else
+    self.SpawnUnControlled = UnControlled == true
+  end
 
-  for SpawnGroupID = 1, self.SpawnMaxGroups do
-    self.SpawnGroups[SpawnGroupID].UnControlled = self.SpawnUnControlled
+  for _, SpawnGroup in pairs( self.SpawnGroups ) do
+    SpawnGroup.UnControlled = self.SpawnUnControlled
   end
 
   return self
@@ -3393,6 +3418,7 @@ function SPAWN:GetNextAliveGroup( SpawnIndexStart )
 end
 
 --- Will find the last alive @{Wrapper.Group} object, and will return a reference to the last live @{Wrapper.Group} object and the last Index where the last alive @{Wrapper.Group} object has been found.
+-- The spawn index of the next @{#SPAWN.Spawn}() is not changed.
 -- @param #SPAWN self
 -- @return Wrapper.Group#GROUP, #number The last alive @{Wrapper.Group} object found, the last Index where the last alive @{Wrapper.Group} object was found.
 -- @return #nil, #nil When no alive @{Wrapper.Group} object is found, #nil is returned.
@@ -3410,13 +3436,11 @@ function SPAWN:GetLastAliveGroup()
   for SpawnIndex = self.SpawnCount, 1, -1 do -- Added
     local SpawnGroup = self:GetGroupFromIndex( SpawnIndex )
     if SpawnGroup and SpawnGroup:IsAlive() then
-      self.SpawnIndex = SpawnIndex
-      return SpawnGroup
+      return SpawnGroup, SpawnIndex
     end
   end
 
-  self.SpawnIndex = nil
-  return nil
+  return nil, nil
 end
 
 --- Get the group from an index.
@@ -3483,13 +3507,15 @@ end
 
 --- Get the index from a given group.
 -- The function will search the name of the group for a #, and will return the number behind the #-mark.
+-- @param #SPAWN self
+-- @param Wrapper.Group#GROUP SpawnGroup The spawned group.
+-- @return #number The spawn index, or `nil` if the group name does not end with `#` and a number.
 function SPAWN:GetSpawnIndexFromGroup( SpawnGroup )
   --self:F3( { self.SpawnTemplatePrefix, self.SpawnAliasPrefix, SpawnGroup } )
 
-  local IndexString = string.match( SpawnGroup:GetName(), "#(%d*)$" ):sub( 2 )
-  local Index = tonumber( IndexString )
+  local Index = tonumber( string.match( SpawnGroup:GetName(), "#(%d+)$" ) )
 
-  self:T3( IndexString, Index )
+  self:T3( Index )
   return Index
 
 end
@@ -3515,11 +3541,12 @@ function SPAWN:_InitializeSpawnGroups( SpawnIndex )
 
     self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix = self.SpawnTemplatePrefix
     self.SpawnGroups[SpawnIndex].SpawnTemplate = self:_Prepare( self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix, SpawnIndex )
+    -- Uncontrolled value of the template, used if InitUnControlled() is not set.
+    self.SpawnGroups[SpawnIndex].TemplateUnControlled = self.SpawnGroups[SpawnIndex].SpawnTemplate.uncontrolled
   end
 
+  -- Randomizes the template and the route of the group.
   self:_RandomizeTemplate( SpawnIndex )
-  self:_RandomizeRoute( SpawnIndex )
-  -- self:_TranslateRotate( SpawnIndex )
 
   return self.SpawnGroups[SpawnIndex]
 end
@@ -3607,7 +3634,8 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
   local SpawnTemplate
   if self.TweakedTemplate ~= nil and self.TweakedTemplate == true then
     self:T( "WARNING: You are using a tweaked template." ) -- was BASE:I on every spawn
-    SpawnTemplate = self.SpawnTemplate
+    -- Each spawn index needs its own copy, the names and settings of the indices differ.
+    SpawnTemplate = UTILS.DeepCopy( self.SpawnTemplate )
     if self.MooseNameing == true then
       SpawnTemplate.name = self:SpawnGroupName( SpawnIndex )
     else
@@ -3893,9 +3921,21 @@ end
 function SPAWN:_RandomizeTemplate( SpawnIndex )
   --self:F( { self.SpawnTemplatePrefix, SpawnIndex, self.SpawnRandomizeTemplate } )
 
+  -- A group of InitArray() already exists in DCS with its template and is only activated later.
+  -- Its template, route and zone are kept.
+  local SpawnGroup = self.SpawnGroups[SpawnIndex]
+  if SpawnGroup.Group ~= nil and not SpawnGroup.Spawned then
+    return self
+  end
+
   if self.SpawnRandomizeTemplate then
+    -- The template prepared before is replaced. Release its STNs and SADL TNs if it was not spawned.
+    if not SpawnGroup.Spawned then
+      self:_ReleaseTemplateNumbers( self.SpawnGroups[SpawnIndex].SpawnTemplate )
+    end
     self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix = self.SpawnTemplatePrefixTable[math.random( 1, #self.SpawnTemplatePrefixTable )]
     self.SpawnGroups[SpawnIndex].SpawnTemplate = self:_Prepare( self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix, SpawnIndex )
+    self.SpawnGroups[SpawnIndex].TemplateUnControlled = self.SpawnGroups[SpawnIndex].SpawnTemplate.uncontrolled
     self.SpawnGroups[SpawnIndex].SpawnTemplate.route = UTILS.DeepCopy( self.SpawnTemplate.route )
     self.SpawnGroups[SpawnIndex].SpawnTemplate.x = self.SpawnTemplate.x
     self.SpawnGroups[SpawnIndex].SpawnTemplate.y = self.SpawnTemplate.y
@@ -3969,18 +4009,38 @@ end
 --- Private method that randomizes the @{Core.Zone}s where the Group will be spawned.
 -- @param #SPAWN self
 -- @param #number SpawnIndex
--- @param #boolean RandomizePositionInZone If nil or true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone.
+-- @param #boolean RandomizePositionInZone (Optional) If true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone. Default is the setting of @{#SPAWN.InitRandomizeZones}().
 -- @return #SPAWN self
 function SPAWN:_RandomizeZones( SpawnIndex,  RandomizePositionInZone)
   --self:F( { self.SpawnTemplatePrefix, SpawnIndex, self.SpawnRandomizeZones } )
 
   if self.SpawnRandomizeZones then
+
+    if RandomizePositionInZone == nil then
+      RandomizePositionInZone = self.SpawnRandomizePositionInZone
+    end
+
+    -- Choose a zone weighted by its zone probability (see ZONE_BASE.SetZoneProbability).
+    local TotalProbability = 0
+    for _, Zone in ipairs( self.SpawnZoneTable ) do
+      TotalProbability = TotalProbability + math.max( Zone:GetZoneProbability() or 0, 0 )
+    end
+    if TotalProbability <= 0 then
+      self:E( string.format( "WARNING: No zone of %s has a zone probability above 0 to randomize the spawn position of index %s!", tostring( self.SpawnTemplatePrefix ), tostring( SpawnIndex ) ) )
+      return self
+    end
+
     local SpawnZone = nil -- Core.Zone#ZONE_BASE
-    while not SpawnZone do
-      --self:T2( { SpawnZoneTableCount = #self.SpawnZoneTable, self.SpawnZoneTable } )
-      local ZoneID = math.random( #self.SpawnZoneTable )
-      --self:T2( ZoneID )
-      SpawnZone = self.SpawnZoneTable[ZoneID]:GetZoneMaybe()
+    local Random = math.random() * TotalProbability
+    for _, Zone in ipairs( self.SpawnZoneTable ) do
+      local ZoneProbability = math.max( Zone:GetZoneProbability() or 0, 0 )
+      if ZoneProbability > 0 then
+        SpawnZone = Zone
+        Random = Random - ZoneProbability
+        if Random < 0 then
+          break
+        end
+      end
     end
 
     --self:T2( "Preparing Spawn in Zone", SpawnZone:GetName() )
@@ -4062,31 +4122,115 @@ function SPAWN:_TranslateRotate( SpawnIndex, SpawnRootX, SpawnRootY, SpawnX, Spa
 end
 
 --- Get the next index of the groups to be spawned. This method is complicated, as it is used at several spaces.
+-- The unit limit of @{#SPAWN.InitLimit}() counts the units of the prepared group of the index, i.e. after grouping and template randomization.
 -- @param #SPAWN self
--- @param #number SpawnIndex Spawn index.
--- @return #number self.SpawnIndex
+-- @param #number SpawnIndex Spawn index. An index after the last spawned index is replaced by the next new index.
+-- @return #number The spawn index, or `nil` if a limit prevents the spawn.
 function SPAWN:_GetSpawnIndex( SpawnIndex )
-  --self:T2( { template=self.SpawnTemplatePrefix, SpawnIndex=SpawnIndex, SpawnMaxGroups=self.SpawnMaxGroups, SpawnMaxUnitsAlive=self.SpawnMaxUnitsAlive, AliveUnits=self.AliveUnits, TemplateUnits=#self.SpawnTemplate.units } )
+  --self:T2( { template=self.SpawnTemplatePrefix, SpawnIndex=SpawnIndex, SpawnMaxGroups=self.SpawnMaxGroups, SpawnMaxUnitsAlive=self.SpawnMaxUnitsAlive, AliveUnits=self.AliveUnits } )
 
-  if (self.SpawnMaxGroups == 0) or (SpawnIndex <= self.SpawnMaxGroups) then
-    if (self.SpawnMaxUnitsAlive == 0) or (self.AliveUnits + #self.SpawnTemplate.units <= self.SpawnMaxUnitsAlive) or self.UnControlled == true then
-      --self:T2( { SpawnCount = self.SpawnCount, SpawnIndex = SpawnIndex } )
-      if SpawnIndex and SpawnIndex >= self.SpawnCount + 1 then
-        self.SpawnCount = self.SpawnCount + 1
-        SpawnIndex = self.SpawnCount
-      end
-      self.SpawnIndex = SpawnIndex
-      if not self.SpawnGroups[self.SpawnIndex] then
-        self:_InitializeSpawnGroups( self.SpawnIndex )
-      end
-    else
-      return nil
-    end
-  else
+  if (self.SpawnMaxGroups ~= 0) and (SpawnIndex > self.SpawnMaxGroups) then
     return nil
   end
 
+  -- A new group gets the next new index.
+  if SpawnIndex >= self.SpawnCount + 1 then
+    SpawnIndex = self.SpawnCount + 1
+  end
+
+  -- Prepare the group first, so the unit limit counts the units that will actually spawn.
+  if not self.SpawnGroups[SpawnIndex] then
+    self:_InitializeSpawnGroups( SpawnIndex )
+  end
+
+  local SpawnUnits = #self.SpawnGroups[SpawnIndex].SpawnTemplate.units
+  if (self.SpawnMaxUnitsAlive ~= 0) and (self.AliveUnits + SpawnUnits > self.SpawnMaxUnitsAlive) then
+    -- The prepared group of a new index is kept for the next attempt. The index is not used up.
+    return nil
+  end
+
+  if SpawnIndex > self.SpawnCount then
+    self.SpawnCount = SpawnIndex
+  end
+  self.SpawnIndex = SpawnIndex
+
   return self.SpawnIndex
+end
+
+--- Releases the current spawn index after a failed spawn, if the spawn attempt reserved a new index.
+-- The failed attempt then does not count for @{#SPAWN.InitLimit}(). An index that already has a spawned group is kept.
+-- @param #SPAWN self
+function SPAWN:_ReleaseSpawnIndex()
+  if self.SpawnIndex == self.SpawnCount and self.SpawnGroups[self.SpawnIndex] and not self.SpawnGroups[self.SpawnIndex].Spawned then
+    self:_ReleaseTemplateNumbers( self.SpawnGroups[self.SpawnIndex].SpawnTemplate )
+    self.SpawnGroups[self.SpawnIndex] = nil
+    self.SpawnCount = self.SpawnCount - 1
+    self.SpawnIndex = self.SpawnCount
+  end
+end
+
+--- Releases the STNs and SADL TNs that the DATABASE holds for the units of a prepared group template that is discarded.
+-- Only numbers registered for the unit names of the template are released.
+-- @param #SPAWN self
+-- @param #table SpawnTemplate The discarded group template.
+function SPAWN:_ReleaseTemplateNumbers( SpawnTemplate )
+
+  if not SpawnTemplate then
+    return
+  end
+
+  for _, UnitTemplate in pairs( SpawnTemplate.units or {} ) do
+    local AddProps = UnitTemplate.AddPropAircraft
+    if AddProps then
+      local stn = AddProps.STN_L16 and UTILS.OctalToDecimal( AddProps.STN_L16 )
+      if stn and _DATABASE.STNS[stn] == UnitTemplate.name then
+        _DATABASE.STNS[stn] = nil
+      end
+      local sadl = AddProps.SADL_TN and UTILS.OctalToDecimal( AddProps.SADL_TN )
+      if sadl and _DATABASE.SADL[sadl] == UnitTemplate.name then
+        _DATABASE.SADL[sadl] = nil
+      end
+    end
+  end
+end
+
+--- Applies the setting of @{#SPAWN.InitUnControlled}() to a group template.
+-- Without InitUnControlled() or with nil, the uncontrolled value of the prepared template is used again, also for a respawn.
+-- SPAWN allows uncontrolled aircraft when the first waypoint type is `TakeOffParking` or `TakeOffGround`.
+-- Other groups and waypoint types use controlled spawning. An explicit @{#SPAWN.InitUnControlled}(true) logs a warning in that case.
+-- During @{#SPAWN.ParkAircraft}(), the template is not changed, parked aircraft are always uncontrolled.
+-- @param #SPAWN self
+-- @param #table SpawnTemplate The group template.
+function SPAWN:_ApplyUnControlled( SpawnTemplate )
+
+  if self.SpawnParking then
+    return
+  end
+
+  -- Requested value: InitUnControlled() or the value of the prepared template.
+  local UnControlled = self.SpawnUnControlled
+  if UnControlled == nil then
+    local SpawnGroup = self.SpawnGroups[self.SpawnIndex]
+    UnControlled = SpawnGroup and SpawnGroup.TemplateUnControlled
+  end
+
+  if not UnControlled then
+    SpawnTemplate.uncontrolled = UnControlled
+    return
+  end
+
+  local IsAircraft = SpawnTemplate.CategoryID == Group.Category.AIRPLANE or SpawnTemplate.CategoryID == Group.Category.HELICOPTER
+  local SpawnPoint = SpawnTemplate.route and SpawnTemplate.route.points and SpawnTemplate.route.points[1]
+  local PointType = SpawnPoint and SpawnPoint.type
+
+  if IsAircraft and (PointType == "TakeOffParking" or PointType == "TakeOffGround") then
+    SpawnTemplate.uncontrolled = true
+  else
+    SpawnTemplate.uncontrolled = false
+    if self.SpawnUnControlled then
+      self:E( string.format( "WARNING: Group %s cannot spawn uncontrolled. This needs an aircraft with first waypoint TakeOffParking or TakeOffGround, not %s.", tostring( SpawnTemplate.name ), tostring( PointType ) ) )
+    end
+  end
 end
 
 -- TODO Need to delete this... _DATABASE does this now ...
@@ -4164,7 +4308,7 @@ function SPAWN:_OnDeadOrCrash( EventData )
    
     if EventPrefix then -- EventPrefix can be nil if no # is found, which means, no spawnable group!
       --self:I(string.format("EventPrefix = %s | SpawnAliasPrefix = %s  | Old AliveUnits = %d",EventPrefix or "",self.SpawnAliasPrefix or "",self.AliveUnits or 0))
-      if EventPrefix == self.SpawnTemplatePrefix or ( self.SpawnAliasPrefix and EventPrefix == self.SpawnAliasPrefix ) and self.AliveUnits > 0 then
+      if EventPrefix == self.SpawnTemplatePrefix or ( self.SpawnAliasPrefix and EventPrefix == self.SpawnAliasPrefix ) then
        --self:I( { "Dead event: " .. EventPrefix } )
        --self.AliveUnits = self.AliveUnits - 1
        self:ScheduleOnce(1,self._CountAliveUnits,self)   
@@ -4216,7 +4360,9 @@ function SPAWN:_OnLand( EventData )
           -- self:ReSpawn( SpawnGroupIndex )
           -- Delay respawn by three seconds due to DCS 2.5.4.26368 OB bug https://github.com/FlightControl-Master/MOOSE/issues/1076
           -- Bug was initially only for engine shutdown event but after ED "fixed" it, it now happens on landing events.
-          SCHEDULER:New( nil, self.ReSpawn, { self, SpawnGroupIndex }, self.RepeatOnLandingTime or 3 )
+          if SpawnGroupIndex then
+            SCHEDULER:New( nil, self.ReSpawn, { self, SpawnGroupIndex }, self.RepeatOnLandingTime or 3 )
+          end
         end
       end
     end
@@ -4244,7 +4390,9 @@ function SPAWN:_OnEngineShutDown( EventData )
           --self:T2( { "EngineShutDown: ", "ReSpawn:", SpawnGroup:GetName(), SpawnGroupIndex } )
           -- self:ReSpawn( SpawnGroupIndex )
           -- Delay respawn by three seconds due to DCS 2.5.4 OB bug https://github.com/FlightControl-Master/MOOSE/issues/1076
-          SCHEDULER:New( nil, self.ReSpawn, { self, SpawnGroupIndex }, 3 )
+          if SpawnGroupIndex then
+            SCHEDULER:New( nil, self.ReSpawn, { self, SpawnGroupIndex }, 3 )
+          end
         end
       end
     end
