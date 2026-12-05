@@ -107,13 +107,49 @@ function MENU_INDEX:PrepareCoalition( CoalitionSide )
 end
 
 --- Prepares the menu index of a group. The index is kept by group name, also when the group is not alive.
+-- If a group with the same name now has another DCS group ID, for example after a respawn, the menus of the group
+-- are moved from the old ID to the new one. The menu objects stay valid.
 -- @param #MENU_INDEX self
 -- @param Wrapper.Group#GROUP Group
 function MENU_INDEX:PrepareGroup( Group )
   if Group then
     local GroupName = Group:GetName()
     self.Group[GroupName] = self.Group[GroupName] or {}
-    self.Group[GroupName].Menus = self.Group[GroupName].Menus or {}
+    local GroupIndex = self.Group[GroupName]
+    GroupIndex.Menus = GroupIndex.Menus or {}
+
+    local GroupID = Group:IsAlive() ~= nil and Group:GetID() or nil
+    if GroupID and GroupIndex.GroupID and GroupID ~= GroupIndex.GroupID then
+      self:_MoveGroupMenus( GroupIndex, GroupID )
+    end
+    GroupIndex.GroupID = GroupID or GroupIndex.GroupID
+  end
+end
+
+--- [Internal] Moves the menus of a group index to a new DCS group ID.
+-- @param #MENU_INDEX self
+-- @param #table GroupIndex The menu index of the group.
+-- @param #number GroupID The new DCS group ID.
+function MENU_INDEX:_MoveGroupMenus( GroupIndex, GroupID )
+
+  -- Remove the top level items from the old group ID. DCS removes their sub menus with them.
+  for Path, Menu in pairs( GroupIndex.Menus ) do
+    if not Menu.ParentMenu and Menu.MenuPath then
+      missionCommands.removeItemForGroup( Menu.GroupID, Menu.MenuPath )
+    end
+  end
+
+  for Path, Menu in pairs( GroupIndex.Menus ) do
+    Menu.GroupID = GroupID
+  end
+
+  -- Add the menus again for the new group ID. The top level menus refresh their sub menus.
+  -- Delayed menus that were not set yet stay unset.
+  for Path, Menu in pairs( GroupIndex.Menus ) do
+    local Delayed = Menu:IsInstanceOf( "MENU_GROUP_DELAYED" ) or Menu:IsInstanceOf( "MENU_GROUP_COMMAND_DELAYED" )
+    if not Menu.ParentMenu and ( Menu.MenuSet or not Delayed ) then
+      Menu:Refresh()
+    end
   end
 end
 
@@ -341,9 +377,24 @@ do
   function MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, CommandMenuArguments )
 
     local self = BASE:Inherit( self, MENU_BASE:New( MenuText, ParentMenu ) ) -- #MENU_COMMAND_BASE
+
+    self:SetCommandMenuFunction( CommandMenuFunction )
+    self:SetCommandMenuArguments( CommandMenuArguments )
+    self.MenuCallHandler = self:_NewCallHandler()
+
+    return self
+  end
+
+  --- [Internal] Creates the function that DCS calls when the menu item is selected.
+  -- The derived classes call this method again on their final instance, so that the function and arguments
+  -- set later with @{#MENU_COMMAND_BASE.SetCommandMenuFunction} and @{#MENU_COMMAND_BASE.SetCommandMenuArguments} are used.
+  -- @param #MENU_COMMAND_BASE self
+  -- @return #function The call handler.
+  function MENU_COMMAND_BASE:_NewCallHandler()
+
     -- When a menu function goes into error, DCS displays an obscure menu message.
     -- This error handler catches the menu error and displays the full call stack.
-    local ErrorHandler = function( errmsg )
+    local function ErrorHandler( errmsg )
       env.info( "MOOSE error in MENU COMMAND function: " .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
@@ -351,16 +402,14 @@ do
       return errmsg
     end
 
-    self:SetCommandMenuFunction( CommandMenuFunction )
-    self:SetCommandMenuArguments( CommandMenuArguments )
-    self.MenuCallHandler = function()
+    local Menu = self
+    return function()
       local function MenuFunction()
-        return self.CommandMenuFunction( unpack( self.CommandMenuArguments ) )
+        local Arguments = Menu.CommandMenuArguments or {}
+        return Menu.CommandMenuFunction( unpack( Arguments, 1, Arguments.n or #Arguments ) )
       end
-      local Status, Result = xpcall( MenuFunction, ErrorHandler )
+      xpcall( MenuFunction, ErrorHandler )
     end
-
-    return self
   end
 
   --- This sets the new command function of a menu,
@@ -455,7 +504,7 @@ do
 
   --- Removes the main menu and the sub menus recursively of this MENU_MISSION.
   -- @param #MENU_MISSION self
-  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well, and so is the menu as long as it has sub menus.
   -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
   -- @return #nil The menu was removed, or #MENU_MISSION self if it was kept.
   function MENU_MISSION:Remove( MenuStamp, MenuTag )
@@ -465,7 +514,10 @@ do
     local MissionMenu = MENU_INDEX:HasMissionMenu( Path )
     if MissionMenu == self then
       self:RemoveSubMenus( MenuStamp, MenuTag )
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           self:F( { Text = self.MenuText, Path = self.MenuPath } )
           if self.MenuPath ~= nil then
@@ -517,6 +569,7 @@ do -- MENU_MISSION_COMMAND
       return MissionMenu
     else
       local self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetMissionMenu( Path, self )
 
       self.MenuPath = missionCommands.addCommand( MenuText, self.MenuParentPath, self.MenuCallHandler )
@@ -671,7 +724,7 @@ do
 
   --- Removes the main menu and the sub menus recursively of this MENU_COALITION.
   -- @param #MENU_COALITION self
-  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well, and so is the menu as long as it has sub menus.
   -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
   -- @return #nil The menu was removed, or #MENU_COALITION self if it was kept.
   function MENU_COALITION:Remove( MenuStamp, MenuTag )
@@ -681,7 +734,10 @@ do
     local CoalitionMenu = MENU_INDEX:HasCoalitionMenu( self.Coalition, Path )
     if CoalitionMenu == self then
       self:RemoveSubMenus( MenuStamp, MenuTag )
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           self:F( { Coalition = self.Coalition, Text = self.MenuText, Path = self.MenuPath } )
           if self.MenuPath ~= nil then
@@ -735,6 +791,7 @@ do
     else
 
       local self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetCoalitionMenu( Coalition, Path, self )
 
       self.Coalition = Coalition
@@ -947,8 +1004,8 @@ do
 
   --- Removes the sub menus recursively of this MENU_GROUP.
   -- @param #MENU_GROUP self
-  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
-  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string MenuTag (Optional) Only sub menus with this tag are removed.
   -- @return #MENU_GROUP self
   function MENU_GROUP:RemoveSubMenus( MenuStamp, MenuTag )
     for MenuText, Menu in pairs( self.Menus or {} ) do
@@ -959,7 +1016,7 @@ do
 
   --- Removes the main menu and sub menus recursively of this MENU_GROUP.
   -- @param #MENU_GROUP self
-  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well, and so is the menu as long as it has sub menus.
   -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
   -- @return #nil
   function MENU_GROUP:Remove( MenuStamp, MenuTag )
@@ -968,7 +1025,10 @@ do
     local GroupMenu = MENU_INDEX:HasGroupMenu( self.Group, Path )
     if GroupMenu == self then
       self:RemoveSubMenus( MenuStamp, MenuTag )
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           if self.MenuPath ~= nil then
             self:F( { Group = self.GroupID, Text = self.MenuText, Path = self.MenuPath } )
@@ -1024,6 +1084,7 @@ do
       end
 
       self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetGroupMenu( Group, Path, self )
 
       self.Group = Group
@@ -1049,8 +1110,8 @@ do
 
   --- Removes a menu structure for a group.
   -- @param #MENU_GROUP_COMMAND self
-  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
-  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string MenuTag (Optional) The item is only removed if it has this tag.
   -- @return #nil
   function MENU_GROUP_COMMAND:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
@@ -1166,8 +1227,8 @@ do
 
   --- Removes the sub menus recursively of this MENU_GROUP_DELAYED.
   -- @param #MENU_GROUP_DELAYED self
-  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
-  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string MenuTag (Optional) Only sub menus with this tag are removed.
   -- @return #MENU_GROUP_DELAYED self
   function MENU_GROUP_DELAYED:RemoveSubMenus( MenuStamp, MenuTag )
     for MenuText, Menu in pairs( self.Menus or {} ) do
@@ -1178,7 +1239,7 @@ do
 
   --- Removes the main menu and sub menus recursively of this MENU_GROUP.
   -- @param #MENU_GROUP_DELAYED self
-  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well, and so is the menu as long as it has sub menus.
   -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
   -- @return #nil
   function MENU_GROUP_DELAYED:Remove( MenuStamp, MenuTag )
@@ -1187,7 +1248,10 @@ do
     local GroupMenu = MENU_INDEX:HasGroupMenu( self.Group, Path )
     if GroupMenu == self then
       self:RemoveSubMenus( MenuStamp, MenuTag )
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           if self.MenuPath ~= nil then
             self:F( { Group = self.GroupID, Text = self.MenuText, Path = self.MenuPath } )
@@ -1245,6 +1309,7 @@ do
       end
 
       self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetGroupMenu( Group, Path, self )
 
       self.Group = Group
@@ -1287,8 +1352,8 @@ do
 
   --- Removes a menu structure for a group.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
-  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
-  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string MenuTag (Optional) The item is only removed if it has this tag.
   -- @return #nil
   function MENU_GROUP_COMMAND_DELAYED:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
