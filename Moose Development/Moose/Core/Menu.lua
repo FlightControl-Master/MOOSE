@@ -111,6 +111,7 @@ end
 -- are moved from the old ID to the new one. The menu objects stay valid.
 -- @param #MENU_INDEX self
 -- @param Wrapper.Group#GROUP Group
+-- @return #boolean True if the menus were moved to a new group ID, i.e. all set menus of the group were just added again.
 function MENU_INDEX:PrepareGroup( Group )
   if Group then
     local GroupName = Group:GetName()
@@ -124,9 +125,11 @@ function MENU_INDEX:PrepareGroup( Group )
       GroupIndex.GroupID = GroupID
       if OldGroupID then
         self:_MoveGroupMenus( GroupIndex, GroupID )
+        return true
       end
     end
   end
+  return false
 end
 
 --- [Internal] Moves the menus of a group index to a new DCS group ID.
@@ -220,14 +223,14 @@ function MENU_INDEX:Refresh( Group )
     end
   end
 
-  self:PrepareGroup( Group )
-
   RefreshTopMenus( self.MenuMission.Menus )
   RefreshTopMenus( self.Coalition[coalition.side.BLUE].Menus )
   RefreshTopMenus( self.Coalition[coalition.side.RED].Menus )
 
+  -- A move to a new group ID has just added the group menus again.
+  local Moved = self:PrepareGroup( Group )
   local GroupMenus = self.Group[Group:GetName()]
-  if GroupMenus then
+  if GroupMenus and not Moved then
     RefreshTopMenus( GroupMenus.Menus )
   end
 
@@ -958,7 +961,10 @@ do
   -- @return #MENU_GROUP
   function MENU_GROUP:Refresh()
     -- Use the current ID of the group, which changes when a group with the same name is spawned again.
-    MENU_INDEX:PrepareGroup( self.Group )
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
 
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
@@ -1111,7 +1117,10 @@ do
   -- @return #MENU_GROUP_COMMAND
   function MENU_GROUP_COMMAND:Refresh()
     -- Use the current ID of the group, which changes when a group with the same name is spawned again.
-    MENU_INDEX:PrepareGroup( self.Group )
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
 
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
@@ -1234,7 +1243,10 @@ do
     end
 
     -- Use the current ID of the group, which changes when a group with the same name is spawned again.
-    MENU_INDEX:PrepareGroup( self.Group )
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
 
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
@@ -1373,7 +1385,10 @@ do
     end
 
     -- Use the current ID of the group, which changes when a group with the same name is spawned again.
-    MENU_INDEX:PrepareGroup( self.Group )
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
 
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
