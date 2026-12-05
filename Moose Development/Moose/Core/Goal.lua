@@ -55,16 +55,19 @@ do -- Goal
   --
   -- # 4. Goal achievement.
   --
-  -- Once the goal is achieved, the mission designer will need to trigger the goal achievement using the **Achieved** event.
-  -- The underlying 2 examples will achieve the goals for the `Goal` object:
+  -- Trigger the **Achieved** event when the goal's objective has been met. Use either form below.
   --
-  --       Goal:Achieved() -- Achieve the goal immediately.
-  --       Goal:__Achieved( 30 ) -- Achieve the goal within 30 seconds.
+  --       Goal:Achieved() -- Trigger the event immediately.
+  --       Goal:__Achieved( 30 ) -- Schedule the event for 30 seconds later.
+  --
+  -- An accepted **Achieved** event runs the completion callbacks even if the goal is already in the **Achieved** state.
+  -- For example, @{Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION} triggers it on every capture of the same zone.
+  -- Player contributions are not reset by the **Achieved** event. They add up over all achievements and coalitions.
   --
   -- # 5. Check goal achievement.
   --
-  -- The method @{#GOAL.IsAchieved}() will return true if the goal is achieved (the trigger **Achieved** was executed).
-  -- You can use this method to check asynchronously if a goal has been achieved, for example using a scheduler.
+  -- @{#GOAL.IsAchieved}() reports whether the goal is currently in the **Achieved** state.
+  -- If a callback rejects the first **Achieved** event, the goal stays **Pending**.
   --
   -- @field #GOAL
   GOAL = {
@@ -106,13 +109,13 @@ do -- Goal
     self:SetStartState( "Pending" )
     self:AddTransition( "*", "Achieved", "Achieved" )
 
-    --- Achieved Handler OnBefore for GOAL
+    --- Runs before the Achieved transition.
     -- @function [parent=#GOAL] OnBeforeAchieved
     -- @param #GOAL self
     -- @param #string From
     -- @param #string Event
     -- @param #string To
-    -- @return #boolean
+    -- @return #boolean Return false to cancel the transition.
 
     --- Achieved Handler OnAfter for GOAL
     -- @function [parent=#GOAL] OnAfterAchieved
@@ -125,10 +128,10 @@ do -- Goal
     -- @function [parent=#GOAL] Achieved
     -- @param #GOAL self
 
-    --- Achieved Asynchronous Trigger for GOAL
+    --- Schedules the Achieved event for a later time.
     -- @function [parent=#GOAL] __Achieved
     -- @param #GOAL self
-    -- @param #number Delay
+    -- @param #number Delay Delay in seconds, following the asynchronous event conventions of @{Core.Fsm#FSM}.
 
     self:SetEventPriority( 5 )
 
@@ -136,27 +139,42 @@ do -- Goal
   end
 
   --- Add a new contribution by a player.
+  -- A missing player name is logged and not counted.
   -- @param #GOAL self
   -- @param #string PlayerName The name of the player.
   function GOAL:AddPlayerContribution( PlayerName )
     self:F( { PlayerName } )
+
+    if PlayerName == nil then
+      self:E( "GOAL:AddPlayerContribution() called without a player name. The contribution is not counted." )
+      return
+    end
+
     self.Players[PlayerName] = self.Players[PlayerName] or 0
     self.Players[PlayerName] = self.Players[PlayerName] + 1
     self.TotalContributions = self.TotalContributions + 1
   end
 
+  --- Get the number of contributions of a player.
   -- @param #GOAL self
-  -- @param #number Player contribution.
+  -- @param #string PlayerName The name of the player.
+  -- @return #number The number of contributions of the player. 0 is returned if the player did not contribute (yet).
   function GOAL:GetPlayerContribution( PlayerName )
     return self.Players[PlayerName] or 0
   end
 
   --- Get the players who contributed to achieve the goal.
-  -- The result is a list of players, sorted by the name of the players.
+  -- The result is a copy. Changing it does not change the contributions of the goal.
   -- @param #GOAL self
-  -- @return #list The list of players, indexed by the player name.
+  -- @return #table Unsorted table of the number of contributions, indexed by the player name. The table is empty if there were no contributions (yet).
   function GOAL:GetPlayerContributions()
-    return self.Players or {}
+
+    local Contributions = {}
+    for PlayerName, Count in pairs( self.Players ) do
+      Contributions[PlayerName] = Count
+    end
+
+    return Contributions
   end
 
   --- Gets the total contributions that happened to achieve the goal.
@@ -167,9 +185,9 @@ do -- Goal
     return self.TotalContributions or 0
   end
 
-  --- Validates if the goal is achieved.
+  --- Checks the current goal state.
   -- @param #GOAL self
-  -- @return #boolean true if the goal is achieved.
+  -- @return #boolean True if the current state is Achieved, otherwise false.
   function GOAL:IsAchieved()
     return self:Is( "Achieved" )
   end
