@@ -1,4 +1,4 @@
---- **Core** - Models a velocity or speed, which can be expressed in various formats according to the settings.
+--- **Core** - Stores or reads speed and formats it according to the selected settings.
 -- 
 -- ===
 -- 
@@ -25,8 +25,7 @@ do -- Velocity
   -- @extends Core.Base#BASE
 
 
-  --- VELOCITY models a speed, which can be expressed in various formats according to the settings.
-  -- The velocity is stored in meters per second.
+  --- Stores a scalar speed in meters per second and provides conversions and text formatting.
   -- 
   -- ## VELOCITY constructor
   --   
@@ -43,7 +42,8 @@ do -- Velocity
   --
   -- @{#VELOCITY.GetText}() and @{#VELOCITY.ToString}() return the velocity rounded to whole km/h for metric settings and to whole knots for imperial settings.
   -- A velocity that rounds to zero is returned as "stationary".
-  -- @{#VELOCITY.GetText}() uses the given settings or `_SETTINGS`. @{#VELOCITY.ToString}() can also use the settings of the player of a unit or group.
+  -- @{#VELOCITY.GetText}() uses the supplied settings or `_SETTINGS`. @{#VELOCITY.ToString}() can also use a player profile.
+  -- When a profile is available, explicit settings take precedence.
   --
   -- ## Example
   --
@@ -158,7 +158,7 @@ do -- Velocity
   -- The text has the format of @{#VELOCITY.GetText}().
   -- @param #VELOCITY self
   -- @param Wrapper.Controllable#CONTROLLABLE VelocityGroup (Optional) The unit or group whose player settings are used. For a group, this is the player of the first unit.
-  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default are the settings of the player of `VelocityGroup`, otherwise `_SETTINGS`.
+  -- @param Core.Settings#SETTINGS Settings (Optional) Settings to use for formatting. If omitted, use the player profile of `VelocityGroup` when available, or `_SETTINGS`.
   -- @return #string The velocity in text, e.g. "120 km/h", "65 kts" or "stationary".
   function VELOCITY:ToString( VelocityGroup, Settings ) -- R2.3
     self:F( { Group = VelocityGroup and VelocityGroup:GetName() } )
@@ -175,11 +175,9 @@ do -- VELOCITY_POSITIONABLE
   -- @extends Core.Velocity#VELOCITY
 
 
-  --- # VELOCITY_POSITIONABLE class, extends @{Core.Velocity#VELOCITY}
-  -- 
-  -- @{#VELOCITY_POSITIONABLE} returns the current speed of a @{Wrapper.Positionable#POSITIONABLE} in the simulation, which can be expressed in various formats according to the settings.
-  -- The speed is read from the simulation on each call, so one object can be kept and queried repeatedly.
-  -- @{Wrapper.Positionable#POSITIONABLE.GetVelocity}() returns such an object.
+  --- Reads the current speed of a @{Wrapper.Positionable#POSITIONABLE} in the simulation.
+  --
+  -- @{Wrapper.Positionable#POSITIONABLE.GetVelocity}() returns a `VELOCITY_POSITIONABLE` that can be kept and queried repeatedly.
   -- 
   -- ## 1. VELOCITY_POSITIONABLE constructor
   --   
@@ -187,14 +185,16 @@ do -- VELOCITY_POSITIONABLE
   -- 
   -- ## 2. Velocity
   --
-  -- All get and text methods return the current velocity of the positionable, or 0 ("stationary") if it does not exist anymore.
-  -- For a group, this is the average velocity of its units.
-  -- The inherited set methods have no effect on these values.
+  -- The numeric getters and text methods read the current speed on each call.
+  -- If the DCS object is unavailable, the numeric getters return 0 and the text methods return `"stationary"`.
+  -- A group's speed is the magnitude of the mean velocity vector of its active units.
+  -- Use @{Core.Velocity#VELOCITY} for an independently settable speed value.
   --
   -- ## 3. Velocity text
   --
-  -- @{#VELOCITY_POSITIONABLE.ToString}() uses the given settings, otherwise the settings of the player of a unit (including a client) or group, otherwise `_SETTINGS`.
-  -- Other positionables, such as statics, use `_SETTINGS` if no settings are given.
+  -- The inherited @{Core.Velocity#VELOCITY.GetText}() uses the supplied settings or `_SETTINGS`.
+  -- @{#VELOCITY_POSITIONABLE.ToString}() uses the supplied settings, the player profile of a unit, client or group when available,
+  -- then `_SETTINGS`. Statics and other positionables without a player profile use `_SETTINGS` by default.
   --
   -- @field #VELOCITY_POSITIONABLE
   VELOCITY_POSITIONABLE = {
@@ -212,7 +212,7 @@ do -- VELOCITY_POSITIONABLE
     return self
   end
 
-  --- Get the current velocity of the positionable in Mps (meters per second).
+  --- Returns the current speed of the positionable in meters per second.
   -- @param #VELOCITY_POSITIONABLE self
   -- @return #number The velocity in meters per second, or 0 if the positionable does not exist.
   function VELOCITY_POSITIONABLE:Get()
@@ -222,7 +222,7 @@ do -- VELOCITY_POSITIONABLE
   --- Get the current velocity in text, according to the given, player or default @{Core.Settings}.
   -- The text has the format of @{Core.Velocity#VELOCITY.GetText}().
   -- @param #VELOCITY_POSITIONABLE self
-  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default are the settings of the player of a unit or group (its first unit), otherwise `_SETTINGS`.
+  -- @param Core.Settings#SETTINGS Settings (Optional) Settings to use for formatting. If omitted, use the player profile of the unit or the group's first unit when available, or `_SETTINGS`.
   -- @return #string The velocity in text, e.g. "120 km/h", "65 kts" or "stationary".
   function VELOCITY_POSITIONABLE:ToString( Settings ) -- R2.3
     local Positionable = self.Positionable

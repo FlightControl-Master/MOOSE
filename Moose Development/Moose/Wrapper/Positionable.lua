@@ -924,10 +924,12 @@ function POSITIONABLE:InAir()
   return nil
 end
 
---- Returns a @{Core.Velocity#VELOCITY_POSITIONABLE} object for the POSITIONABLE.
--- The object reads the current speed of the POSITIONABLE on each call, e.g. `Unit:GetVelocity():ToString()` returns "120 km/h" or "65 kts".
+--- Returns a @{Core.Velocity#VELOCITY_POSITIONABLE} that reads the object's current speed.
+-- Use @{Core.Velocity#VELOCITY_POSITIONABLE.Get}() for meters per second or
+-- @{Core.Velocity#VELOCITY_POSITIONABLE.ToString}() for formatted speed.
+-- A previously returned velocity object reports 0 if the DCS object becomes unavailable.
 -- @param #POSITIONABLE self
--- @return Core.Velocity#VELOCITY_POSITIONABLE Velocity The velocity object, or #nil if the DCS object of the POSITIONABLE does not exist.
+-- @return Core.Velocity#VELOCITY_POSITIONABLE The velocity object, or nil if no DCS object is available when this method is called.
 function POSITIONABLE:GetVelocity()
   self:F2( self.PositionableName )
 
