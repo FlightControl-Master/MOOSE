@@ -69,7 +69,7 @@ do
   --   * **@{#SPOT.Destroyed}()**: Triggered when target is destroyed.
   -- 
   -- Lasing is switched off automatically when the duration has passed, when the lasing unit is dead or no longer exists,
-  -- or when the target unit is dead or no longer exists. LaseOn and LaseOnCoordinate are rejected if the lasing unit or the target unit is not alive.
+  -- or when the target unit is dead or no longer exists. LaseOn and LaseOnCoordinate are rejected if the lasing unit or the target unit is not alive, or if the laser code is not a number.
   --
   -- ## 3. Check if a Target is being lased
   -- 
@@ -223,7 +223,7 @@ do
     return self
   end
   
-  --- On before LaseOn event. Rejects lasing if the lasing unit or the target is not alive.
+  --- On before LaseOn event. Rejects lasing if the lasing unit or the target is not alive, or if the laser code is not a number.
   -- @param #SPOT self
   -- @param #string From From state.
   -- @param #string Event Event.
@@ -241,6 +241,11 @@ do
 
     if not ( Target and Target:IsAlive() ) then
       self:E( { "Cannot lase, target is not alive", Recce = self.RecceName, Target = Target and Target:GetName() } )
+      return false
+    end
+
+    if type( LaserCode ) ~= "number" then
+      self:E( { "Cannot lase, laser code is not a number", Recce = self.RecceName, LaserCode = LaserCode } )
       return false
     end
 
@@ -273,7 +278,7 @@ do
     return self
   end
 
-  --- On before LaseOnCoordinate event. Rejects lasing if the lasing unit is not alive or no coordinate is given.
+  --- On before LaseOnCoordinate event. Rejects lasing if the lasing unit is not alive, no coordinate is given, or the laser code is not a number.
   -- @param #SPOT self
   -- @param #string From From state.
   -- @param #string Event Event.
@@ -291,6 +296,11 @@ do
 
     if not Coordinate then
       self:E( { "Cannot lase coordinate, no coordinate given", Recce = self.RecceName } )
+      return false
+    end
+
+    if type( LaserCode ) ~= "number" then
+      self:E( { "Cannot lase coordinate, laser code is not a number", Recce = self.RecceName, LaserCode = LaserCode } )
       return false
     end
 
