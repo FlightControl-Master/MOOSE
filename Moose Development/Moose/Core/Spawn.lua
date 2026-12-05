@@ -336,7 +336,7 @@ function SPAWN:New( SpawnTemplatePrefix )
     self.SpawnRandomize = false -- Sets the randomization flag of new Spawned units to false.
     self.SpawnVisible = false -- Flag that indicates if all the Groups of the SpawnGroup need to be visible when Spawned.
     self.AIOnOff = true -- The AI is on by default when spawning a group.
-    self.SpawnUnControlled = false
+    self.SpawnUnControlled = nil -- Not set, the uncontrolled setting of the template is kept.
     self.SpawnInitKeepUnitNames = false -- Overwrite unit names by default with group name.
     self.DelayOnOff = false -- No initial delay when spawning the first group.
     self.SpawnGrouping = nil -- No grouping.
@@ -393,7 +393,7 @@ function SPAWN:NewWithAlias( SpawnTemplatePrefix, SpawnAliasPrefix )
     self.SpawnRandomize = false -- Sets the randomization flag of new Spawned units to false.
     self.SpawnVisible = false -- Flag that indicates if all the Groups of the SpawnGroup need to be visible when Spawned.
     self.AIOnOff = true -- The AI is on by default when spawning a group.
-    self.SpawnUnControlled = false
+    self.SpawnUnControlled = nil -- Not set, the uncontrolled setting of the template is kept.
     self.SpawnInitKeepUnitNames = false -- Overwrite unit names by default with group name.
     self.DelayOnOff = false -- No initial delay when spawning the first group.
     self.SpawnGrouping = nil -- No grouping.
@@ -554,7 +554,7 @@ function SPAWN:NewFromTemplate( SpawnTemplate, SpawnTemplatePrefix, SpawnAliasPr
     self.SpawnRandomize = false -- Sets the randomization flag of new Spawned units to false.
     self.SpawnVisible = false -- Flag that indicates if all the Groups of the SpawnGroup need to be visible when Spawned.
     self.AIOnOff = true -- The AI is on by default when spawning a group.
-    self.SpawnUnControlled = false
+    self.SpawnUnControlled = nil -- Not set, the uncontrolled setting of the template is kept.
     self.SpawnInitKeepUnitNames = false -- Overwrite unit names by default with group name.
     self.DelayOnOff = false -- No initial delay when spawning the first group.
     self.SpawnGrouping = nil -- No grouping.
@@ -633,7 +633,8 @@ function SPAWN:InitKeepUnitNames( KeepUnitNames )
   return self
 end
 
---- Flags that the spawned groups must be spawned late activated. 
+--- Flags that the spawned groups must be spawned late activated.
+-- The setting also applies to groups that are already prepared, e.g. by @{#SPAWN.InitLimit}(), and not spawned yet.
 -- @param #SPAWN self
 -- @param #boolean LateActivated (optional) If true or nil, the spawned groups are late activated. If false, they are not.
 -- @return #SPAWN self
@@ -641,6 +642,13 @@ function SPAWN:InitLateActivated( LateActivated )
   --self:F()
 
   self.LateActivated = LateActivated ~= false
+
+  -- Update the prepared templates of pending spawns. Groups with a DCS group, e.g. of InitArray(), are kept.
+  for _, SpawnGroup in pairs( self.SpawnGroups or {} ) do
+    if SpawnGroup.SpawnTemplate and not SpawnGroup.Spawned and not SpawnGroup.Group then
+      SpawnGroup.SpawnTemplate.lateActivation = self.LateActivated
+    end
+  end
 
   return self
 end
@@ -1196,6 +1204,7 @@ function SPAWN:InitGrouping( Grouping ) -- R2.2
     end
   end
   for _, SpawnIndex in ipairs( SpawnIndices ) do
+    self:_ReleaseTemplateNumbers( self.SpawnGroups[SpawnIndex].SpawnTemplate )
     self.SpawnGroups[SpawnIndex] = nil
     self:_InitializeSpawnGroups( SpawnIndex )
   end
@@ -2975,7 +2984,9 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
     SpawnTemplate.x = PointVec3.x
     SpawnTemplate.y = PointVec3.z
 
+    -- Parked aircraft are always uncontrolled, independent of InitUnControlled().
     SpawnTemplate.uncontrolled = true
+    self.SpawnGroups[SpawnIndex].ParkedUnControlled = true
 
     -- Spawn group.
     local GroupSpawned = self:SpawnWithIndex( SpawnIndex, true )
@@ -3319,15 +3330,19 @@ end
 -- You can use UnControlled mode to simulate planes startup and ready for take-off but aren't moving (yet).
 -- ReSpawn the plane in Controlled mode, and the plane will move...
 -- @param #SPAWN self
--- @param #boolean UnControlled true if UnControlled, false if Controlled.
+-- @param #boolean UnControlled true if UnControlled, false if Controlled. If nil, the setting of the template is used.
 -- @return #SPAWN self
 function SPAWN:InitUnControlled( UnControlled )
   self:F2( { self.SpawnTemplatePrefix, UnControlled } )
 
-  self.SpawnUnControlled = (UnControlled == true) and true or nil
+  if UnControlled == nil then
+    self.SpawnUnControlled = nil
+  else
+    self.SpawnUnControlled = UnControlled == true
+  end
 
-  for SpawnGroupID = 1, self.SpawnMaxGroups do
-    self.SpawnGroups[SpawnGroupID].UnControlled = self.SpawnUnControlled
+  for _, SpawnGroup in pairs( self.SpawnGroups ) do
+    SpawnGroup.UnControlled = self.SpawnUnControlled
   end
 
   return self
@@ -3926,6 +3941,10 @@ function SPAWN:_RandomizeTemplate( SpawnIndex )
   --self:F( { self.SpawnTemplatePrefix, SpawnIndex, self.SpawnRandomizeTemplate } )
 
   if self.SpawnRandomizeTemplate then
+    -- The template prepared before is replaced. Release its STNs and SADL TNs if it was not spawned.
+    if not self.SpawnGroups[SpawnIndex].Spawned then
+      self:_ReleaseTemplateNumbers( self.SpawnGroups[SpawnIndex].SpawnTemplate )
+    end
     self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix = self.SpawnTemplatePrefixTable[math.random( 1, #self.SpawnTemplatePrefixTable )]
     self.SpawnGroups[SpawnIndex].SpawnTemplate = self:_Prepare( self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix, SpawnIndex )
     self.SpawnGroups[SpawnIndex].SpawnTemplate.route = UTILS.DeepCopy( self.SpawnTemplate.route )
@@ -4154,20 +4173,53 @@ end
 -- @param #SPAWN self
 function SPAWN:_ReleaseSpawnIndex()
   if self.SpawnIndex == self.SpawnCount and self.SpawnGroups[self.SpawnIndex] and not self.SpawnGroups[self.SpawnIndex].Spawned then
+    self:_ReleaseTemplateNumbers( self.SpawnGroups[self.SpawnIndex].SpawnTemplate )
     self.SpawnGroups[self.SpawnIndex] = nil
     self.SpawnCount = self.SpawnCount - 1
     self.SpawnIndex = self.SpawnCount
   end
 end
 
---- Sets an aircraft group template to uncontrolled if @{#SPAWN.InitUnControlled}() is set.
+--- Releases the STNs and SADL TNs that the DATABASE holds for the units of a prepared group template that is discarded.
+-- Only numbers registered for the unit names of the template are released.
+-- @param #SPAWN self
+-- @param #table SpawnTemplate The discarded group template.
+function SPAWN:_ReleaseTemplateNumbers( SpawnTemplate )
+
+  if not SpawnTemplate then
+    return
+  end
+
+  for _, UnitTemplate in pairs( SpawnTemplate.units or {} ) do
+    local AddProps = UnitTemplate.AddPropAircraft
+    if AddProps then
+      local stn = AddProps.STN_L16 and UTILS.OctalToDecimal( AddProps.STN_L16 )
+      if stn and _DATABASE.STNS[stn] == UnitTemplate.name then
+        _DATABASE.STNS[stn] = nil
+      end
+      local sadl = AddProps.SADL_TN and UTILS.OctalToDecimal( AddProps.SADL_TN )
+      if sadl and _DATABASE.SADL[sadl] == UnitTemplate.name then
+        _DATABASE.SADL[sadl] = nil
+      end
+    end
+  end
+end
+
+--- Applies the setting of @{#SPAWN.InitUnControlled}() to a group template.
 -- DCS supports uncontrolled aircraft only if the first waypoint is a takeoff from the parking (ramp) or from the ground.
--- For other groups and waypoint types, the template is not changed and a warning is logged.
+-- For other groups and waypoint types, the group is set controlled and a warning is logged.
+-- Without InitUnControlled() and for aircraft parked by @{#SPAWN.ParkAircraft}(), the template is not changed.
 -- @param #SPAWN self
 -- @param #table SpawnTemplate The group template.
 function SPAWN:_ApplyUnControlled( SpawnTemplate )
 
-  if not self.SpawnUnControlled then
+  local SpawnGroup = self.SpawnGroups[self.SpawnIndex]
+  if self.SpawnUnControlled == nil or ( SpawnGroup and SpawnGroup.ParkedUnControlled ) then
+    return
+  end
+
+  if self.SpawnUnControlled == false then
+    SpawnTemplate.uncontrolled = false
     return
   end
 
@@ -4178,6 +4230,7 @@ function SPAWN:_ApplyUnControlled( SpawnTemplate )
   if IsAircraft and (PointType == "TakeOffParking" or PointType == "TakeOffGround") then
     SpawnTemplate.uncontrolled = true
   else
+    SpawnTemplate.uncontrolled = false
     self:E( string.format( "WARNING: Group %s cannot spawn uncontrolled. This needs an aircraft with first waypoint TakeOffParking or TakeOffGround, not %s.", tostring( SpawnTemplate.name ), tostring( PointType ) ) )
   end
 end
