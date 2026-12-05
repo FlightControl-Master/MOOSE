@@ -41,7 +41,7 @@ do
   --- Implements the target spotting or marking functionality, but adds additional luxury to be able to:
   -- 
   --   * Mark targets for a defined duration.
-  --   * Updates of laser spot position every 0.25 seconds for moving targets.
+  --   * Updates of laser spot position every 0.2 seconds for moving targets.
   --   * Wiggle the spot at the target.
   --   * Provide a @{Wrapper.Unit} as a target, instead of a point.
   --   * Implement a status machine, LaseOn, LaseOff.
@@ -58,15 +58,19 @@ do
   -- 
   --   * **Off**: Lasing is switched off.
   --   * **On**: Lasing is switched on.
-  --   * **Destroyed**: Target is destroyed.
+  --   * **Destroyed**: Target is destroyed. SPOT switches to **Off** right afterwards.
   -- 
   -- ### 2.2 SPOT Events
   -- 
   --   * **@{#SPOT.LaseOn}(Target, LaserCode, Duration)**: Lase to a target.
+  --   * **@{#SPOT.LaseOnCoordinate}(Coordinate, LaserCode, Duration)**: Lase to a coordinate.
   --   * **@{#SPOT.LaseOff}()**: Stop lasing the target.
-  --   * **@{#SPOT.Lasing}()**: Target is being lased.
+  --   * **@{#SPOT.Lasing}()**: Internal event that updates the spot position every 0.2 seconds while lasing.
   --   * **@{#SPOT.Destroyed}()**: Triggered when target is destroyed.
   -- 
+  -- Lasing is switched off automatically when the duration has passed, when the lasing unit is dead or no longer exists,
+  -- or when the target unit is dead or no longer exists. LaseOn and LaseOnCoordinate are rejected if the lasing unit or the target unit is not alive.
+  --
   -- ## 3. Check if a Target is being lased
   -- 
   -- The method @{#SPOT.IsLasing}() indicates whether lasing is on or off.
@@ -78,7 +82,7 @@ do
   
   --- SPOT Constructor.
   -- @param #SPOT self
-  -- @param Wrapper.Unit#UNIT Recce Unit that is lasing
+  -- @param Wrapper.Positionable#POSITIONABLE Recce Unit, client or static that is lasing.
   -- @return #SPOT
   function SPOT:New( Recce )
   
@@ -106,17 +110,17 @@ do
     --- LaseOn Trigger for SPOT
     -- @function [parent=#SPOT] LaseOn
     -- @param #SPOT self
-    -- @param Wrapper.Positionable#POSITIONABLE Target
+    -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
     
     --- LaseOn Asynchronous Trigger for SPOT
     -- @function [parent=#SPOT] __LaseOn
     -- @param #SPOT self
     -- @param #number Delay
-    -- @param Wrapper.Positionable#POSITIONABLE Target
+    -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
 
     self:AddTransition( "Off", "LaseOnCoordinate", "On" )
     
@@ -140,18 +144,16 @@ do
     -- @param #SPOT self
     -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
     
-    --- LaseOn Asynchronous Trigger for SPOT
-    -- @function [parent=#SPOT] __LaseOn
+    --- LaseOnCoordinate Asynchronous Trigger for SPOT.
+    -- @function [parent=#SPOT] __LaseOnCoordinate
     -- @param #SPOT self
     -- @param #number Delay
-    -- @param Wrapper.Positionable#POSITIONABLE Target
+    -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
 
-    
-    
     self:AddTransition( "On",  "Lasing", "On" )
     self:AddTransition( { "On", "Destroyed" } , "LaseOff", "Off" )
     
@@ -220,162 +222,246 @@ do
     return self
   end
   
+  --- On before LaseOn event. Rejects lasing if the lasing unit or the target is not alive.
+  -- @param #SPOT self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Wrapper.Positionable#POSITIONABLE Target Unit or static that is being lased.
+  -- @param #number LaserCode Laser code.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #boolean If false, lasing is not started.
+  function SPOT:onbeforeLaseOn( From, Event, To, Target, LaserCode, Duration )
+
+    if not self:_IsRecceAlive() then
+      self:E( { "Cannot lase, lasing unit is not alive", Recce = self.RecceName } )
+      return false
+    end
+
+    if not ( Target and Target:IsAlive() ) then
+      self:E( { "Cannot lase, target is not alive", Recce = self.RecceName, Target = Target and Target:GetName() } )
+      return false
+    end
+
+    return true
+  end
+
   --- On after LaseOn event. Activates the laser spot.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
-  -- @param Wrapper.Positionable#POSITIONABLE Target Unit that is being lased.
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Wrapper.Positionable#POSITIONABLE Target Unit or static that is being lased.
   -- @param #number LaserCode Laser code.
-  -- @param #number Duration Duration of lasing in seconds.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
   function SPOT:onafterLaseOn( From, Event, To, Target, LaserCode, Duration )
     self:T({From, Event, To})
     self:T2( { "LaseOn", Target, LaserCode, Duration } )
 
-    local function StopLase( self )
-      self:LaseOff()
-    end
-    
     self.Target = Target
-    
     self.TargetName = Target:GetName()
-    
-    self.LaserCode = LaserCode
-    
-    self.Lasing = true
-    
-    local RecceDcsUnit = self.Recce:GetDCSObject()
-    
-    local relativespot = self.relstartpos or { x = 0, y = 2, z = 0 }
-    
-    self.SpotIR = Spot.createInfraRed( RecceDcsUnit, relativespot, Target:GetPointVec3():AddY(1):GetVec3() )
-    self.SpotLaser = Spot.createLaser( RecceDcsUnit, relativespot, Target:GetPointVec3():AddY(1):GetVec3(), LaserCode )
+    self.TargetCoord = nil
 
-    if Duration then
-      self.ScheduleID = self.LaseScheduler:Schedule( self, StopLase, {self}, Duration )
-    end
-    
-    self:HandleEvent( EVENTS.Dead )
-    
-    self:__Lasing( -1 )
-    
+    local RelativePosition = self.relstartpos or { x = 0, y = 2, z = 0 }
+    self:_StartLasing( Target:GetPointVec3():AddY( 1 ):GetVec3(), RelativePosition, LaserCode, Duration )
+
     return self
   end
-  
-  
-  --- On after LaseOnCoordinate event. Activates the laser spot.
+
+  --- On before LaseOnCoordinate event. Rejects lasing if the lasing unit is not alive or no coordinate is given.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
   -- @param Core.Point#COORDINATE Coordinate The coordinate at which the laser is pointing.
   -- @param #number LaserCode Laser code.
-  -- @param #number Duration Duration of lasing in seconds.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #boolean If false, lasing is not started.
+  function SPOT:onbeforeLaseOnCoordinate( From, Event, To, Coordinate, LaserCode, Duration )
+
+    if not self:_IsRecceAlive() then
+      self:E( { "Cannot lase coordinate, lasing unit is not alive", Recce = self.RecceName } )
+      return false
+    end
+
+    if not Coordinate then
+      self:E( { "Cannot lase coordinate, no coordinate given", Recce = self.RecceName } )
+      return false
+    end
+
+    return true
+  end
+
+  --- On after LaseOnCoordinate event. Activates the laser spot.
+  -- @param #SPOT self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Core.Point#COORDINATE Coordinate The coordinate at which the laser is pointing.
+  -- @param #number LaserCode Laser code.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
   function SPOT:onafterLaseOnCoordinate(From, Event, To, Coordinate, LaserCode, Duration)
     self:T2( { "LaseOnCoordinate", Coordinate, LaserCode, Duration } )
 
+    self.Target = nil
+    self.TargetName = nil
+    self.TargetCoord = Coordinate
+
+    -- Without a set start position, keep the previous default of 1 m above the lasing unit.
+    local RelativePosition = self.relstartpos or { x = 0, y = 1, z = 0 }
+    self:_StartLasing( Coordinate:GetVec3(), RelativePosition, LaserCode, Duration )
+
+    return self
+  end
+
+  --- Create the IR and laser spots and start the updates of their position.
+  -- @param #SPOT self
+  -- @param DCS#Vec3 Vec3 Point the spots are pointing at.
+  -- @param DCS#Vec3 RelativePosition Start position of the spots relative to the lasing unit.
+  -- @param #number LaserCode Laser code.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  function SPOT:_StartLasing( Vec3, RelativePosition, LaserCode, Duration )
+
     local function StopLase( self )
       self:LaseOff()
     end
-    
-    self.Target = nil
-    self.TargetCoord=Coordinate
+
     self.LaserCode = LaserCode
-    
     self.Lasing = true
-    
+
     local RecceDcsUnit = self.Recce:GetDCSObject()
-    
-    self.SpotIR = Spot.createInfraRed( RecceDcsUnit, { x = 0, y = 1, z = 0 }, Coordinate:GetVec3() )
-    self.SpotLaser = Spot.createLaser( RecceDcsUnit, { x = 0, y = 1, z = 0 }, Coordinate:GetVec3(), LaserCode )
+
+    self.SpotIR = Spot.createInfraRed( RecceDcsUnit, RelativePosition, Vec3 )
+    self.SpotLaser = Spot.createLaser( RecceDcsUnit, RelativePosition, Vec3, LaserCode )
 
     if Duration then
       self.ScheduleID = self.LaseScheduler:Schedule( self, StopLase, {self}, Duration )
     end
-    
-    self:__Lasing(-1)
-    return self
-  end  
-  
-  ---
+
+    -- Switch off when the target or the lasing unit dies.
+    self:HandleEvent( EVENTS.Dead )
+
+    -- Each start gets its own update loop ID. Updates of an earlier loop that are still scheduled are ignored.
+    self.LasingID = ( self.LasingID or 0 ) + 1
+    self:__Lasing( 1, self.LasingID )
+  end
+
+  --- Check if the lasing unit is alive.
+  -- @param #SPOT self
+  -- @return #boolean If true, the lasing unit is alive.
+  function SPOT:_IsRecceAlive()
+    return self.Recce ~= nil and self.Recce:IsAlive() == true
+  end
+
+  --- Handle the Dead event of the target or the lasing unit.
   -- @param #SPOT self
   -- @param Core.Event#EVENTDATA EventData
   function SPOT:OnEventDead(EventData)
-    self:T2( { Dead = EventData.IniDCSUnitName, Target = self.Target } )
+    self:T2( { Dead = EventData.IniDCSUnitName, Target = self.TargetName } )
+
+    if not self:Is( "On" ) then
+      return self
+    end
+
+    if self.TargetName and EventData.IniDCSUnitName == self.TargetName then
+      self:F( {"Target dead ", self.TargetName } )
+      self:Destroyed()
+      self:LaseOff()
+    elseif EventData.IniDCSUnitName == self.RecceName then
+      self:F( {"Recce dead ", self.RecceName } )
+      self:LaseOff()
+    end
+
+    return self
+  end
+
+  --- On after Lasing event. Updates the position of the spots every 0.2 seconds.
+  -- Switches lasing off if the lasing unit or the target unit is no longer alive.
+  -- @param #SPOT self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param #number LasingID ID of the update loop. Updates of an earlier loop are ignored.
+  function SPOT:onafterLasing( From, Event, To, LasingID )
+    self:T({From, Event, To})
+
+    if not self.Lasing or LasingID ~= self.LasingID then
+      return self
+    end
+
+    -- Lasing unit removed without a Dead event, e.g. a player left the slot.
+    if not self:_IsRecceAlive() then
+      self:F( { "Recce not alive, stop lasing", self.RecceName } )
+      self:LaseOff()
+      return self
+    end
+
     if self.Target then
-      if EventData.IniDCSUnitName == self.TargetName then
-        self:F( {"Target dead ", self.TargetName } )
+
+      -- Target removed or dead without a Dead event for this SPOT.
+      if not self.Target:IsAlive() then
+        self:F( { "Target not alive, stop lasing", self.TargetName } )
         self:Destroyed()
         self:LaseOff()
+        return self
       end
+
+      -- Wiggle the IR spot a bit.
+      local TargetVec3 = self.Target:GetPointVec3():AddY( 1 ):GetVec3()
+      local irvec3 = { x = TargetVec3.x + math.random( -100, 100 ) / 200, y = TargetVec3.y + math.random( -100, 100 ) / 200, z = TargetVec3.z } -- DCS#Vec3
+
+      self.SpotIR:setPoint( irvec3 )
+      self.SpotLaser:setPoint( TargetVec3 )
+
+    elseif self.TargetCoord then
+
+      -- Wiggle the IR spot a bit.
+      local irvec3={x=self.TargetCoord.x+math.random(-100,100)/200, y=self.TargetCoord.y+math.random(-100,100)/200, z=self.TargetCoord.z} --#DCS.Vec3
+      local lsvec3={x=self.TargetCoord.x, y=self.TargetCoord.y, z=self.TargetCoord.z} --#DCS.Vec3
+
+      self.SpotIR:setPoint(irvec3)
+      self.SpotLaser:setPoint(lsvec3)
+
     end
-    if self.Recce then
-      if EventData.IniDCSUnitName == self.RecceName then
-        self:F( {"Recce dead ", self.RecceName } )
-        self:LaseOff()
-      end
-    end
+
+    self:__Lasing( 0.2, LasingID )
+
     return self
   end
-  
-  ---
+
+  --- On after LaseOff event. Destroys the spots and clears the target.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
-  function SPOT:onafterLasing( From, Event, To )
-    self:T({From, Event, To})
-    
-    if self.Lasing then
-      if self.Target and self.Target:IsAlive() then
-        
-        self.SpotIR:setPoint( self.Target:GetPointVec3():AddY(1):AddY(math.random(-100,100)/200):AddX(math.random(-100,100)/200):GetVec3() )
-        self.SpotLaser:setPoint( self.Target:GetPointVec3():AddY(1):GetVec3() )
-        
-        self:__Lasing(0.2)
-      elseif self.TargetCoord then
-      
-        -- Wiggle the IR spot a bit.  
-        local irvec3={x=self.TargetCoord.x+math.random(-100,100)/200, y=self.TargetCoord.y+math.random(-100,100)/200, z=self.TargetCoord.z} --#DCS.Vec3
-        local lsvec3={x=self.TargetCoord.x, y=self.TargetCoord.y, z=self.TargetCoord.z} --#DCS.Vec3
-        
-        self.SpotIR:setPoint(irvec3)
-        self.SpotLaser:setPoint(lsvec3)
-        
-        self:__Lasing(0.2)    
-      else
-        self:F( { "Target is not alive", self.Target:IsAlive() } )
-      end
-    end
-    return self
-  end
-  
-  ---
-  -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
   -- @return #SPOT
   function SPOT:onafterLaseOff( From, Event, To )
     self:T({From, Event, To})
-    
-    self:T2( {"Stopped lasing for ", self.Target and self.Target:GetName() or "coord", SpotIR = self.SportIR, SpotLaser = self.SpotLaser } )
-    
+
+    self:T2( {"Stopped lasing for ", self.TargetName or "coord", SpotIR = self.SpotIR, SpotLaser = self.SpotLaser } )
+
     self.Lasing = false
-    
-    self.SpotIR:destroy()
-    self.SpotLaser:destroy()
+
+    if self.SpotIR then
+      self.SpotIR:destroy()
+    end
+    if self.SpotLaser then
+      self.SpotLaser:destroy()
+    end
 
     self.SpotIR = nil
     self.SpotLaser = nil
-    
+
+    -- Remove the scheduled stop of a given duration.
     if self.ScheduleID then
-      self.LaseScheduler:Stop(self.ScheduleID)
+      self.LaseScheduler:Remove(self.ScheduleID)
     end
     self.ScheduleID = nil
-    
+
     self.Target = nil
-    
+    self.TargetName = nil
+    self.TargetCoord = nil
+
     return self
   end
   

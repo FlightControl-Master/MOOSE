@@ -1672,19 +1672,19 @@ function POSITIONABLE:GetBeacon()
   return BEACON:New( self )
 end
 
---- Start Lasing a POSITIONABLE.
+--- Start Lasing a POSITIONABLE. A running spot of this POSITIONABLE is switched off first.
 -- @param #POSITIONABLE self
 -- @param #POSITIONABLE Target The target to lase.
--- @param #number LaserCode Laser code or random number in [1000, 9999].
--- @param #number Duration Duration of lasing in seconds.
--- @return Core.Spot#SPOT
+-- @param #number LaserCode (Optional) Laser code. Default is a random number in [1000, 9999].
+-- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
+-- @return Core.Spot#SPOT The new spot. It is not lasing if this POSITIONABLE or the target is not alive.
 function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
   self:F2()
 
   LaserCode = LaserCode or math.random( 1000, 9999 )
 
-  local RecceDcsUnit = self:GetDCSObject()
-  local TargetVec3 = Target:GetVec3()
+  -- Switch off a running spot, which would otherwise keep lasing without being reachable.
+  self:LaseOff()
 
   self:F( "building spot" )
   self.Spot = SPOT:New( self ) -- Core.Spot#SPOT
@@ -1695,16 +1695,19 @@ function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
 
 end
 
---- Start Lasing a COORDINATE.
+--- Start Lasing a COORDINATE. A running spot of this POSITIONABLE is switched off first.
 -- @param #POSITIONABLE self
 -- @param Core.Point#COORDINATE Coordinate The coordinate where the lase is pointing at.
--- @param #number LaserCode Laser code or random number in [1000, 9999].
--- @param #number Duration Duration of lasing in seconds.
--- @return Core.Spot#SPOT
+-- @param #number LaserCode (Optional) Laser code. Default is a random number in [1000, 9999].
+-- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
+-- @return Core.Spot#SPOT The new spot. It is not lasing if this POSITIONABLE is not alive.
 function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
   self:F2()
 
   LaserCode = LaserCode or math.random( 1000, 9999 )
+
+  -- Switch off a running spot, which would otherwise keep lasing without being reachable.
+  self:LaseOff()
 
   self.Spot = SPOT:New( self ) -- Core.Spot#SPOT
   self.Spot:LaseOnCoordinate( Coordinate, LaserCode, Duration )
