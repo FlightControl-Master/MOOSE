@@ -106,10 +106,11 @@ function MENU_INDEX:PrepareCoalition( CoalitionSide )
     self.Coalition[CoalitionSide].Menus = self.Coalition[CoalitionSide].Menus or {}
 end
 
----
+--- Prepares the menu index of a group. The index is kept by group name, also when the group is not alive.
+-- @param #MENU_INDEX self
 -- @param Wrapper.Group#GROUP Group
 function MENU_INDEX:PrepareGroup( Group )
-  if Group and Group:IsAlive() ~= nil  then -- something was changed here!
+  if Group then
     local GroupName = Group:GetName()
     self.Group[GroupName] = self.Group[GroupName] or {}
     self.Group[GroupName].Menus = self.Group[GroupName].Menus or {}
@@ -140,8 +141,13 @@ function MENU_INDEX:ClearCoalitionMenu( Coalition, Path )
   self.Coalition[Coalition].Menus[Path] = nil
 end
 
+--- Returns the menu of a group with the given path. The group does not need to be alive.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group
+-- @param #string Path
+-- @return #MENU_BASE The menu or nil.
 function MENU_INDEX:HasGroupMenu( Group, Path )
-  if Group and Group:IsAlive() then
+  if Group then
     local MenuGroupName = Group:GetName()
     if self.Group[MenuGroupName] and self.Group[MenuGroupName].Menus and self.Group[MenuGroupName].Menus[Path] then
       return self.Group[MenuGroupName].Menus[Path]
@@ -161,20 +167,29 @@ function MENU_INDEX:ClearGroupMenu( Group, Path )
   self.Group[MenuGroupName].Menus[Path] = nil
 end
 
+--- Refreshes the mission and coalition menus and the menus of a group.
+-- Only the top level menus are refreshed here. They refresh their sub menus themselves.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group whose menus are refreshed.
+-- @return #MENU_INDEX self
 function MENU_INDEX:Refresh( Group )
-    for MenuID, Menu in pairs( self.MenuMission.Menus ) do
-      Menu:Refresh()
+
+  local function RefreshTopMenus( Menus )
+    for MenuID, Menu in pairs( Menus or {} ) do
+      if not Menu.ParentMenu then
+        Menu:Refresh()
+      end
     end
-    for MenuID, Menu in pairs( self.Coalition[coalition.side.BLUE].Menus ) do
-      Menu:Refresh()
-    end
-    for MenuID, Menu in pairs( self.Coalition[coalition.side.RED].Menus ) do
-      Menu:Refresh()
-    end
-    local GroupName = Group:GetName()
-    for MenuID, Menu in pairs( self.Group[GroupName].Menus ) do
-      Menu:Refresh()
-    end
+  end
+
+  RefreshTopMenus( self.MenuMission.Menus )
+  RefreshTopMenus( self.Coalition[coalition.side.BLUE].Menus )
+  RefreshTopMenus( self.Coalition[coalition.side.RED].Menus )
+
+  local GroupMenus = self.Group[Group:GetName()]
+  if GroupMenus then
+    RefreshTopMenus( GroupMenus.Menus )
+  end
 
   return self
 end
@@ -194,7 +209,9 @@ do -- MENU_BASE
   }
 
   --- Constructor
-  -- @param #MENU_BASE
+  -- @param #MENU_BASE self
+  -- @param #string MenuText The text of the menu.
+  -- @param #MENU_BASE ParentMenu (Optional) The parent menu.
   -- @return #MENU_BASE
   function MENU_BASE:New( MenuText, ParentMenu )
 
@@ -239,6 +256,7 @@ do -- MENU_BASE
     end
   end
   --- Sets a @{Menu} to remove automatically the parent menu when the menu removed is the last child menu of that parent @{Menu}.
+  -- **Note:** This option is currently stored but has no effect. The parent menu is not removed automatically.
   -- @param #MENU_BASE self
   -- @param #boolean RemoveParent If true, the parent menu is automatically removed when this menu is the last child menu of that parent @{Menu}.
   -- @return #MENU_BASE
@@ -257,8 +275,9 @@ do -- MENU_BASE
   end
 
   --- Sets a menu stamp for later prevention of menu removal.
+  -- A `Remove( MenuStamp )` call keeps the menus with this stamp and removes the others.
   -- @param #MENU_BASE self
-  -- @param MenuStamp
+  -- @param #number MenuStamp The menu stamp, typically the time when the menu structure was built.
   -- @return #MENU_BASE
   function MENU_BASE:SetStamp( MenuStamp )
     self.MenuStamp = MenuStamp
@@ -266,24 +285,25 @@ do -- MENU_BASE
   end
 
 
-  --- Gets a menu stamp for later prevention of menu removal.
+  --- Gets the menu stamp, which prevents the menu removal with this stamp.
   -- @param #MENU_BASE self
-  -- @return MenuStamp
+  -- @return #number The menu stamp set by @{#MENU_BASE.SetStamp} or @{#MENU_BASE.SetTime}, by default the creation time.
   function MENU_BASE:GetStamp()
-    return timer.getTime()
+    return self.MenuStamp
   end
 
 
-  --- Sets a time stamp for later prevention of menu removal.
+  --- Sets a time stamp for later prevention of menu removal. Same as @{#MENU_BASE.SetStamp}.
   -- @param #MENU_BASE self
-  -- @param MenuStamp
+  -- @param #number MenuStamp The menu stamp, typically the time when the menu structure was built.
   -- @return #MENU_BASE
   function MENU_BASE:SetTime( MenuStamp )
     self.MenuStamp = MenuStamp
     return self
   end
 
-  --- Sets a tag for later selection of menu refresh.
+  --- Sets a tag for later selection of menu removal. A `Remove( MenuStamp, MenuTag )` call only removes menus with this tag.
+  -- @{#MENU_GROUP.RefreshAndOrderByTag} also uses a numerical tag to order the sub menus.
   -- @param #MENU_BASE self
   -- @param #string MenuTag A Tag or Key that will filter only menu items set with this key.
   -- @return #MENU_BASE
@@ -312,7 +332,11 @@ do
   }
 
   --- Constructor
-  -- @param #MENU_COMMAND_BASE
+  -- @param #MENU_COMMAND_BASE self
+  -- @param #string MenuText The text of the menu.
+  -- @param #MENU_BASE ParentMenu (Optional) The parent menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param #table CommandMenuArguments The arguments passed to the function.
   -- @return #MENU_COMMAND_BASE
   function MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, CommandMenuArguments )
 
@@ -320,7 +344,7 @@ do
     -- When a menu function goes into error, DCS displays an obscure menu message.
     -- This error handler catches the menu error and displays the full call stack.
     local ErrorHandler = function( errmsg )
-      env.info( "MOOSE error in MENU COMMAND function: " .. errmsg )
+      env.info( "MOOSE error in MENU COMMAND function: " .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -343,7 +367,8 @@ do
   -- so that if a menu is regenerated, or if command function changes,
   -- that the function set for the menu is loosely coupled with the menu itself!!!
   -- If the function changes, no new menu needs to be generated if the menu text is the same!!!
-  -- @param #MENU_COMMAND_BASE
+  -- @param #MENU_COMMAND_BASE self
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
   -- @return #MENU_COMMAND_BASE
   function MENU_COMMAND_BASE:SetCommandMenuFunction( CommandMenuFunction )
     self.CommandMenuFunction = CommandMenuFunction
@@ -353,7 +378,8 @@ do
   -- so that if a menu is regenerated, or if command arguments change,
   -- that the arguments set for the menu are loosely coupled with the menu itself!!!
   -- If the arguments change, no new menu needs to be generated if the menu text is the same!!!
-  -- @param #MENU_COMMAND_BASE
+  -- @param #MENU_COMMAND_BASE self
+  -- @param #table CommandMenuArguments The arguments passed to the function.
   -- @return #MENU_COMMAND_BASE
   function MENU_COMMAND_BASE:SetCommandMenuArguments( CommandMenuArguments )
     self.CommandMenuArguments = CommandMenuArguments
@@ -398,40 +424,47 @@ do
 
   end
 
-  --- Refreshes a radio item for a mission
+  --- Refreshes a radio item for a mission and its sub menus.
   -- @param #MENU_MISSION self
   -- @return #MENU_MISSION
   function MENU_MISSION:Refresh()
     do
       missionCommands.removeItem( self.MenuPath )
       self.MenuPath = missionCommands.addSubMenu( self.MenuText, self.MenuParentPath )
+
+      -- DCS removed the sub menus together with this menu.
+      for MenuText, Menu in pairs( self.Menus or {} ) do
+        Menu:Refresh()
+      end
     end
     return self
   end
 
   --- Removes the sub menus recursively of this MENU_MISSION. Note that the main menu is kept!
   -- @param #MENU_MISSION self
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string MenuTag (Optional) Only sub menus with this tag are removed.
   -- @return #MENU_MISSION
-  function MENU_MISSION:RemoveSubMenus()
+  function MENU_MISSION:RemoveSubMenus( MenuStamp, MenuTag )
 
     for MenuID, Menu in pairs( self.Menus or {} ) do
-      Menu:Remove()
+      Menu:Remove( MenuStamp, MenuTag )
     end
-
-    self.Menus = nil
 
   end
 
   --- Removes the main menu and the sub menus recursively of this MENU_MISSION.
   -- @param #MENU_MISSION self
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
+  -- @return #nil The menu was removed, or #MENU_MISSION self if it was kept.
   function MENU_MISSION:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareMission()
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
     local MissionMenu = MENU_INDEX:HasMissionMenu( Path )
     if MissionMenu == self then
-      self:RemoveSubMenus()
+      self:RemoveSubMenus( MenuStamp, MenuTag )
       if not MenuStamp or self.MenuStamp ~= MenuStamp then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           self:F( { Text = self.MenuText, Path = self.MenuPath } )
@@ -466,12 +499,12 @@ do -- MENU_MISSION_COMMAND
     ClassName = "MENU_MISSION_COMMAND",
   }
 
-  --- MENU_MISSION constructor. Creates a new radio command item for a complete mission file, which can invoke a function with parameters.
+  --- MENU_MISSION_COMMAND constructor. Creates a new radio command item for a complete mission file, which can invoke a function with parameters.
   -- @param #MENU_MISSION_COMMAND self
   -- @param #string MenuText The text for the menu.
   -- @param Core.Menu#MENU_MISSION ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function. There can only be ONE argument given. So multiple arguments must be wrapped into a table. See the below example how to do this.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the function.
   -- @return #MENU_MISSION_COMMAND self
   function MENU_MISSION_COMMAND:New( MenuText, ParentMenu, CommandMenuFunction, ... )
 
@@ -497,15 +530,17 @@ do -- MENU_MISSION_COMMAND
   function MENU_MISSION_COMMAND:Refresh()
     do
       missionCommands.removeItem( self.MenuPath )
-      missionCommands.addCommand( self.MenuText, self.MenuParentPath, self.MenuCallHandler )
+      self.MenuPath = missionCommands.addCommand( self.MenuText, self.MenuParentPath, self.MenuCallHandler )
     end
     return self
   end
 
-  --- Removes a radio command item for a coalition
+  --- Removes a radio command item for a mission.
   -- @param #MENU_MISSION_COMMAND self
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string MenuTag (Optional) The item is only removed if it has this tag.
   -- @return #nil
-  function MENU_MISSION_COMMAND:Remove()
+  function MENU_MISSION_COMMAND:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareMission()
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
@@ -605,39 +640,47 @@ do
       return self
     end
   end
-  --- Refreshes a radio item for a coalition
+  --- Refreshes a radio item for a coalition and its sub menus.
   -- @param #MENU_COALITION self
   -- @return #MENU_COALITION
   function MENU_COALITION:Refresh()
     do
       missionCommands.removeItemForCoalition( self.Coalition, self.MenuPath )
-      missionCommands.addSubMenuForCoalition( self.Coalition, self.MenuText, self.MenuParentPath )
+      self.MenuPath = missionCommands.addSubMenuForCoalition( self.Coalition, self.MenuText, self.MenuParentPath )
+
+      -- DCS removed the sub menus together with this menu.
+      for MenuText, Menu in pairs( self.Menus or {} ) do
+        Menu:Refresh()
+      end
     end
     return self
   end
 
   --- Removes the sub menus recursively of this MENU_COALITION. Note that the main menu is kept!
   -- @param #MENU_COALITION self
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string MenuTag (Optional) Only sub menus with this tag are removed.
   -- @return #MENU_COALITION
-  function MENU_COALITION:RemoveSubMenus()
+  function MENU_COALITION:RemoveSubMenus( MenuStamp, MenuTag )
 
     for MenuID, Menu in pairs( self.Menus or {} ) do
-      Menu:Remove()
+      Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
   end
 
   --- Removes the main menu and the sub menus recursively of this MENU_COALITION.
   -- @param #MENU_COALITION self
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
+  -- @return #nil The menu was removed, or #MENU_COALITION self if it was kept.
   function MENU_COALITION:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareCoalition( self.Coalition )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
     local CoalitionMenu = MENU_INDEX:HasCoalitionMenu( self.Coalition, Path )
     if CoalitionMenu == self then
-      self:RemoveSubMenus()
+      self:RemoveSubMenus( MenuStamp, MenuTag )
       if not MenuStamp or self.MenuStamp ~= MenuStamp then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           self:F( { Coalition = self.Coalition, Text = self.MenuText, Path = self.MenuPath } )
@@ -672,13 +715,13 @@ do
     ClassName = "MENU_COALITION_COMMAND"
   }
 
-  --- MENU_COALITION constructor. Creates a new radio command item for a coalition, which can invoke a function with parameters.
+  --- MENU_COALITION_COMMAND constructor. Creates a new radio command item for a coalition, which can invoke a function with parameters.
   -- @param #MENU_COALITION_COMMAND self
   -- @param DCS#coalition.side Coalition The coalition owning the menu.
   -- @param #string MenuText The text for the menu.
   -- @param Core.Menu#MENU_COALITION ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function. There can only be ONE argument given. So multiple arguments must be wrapped into a table. See the below example how to do this.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the function.
   -- @return #MENU_COALITION_COMMAND
   function MENU_COALITION_COMMAND:New( Coalition, MenuText, ParentMenu, CommandMenuFunction, ... )
 
@@ -706,15 +749,17 @@ do
   function MENU_COALITION_COMMAND:Refresh()
     do
       missionCommands.removeItemForCoalition( self.Coalition, self.MenuPath )
-      missionCommands.addCommandForCoalition( self.Coalition, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
+      self.MenuPath = missionCommands.addCommandForCoalition( self.Coalition, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
     end
 
     return self
   end
 
-  --- Removes a radio command item for a coalition
+  --- Removes a radio command item for a coalition.
   -- @param #MENU_COALITION_COMMAND self
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string MenuTag (Optional) The item is only removed if it has this tag.
+  -- @return #nil The item was removed, or #MENU_COALITION_COMMAND self if it was kept.
   function MENU_COALITION_COMMAND:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareCoalition( self.Coalition )
@@ -820,7 +865,7 @@ do
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
   -- @param #string MenuText The text for the menu.
   -- @param #table ParentMenu The parent menu.
-  -- @return #MENU_GROUP self
+  -- @return #MENU_GROUP self, or nil if the group does not exist.
   function MENU_GROUP:New( Group, MenuText, ParentMenu )
 
     MENU_INDEX:PrepareGroup( Group )
@@ -829,6 +874,12 @@ do
     if GroupMenu then
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_BASE:New( MenuText, ParentMenu ) )
       MENU_INDEX:SetGroupMenu( Group, Path, self )
       self.Group = Group
@@ -857,7 +908,9 @@ do
     return self
   end
 
-  --- Refreshes a new radio item for a group and submenus, ordering by (numerical) MenuTag
+  --- Refreshes a new radio item for a group and submenus, ordering by (numerical) MenuTag.
+  -- Sub menus with a numerical tag come first in ascending order of the tag. Sub menus without a numerical tag follow.
+  -- Sub menus with the same tag, or without a numerical tag, are ordered by their menu text.
   -- @param #MENU_GROUP self
   -- @return #MENU_GROUP
   function MENU_GROUP:RefreshAndOrderByTag()
@@ -868,23 +921,24 @@ do
 
       local MenuTable = {}
       for MenuText, Menu in pairs( self.Menus or {} ) do
-        local tag = Menu.MenuTag or math.random(1,10000)
-        MenuTable[#MenuTable+1] = {Tag=tag, Entry=Menu}
+        MenuTable[#MenuTable + 1] = Menu
       end
-      local function SortTable(k1,k2)
-        if not k1 then
-          if not k2 then return true else return false end
-        elseif not k2 then
-         if not k1 then return true else return false end
-        else
-          return (k1.Tag or 15) <= (k2.Tag or 15)
+
+      -- Strict order as required by table.sort.
+      local function SortByTag( Menu1, Menu2 )
+        local Tag1 = type( Menu1.MenuTag ) == "number" and Menu1.MenuTag or nil
+        local Tag2 = type( Menu2.MenuTag ) == "number" and Menu2.MenuTag or nil
+        if Tag1 and Tag2 and Tag1 ~= Tag2 then
+          return Tag1 < Tag2
+        elseif ( Tag1 == nil ) ~= ( Tag2 == nil ) then
+          return Tag1 ~= nil
         end
-        return false
+        return tostring( Menu1.MenuText ) < tostring( Menu2.MenuText )
       end
-      table.sort(MenuTable, SortTable)
-      --table.sort(MenuTable, function (k1, k2) return (k1.tag or 15) <= (k2.tag or 15) end )
+      table.sort( MenuTable, SortByTag )
+
       for _, Menu in ipairs( MenuTable ) do
-        Menu.Entry:Refresh()
+        Menu:Refresh()
       end
     end
 
@@ -893,22 +947,20 @@ do
 
   --- Removes the sub menus recursively of this MENU_GROUP.
   -- @param #MENU_GROUP self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
   -- @return #MENU_GROUP self
   function MENU_GROUP:RemoveSubMenus( MenuStamp, MenuTag )
     for MenuText, Menu in pairs( self.Menus or {} ) do
       Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
-
   end
 
   --- Removes the main menu and sub menus recursively of this MENU_GROUP.
   -- @param #MENU_GROUP self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
   -- @return #nil
   function MENU_GROUP:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
@@ -939,7 +991,7 @@ do
   -- @type MENU_GROUP_COMMAND
   -- @extends Core.Menu#MENU_COMMAND_BASE
 
-  --- The @{Core.Menu#MENU_GROUP_COMMAND} class manages the command menus for coalitions, which allow players to execute functions during mission execution.
+  --- The @{Core.Menu#MENU_GROUP_COMMAND} class manages the command menus for groups, which allow players to execute functions during mission execution.
   -- You can add menus with the @{#MENU_GROUP_COMMAND.New} method, which constructs a MENU_GROUP_COMMAND object and returns you the object reference.
   -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP_COMMAND.Remove}.
   --
@@ -951,11 +1003,11 @@ do
   --- Creates a new radio command item for a group
   -- @param #MENU_GROUP_COMMAND self
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
-  -- @param MenuText The text for the menu.
-  -- @param ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function.
-  -- @return #MENU_GROUP_COMMAND
+  -- @param #string MenuText The text for the menu.
+  -- @param #MENU_BASE ParentMenu (Optional) The parent menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the function.
+  -- @return #MENU_GROUP_COMMAND, or nil if the group does not exist.
   function MENU_GROUP_COMMAND:New( Group, MenuText, ParentMenu, CommandMenuFunction, ... )
     MENU_INDEX:PrepareGroup( Group )
     local Path = MENU_INDEX:ParentPath( ParentMenu, MenuText )
@@ -965,6 +1017,12 @@ do
       GroupMenu:SetCommandMenuArguments( arg )
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP_COMMAND for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
       MENU_INDEX:SetGroupMenu( Group, Path, self )
 
@@ -991,8 +1049,8 @@ do
 
   --- Removes a menu structure for a group.
   -- @param #MENU_GROUP_COMMAND self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
   -- @return #nil
   function MENU_GROUP_COMMAND:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
@@ -1025,9 +1083,9 @@ do
 
 
   --- The MENU_GROUP_DELAYED class manages the main menus for groups.
-  -- You can add menus with the @{#MENU_GROUP.New} method, which constructs a MENU_GROUP object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP.Remove}.
-  -- The creation of the menu item is delayed however, and must be created using the @{#MENU_GROUP.Set} method.
+  -- You can add menus with the @{#MENU_GROUP_DELAYED.New} method, which constructs a MENU_GROUP_DELAYED object and returns you the object reference.
+  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP_DELAYED.Remove}.
+  -- The creation of the menu item is delayed however, and must be created using the @{#MENU_GROUP_DELAYED.Set} method.
   -- This method is most of the time called after the "old" menu items have been removed from the sub menu.
   --
   --
@@ -1041,7 +1099,7 @@ do
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
   -- @param #string MenuText The text for the menu.
   -- @param #table ParentMenu The parent menu.
-  -- @return #MENU_GROUP_DELAYED self
+  -- @return #MENU_GROUP_DELAYED self, or nil if the group does not exist.
   function MENU_GROUP_DELAYED:New( Group, MenuText, ParentMenu )
 
     MENU_INDEX:PrepareGroup( Group )
@@ -1050,6 +1108,12 @@ do
     if GroupMenu then
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP_DELAYED for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_BASE:New( MenuText, ParentMenu ) )
       MENU_INDEX:SetGroupMenu( Group, Path, self )
       self.Group = Group
@@ -1067,9 +1131,8 @@ do
 
   end
 
-  --- Refreshes a new radio item for a group and submenus
+  --- Creates the delayed radio item for the group and its sub menus, if not done yet.
   -- @param #MENU_GROUP_DELAYED self
-  -- @return #MENU_GROUP_DELAYED
   function MENU_GROUP_DELAYED:Set()
     if not self.GroupID then return end
     do
@@ -1091,6 +1154,7 @@ do
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
+      self.MenuSet = true
 
       for MenuText, Menu in pairs( self.Menus or {} ) do
         Menu:Refresh()
@@ -1102,22 +1166,20 @@ do
 
   --- Removes the sub menus recursively of this MENU_GROUP_DELAYED.
   -- @param #MENU_GROUP_DELAYED self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
   -- @return #MENU_GROUP_DELAYED self
   function MENU_GROUP_DELAYED:RemoveSubMenus( MenuStamp, MenuTag )
     for MenuText, Menu in pairs( self.Menus or {} ) do
       Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
-
   end
 
   --- Removes the main menu and sub menus recursively of this MENU_GROUP.
   -- @param #MENU_GROUP_DELAYED self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
   -- @return #nil
   function MENU_GROUP_DELAYED:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
@@ -1148,7 +1210,8 @@ do
   -- @type MENU_GROUP_COMMAND_DELAYED
   -- @extends Core.Menu#MENU_COMMAND_BASE
 
-  --- Manages the command menus for coalitions, which allow players to execute functions during mission execution.
+  --- Manages the command menus for groups, which allow players to execute functions during mission execution.
+  -- The creation of the menu item is delayed until @{#MENU_GROUP_COMMAND_DELAYED.Set} is called.
   --
   -- You can add menus with the @{#MENU_GROUP_COMMAND_DELAYED.New} method, which constructs a MENU_GROUP_COMMAND_DELAYED object and returns you the object reference.
   -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP_COMMAND_DELAYED.Remove}.
@@ -1161,11 +1224,11 @@ do
   --- Creates a new radio command item for a group
   -- @param #MENU_GROUP_COMMAND_DELAYED self
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
-  -- @param MenuText The text for the menu.
-  -- @param ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function.
-  -- @return #MENU_GROUP_COMMAND_DELAYED
+  -- @param #string MenuText The text for the menu.
+  -- @param #MENU_BASE ParentMenu (Optional) The parent menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the function.
+  -- @return #MENU_GROUP_COMMAND_DELAYED, or nil if the group does not exist.
   function MENU_GROUP_COMMAND_DELAYED:New( Group, MenuText, ParentMenu, CommandMenuFunction, ... )
     MENU_INDEX:PrepareGroup( Group )
     local Path = MENU_INDEX:ParentPath( ParentMenu, MenuText )
@@ -1175,6 +1238,12 @@ do
       GroupMenu:SetCommandMenuArguments( arg )
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP_COMMAND_DELAYED for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
       MENU_INDEX:SetGroupMenu( Group, Path, self )
 
@@ -1192,9 +1261,8 @@ do
       return self
     end
   end
-  --- Refreshes a radio item for a group
+  --- Creates the delayed radio command item for the group, if not done yet.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
-  -- @return #MENU_GROUP_COMMAND_DELAYED
   function MENU_GROUP_COMMAND_DELAYED:Set()
     do
       if not self.MenuSet then
@@ -1210,7 +1278,8 @@ do
   function MENU_GROUP_COMMAND_DELAYED:Refresh()
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
-      missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
+      self.MenuPath = missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
+      self.MenuSet = true
     end
 
     return self
@@ -1218,8 +1287,8 @@ do
 
   --- Removes a menu structure for a group.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
+  -- @param #number MenuStamp (Optional) The menu is kept if it has this time stamp. Sub menus with this stamp are kept as well.
+  -- @param #string MenuTag (Optional) The menu is only removed if it has this tag. The same applies to the sub menus.
   -- @return #nil
   function MENU_GROUP_COMMAND_DELAYED:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
