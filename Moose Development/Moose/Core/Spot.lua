@@ -5,7 +5,7 @@
 -- SPOT wraps the DCS Spot class and adds:
 --
 --   * Lasing for a defined duration.
---   * Updates of the spot position every 0.2 seconds for moving targets.
+--   * Periodic position updates and checks for loss of the source or target.
 --   * A slight wiggle of the infrared spot at the target.
 --   * A @{Wrapper.Unit} or @{Wrapper.Static} as target, or a @{Core.Point#COORDINATE}.
 --   * Automatic switch off when the target or the lasing unit is destroyed or removed.
@@ -38,15 +38,15 @@ do
   -- @type SPOT
   -- @field #string ClassName Name of the class.
   -- @field Wrapper.Positionable#POSITIONABLE Recce The unit, client or static that is lasing.
-  -- @field #string RecceName Name of the lasing unit.
+  -- @field #string RecceName Name of the lasing object.
   -- @field Wrapper.Positionable#POSITIONABLE Target The unit or static being lased, or nil when lasing a coordinate or when off.
-  -- @field #string TargetName Name of the target unit, or nil.
-  -- @field Core.Point#COORDINATE TargetCoord The coordinate being lased, or nil when lasing a unit or when off.
-  -- @field #number LaserCode Laser code of the last start.
+  -- @field #string TargetName Name of the target unit or static, or nil.
+  -- @field Core.Point#COORDINATE TargetCoord The coordinate being lased, or nil when lasing a unit or static or when off.
+  -- @field #number LaserCode Laser code assigned when creating the spots.
   -- @field DCS#Spot SpotIR The DCS infrared spot while lasing.
   -- @field DCS#Spot SpotLaser The DCS laser spot while lasing.
-  -- @field #boolean LasingActive If true, both spots exist and their position is updated. Use @{#SPOT.IsLasing}().
-  -- @field #table relstartpos Start position of the spots relative to the lasing unit, set by @{#SPOT.SetRelativeStartPosition}().
+  -- @field #boolean LasingActive True after both spots have been created and until lasing stops. Use @{#SPOT.IsLasing}().
+  -- @field DCS#Vec3 relstartpos Start position of the spots relative to the lasing object, set by @{#SPOT.SetRelativeStartPosition}().
   -- @extends Core.Fsm#FSM
 
 
@@ -54,7 +54,9 @@ do
   --
   -- A SPOT creates two DCS spots from the lasing unit (the "recce") to the target: an infrared spot, visible with night vision
   -- and slightly wiggling around the target, and a laser spot with a laser code for laser guided weapons and laser trackers.
-  -- For a unit or static target, both spots follow the target every 0.2 seconds, 1 m above its position.
+  -- For a unit or static target, the laser aims 1 m above the target and the infrared spot moves around that point.
+  -- For a coordinate target, the laser aims at the supplied point.
+  -- SPOT schedules the first update after 1 second and subsequent updates every 0.2 seconds.
   --
   -- ## 1. SPOT constructor
   --
@@ -69,48 +71,45 @@ do
   --
   --   * **Off**: Lasing is switched off. This is the start state.
   --   * **On**: Lasing is switched on.
-  --   * **Destroyed**: The target was destroyed or removed. SPOT switches to **Off** right afterwards.
+  --   * **Destroyed**: The state entered when SPOT signals target loss.
   --
   -- ### 2.2 SPOT Events
   --
   --   * **@{#SPOT.LaseOn}(Target, LaserCode, Duration)**: Lase a unit or static. Off -> On.
   --   * **@{#SPOT.LaseOnCoordinate}(Coordinate, LaserCode, Duration)**: Lase a coordinate. Off -> On.
   --   * **@{#SPOT.LaseOff}()**: Stop lasing and destroy the spots. On or Destroyed -> Off.
-  --   * **@{#SPOT.Lasing}()**: Internal event that updates the spot position every 0.2 seconds while lasing. On -> On.
-  --   * **@{#SPOT.Destroyed}()**: Triggered when the target unit is destroyed or removed. Followed by LaseOff.
+  --   * **@{#SPOT.Lasing}()**: Updates the spots and checks whether the source and target are still available. On -> On.
+  --   * **@{#SPOT.Destroyed}()**: Signals the loss of a unit or static target. When SPOT detects that loss, it requests `LaseOff` after this event.
   --
-  -- The laser code must be a number, e.g. 1688. Laser guided weapons in DCS usually accept codes from 1111 to 1788.
-  -- The optional duration is given in seconds. Without a duration, lasing continues until LaseOff.
+  -- Both start events require a numeric laser code, such as 1688. The optional duration in seconds sets the time limit.
+  -- A start requires a live source and either a live unit or static target or a coordinate, depending on the event.
+  -- A running SPOT must be switched off before it can start again.
   --
-  -- LaseOn and LaseOnCoordinate are rejected, and SPOT stays **Off**, if the lasing unit or the target unit is not alive,
-  -- if no coordinate is given, or if the laser code is not a number. A running SPOT has to be switched off before it can lase another target.
-  --
-  -- Lasing is switched off automatically when the duration has passed, when the lasing unit is dead or no longer exists
-  -- (e.g. a player left the slot), or when the target unit is dead or no longer exists. DCS itself does not remove a spot
-  -- when its lasing unit is removed, SPOT takes care of this.
+  -- SPOT requests `LaseOff` when the duration expires or when the source or a unit or static target dies or is removed.
+  -- When a stop succeeds, SPOT destroys both spots, cancels the pending duration and update calls, and unsubscribes from `Dead`.
+  -- A mission callback can veto the stop by returning false from @{#SPOT.OnBeforeLaseOff}().
   --
   -- ## 3. Start position of the spots
   --
-  -- The spots start 2 m above the origin of the lasing unit for unit targets and 1 m above it for coordinates.
+  -- By default, the spots start 2 m above the source's origin for unit or static targets and 1 m above it for coordinates.
   -- @{#SPOT.SetRelativeStartPosition}() sets another start position, e.g. the position of the optics, for both kinds of targets.
   --
   -- ## 4. Check if a Target is being lased
   --
-  -- The method @{#SPOT.IsLasing}() returns true while both spots exist and are being updated.
+  -- Use @{#SPOT.IsLasing}() to check whether lasing has started and is still active.
   --
   -- @usage
   --      -- Lase a target unit with code 1688 for 60 seconds.
   --      local Recce = UNIT:FindByName( "JTAC" )
   --      local Spot = SPOT:New( Recce )
-  --      Spot:LaseOn( UNIT:FindByName( "Target" ), 1688, 60 )
   --
-  --      -- React when the target is destroyed.
+  --      -- React when the target is destroyed or removed.
   --      function Spot:OnAfterDestroyed( From, Event, To )
-  --        MESSAGE:New( "Target destroyed", 10 ):ToAll()
+  --        MESSAGE:New( "Target lost", 10 ):ToAll()
   --      end
   --
-  --      -- Later: stop lasing.
-  --      Spot:LaseOff()
+  --      Spot:LaseOn( UNIT:FindByName( "Target" ), 1688, 60 )
+  --      -- To stop early, call Spot:LaseOff().
   --
   -- @field #SPOT
   SPOT = {
@@ -140,7 +139,7 @@ do
     -- @param #number Duration (Optional) Duration of lasing in seconds.
     -- @return #boolean If false, the transition is cancelled.
     
-    --- LaseOn Handler OnAfter for SPOT. Called when lasing has started, or right after an unsuccessful start that switched SPOT off again.
+    --- Runs after the LaseOn transition is accepted. Use @{#SPOT.IsLasing}() to check whether the start succeeded.
     -- @function [parent=#SPOT] OnAfterLaseOn
     -- @param #SPOT self
     -- @param #string From From state.
@@ -155,7 +154,7 @@ do
     -- @param #SPOT self
     -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
     
     --- LaseOn Asynchronous Trigger for SPOT. Lase a unit or static.
     -- @function [parent=#SPOT] __LaseOn
@@ -163,7 +162,7 @@ do
     -- @param #number Delay Delay in seconds.
     -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
 
     self:AddTransition( "Off", "LaseOnCoordinate", "On" )
     
@@ -178,7 +177,7 @@ do
     -- @param #number Duration (Optional) Duration of lasing in seconds.
     -- @return #boolean If false, the transition is cancelled.
     
-    --- LaseOnCoordinate Handler OnAfter for SPOT. Called when lasing has started, or right after an unsuccessful start that switched SPOT off again.
+    --- Runs after the LaseOnCoordinate transition is accepted. Use @{#SPOT.IsLasing}() to check whether the start succeeded.
     -- @function [parent=#SPOT] OnAfterLaseOnCoordinate
     -- @param #SPOT self
     -- @param #string From From state.
@@ -193,7 +192,7 @@ do
     -- @param #SPOT self
     -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
     
     --- LaseOnCoordinate Asynchronous Trigger for SPOT. Lase a coordinate.
     -- @function [parent=#SPOT] __LaseOnCoordinate
@@ -201,24 +200,24 @@ do
     -- @param #number Delay Delay in seconds.
     -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
 
     self:AddTransition( "On",  "Lasing", "On" )
 
-    --- Lasing Handler OnAfter for SPOT. Called at every position update while lasing.
+    --- Runs after a Lasing event, including one that detects a lost source or target and stops the run.
     -- @function [parent=#SPOT] OnAfterLasing
     -- @param #SPOT self
     -- @param #string From From state.
     -- @param #string Event Event.
     -- @param #string To To state.
 
-    --- Lasing Trigger for SPOT. Updates the spot position. Used internally, every 0.2 seconds while lasing.
+    --- Updates the spot position and schedules the next update in 0.2 seconds while lasing is active.
     -- @function [parent=#SPOT] Lasing
     -- @param #SPOT self
 
     self:AddTransition( { "On", "Destroyed" } , "LaseOff", "Off" )
     
-    --- LaseOff Handler OnBefore for SPOT. Return false to keep lasing.
+    --- Runs before a manual or automatic LaseOff transition. Return false to veto the stop.
     -- @function [parent=#SPOT] OnBeforeLaseOff
     -- @param #SPOT self
     -- @param #string From From state.
@@ -252,7 +251,7 @@ do
     -- @param #string To To state.
     -- @return #boolean If false, the transition is cancelled.
     
-    --- Destroyed Handler OnAfter for SPOT. Called when the target was destroyed or removed, right before LaseOff.
+    --- Runs after the Destroyed transition. When SPOT detects target loss, it requests LaseOff after this callback.
     -- @function [parent=#SPOT] OnAfterDestroyed
     -- @param #SPOT self
     -- @param #string From From state.
@@ -321,6 +320,7 @@ do
   -- @param Wrapper.Positionable#POSITIONABLE Target Unit or static that is being lased.
   -- @param #number LaserCode Laser code.
   -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #SPOT self
   function SPOT:onafterLaseOn( From, Event, To, Target, LaserCode, Duration )
     self:T({From, Event, To})
     self:T2( { "LaseOn", Target, LaserCode, Duration } )
@@ -376,6 +376,7 @@ do
   -- @param Core.Point#COORDINATE Coordinate The coordinate at which the laser is pointing.
   -- @param #number LaserCode Laser code.
   -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #SPOT self
   function SPOT:onafterLaseOnCoordinate(From, Event, To, Coordinate, LaserCode, Duration)
     self:T2( { "LaseOnCoordinate", Coordinate, LaserCode, Duration } )
 
@@ -478,12 +479,13 @@ do
     return self
   end
 
-  --- On after Lasing event. Updates the position of the spots every 0.2 seconds.
-  -- Switches lasing off if the lasing unit or the target unit is no longer alive.
+  --- Updates the spot positions and schedules the next update.
+  -- Requests LaseOff if the source or a unit or static target is no longer available.
   -- @param #SPOT self
   -- @param #string From From state.
   -- @param #string Event Event.
   -- @param #string To To state.
+  -- @return #SPOT self
   function SPOT:onafterLasing( From, Event, To )
     self:T({From, Event, To})
 
@@ -531,7 +533,7 @@ do
     return self
   end
 
-  --- On after LaseOff event. Destroys the spots and clears the target.
+  --- Destroys the spots, removes pending calls and the Dead subscription, and clears the target.
   -- @param #SPOT self
   -- @param #string From From state.
   -- @param #string Event Event.
@@ -577,15 +579,17 @@ do
   
   --- Check if the SPOT is lasing.
   -- @param #SPOT self
-  -- @return #boolean If true, both spots exist and their position is updated.
+  -- @return #boolean True after both spots have been created and until lasing stops.
   function SPOT:IsLasing()
     return self.LasingActive
   end
   
-  --- Set the start position of the spots relative to the lasing unit. Applies to the next LaseOn or LaseOnCoordinate.
-  -- Without this setting, the spots start at { x = 0, y = 2, z = 0 } for unit targets and at { x = 0, y = 1, z = 0 } for coordinates.
+  --- Sets the start position of both spots for subsequent calls to @{#SPOT.LaseOn}() and @{#SPOT.LaseOnCoordinate}().
+  -- If this method has never been called, the defaults are `{ x = 0, y = 2, z = 0 }` for unit or static targets and
+  -- `{ x = 0, y = 1, z = 0 }` for coordinates.
   -- @param #SPOT self
-  -- @param DCS#Vec3 position (Optional) Start position in meters in the body frame of the lasing unit: x forward, y up, z right. Default is { x = 0, y = 2, z = 0 }.
+  -- @param DCS#Vec3 position (Optional) Offset in meters in the source's body frame with x forward, y up and z right.
+  -- Passing nil sets `{ x = 0, y = 2, z = 0 }` for both target types.
   -- @return #SPOT self
   -- @usage
   --      -- Set lasing position to be the position of the optics of the Gazelle M:

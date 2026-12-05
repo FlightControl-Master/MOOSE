@@ -1672,12 +1672,14 @@ function POSITIONABLE:GetBeacon()
   return BEACON:New( self )
 end
 
---- Start Lasing a POSITIONABLE. A running spot of this POSITIONABLE is switched off first.
+--- Starts lasing a unit or static with a new @{Core.Spot#SPOT}.
+-- Stops the previous spot before attempting the new start. If the stop is rejected, the previous spot is retained.
 -- @param #POSITIONABLE self
--- @param #POSITIONABLE Target The target to lase.
--- @param #number LaserCode (Optional) Laser code. Default is a random number in [1000, 9999].
--- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
--- @return Core.Spot#SPOT The new spot. It is not lasing if this POSITIONABLE or the target is not alive. Nil if the running spot could not be switched off.
+-- @param #POSITIONABLE Target The unit or static to lase.
+-- @param #number LaserCode (Optional) Laser code. Defaults to a random integer from 1000 to 9999.
+-- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
+-- @return Core.Spot#SPOT The new spot, or nil if the previous spot could not be stopped.
+-- Use @{Core.Spot#SPOT.IsLasing}() on the returned spot to check whether the start succeeded.
 function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
   self:F2()
 
@@ -1700,12 +1702,14 @@ function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
 
 end
 
---- Start Lasing a COORDINATE. A running spot of this POSITIONABLE is switched off first.
+--- Starts lasing a coordinate with a new @{Core.Spot#SPOT}.
+-- Stops the previous spot before attempting the new start. If the stop is rejected, the previous spot is retained.
 -- @param #POSITIONABLE self
--- @param Core.Point#COORDINATE Coordinate The coordinate where the lase is pointing at.
--- @param #number LaserCode (Optional) Laser code. Default is a random number in [1000, 9999].
--- @param #number Duration (Optional) Duration of lasing in seconds. Default is lasing until LaseOff.
--- @return Core.Spot#SPOT The new spot. It is not lasing if this POSITIONABLE is not alive. Nil if the running spot could not be switched off.
+-- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
+-- @param #number LaserCode (Optional) Laser code. Defaults to a random integer from 1000 to 9999.
+-- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
+-- @return Core.Spot#SPOT The new spot, or nil if the previous spot could not be stopped.
+-- Use @{Core.Spot#SPOT.IsLasing}() on the returned spot to check whether the start succeeded.
 function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
   self:F2()
 
@@ -1726,10 +1730,10 @@ function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
   return self.Spot
 end
 
---- Stop Lasing a POSITIONABLE.
--- The spot is kept if it is still on afterwards, e.g. because a mission callback rejected the LaseOff event.
+--- Stops the tracked spot, if any.
+-- Clears the reference when the spot is in the Off state. A mission callback can reject the stop, in which case the spot is retained.
 -- @param #POSITIONABLE self
--- @return #POSITIONABLE
+-- @return #POSITIONABLE self
 function POSITIONABLE:LaseOff()
   self:F2()
 
