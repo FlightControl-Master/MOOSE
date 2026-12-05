@@ -203,12 +203,19 @@ do -- VELOCITY_POSITIONABLE
 
   --- Get the current velocity in text, according the player or default @{Core.Settings}.
   -- @param #VELOCITY_POSITIONABLE self
-  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default are the settings of the player of the positionable, otherwise `_SETTINGS`.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default are the settings of the player of a unit or group, otherwise `_SETTINGS`.
   -- @return #string The velocity in text according the player or default @{Core.Settings}
   function VELOCITY_POSITIONABLE:ToString( Settings ) -- R2.3
-    self:F( { Group = self.Positionable and self.Positionable:GetName() } )
-    local Settings = Settings or ( self.Positionable and _DATABASE:GetPlayerSettings( self.Positionable:GetPlayerName() ) ) or _SETTINGS
-    return self:GetText( Settings )
+    local Positionable = self.Positionable
+    self:F( { Group = Positionable and Positionable:GetName() } )
+
+    -- Only units (including clients) and groups have players with own settings.
+    local PlayerSettings = nil
+    if Positionable and ( Positionable:IsInstanceOf( "UNIT" ) or Positionable:IsInstanceOf( "GROUP" ) ) then
+      PlayerSettings = _DATABASE:GetPlayerSettings( Positionable:GetPlayerName() )
+    end
+
+    return self:GetText( Settings or PlayerSettings or _SETTINGS )
   end
 
 end
