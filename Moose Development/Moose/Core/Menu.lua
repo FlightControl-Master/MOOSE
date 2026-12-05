@@ -956,7 +956,8 @@ do
 
   end
 
-  --- Refreshes a new radio item for a group and submenus
+  --- Refreshes a new radio item for a group and submenus.
+  -- After @{#MENU_GROUP.RefreshAndOrderByTag} was used once, the sub menus are always ordered by their tag.
   -- @param #MENU_GROUP self
   -- @return #MENU_GROUP
   function MENU_GROUP:Refresh()
@@ -970,7 +971,7 @@ do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
 
-      for MenuText, Menu in pairs( self.Menus or {} ) do
+      for _, Menu in ipairs( self:_GetSubMenus() ) do
         Menu:Refresh()
       end
     end
@@ -981,21 +982,25 @@ do
   --- Refreshes a new radio item for a group and submenus, ordering by (numerical) MenuTag.
   -- Sub menus with a numerical tag come first in ascending order of the tag. Sub menus without a numerical tag follow.
   -- Sub menus with the same tag, or without a numerical tag, are ordered by their menu text.
+  -- The menu keeps this order for later refreshes, also when the group gets a new ID.
   -- @param #MENU_GROUP self
   -- @return #MENU_GROUP
   function MENU_GROUP:RefreshAndOrderByTag()
-    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
-    MENU_INDEX:PrepareGroup( self.Group )
+    self.MenuOrderByTag = true
+    return self:Refresh()
+  end
 
+  --- [Internal] Returns the sub menus in the order they are added to the radio menu.
+  -- @param #MENU_GROUP self
+  -- @return #table The sub menus, ordered by tag if @{#MENU_GROUP.RefreshAndOrderByTag} was used.
+  function MENU_GROUP:_GetSubMenus()
 
-    do
-      missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
-      missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
+    local MenuTable = {}
+    for MenuText, Menu in pairs( self.Menus or {} ) do
+      MenuTable[#MenuTable + 1] = Menu
+    end
 
-      local MenuTable = {}
-      for MenuText, Menu in pairs( self.Menus or {} ) do
-        MenuTable[#MenuTable + 1] = Menu
-      end
+    if self.MenuOrderByTag then
 
       -- Strict order as required by table.sort.
       local function SortByTag( Menu1, Menu2 )
@@ -1010,12 +1015,9 @@ do
       end
       table.sort( MenuTable, SortByTag )
 
-      for _, Menu in ipairs( MenuTable ) do
-        Menu:Refresh()
-      end
     end
 
-    return self
+    return MenuTable
   end
 
   --- Removes the sub menus recursively of this MENU_GROUP.
