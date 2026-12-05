@@ -1,4 +1,4 @@
--- **Core** - Models DCS event dispatching using a publish-subscribe model.
+--- **Core** - Models DCS event dispatching using a publish-subscribe model.
 --
 -- ===
 --
@@ -83,6 +83,8 @@
 --
 -- Further unsubscribe methods are @{Core.Base#BASE.EventRemoveAll}() (all events of an object),
 -- @{Wrapper.Unit#UNIT.UnHandleEvent}() and @{Wrapper.Group#GROUP.UnHandleEvent}().
+--
+-- Mission scripts can use an @{#EVENTHANDLER} for subscriptions independent of a specific unit or group.
 --
 -- **Changing subscriptions from a handler**
 -- New subscriptions and subscriptions moved to another priority receive subsequent events. Removing a subscription
@@ -1831,18 +1833,42 @@ function EVENT:onEvent( Event )
   Event = nil
 end
 
---- The EVENTHANDLER structure.
+--- An object for mission scripts that subscribes to events independently of a specific unit or group.
+--
+-- Use @{Core.Base#BASE.HandleEvent}() with a named `OnEvent*` method or pass a callback to it.
+--
+--      MyEventHandler = EVENTHANDLER:New()
+--
+--      function MyEventHandler:OnEventBirth( EventData )
+--        self:I( "Birth: " .. tostring( EventData.IniUnitName ) )
+--      end
+--
+--      MyEventHandler:HandleEvent( EVENTS.Birth )
+--      MyEventHandler:HandleEvent( EVENTS.Dead, function( self, EventData )
+--        self:I( "Dead: " .. tostring( EventData.IniUnitName ) )
+--      end )
+--
+-- Use @{Core.Base#BASE.UnHandleEvent}() to remove one subscription or
+-- @{Core.Base#BASE.EventRemoveAll}() to remove all subscriptions for this handler.
+--
+-- **Keep a reference to the handler** while it should receive events, for example in a global
+-- variable or a field of another object. The dispatcher uses weak keys for subscriptions, so a handler
+-- without a strong reference can be garbage-collected while it is subscribed. A registered callback
+-- that captures the handler can keep it alive until the subscription is removed.
+--
+-- Define event methods on an instance or on a derived class. Changes to methods on the
+-- `EVENTHANDLER` class table apply only to instances created after the change.
+--
 -- @type EVENTHANDLER
 -- @extends Core.Base#BASE
 EVENTHANDLER = {
   ClassName = "EVENTHANDLER",
-  ClassID = 0,
 }
 
---- The EVENTHANDLER constructor.
+--- Creates a new EVENTHANDLER object with its own ClassID.
 -- @param #EVENTHANDLER self
--- @return #EVENTHANDLER self
+-- @return #EVENTHANDLER The new object.
 function EVENTHANDLER:New()
-  self = BASE:Inherit( self, BASE:New() ) -- #EVENTHANDLER
+  local self = BASE:Inherit( self, BASE:New() ) -- #EVENTHANDLER
   return self
 end
