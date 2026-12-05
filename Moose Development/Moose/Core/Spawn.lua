@@ -802,7 +802,9 @@ function SPAWN:InitSkill( Skill )
   return self
 end
 
---- [Airplane - F15/16/18/AWACS/B1B/Tanker only] Set the STN Link16 starting number of the Group; each unit of the spawned group will have a consecutive STN set.
+--- [Airplane - F15/16/18/AWACS/B1B/Tanker only] Sets the starting Link 16 STN for the group.
+-- The first unit uses the requested STN. Subsequent units receive the next available STNs.
+-- A warning is logged if the requested STN is already assigned.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 5 digits, i.e. 1..77777, cannot be zero) to set the STN to. Every STN needs to be unique!
 -- @return #SPAWN self
@@ -814,14 +816,16 @@ function SPAWN:InitSTN(Octal)
     self:E("WARNING - STN "..tostring(Octal).." is not valid!")
     return self
   end
-  -- FIX: _DATABASE.STNS is keyed by octal, not by decimal num
-  if _DATABASE.STNS[tonumber(Octal)] ~= nil then
-    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.STNS[tonumber(Octal)]))
+  local UnitName = _DATABASE:IsSTNUsed(Octal)
+  if UnitName then
+    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(UnitName))
   end
   return self
 end
 
---- [Airplane - A10-C II only] Set the SADL TN starting number of the Group; each unit of the spawned group will have a consecutive SADL set.
+--- [Airplane - A10-C II only] Sets the starting SADL TN for the group.
+-- The first unit uses the requested TN. Subsequent units receive the next available TNs.
+-- A warning is logged if the requested TN is already assigned.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 4 digits, i.e. 1..7777, cannot be zero) to set the SADL to. Every SADL needs to be unique!
 -- @return #SPAWN self
@@ -833,9 +837,9 @@ function SPAWN:InitSADL(Octal)
     self:E("WARNING - SADL "..tostring(Octal).." is not valid!")
     return self
   end
-  -- FIX: _DATABASE.SADL is keyed by octal, not by decimal num
-  if _DATABASE.SADL[tonumber(Octal)] ~= nil then
-    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.SADL[tonumber(Octal)]))
+  local UnitName = _DATABASE:IsSADLUsed(Octal)
+  if UnitName then
+    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(UnitName))
   end
   return self
 end
@@ -1409,6 +1413,8 @@ end
 --- Makes the groups visible before start (like a battalion).
 -- The method will take the position of the group as the first position in the array.
 -- CAUTION: this directive will NOT work with OnSpawnGroup function.
+-- If DCS fails to spawn an array group, a later spawn at that index creates the group directly.
+-- The group starts active by default and respects @{#SPAWN.InitLateActivated}().
 -- @param #SPAWN self
 -- @param #number SpawnAngle The angle in degrees how the groups and each unit of the group will be positioned.
 -- @param #number SpawnWidth The amount of Groups that will be positioned on the X axis.
@@ -1470,6 +1476,12 @@ function SPAWN:InitArray( SpawnAngle, SpawnWidth, SpawnDeltaX, SpawnDeltaY )
     end
 
     self.SpawnGroups[SpawnGroupID].Group = _DATABASE:Spawn( self.SpawnGroups[SpawnGroupID].SpawnTemplate )
+    if not self.SpawnGroups[SpawnGroupID].Group then
+      -- Without a group, a later spawn of this index must spawn the group active instead of activating it.
+      self:E( string.format( "ERROR: Spawning group %s of the array failed!", tostring( self.SpawnGroups[SpawnGroupID].SpawnTemplate.name ) ) )
+      self.SpawnGroups[SpawnGroupID].Visible = false
+      self.SpawnGroups[SpawnGroupID].SpawnTemplate.lateActivation = self.LateActivated or false
+    end
 
     SpawnX = SpawnXIndex * SpawnDeltaX
     SpawnY = SpawnYIndex * SpawnDeltaY
@@ -1653,9 +1665,12 @@ end
 
 --- Will spawn a group with a specified index number.
 -- Note: This method uses the global _DATABASE object (an instance of @{Core.Database#DATABASE}), which contains ALL initial and new spawned objects in MOOSE.
+-- If DCS could not spawn a group with a new index, the index is released and does not count for @{#SPAWN.InitLimit}().
+-- A failed spawn of an existing index keeps its previous group.
 -- @param #SPAWN self
--- @param #string SpawnIndex The index of the group to be spawned.
--- @return Wrapper.Group#GROUP The group that was spawned. You can use this group for further actions.
+-- @param #number SpawnIndex The index of the group to be spawned.
+-- @param #boolean NoBirth (Optional) If `true`, skips registering the `Birth` handler for this call. Any existing subscription remains active.
+-- @return Wrapper.Group#GROUP The group that was spawned, or `nil` if a limit prevents the spawn or DCS could not spawn the group.
 function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
   --[[
   local set = SET_GROUP:New():FilterAlive():FilterPrefixes({self.SpawnTemplatePrefix, self.SpawnAliasPrefix}):FilterOnce()
@@ -1932,9 +1947,21 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
         self:HandleEvent( EVENTS.EngineShutdown, self._OnEngineShutDown )
       end
 
-      self.SpawnGroups[self.SpawnIndex].Group = _DATABASE:Spawn( SpawnTemplate )
+      local SpawnGroup = _DATABASE:Spawn( SpawnTemplate ) -- Wrapper.Group#GROUP
 
-      local SpawnGroup = self.SpawnGroups[self.SpawnIndex].Group -- Wrapper.Group#GROUP
+      -- DCS did not spawn the group. Keep the group of a previous spawn of this index.
+      if not SpawnGroup then
+        self:E( string.format( "ERROR: Spawning group %s failed!", tostring( SpawnTemplate.name ) ) )
+        -- Release the index if this attempt reserved it, so the failed attempt does not count for InitLimit().
+        if self.SpawnIndex == self.SpawnCount and not self.SpawnGroups[self.SpawnIndex].Spawned then
+          self.SpawnGroups[self.SpawnIndex] = nil
+          self.SpawnCount = self.SpawnCount - 1
+          self.SpawnIndex = self.SpawnCount
+        end
+        return nil
+      end
+
+      self.SpawnGroups[self.SpawnIndex].Group = SpawnGroup
 
       -- TODO: Need to check if this function doesn't need to be scheduled, as the group may not be immediately there!
       if SpawnGroup then
@@ -2488,7 +2515,7 @@ function SPAWN:SpawnAtAirbase( SpawnAirbase, Takeoff, TakeoffAltitude, TerminalT
       local GroupSpawned = self:SpawnWithIndex( self.SpawnIndex )
 
       -- When spawned in the air, we need to generate a Takeoff Event.
-      if Takeoff == GROUP.Takeoff.Air then
+      if GroupSpawned and Takeoff == GROUP.Takeoff.Air then
         for UnitID, UnitSpawned in pairs( GroupSpawned:GetUnits() ) do
           --SCHEDULER:New( nil, BASE.CreateEventTakeoff, { GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject() }, 5 )  --No need to create a new SCHEDULER instance every time!
           self:ScheduleOnce(5, BASE.CreateEventTakeoff, GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject())
@@ -2576,7 +2603,8 @@ end
 -- @param #SPAWN self
 -- @param Wrapper.Airbase#AIRBASE SpawnAirbase The @{Wrapper.Airbase} where to spawn the group.
 -- @param Wrapper.Airbase#AIRBASE.TerminalType TerminalType (optional) The terminal type the aircraft should be spawned at. See @{Wrapper.Airbase#AIRBASE.TerminalType}.
--- @param #table Parkingdata (optional) Table holding the coordinates and terminal ids for all units of the group. Spawning will be forced to happen at exactily these spots!
+-- @param #table Parkingdata (optional) Table holding the coordinates and terminal ids for all units of the group. Spawning will be forced to happen at exactly these spots!
+-- @param #number SpawnIndex Index of the group to park. A missing spawn group of this index is prepared again.
 -- @return #nil Nothing is returned!
 function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex )
 
@@ -2588,6 +2616,11 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
 
   -- Set take off type. Default is hot.
   local Takeoff = SPAWN.Takeoff.Cold
+
+  -- Prepare the spawn group again if a failed spawn released this index.
+  if not self.SpawnGroups[SpawnIndex] then
+    self:_InitializeSpawnGroups( SpawnIndex )
+  end
 
   -- Get group template.
   local SpawnTemplate = self.SpawnGroups[SpawnIndex].SpawnTemplate
@@ -2919,14 +2952,14 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
     local GroupSpawned = self:SpawnWithIndex( SpawnIndex, true )
 
     -- When spawned in the air, we need to generate a Takeoff Event.
-    if Takeoff == GROUP.Takeoff.Air then
+    if GroupSpawned and Takeoff == GROUP.Takeoff.Air then
       for UnitID, UnitSpawned in pairs( GroupSpawned:GetUnits() ) do
         SCHEDULER:New( nil, BASE.CreateEventTakeoff, { GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject() }, 5 )
       end
     end
 
     -- Check if we accidentally spawned on the runway. Needs to be schedules, because group is not immidiately alive.
-    if Takeoff ~= SPAWN.Takeoff.Runway and Takeoff ~= SPAWN.Takeoff.Air and spawnonairport then
+    if GroupSpawned and Takeoff ~= SPAWN.Takeoff.Runway and Takeoff ~= SPAWN.Takeoff.Air and spawnonairport then
       SCHEDULER:New( nil, AIRBASE.CheckOnRunWay, { SpawnAirbase, GroupSpawned, 75, true }, 1.0 )
     end
 
@@ -3558,11 +3591,12 @@ function SPAWN:_GetTemplate( SpawnTemplatePrefix )
   return SpawnTemplate
 end
 
---- Prepares the new Group Template.
+--- Prepares the new group template.
+-- Sets the group and unit names, the STN and SADL numbers of the units and further spawn settings.
 -- @param #SPAWN self
--- @param #string SpawnTemplatePrefix
--- @param #number SpawnIndex
--- @return #SPAWN self
+-- @param #string SpawnTemplatePrefix Prefix of the template group.
+-- @param #number SpawnIndex Index of the group to spawn.
+-- @return #table The prepared group template.
 function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
   --self:F( { self.SpawnTemplatePrefix, self.SpawnAliasPrefix } )
 
@@ -3737,8 +3771,7 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
           -- 5 digit octal with leading 0
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16
-            -- FIX: _DATABASE.STNS is keyed by octal, not by decimal
-            if _DATABASE.STNS[tonumber(octal)] ~= nil or UnitID > 1 then -- STN taken or next unit
+            if _DATABASE:IsSTNUsed(octal) or UnitID > 1 then -- STN taken or next unit
               octal = _DATABASE:GetNextSTN(octal,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16 = string.format("%05d",octal)
@@ -3760,11 +3793,8 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
         else
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN
-            -- We arrived here with self.SpawnInitSADL == nil; set it so GetNextSADL has a start value.
-            -- FIX: store the octal value (as InitSADL does), not the decimal one, and look up by octal.
-            self.SpawnInitSADL = tonumber(octal)
-            if  _DATABASE.SADL[tonumber(octal)] ~= nil or UnitID > 1 then -- SADL taken or next unit
-              octal = _DATABASE:GetNextSADL(self.SpawnInitSADL,SpawnTemplate.units[UnitID].name)
+            if _DATABASE:IsSADLUsed(octal) or UnitID > 1 then -- SADL taken or next unit
+              octal = _DATABASE:GetNextSADL(octal,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN = string.format("%04d",octal)
           else -- ED bug - chars in here
