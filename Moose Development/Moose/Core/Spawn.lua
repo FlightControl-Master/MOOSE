@@ -1179,13 +1179,26 @@ function SPAWN:InitRandomizeTemplatePrefixes( SpawnTemplatePrefixes, RandomizePo
 end
 
 --- When spawning a new group, make the grouping of the units according the InitGrouping setting.
+-- Groups that are already prepared, e.g. by @{#SPAWN.InitLimit}(), and not spawned yet are prepared again with the new size.
 -- @param #SPAWN self
--- @param #number Grouping Indicates the maximum amount of units in the group.
+-- @param #number Grouping Indicates the amount of units in the group.
 -- @return #SPAWN
 function SPAWN:InitGrouping( Grouping ) -- R2.2
   --self:F( { self.SpawnTemplatePrefix, Grouping } )
 
   self.SpawnGrouping = Grouping
+
+  -- Prepare the groups again that were prepared with the previous size. Groups with a DCS group, e.g. of InitArray(), are kept.
+  local SpawnIndices = {}
+  for SpawnIndex, SpawnGroup in pairs( self.SpawnGroups ) do
+    if not SpawnGroup.Spawned and not SpawnGroup.Group then
+      SpawnIndices[#SpawnIndices + 1] = SpawnIndex
+    end
+  end
+  for _, SpawnIndex in ipairs( SpawnIndices ) do
+    self.SpawnGroups[SpawnIndex] = nil
+    self:_InitializeSpawnGroups( SpawnIndex )
+  end
 
   return self
 end
@@ -4092,29 +4105,37 @@ function SPAWN:_TranslateRotate( SpawnIndex, SpawnRootX, SpawnRootY, SpawnX, Spa
 end
 
 --- Get the next index of the groups to be spawned. This method is complicated, as it is used at several spaces.
+-- The unit limit of @{#SPAWN.InitLimit}() counts the units of the prepared group of the index, i.e. after grouping and template randomization.
 -- @param #SPAWN self
--- @param #number SpawnIndex Spawn index.
--- @return #number self.SpawnIndex
+-- @param #number SpawnIndex Spawn index. An index after the last spawned index is replaced by the next new index.
+-- @return #number The spawn index, or `nil` if a limit prevents the spawn.
 function SPAWN:_GetSpawnIndex( SpawnIndex )
-  --self:T2( { template=self.SpawnTemplatePrefix, SpawnIndex=SpawnIndex, SpawnMaxGroups=self.SpawnMaxGroups, SpawnMaxUnitsAlive=self.SpawnMaxUnitsAlive, AliveUnits=self.AliveUnits, TemplateUnits=#self.SpawnTemplate.units } )
+  --self:T2( { template=self.SpawnTemplatePrefix, SpawnIndex=SpawnIndex, SpawnMaxGroups=self.SpawnMaxGroups, SpawnMaxUnitsAlive=self.SpawnMaxUnitsAlive, AliveUnits=self.AliveUnits } )
 
-  if (self.SpawnMaxGroups == 0) or (SpawnIndex <= self.SpawnMaxGroups) then
-    if (self.SpawnMaxUnitsAlive == 0) or (self.AliveUnits + #self.SpawnTemplate.units <= self.SpawnMaxUnitsAlive) or self.UnControlled == true then
-      --self:T2( { SpawnCount = self.SpawnCount, SpawnIndex = SpawnIndex } )
-      if SpawnIndex and SpawnIndex >= self.SpawnCount + 1 then
-        self.SpawnCount = self.SpawnCount + 1
-        SpawnIndex = self.SpawnCount
-      end
-      self.SpawnIndex = SpawnIndex
-      if not self.SpawnGroups[self.SpawnIndex] then
-        self:_InitializeSpawnGroups( self.SpawnIndex )
-      end
-    else
-      return nil
-    end
-  else
+  if (self.SpawnMaxGroups ~= 0) and (SpawnIndex > self.SpawnMaxGroups) then
     return nil
   end
+
+  -- A new group gets the next new index.
+  if SpawnIndex >= self.SpawnCount + 1 then
+    SpawnIndex = self.SpawnCount + 1
+  end
+
+  -- Prepare the group first, so the unit limit counts the units that will actually spawn.
+  if not self.SpawnGroups[SpawnIndex] then
+    self:_InitializeSpawnGroups( SpawnIndex )
+  end
+
+  local SpawnUnits = #self.SpawnGroups[SpawnIndex].SpawnTemplate.units
+  if (self.SpawnMaxUnitsAlive ~= 0) and (self.AliveUnits + SpawnUnits > self.SpawnMaxUnitsAlive) then
+    -- The prepared group of a new index is kept for the next attempt. The index is not used up.
+    return nil
+  end
+
+  if SpawnIndex > self.SpawnCount then
+    self.SpawnCount = SpawnIndex
+  end
+  self.SpawnIndex = SpawnIndex
 
   return self.SpawnIndex
 end
