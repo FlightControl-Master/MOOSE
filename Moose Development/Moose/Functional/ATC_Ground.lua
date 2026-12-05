@@ -276,7 +276,7 @@ function ATC_GROUND:_AirbaseMonitor()
                 if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
-                                  Velocity:ToString() , 20, "ATC" )
+                                  Velocity:ToString( Client ) , 20, "ATC" )
                   Client:SetState( self, "Taxi", true )
                 end
   
@@ -737,7 +737,7 @@ function ATC_GROUND_UNIVERSAL:_AirbaseMonitor()
                 if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
-                                  Velocity:ToString() , 20, "ATC" )
+                                  Velocity:ToString( Client ) , 20, "ATC" )
                   Client:SetState( self, "Taxi", true )
                   Client:SetState( self, "Speeding", false )
                   Client:SetState( self, "Warnings", 0 )

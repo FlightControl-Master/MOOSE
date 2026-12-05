@@ -21,6 +21,7 @@
 do -- Velocity
 
   -- @type VELOCITY
+  -- @field #number Velocity The velocity in meters per second.
   -- @extends Core.Base#BASE
 
 
@@ -30,6 +31,18 @@ do -- Velocity
   --   
   --   * @{#VELOCITY.New}(): Creates a new VELOCITY object.
   -- 
+  -- ## Set and get the velocity
+  --
+  --   * @{#VELOCITY.Set}() and @{#VELOCITY.Get}(): In meters per second.
+  --   * @{#VELOCITY.SetKmph}() and @{#VELOCITY.GetKmph}(): In kilometers per hour.
+  --   * @{#VELOCITY.SetMiph}() and @{#VELOCITY.GetMiph}(): In miles per hour.
+  --   * @{#VELOCITY.SetKnots}() and @{#VELOCITY.GetKnots}(): In knots.
+  --
+  -- ## Velocity text
+  --
+  -- @{#VELOCITY.GetText}() and @{#VELOCITY.ToString}() return the velocity rounded to whole km/h for metric settings and to whole knots for imperial settings.
+  -- A velocity that rounds to zero is returned as "stationary".
+  --
   -- @field #VELOCITY
   VELOCITY = {
     ClassName = "VELOCITY",
@@ -37,12 +50,12 @@ do -- Velocity
 
   --- VELOCITY Constructor.
   -- @param #VELOCITY self
-  -- @param #number VelocityMps The velocity in meters per second. 
+  -- @param #number VelocityMps (Optional) The velocity in meters per second. Default 0.
   -- @return #VELOCITY
   function VELOCITY:New( VelocityMps )
     local self = BASE:Inherit( self, BASE:New() ) -- #VELOCITY
     self:F( {} )
-    self.Velocity = VelocityMps
+    self.Velocity = VelocityMps or 0
     return self
   end
 
@@ -75,8 +88,7 @@ do -- Velocity
   -- @param #VELOCITY self
   -- @return #number The velocity in kilometers per hour. 
   function VELOCITY:GetKmph()
-
-    return UTILS.MpsToKmph( self.Velocity )
+    return UTILS.MpsToKmph( self:Get() )
   end
 
   --- Set the velocity in Miph (miles per hour).
@@ -92,30 +104,51 @@ do -- Velocity
   -- @param #VELOCITY self
   -- @return #number The velocity in miles per hour. 
   function VELOCITY:GetMiph()
-    return UTILS.MpsToMiph( self.Velocity )
+    return UTILS.MpsToMiph( self:Get() )
   end
 
-  --- Get the velocity in text, according the player @{Core.Settings}.
+  --- Set the velocity in knots.
   -- @param #VELOCITY self
-  -- @param Core.Settings#SETTINGS Settings
-  -- @return #string The velocity in text. 
+  -- @param #number VelocityKnots The velocity in knots.
+  -- @return #VELOCITY
+  function VELOCITY:SetKnots( VelocityKnots )
+    self.Velocity = UTILS.KnotsToMps( VelocityKnots )
+    return self
+  end
+
+  --- Get the velocity in knots.
+  -- @param #VELOCITY self
+  -- @return #number The velocity in knots.
+  function VELOCITY:GetKnots()
+    return UTILS.MpsToKnots( self:Get() )
+  end
+
+  --- Get the velocity in text, according the @{Core.Settings}.
+  -- The velocity is rounded to whole km/h (metric) or whole knots (imperial). A velocity that rounds to zero is returned as "stationary".
+  -- @param #VELOCITY self
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
+  -- @return #string The velocity in text, e.g. "120 km/h", "65 kts" or "stationary".
   function VELOCITY:GetText( Settings )
     local Settings = Settings or _SETTINGS
-    if self.Velocity ~= 0 then
-      if Settings:IsMetric() then
-        return string.format( "%d km/h", UTILS.MpsToKmph( self.Velocity ) )
-      else
-        return string.format( "%d mi/h", UTILS.MpsToMiph( self.Velocity ) )
-      end
+
+    local Value, Unit
+    if Settings:IsMetric() then
+      Value, Unit = UTILS.Round( self:GetKmph(), 0 ), "km/h"
     else
+      Value, Unit = UTILS.Round( self:GetKnots(), 0 ), "kts"
+    end
+
+    if Value == 0 then
       return "stationary"
     end
+
+    return string.format( "%d %s", Value, Unit )
   end
 
   --- Get the velocity in text, according the player or default @{Core.Settings}.
   -- @param #VELOCITY self
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable
-  -- @param Core.Settings#SETTINGS Settings
+  -- @param Wrapper.Controllable#CONTROLLABLE VelocityGroup (Optional) The group or unit of the player whose settings are used.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default are the settings of the player of `VelocityGroup`, otherwise `_SETTINGS`.
   -- @return #string The velocity in text according the player or default @{Core.Settings}
   function VELOCITY:ToString( VelocityGroup, Settings ) -- R2.3
     self:F( { Group = VelocityGroup and VelocityGroup:GetName() } )
@@ -128,10 +161,11 @@ end
 do -- VELOCITY_POSITIONABLE
 
   -- @type VELOCITY_POSITIONABLE
-  -- @extends Core.Base#BASE
+  -- @field Wrapper.Positionable#POSITIONABLE Positionable The monitored positionable.
+  -- @extends Core.Velocity#VELOCITY
 
 
-  --- # VELOCITY_POSITIONABLE class, extends @{Core.Base#BASE}
+  --- # VELOCITY_POSITIONABLE class, extends @{Core.Velocity#VELOCITY}
   -- 
   -- @{#VELOCITY_POSITIONABLE} monitors the speed of a @{Wrapper.Positionable#POSITIONABLE} in the simulation, which can be expressed in various formats according the Settings.
   -- 
@@ -139,6 +173,11 @@ do -- VELOCITY_POSITIONABLE
   --   
   --   * @{#VELOCITY_POSITIONABLE.New}(): Creates a new VELOCITY_POSITIONABLE object.
   -- 
+  -- ## 2. Velocity
+  --
+  -- All get and text methods return the current velocity of the positionable, or 0 if it does not exist anymore.
+  -- The inherited set methods have no effect on these values.
+  --
   -- @field #VELOCITY_POSITIONABLE
   VELOCITY_POSITIONABLE = {
     ClassName = "VELOCITY_POSITIONABLE",
@@ -155,35 +194,20 @@ do -- VELOCITY_POSITIONABLE
     return self
   end
 
-  --- Get the velocity in Mps (meters per second).
+  --- Get the current velocity of the positionable in Mps (meters per second).
   -- @param #VELOCITY_POSITIONABLE self
-  -- @return #number The velocity in meters per second. 
+  -- @return #number The velocity in meters per second, or 0 if the positionable does not exist.
   function VELOCITY_POSITIONABLE:Get()
     return self.Positionable:GetVelocityMPS() or 0
   end
 
-  --- Get the velocity in Kmph (kilometers per hour).
+  --- Get the current velocity in text, according the player or default @{Core.Settings}.
   -- @param #VELOCITY_POSITIONABLE self
-  -- @return #number The velocity in kilometers per hour. 
-  function VELOCITY_POSITIONABLE:GetKmph()
-
-    return UTILS.MpsToKmph( self.Positionable:GetVelocityMPS() or 0)
-  end
-
-  --- Get the velocity in Miph (miles per hour).
-  -- @param #VELOCITY_POSITIONABLE self
-  -- @return #number The velocity in miles per hour. 
-  function VELOCITY_POSITIONABLE:GetMiph()
-    return UTILS.MpsToMiph( self.Positionable:GetVelocityMPS() or 0 )
-  end
-
-  --- Get the velocity in text, according the player or default @{Core.Settings}.
-  -- @param #VELOCITY_POSITIONABLE self
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default are the settings of the player of the positionable, otherwise `_SETTINGS`.
   -- @return #string The velocity in text according the player or default @{Core.Settings}
-  function VELOCITY_POSITIONABLE:ToString() -- R2.3
+  function VELOCITY_POSITIONABLE:ToString( Settings ) -- R2.3
     self:F( { Group = self.Positionable and self.Positionable:GetName() } )
     local Settings = Settings or ( self.Positionable and _DATABASE:GetPlayerSettings( self.Positionable:GetPlayerName() ) ) or _SETTINGS
-    self.Velocity = self.Positionable:GetVelocityMPS()
     return self:GetText( Settings )
   end
 

@@ -926,7 +926,7 @@ end
 
 --- Returns the @{Core.Velocity} object from the POSITIONABLE.
 -- @param #POSITIONABLE self
--- @return Core.Velocity#VELOCITY Velocity The Velocity object.
+-- @return Core.Velocity#VELOCITY_POSITIONABLE Velocity The Velocity object.
 -- @return #nil The POSITIONABLE is not existing or alive.
 function POSITIONABLE:GetVelocity()
   self:F2( self.PositionableName )
@@ -934,7 +934,7 @@ function POSITIONABLE:GetVelocity()
   local DCSPositionable = self:GetDCSObject()
 
   if DCSPositionable then
-    local Velocity = VELOCITY:New( self )
+    local Velocity = VELOCITY_POSITIONABLE:New( self )
     return Velocity
   end
 
