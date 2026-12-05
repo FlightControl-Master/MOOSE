@@ -34,9 +34,9 @@
 --
 -- ## Get the current speed
 --
--- There are 3 methods that can be used to determine the speed.
--- Use @{#POSITIONABLE.GetVelocityKMH}() to retrieve the current speed in km/h. Use @{#POSITIONABLE.GetVelocityMPS}() to retrieve the speed in meters per second.
--- The method @{#POSITIONABLE.GetVelocity}() returns the speed vector (a Vec3).
+-- Use @{#POSITIONABLE.GetVelocityMPS}(), @{#POSITIONABLE.GetVelocityKMH}() or @{#POSITIONABLE.GetVelocityKNOTS}() to retrieve the current speed in meters per second, km/h or knots.
+-- The method @{#POSITIONABLE.GetVelocityVec3}() returns the velocity vector (a Vec3).
+-- The method @{#POSITIONABLE.GetVelocity}() returns a @{Core.Velocity#VELOCITY_POSITIONABLE} object, which also creates a speed text according to the settings.
 --
 -- ## Get the current altitude
 --
@@ -924,10 +924,10 @@ function POSITIONABLE:InAir()
   return nil
 end
 
---- Returns the @{Core.Velocity} object from the POSITIONABLE.
+--- Returns a @{Core.Velocity#VELOCITY_POSITIONABLE} object for the POSITIONABLE.
+-- The object reads the current speed of the POSITIONABLE on each call, e.g. `Unit:GetVelocity():ToString()` returns "120 km/h" or "65 kts".
 -- @param #POSITIONABLE self
--- @return Core.Velocity#VELOCITY_POSITIONABLE Velocity The Velocity object.
--- @return #nil The POSITIONABLE is not existing or alive.
+-- @return Core.Velocity#VELOCITY_POSITIONABLE Velocity The velocity object, or #nil if the DCS object of the POSITIONABLE does not exist.
 function POSITIONABLE:GetVelocity()
   self:F2( self.PositionableName )
 
