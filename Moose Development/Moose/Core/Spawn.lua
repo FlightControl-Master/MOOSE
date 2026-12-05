@@ -52,9 +52,9 @@
 -- @field #string SpawnTemplatePrefix
 -- @field #string SpawnAliasPrefix
 -- @field #number AliveUnits
--- @field #number MaxAliveUnits
+-- @field #number SpawnMaxUnitsAlive
 -- @field #number SpawnIndex
--- @field #number MaxAliveGroups
+-- @field #number SpawnMaxGroups
 -- @field #SPAWN.SpawnZoneTable SpawnZoneTable
 -- @extends Core.Base#BASE
 
@@ -76,6 +76,12 @@
 --
 -- ### IMPORTANT! The methods with prefix **Init** must be used before any methods with prefix **Spawn** method are used, or unexpected results may appear!!!
 --
+-- Some methods prepare the groups in advance: @{#SPAWN.InitLimit}() with a group limit, @{#SPAWN.InitArray}() and the
+-- @{#SPAWN.InitRandomizeTemplate}() methods. The following settings are applied while a group is prepared and therefore
+-- must be set **before** these methods: @{#SPAWN.InitKeepUnitNames}(), @{#SPAWN.InitCallSign}(), @{#SPAWN.InitCallSignRed}(),
+-- @{#SPAWN.InitRandomizeCallsign}(), @{#SPAWN.InitSpeedMps}() (and the other InitSpeed methods), @{#SPAWN.InitSTN}() and @{#SPAWN.InitSADL}().
+-- @{#SPAWN.InitGrouping}() and @{#SPAWN.InitLateActivated}() also update groups that are prepared but not spawned yet.
+--
 -- Because SPAWN can spawn multiple groups of a template group,
 -- SPAWN has an **internal index** that keeps track
 -- which was the latest group that was spawned.
@@ -83,7 +89,8 @@
 -- **Limits** can be set on how many groups can be spawn in each SPAWN object,
 -- using the method @{#SPAWN.InitLimit}. SPAWN has 2 kind of limits:
 --
---   * The maximum amount of @{Wrapper.Unit}s that can be **alive** at the same time...
+--   * The maximum amount of @{Wrapper.Unit}s that can be **alive** at the same time. The units of the next group are counted, after
+--   @{#SPAWN.InitGrouping}() and the selected template of @{#SPAWN.InitRandomizeTemplate}() are applied.
 --   * The maximum amount of @{Wrapper.Group}s that can be **spawned**... This is more of a **resource**-type of limit.
 --
 -- When new groups get spawned using the **Spawn** methods,
@@ -107,17 +114,17 @@
 --
 -- Newly spawned groups will get the following naming structure at run-time:
 --
---   1. Spawned groups will have the name _GroupName_#_nnn_, where _GroupName_ is the name of the **template group**,
---   and _nnn_ is a **counter from 0 to 999**.
+--   1. Spawned groups will have the name _GroupName_#_nnn_, where _GroupName_ is the name of the **template group** (or the alias),
+--   and _nnn_ is a **counter from 001 to 999**.
 --   2. Spawned units will have the name _GroupName_#_nnn_-_uu_,
---   where _uu_ is a **counter from 0 to 99** for each new spawned unit belonging to the group.
+--   where _uu_ is a **counter from 01 to 99** for each new spawned unit belonging to the group.
 --
 -- That being said, there is a way to keep the same unit names!
 -- The method @{#SPAWN.InitKeepUnitNames}() will keep the same unit names as defined within the template group, thus:
 --
 --   3. Spawned units will have the name _UnitName_#_nnn_-_uu_,
---   where _UnitName_ is the **unit name as defined in the template group*,
---   and _uu_ is a **counter from 0 to 99** for each new spawned unit belonging to the group.
+--   where _UnitName_ is the **unit name as defined in the template group**,
+--   and _uu_ is a **counter from 01 to 99** for each new spawned unit belonging to the group.
 --
 -- Some **additional notes that need to be considered!!**:
 --
@@ -157,7 +164,7 @@
 --
 -- ### Uncontrolled
 --
---   * @{#SPAWN.InitUnControlled}(): Spawn plane groups uncontrolled.
+--   * @{#SPAWN.InitUnControlled}(): Spawn airplane or helicopter groups uncontrolled. DCS supports this only if the first waypoint is a takeoff from parking or from ground.
 --
 -- ### Array formation
 --
@@ -177,7 +184,7 @@
 --
 --   * @{#SPAWN.InitRandomizePosition}(): Randomizes the position of @{Wrapper.Group}s that are spawned within a **radius band**, given an Outer and Inner radius, from the point that the spawn happens.
 --   * @{#SPAWN.InitRandomizeUnits}(): Randomizes the @{Wrapper.Unit}s in the @{Wrapper.Group} that is spawned within a **radius band**, given an Outer and Inner radius.
---   * @{#SPAWN.InitRandomizeZones}(): Randomizes the spawning between a predefined list of @{Core.Zone}s that are declared using this function. Each zone can be given a probability factor.
+--   * @{#SPAWN.InitRandomizeZones}(): Randomizes the spawning between a predefined list of @{Core.Zone}s that are declared using this function. Each zone can be given a probability factor with @{Core.Zone#ZONE_BASE.SetZoneProbability}(), which is used as weight.
 --
 -- ### Enable / Disable AI when spawning a new @{Wrapper.Group}
 --
@@ -187,7 +194,7 @@
 --
 -- ### Limit scheduled spawning
 --
---   * @{#SPAWN.InitLimit}(): Limits the amount of groups that can be alive at the same time and that can be dynamically spawned.
+--   * @{#SPAWN.InitLimit}(): Limits the amount of units that can be alive at the same time and the amount of groups that can be dynamically spawned.
 --
 -- ### Delay initial scheduled spawn
 --
@@ -209,7 +216,8 @@
 -- ### Callsigns
 -- 
 --   * @{#SPAWN.InitRandomizeCallsign}(): Set a random callsign name per spawn.
---   * @{#SPAWN.SpawnInitCallSign}(): Set a specific callsign for a spawned group.
+--   * @{#SPAWN.InitCallSign}(): Set a specific callsign for a spawned group.
+--   * @{#SPAWN.InitCallSignRed}(): Set a specific callsign for a spawned red group.
 --   
 -- ### Speed
 -- 
@@ -232,13 +240,15 @@
 --   * @{#SPAWN.SpawnInZone}(): Spawn a new group in a @{Core.Zone}.
 --   * @{#SPAWN.SpawnAtAirbase}(): Spawn a new group at an @{Wrapper.Airbase}, which can be an airdrome, ship or helipad.
 --
+-- Spawn methods return **nil** if a limit is reached or if DCS could not spawn the group. Such an attempt does not use up a spawn index.
+--
 -- Note that @{#SPAWN.Spawn} and @{#SPAWN.ReSpawn} return a @{Wrapper.Group#GROUP.New} object, that contains a reference to the DCSGroup object.
 -- You can use the @{Wrapper.Group#GROUP} object to do further actions with the DCSGroup.
 --
 -- ### **Scheduled** spawning methods
 --
 --   * @{#SPAWN.SpawnScheduled}(): Spawn groups at scheduled but randomized intervals.
----  * @{#SPAWN.SpawnScheduleStart}(): Start or continue to spawn groups at scheduled time intervals.
+--   * @{#SPAWN.SpawnScheduleStart}(): Start or continue to spawn groups at scheduled time intervals.
 --   * @{#SPAWN.SpawnScheduleStop}(): Stop the spawning of groups at scheduled time intervals.
 --
 -- ## Retrieve alive GROUPs spawned by the SPAWN object
@@ -249,7 +259,7 @@
 --
 --   * @{#SPAWN.GetFirstAliveGroup}(): Will find the first alive GROUP it has spawned, and return the alive GROUP object and the first Index where the first alive GROUP object has been found.
 --   * @{#SPAWN.GetNextAliveGroup}(): Will find the next alive GROUP object from a given Index, and return a reference to the alive GROUP object and the next Index where the alive GROUP has been found.
---   * @{#SPAWN.GetLastAliveGroup}(): Will find the last alive GROUP object, and will return a reference to the last live GROUP object and the last Index where the last alive GROUP object has been found.
+--   * @{#SPAWN.GetLastAliveGroup}(): Will find the last alive GROUP object, and will return a reference to the last live GROUP object and the last Index where the last alive GROUP object has been found. The spawn index is not changed.
 --
 -- You can use the methods @{#SPAWN.GetFirstAliveGroup}() and sequently @{#SPAWN.GetNextAliveGroup}() to iterate through the alive GROUPS within the SPAWN object, and to actions... See the respective methods for an example.
 -- The method @{#SPAWN.GetGroupFromIndex}() will return the GROUP object reference from the given Index, dead or alive...
@@ -268,7 +278,7 @@
 --
 -- ## Catch the @{Wrapper.Group} Spawn Event in a callback function!
 --
--- When using the @{#SPAWN.SpawnScheduled)() method, new @{Wrapper.Group}s are created following the spawn time interval parameters.
+-- When using the @{#SPAWN.SpawnScheduled}() method, new @{Wrapper.Group}s are created following the spawn time interval parameters.
 -- When a new @{Wrapper.Group} is spawned, you maybe want to execute actions with that group spawned at the spawn event.
 -- The SPAWN class supports this functionality through the method @{#SPAWN.OnSpawnGroup}( **function( SpawnedGroup ) end ** ),
 -- which takes a function as a parameter that you can define locally.
@@ -278,7 +288,7 @@
 --
 -- ## Delay the initial spawning
 --
--- When using the @{#SPAWN.SpawnScheduled)() method, the default behavior of this method will be that it will spawn the initial (first) @{Wrapper.Group}
+-- When using the @{#SPAWN.SpawnScheduled}() method, the default behavior of this method will be that it will spawn the initial (first) @{Wrapper.Group}
 -- immediately when :SpawnScheduled() is initiated. The methods @{#SPAWN.InitDelayOnOff}() and @{#SPAWN.InitDelayOn}() can be used to
 -- activate a delay before the first @{Wrapper.Group} is spawned. For completeness, a method @{#SPAWN.InitDelayOff}() is also available, that
 -- can be used to switch off the initial delay. Because there is no delay by default, this method would only be used when a
@@ -588,9 +598,13 @@ end
 -- Exceptionally powerful when combined with SpawnSchedule for Respawning.
 -- Note that this method is exceptionally important to balance the performance of the mission. Depending on the machine etc, a mission can only process a maximum amount of units.
 -- If the time interval must be short, but there should not be more Units or Groups alive than a maximum amount of units, then this method should be used...
--- When a @{#SPAWN.New} is executed and the limit of the amount of units alive is reached, then no new spawn will happen of the group, until some of these units of the spawn object will be destroyed.
+-- When the limit of the amount of units alive would be exceeded by the next group, then no new spawn will happen of the group, until some of these units of the spawn object will be destroyed.
+-- The size of the next group is counted after @{#SPAWN.InitGrouping}() and the template selection of @{#SPAWN.InitRandomizeTemplate}().
+-- A spawn attempt that is rejected by a limit returns nil and does not use up a spawn index.
+-- With a group limit, the groups are prepared in advance. Settings like @{#SPAWN.InitKeepUnitNames}(), callsigns, speed, @{#SPAWN.InitSTN}() and @{#SPAWN.InitSADL}()
+-- must therefore be set before this method.
 -- @param #SPAWN self
--- @param #number SpawnMaxUnitsAlive The maximum amount of units that can be alive at runtime.
+-- @param #number SpawnMaxUnitsAlive The maximum amount of units that can be alive at runtime. The value 0 means no unit limit.
 -- @param #number SpawnMaxGroups The maximum amount of groups that can be spawned. When the limit is reached, then no more actual spawns will happen of the group.
 -- This parameter is useful to define a maximum amount of airplanes, ground troops, helicopters, ships etc within a supply area.
 -- This parameter accepts the value 0, which defines that there are no maximum group limits, but there are limits on the maximum of units that can be alive at the same time.
@@ -619,7 +633,8 @@ end
 --- Keeps the unit names as defined within the mission editor, 
 -- but note that anything after a # mark is ignored, 
 -- and any spaces before and after the resulting name are removed.
--- IMPORTANT! This method MUST be the first used after :New !!!
+-- IMPORTANT! This method MUST be the first used after :New !!! At least it must be used before @{#SPAWN.InitLimit}(), @{#SPAWN.InitArray}() and @{#SPAWN.InitRandomizeTemplate}().
+-- The spawned units get the name _UnitName_#_nnn_-_uu_.
 -- @param #SPAWN self
 -- @param #boolean KeepUnitNames (optional) If true, the unit names are kept, false or not provided create new unit names.
 -- @return #SPAWN self
@@ -675,7 +690,7 @@ end
 -- The heading can be given as one fixed degree, or can be randomized between minimum and maximum degrees.
 -- @param #SPAWN self
 -- @param #number HeadingMin The minimum or fixed heading in degrees.
--- @param #number HeadingMax (optional) The maximum heading in degrees. This there is no maximum heading, then the heading will be fixed for all units using minimum heading.
+-- @param #number HeadingMax (optional) The maximum heading in degrees. If there is no maximum heading, then the heading will be fixed for all units using minimum heading.
 -- @return #SPAWN self
 -- @usage
 --
@@ -701,9 +716,10 @@ end
 -- The Group's formation as laid out in its template will be rotated around the first unit in the group
 -- Group individual units facings will rotate to match.  If InitHeading is also applied to this SPAWN then that will take precedence for individual unit facings.
 -- Note that InitGroupHeading does *not* rotate the groups route; only its initial facing!
+-- A @{#SPAWN.ReSpawn}() rotates the original formation of the index again, it does not add a second rotation.
 -- @param #SPAWN self
 -- @param #number HeadingMin The minimum or fixed heading in degrees.
--- @param #number HeadingMax (optional) The maximum heading in degrees. This there is no maximum heading, then the heading for the group will be HeadingMin.
+-- @param #number HeadingMax (optional) The maximum heading in degrees. If there is no maximum heading, then the heading for the group will be HeadingMin.
 -- @param #number unitVar (optional) Individual units within the group will have their heading randomized by +/- unitVar degrees.  Default is zero.
 -- @return #SPAWN self
 -- @usage
@@ -814,6 +830,7 @@ end
 --- [Airplane - F15/16/18/AWACS/B1B/Tanker only] Sets the starting Link 16 STN for the group.
 -- The first unit uses the requested STN. Subsequent units receive the next available STNs.
 -- A warning is logged if the requested STN is already assigned.
+-- Use this method before @{#SPAWN.InitLimit}(), @{#SPAWN.InitArray}() and @{#SPAWN.InitRandomizeTemplate}(), which prepare the groups in advance.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 5 digits, i.e. 1..77777, cannot be zero) to set the STN to. Every STN needs to be unique!
 -- @return #SPAWN self
@@ -835,6 +852,7 @@ end
 --- [Airplane - A10-C II only] Sets the starting SADL TN for the group.
 -- The first unit uses the requested TN. Subsequent units receive the next available TNs.
 -- A warning is logged if the requested TN is already assigned.
+-- Use this method before @{#SPAWN.InitLimit}(), @{#SPAWN.InitArray}() and @{#SPAWN.InitRandomizeTemplate}(), which prepare the groups in advance.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 4 digits, i.e. 1..7777, cannot be zero) to set the SADL to. Every SADL needs to be unique!
 -- @return #SPAWN self
@@ -1081,6 +1099,7 @@ end
 -- This method becomes useful when you need to spawn groups with random templates of groups defined within the mission editor,
 -- but they will all follow the same Template route and have the same prefix name.
 -- In other words, this method randomizes between a defined set of groups the template to be used for each new spawn of a group.
+-- Groups that already exist, e.g. created by @{#SPAWN.InitArray}(), keep their template and route.
 -- @param #SPAWN self
 -- @param #list<#string> SpawnTemplatePrefixTable A table with the names of the groups defined within the mission editor, from which one will be chosen when a new group will be spawned.
 -- @param #boolean RandomizePositionInZone (Optional) Used with @{#SPAWN.InitRandomizeZones}(). If true, the position inside the selected random zone is randomized. If false, the center of the zone is used. If nil, the setting is not changed.
@@ -1215,6 +1234,7 @@ end
 --- This method provides the functionality to randomize the spawning of the Groups at a given list of zones of different types.
 -- @param #SPAWN self
 -- @param #table SpawnZoneTable A table with @{Core.Zone} objects. Each spawn will be executed within one of these zones. If nil, the method returns self without effect.
+-- The zone is chosen randomly, weighted with the probability of each zone (see @{Core.Zone#ZONE_BASE.SetZoneProbability}()). Zones with probability 0 are not used.
 -- @param #boolean RandomizePositionInZone (Optional) If true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone. If nil, an earlier setting is kept. By default, the position is randomized.
 -- @return #SPAWN self
 -- @usage
@@ -1397,7 +1417,6 @@ end
 --   -- RU Su-34 - AI Ship Attack
 --   -- Re-SPAWN the Group(s) after each landing and Engine Shut-Down automatically.
 --   SpawnRU_SU34 = SPAWN:New( 'Su-34' )
---                       :SpawnUncontrolled()
 --                       :InitRandomizeRoute( 1, 1, 3000 )
 --                       :InitRepeatOnEngineShutDown()
 --                       :Spawn()
@@ -1638,9 +1657,10 @@ end
 
 --- Will re-spawn a group based on a given index.
 -- Note: This method uses the global _DATABASE object (an instance of @{Core.Database#DATABASE}), which contains ALL initial and new spawned objects in MOOSE.
+-- The current settings of the SPAWN object are applied, e.g. a changed @{#SPAWN.InitUnControlled}() setting.
 -- @param #SPAWN self
--- @param #string SpawnIndex The index of the group to be spawned.
--- @return Wrapper.Group#GROUP The group that was spawned. You can use this group for further actions.
+-- @param #number SpawnIndex (Optional) The index of the group to be spawned. Default is 1.
+-- @return Wrapper.Group#GROUP The group that was spawned, or nil if DCS could not spawn the group. You can use this group for further actions.
 function SPAWN:ReSpawn( SpawnIndex )
   --self:F( { self.SpawnTemplatePrefix, SpawnIndex } )
 
@@ -1678,7 +1698,7 @@ end
 -- This method can be used to "reset" the spawn counter to a specific index number.
 -- This will actually enable a respawn of groups from the specific index.
 -- @param #SPAWN self
--- @param #string SpawnIndex (Optional) The index of the group from where the spawning will start again. The default value would be 0, which means a complete reset of the spawnindex.
+-- @param #number SpawnIndex (Optional) The index of the group from where the spawning will start again. The default value would be 0, which means a complete reset of the spawnindex.
 -- @return #SPAWN self
 function SPAWN:SetSpawnIndex( SpawnIndex )
   self.SpawnIndex = SpawnIndex or 0
@@ -2176,7 +2196,7 @@ end
 --
 -- @param #SPAWN self
 -- @param Wrapper.Airbase#AIRBASE SpawnAirbase The @{Wrapper.Airbase} where to spawn the group.
--- @param #SPAWN.Takeoff Takeoff (optional) The location and takeoff method. Default is Hot.
+-- @param #SPAWN.Takeoff Takeoff (optional) The location and takeoff method. Default is Hot. For Cold and Hot, the group is uncontrolled if set by @{#SPAWN.InitUnControlled}() or in the template.
 -- @param #number TakeoffAltitude (optional) The altitude above the ground.
 -- @param Wrapper.Airbase#AIRBASE.TerminalType TerminalType (optional) The terminal type the aircraft should be spawned at. See @{Wrapper.Airbase#AIRBASE.TerminalType}.
 -- @param #boolean EmergencyAirSpawn (optional) If true (default), groups are spawned in air if there is no parking spot at the airbase. If false, nothing is spawned if no parking spot is available.
@@ -2640,6 +2660,8 @@ function SPAWN:SpawnAtParkingSpot( Airbase, Spots, Takeoff )
 end
 
 --- Will park a group at an @{Wrapper.Airbase}.
+-- The group is spawned uncontrolled at its parking spots, independent of @{#SPAWN.InitUnControlled}(). Use @{#SPAWN.InitUnControlled}( false ) and @{#SPAWN.ReSpawn}() to spawn it controlled later.
+-- If not enough parking spots are free, a warning is logged and nothing is spawned.
 --
 -- @param #SPAWN self
 -- @param Wrapper.Airbase#AIRBASE SpawnAirbase The @{Wrapper.Airbase} where to spawn the group.
@@ -3323,12 +3345,13 @@ function SPAWN:SpawnInZone( Zone, RandomizeGroup, MinHeight, MaxHeight, SpawnInd
   return nil
 end
 
---- (**AIR**) Will spawn a plane group in UnControlled or Controlled mode...
+--- (**AIR**) Will spawn an airplane or helicopter group in UnControlled or Controlled mode...
 -- This will be similar to the uncontrolled flag setting in the ME.
 -- DCS supports uncontrolled aircraft only if the first waypoint is a takeoff from the parking (ramp) or from the ground.
 -- For other waypoint types, the group spawns controlled and a warning is logged.
 -- You can use UnControlled mode to simulate planes startup and ready for take-off but aren't moving (yet).
 -- ReSpawn the plane in Controlled mode, and the plane will move...
+-- The setting is also used by @{#SPAWN.SpawnAtAirbase}() and @{#SPAWN.ReSpawn}(). @{#SPAWN.ParkAircraft}() always parks uncontrolled.
 -- @param #SPAWN self
 -- @param #boolean UnControlled true if UnControlled, false if Controlled. If nil, the setting of the template is used again.
 -- @return #SPAWN self
