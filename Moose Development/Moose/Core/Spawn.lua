@@ -3942,11 +3942,14 @@ end
 function SPAWN:_RandomizeTemplate( SpawnIndex )
   --self:F( { self.SpawnTemplatePrefix, SpawnIndex, self.SpawnRandomizeTemplate } )
 
-  -- A group of InitArray() already exists in DCS with its template and is only activated later. Its template is kept.
+  -- A group of InitArray() already exists in DCS with its template and is only activated later.
+  -- Its template, route and zone are kept.
   local SpawnGroup = self.SpawnGroups[SpawnIndex]
-  local IsArrayGroup = SpawnGroup.Group ~= nil and not SpawnGroup.Spawned
+  if SpawnGroup.Group ~= nil and not SpawnGroup.Spawned then
+    return self
+  end
 
-  if self.SpawnRandomizeTemplate and not IsArrayGroup then
+  if self.SpawnRandomizeTemplate then
     -- The template prepared before is replaced. Release its STNs and SADL TNs if it was not spawned.
     if not SpawnGroup.Spawned then
       self:_ReleaseTemplateNumbers( self.SpawnGroups[SpawnIndex].SpawnTemplate )
