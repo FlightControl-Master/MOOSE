@@ -29,7 +29,8 @@
 -- Spawns AI fighters from a late-activated template into CAP zones, watches the @{Ops.Intel#INTEL} cluster picture,
 -- announces new contacts on the dispatcher frequency and dispatches pairs (humans first) against each cluster.
 -- Every engagement is run by a @{Functional.RedGCI2v2#REDGCI2v2} (or a single @{Functional.RedGCI#REDGCI} for a lone
--- fighter) on its own GCI channel; each GCI announces its channel on the dispatcher frequency. After the engagement
+-- fighter) on its own GCI channel; the dispatch call on the dispatcher frequency names the GCI channel of each fighter
+-- (channel numbers from @{#REDGCIDISPATCHER.SetRadioChannelList}). After the engagement
 -- AI fighters RTB and are replaced after RespawnDelay, human pilots are released back to the pool.
 --
 -- For the doctrine, the state flow, the tactics and the player guide see @{Functional.RedGCI}.
@@ -53,7 +54,7 @@
 -- @field #REDGCIDISPATCHER 
 REDGCIDISPATCHER = {
   ClassName = "REDGCIDISPATCHER",
-  version   = "2.0.1",
+  version   = "2.0.2",
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -88,20 +89,26 @@ REDGCIDISPATCHER.STATE_UNKNOWN  = "UNKNOWN"
 ---
 -- @type Messages
 REDGCIDISPATCHER.Messages = {
+    -- Fix: DISPATCH_CALL now carries the GCI channel of each fighter ({CHANNELS}, built from CHANNEL_CALL).
+    -- Before, every sub-GCI made its own channel call on the dispatcher frequency from its own queue,
+    -- so up to 4 calls (contact, dispatch, 2x channel) overlapped at dispatch time.
     en = {
         RTB_CALL      = "{CALLSIGN}, mission complete. RTB, refuel and rearm.",
         INTEL_CONTACT = "Attention, radar contact. {COUNT}, {TYPE}, {RNG} kilometers.",
-        DISPATCH_CALL = "{CALLSIGN}, intercept. {COUNT}, {TYPE}.",
+        DISPATCH_CALL = "{CALLSIGN}, intercept. {COUNT}, {TYPE}. {CHANNELS}",
+        CHANNEL_CALL  = "{CALLSIGN}, channel {CHNL}.",
     },
     de = {
         RTB_CALL      = "{CALLSIGN}, Einsatz beendet. Heimkurs, tanken, bewaffnen.",
         INTEL_CONTACT = "Achtung, Radar Kontakt. {COUNT}, {TYPE}, {RNG} Kilometer.",
-        DISPATCH_CALL = "{CALLSIGN}, abfangen. {COUNT}, {TYPE}.",
+        DISPATCH_CALL = "{CALLSIGN}, abfangen. {COUNT}, {TYPE}. {CHANNELS}",
+        CHANNEL_CALL  = "{CALLSIGN}, Kanal {CHNL}.",
     },
     ru = {
         RTB_CALL      = "{CALLSIGN}, задание выполнено. Домой, дозаправка, перевооружение.",
         INTEL_CONTACT = "Внимание, локатор обнаружил цель. {COUNT}, {TYPE}, дальность {RNG}.",
-        DISPATCH_CALL = "{CALLSIGN}, на перехват. {COUNT}, {TYPE}.",
+        DISPATCH_CALL = "{CALLSIGN}, на перехват. {COUNT}, {TYPE}. {CHANNELS}",
+        CHANNEL_CALL  = "{CALLSIGN}, канал {CHNL}.",
     },
 }
 
@@ -171,6 +178,9 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
     self.RespawnEnabled = true
     self.RespawnDelay   = 300   -- Seconds after RTB before new AI are spawned (default 5 min)
     self.RespawnCount   = 2     -- Number of new AI per respawn
+
+    -- Fix: new. Seconds between the dispatch call and the start of the GCI (see SetGCIStartDelay).
+    self.GCIStartDelay  = 15
 
     self._pool        = {}
     self._engagements = {}
@@ -402,6 +412,19 @@ function REDGCIDISPATCHER:SetRespawn(Enabled, Delay, Count)
     return self
 end
 
+--- Set the delay between the dispatch call and the start of the GCI.
+-- The dispatch call on the dispatcher frequency names the GCI channel of each fighter. The GCI starts talking on that
+-- channel only after this delay, so the pilots have time to listen to the dispatch call and switch channels.
+-- AI fighters keep flying their CAP orbit until the GCI starts.
+-- @param #REDGCIDISPATCHER self
+-- @param #number Seconds Delay in seconds (default 15). 0 = start the GCI at once.
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetGCIStartDelay(Seconds)
+    -- Fix: new.
+    self.GCIStartDelay = Seconds or 15
+    return self
+end
+
 --- Set range on which AI will prefer to fire missiles (passed on to the GCI instances).
 -- MAX_RANGE = 0, NEZ_RANGE = 1, HALF_WAY_RMAX_NEZ = 2, TARGET_THREAT_EST = 3, RANDOM_RANGE = 4. Defaults to 2.
 -- @param #REDGCIDISPATCHER self
@@ -459,7 +482,7 @@ end
 -- @param #REDGCIDISPATCHER self
 -- @param #string Key      Message key from Messages table
 -- @param #table  Vars     Token variables
--- @param #string GroupName For subtitle targeting (optional)
+-- @param #string GroupName (Optional) Group name, or table of group names, for the subtitle.
 function REDGCIDISPATCHER:_Transmit(Key, Vars, GroupName)
     if not self._gettext or not self._msrs or not self._srs_queue then return end
 
@@ -471,16 +494,36 @@ function REDGCIDISPATCHER:_Transmit(Key, Vars, GroupName)
 
     local text    = self:_FillTemplate(template, Vars or {})
     local srstext = string.gsub(text, "%.", ";")
-    local grp     = GroupName and GROUP:FindByName(GroupName) or nil
+    -- Fix: GroupName may also be a table of group names (dispatch call to lead and wingman). Was a single name only.
+    local names     = type(GroupName) == "table" and GroupName or { GroupName }
+    local subgroups = {}
+    for _, name in pairs(names) do
+        local grp = GROUP:FindByName(name)
+        if grp and grp:IsAlive() then subgroups[#subgroups + 1] = grp end
+    end
 
     self._srs_queue:NewTransmission( --text,duration,msrs,tstart,interval,subgroups,subtitle,subduration,frequency,modulation,gender,culture,voice,volume,label,coordinate,speed,speaker,priority)
         srstext, nil, self._msrs, 3.0, 2,
-        grp and { grp } or nil,
+        #subgroups > 0 and subgroups or nil,
         text, 8,
         nil, nil, nil, nil, nil, nil, "DISPATCH",
         nil, nil, nil,75)
 
     self:_Log("[TX/" .. Key .. "] " .. text)
+end
+
+--- [INTERNAL] Channel number of a frequency in the radio channel list.
+-- @param #REDGCIDISPATCHER self
+-- @param #number Frequency MHz
+-- @return #number Channel number (key in RadioChannels) or nil if the frequency is not in the list.
+function REDGCIDISPATCHER:_ChannelForFreq(Frequency)
+    -- Fix: new. Used to put the GCI channels into the dispatch call (see Messages).
+    for key, val in pairs(self.RadioChannels or {}) do
+        if math.abs((tonumber(val) or 0) - (tonumber(Frequency) or -1)) < 0.001 then
+            return key
+        end
+    end
+    return nil
 end
 
 --- [INTERNAL] Next callsign number.
@@ -999,6 +1042,9 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         -- Pair: 2v2 / 2v1 controller
         -- t2 may be nil → REDGCI2v2 runs in 2v1 mode (passing t1 twice double-counted the picture)
         gci2v2 = REDGCI2v2:New(f1, f2, t1, t2, cs1, self.Coalition)
+        -- Fix: use the dispatcher callsigns for both GCIs. Before, REDGCI2v2 took the DCS unit callsigns,
+        -- so the dispatch call and the GCI calls/subtitles could use different callsigns for the same fighter.
+        gci2v2:SetCallsigns(cs1, cs2)
         gci2v2:SetAIMode(true, self.HomeBaseName)
         gci2v2:SetMissileFiringFlag(self._missilerangeflag)
         if self.PilotOneCallsign then
@@ -1031,8 +1077,9 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
     gci2v2:SetWFRange(self.WFRange)
     gci2v2:SetDebug(self.Debug)
     gci2v2:SetRadioChannelList(self.RadioChannels)
-    -- The "switch to channel X" call goes out on the dispatcher frequency the CAP pilots monitor
-    gci2v2:SetChannelCallFrequency(self.SRSFreq, self.SRSMod)
+    -- Fix: no SetChannelCallFrequency() on the GCIs any more. Each GCI made its own "switch to channel X" call
+    -- on the dispatcher frequency from its own SRS queue, overlapping with the contact and dispatch calls.
+    -- The channels are now part of the dispatch call below (one queue, one call after the other).
 
     -- Stop-Hook: release fighters back to pool
     local dr   = self
@@ -1042,24 +1089,49 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         dr:_OnEngagementEnd(ClusterKey, F1entry, F2entry)
     end
 
-    gci2v2:Start()
+    -- Picture call: cluster size.
+    -- Fix: set via SetTargetCount() before the start. Was poked into gci2v2._gci1/_gci2 after Start(),
+    -- which only works if the sub-GCIs exist already, i.e. not with a delayed start.
+    local sz = self:_ClusterSize(Cluster)
+    gci2v2:SetTargetCount(sz)
+
+    -- Fix: delayed start (GCIStartDelay). Started at once, the first GCI vector on the GCI channel came while the
+    -- dispatch call naming that channel was still running on the dispatcher frequency, so a human pilot missed it.
+    if self.GCIStartDelay and self.GCIStartDelay > 0 then
+        gci2v2:__Start(self.GCIStartDelay)
+    else
+        gci2v2:Start()
+    end
 
     -- Dispatch-Meldung: Picture an Piloten.
     -- Tactic is not known yet at dispatch time (REDGCI2v2 picks it at COMMIT).
     -- We send Count/Type now; the tactic call comes from the GCI itself.
     local count_str, type_str, _ = self:_ClusterPicture(Cluster)
     local cs_text = cs1 .. (f2 and (", " .. cs2) or "")
+    -- Fix: new. GCI channel per fighter (lead on gcifreq, wingman FreqOffset above, see REDGCI2v2) in the dispatch call.
+    local channels = {}
+    local chtemplate = self._gettext and self._gettext:GetEntry("CHANNEL_CALL", self.Locale)
+    local fighters = { { cs = cs1, freq = gcifreq } }
+    if f2 then
+        fighters[2] = { cs = cs2, freq = gcifreq + (gci2v2.FreqOffset or 0.5) }
+    end
+    for _, f in ipairs(fighters) do
+        local ch = self:_ChannelForFreq(f.freq)
+        if ch and chtemplate then
+            channels[#channels + 1] = self:_FillTemplate(chtemplate, { CALLSIGN = f.cs, CHNL = ch })
+        else
+            self:E(self.lid .. "GCI frequency " .. tostring(f.freq) .. " is not in the radio channel list - no channel in the dispatch call!")
+        end
+    end
+    -- Fix: subtitle of the dispatch call goes to lead and wingman (was the lead only).
+    local subgroups = { f1 }
+    if f2 then subgroups[2] = f2 end
     self:_Transmit("DISPATCH_CALL", {
         CALLSIGN = cs_text,
         COUNT    = count_str,
         TYPE     = type_str,
-    }, f1)
-
-    -- Picture call: cluster size
-    local sz = self:_ClusterSize(Cluster)
-    if gci2v2._gci1 then gci2v2._gci1._target_count = sz end
-    if gci2v2._gci2 then gci2v2._gci2._target_count = sz end
-    if not f2 then gci2v2._target_count = sz end
+        CHANNELS = table.concat(channels, " "),
+    }, subgroups)
 
     self._engagements[ClusterKey] = {
         gci2v2     = gci2v2,

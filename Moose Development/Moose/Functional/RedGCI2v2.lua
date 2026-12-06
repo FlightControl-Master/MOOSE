@@ -52,7 +52,7 @@
 -- @field #REDGCI2v2
 REDGCI2v2 = {}
 REDGCI2v2.ClassName = "REDGCI2v2"
-REDGCI2v2.version   = "1.0.1"
+REDGCI2v2.version   = "1.0.2"
 
 -- ─────────────────────────────────────────────────────────────
 --  Tactic weights (sum must equal 100)
@@ -330,6 +330,30 @@ function REDGCI2v2:SetPilotTwoSRS(PilotCallsign, Culture, Voice, Speaker)
     return self
 end
 
+--- Set the radio callsigns of lead and wingman. Call before Start().
+-- By default they are taken from the DCS unit callsigns at creation time (fallback "<FlightCallsign>-1" / "-2").
+-- @param #REDGCI2v2 self
+-- @param #string Callsign1 Callsign of the lead.
+-- @param #string Callsign2 Callsign of the wingman.
+-- @return #REDGCI2v2 self
+function REDGCI2v2:SetCallsigns(Callsign1, Callsign2)
+    -- Fix: new. Lets the dispatcher use the same callsigns in its own calls and in the GCI calls.
+    self.Callsign1 = Callsign1 and tostring(Callsign1) or self.Callsign1
+    self.Callsign2 = Callsign2 and tostring(Callsign2) or self.Callsign2
+    return self
+end
+
+--- Set the number of targets used in the radio calls of both GCIs (see REDGCI:SetTargetCount). Call before Start().
+-- The flight updates the count from the target groups while running.
+-- @param #REDGCI2v2 self
+-- @param #number Count Number of targets.
+-- @return #REDGCI2v2 self
+function REDGCI2v2:SetTargetCount(Count)
+    -- Fix: new. The dispatcher used to write _target_count into the sub-GCIs after Start().
+    self.TargetCount = Count
+    return self
+end
+
 --- Set Tick Interval
 --@param #REDGCI2v2 self
 --@param #number Seconds Default 10.0
@@ -466,6 +490,10 @@ function REDGCI2v2:_MakeGCI(FighterGroup, TargetGroup, Callsign, FreqOffSet)
     gci:SetDebug(self.Debug)
     gci:SetMissileFiringFlag(self._missilerangeflag)
     gci:SetRadioChannelList(self.RadioChannels)
+    -- Fix: new. Pass on the target count set with SetTargetCount().
+    if self.TargetCount then
+      gci:SetTargetCount(self.TargetCount)
+    end
     if self.ChannelCallFreq then
       gci:SetChannelCallFrequency(self.ChannelCallFreq, self.ChannelCallMod)
     end
@@ -786,12 +814,12 @@ function REDGCI2v2:onafterStart(From, Event, To)
     
     if self.Debug then
       self:_SetDebugMenuTactics()
+      -- Fix: debug only. Was shown to the whole coalition on every start, in Russian whatever the locale.
+      trigger.action.outTextForCoalition(
+          self.Coalition,
+          string.format("[GCI] Двухзвенный перехват. %s и %s готовы.",
+              self.Callsign1, self.Callsign2), 5)
     end
-    
-    trigger.action.outTextForCoalition(
-        self.Coalition,
-        string.format("[GCI] Двухзвенный перехват. %s и %s готовы.",
-            self.Callsign1, self.Callsign2), 5)
 
     self:__Status(-2)
 end
