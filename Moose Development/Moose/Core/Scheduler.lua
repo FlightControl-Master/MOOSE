@@ -121,7 +121,8 @@
 --  * @{#SCHEDULER.Stop}(): Stop the schedules within the SCHEDULER object. If a CallID is provided to :Stop(), then only the schedule referenced by CallID will be stopped.
 --    A stopped schedule stays registered and can be restarted. Use @{#SCHEDULER.Remove}() or @{#SCHEDULER.Clear}() to release it.
 --
--- A repeating schedule ends and is released when its function returns false or raises an error, or when its Stop time has passed.
+-- A repeating schedule is stopped when its function returns false or raises an error. It stays registered and can be restarted with @{#SCHEDULER.Start}().
+-- A repeating schedule ends and is released when its Stop time has passed.
 --
 --     ZoneObject = ZONE:New( "ZoneName" )
 --     MasterObject, SchedulerID = SCHEDULER:New( ZoneObject, ScheduleFunction, {} )
@@ -227,6 +228,7 @@ end
 --- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
 -- @param #SCHEDULER self
 -- @param #table MasterObject Specified for which Moose object the timer is setup. If a value of nil is provided, a scheduler will be setup without an object reference.
+-- If given, it is passed as first argument to the SchedulerFunction of this schedule.
 -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
 -- @param #table SchedulerArguments Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
 -- @param #number Start (Optional) Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called. Default 0.
@@ -290,6 +292,15 @@ function SCHEDULER:Remove( ScheduleID )
   self:F3( { ScheduleID } )
   self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
   _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
+end
+
+--- Checks whether a schedule is registered, either planned or stopped.
+-- Finished and removed schedules are no longer registered.
+-- @param #SCHEDULER self
+-- @param #string ScheduleID Schedule ID returned by @{#SCHEDULER.Schedule}().
+-- @return #boolean True if the schedule is registered.
+function SCHEDULER:HasSchedule( ScheduleID )
+  return _SCHEDULEDISPATCHER:HasSchedule( self, ScheduleID )
 end
 
 --- Clears all pending schedules.

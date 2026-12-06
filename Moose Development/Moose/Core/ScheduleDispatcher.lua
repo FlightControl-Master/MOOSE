@@ -54,6 +54,7 @@ SCHEDULEDISPATCHER = {
 
 --- Player data table holding all important parameters of each player.
 -- @type SCHEDULEDISPATCHER.ScheduleData
+-- @field #table MasterObject Master object passed as first argument to the function, or nil.
 -- @field #function Function The schedule function to be called.
 -- @field #table Arguments Schedule function arguments.
 -- @field #number Start Start time in seconds.
@@ -125,6 +126,7 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   self.Schedule = self.Schedule or setmetatable( {}, { __mode = "k" } )
   self.Schedule[Scheduler] = self.Schedule[Scheduler] or {}
   self.Schedule[Scheduler][CallID] = {} -- #SCHEDULEDISPATCHER.ScheduleData
+  self.Schedule[Scheduler][CallID].MasterObject = Scheduler.MasterObject
   self.Schedule[Scheduler][CallID].Function = ScheduleFunction
   self.Schedule[Scheduler][CallID].Arguments = ScheduleArguments
   self.Schedule[Scheduler][CallID].StartTime = timer.getTime() + Start
@@ -200,11 +202,11 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
 
     if Scheduler and Schedule then
 
-      local MasterObject = tostring( Scheduler.MasterObject )
+      local MasterObject = tostring( Schedule.MasterObject )
 
       -- self:T3( { Schedule = Schedule } )
 
-      local SchedulerObject = Scheduler.MasterObject -- Scheduler.SchedulerObject Now is this the Master or Scheduler object?
+      local SchedulerObject = Schedule.MasterObject -- The master object given to SCHEDULER:Schedule() for this schedule, or nil.
       local ShowTrace       = Scheduler.ShowTrace
 
       local ScheduleFunction  = Schedule.Function
@@ -253,14 +255,17 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
         return nil
       end
 
-      if Status and Result ~= false and Repeat ~= 0 and (Stop == 0 or CurrentTime <= StartTime + Stop) then
+      if Repeat == 0 or (Stop ~= 0 and CurrentTime > StartTime + Stop) then
+        -- The schedule has ended: it ran once or reached its stop time.
+        self:_Reclaim( Scheduler, CallID )
+      elseif Status and Result ~= false then
         -- Plan the next call. The randomization varies the interval by up to +/- Randomize * Repeat / 2.
         local ScheduleTime = CurrentTime + Repeat + (math.random() - 0.5) * Randomize * Repeat + 0.0001 -- Accuracy
         return ScheduleTime -- returns the next time the function needs to be called.
+      else
+        -- The function returned false or raised an error. The schedule stays registered and can be restarted with Start().
+        self:Stop( Scheduler, CallID )
       end
-
-      -- The schedule has ended: it ran once, returned false, raised an error or reached its stop time.
-      self:_Reclaim( Scheduler, CallID )
     else
       self:I( "<<<>" .. Name .. ":" .. Line .. " (" .. Source .. ")" )
     end
@@ -358,6 +363,16 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
     end
 
   end
+end
+
+--- Checks whether a schedule of a scheduler is registered, either planned or stopped.
+-- @param #SCHEDULEDISPATCHER self
+-- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
+-- @param #string CallID Scheduler Call ID.
+-- @return #boolean True if the schedule is registered.
+function SCHEDULEDISPATCHER:HasSchedule( Scheduler, CallID )
+  local Schedules = self.Schedule and self.Schedule[Scheduler]
+  return ( Schedules and CallID and Schedules[CallID] ) ~= nil
 end
 
 --- Clear all schedules by stopping all dispatchers.

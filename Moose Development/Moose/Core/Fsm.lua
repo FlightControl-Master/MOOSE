@@ -780,6 +780,12 @@ do -- FSM
 
           DelaySeconds = math.abs( DelaySeconds )
 
+          -- A lock whose schedule was removed, for example by CallScheduler:Clear(), no longer blocks the event.
+          local PendingID = self._EventSchedules[EventName]
+          if PendingID and not self.CallScheduler:HasSchedule( PendingID ) then
+            self._EventSchedules[EventName] = nil
+          end
+
           if not self._EventSchedules[EventName] then
 
             -- Release the lock when this schedule fires, also when the transition is not possible or has no handler.
