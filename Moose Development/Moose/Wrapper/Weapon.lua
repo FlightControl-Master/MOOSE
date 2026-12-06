@@ -561,6 +561,7 @@ function WEAPON:GetDCSObject()
 end
 
 --- Get the impact position vector. Note that this might not exist if the weapon has not impacted yet!
+-- It is also `nil` (even in the impact callback) if the weapon vanished before its position could be tracked once.
 -- @param #WEAPON self
 -- @return DCS#Vec3 Impact position vector (if any).
 function WEAPON:GetImpactVec3()
@@ -568,6 +569,7 @@ function WEAPON:GetImpactVec3()
 end
 
 --- Get the impact coordinate. Note that this might not exist if the weapon has not impacted yet!
+-- It is also `nil` (even in the impact callback) if the weapon vanished before its position could be tracked once.
 -- @param #WEAPON self
 -- @return Core.Point#COORDINATE Impact coordinate (if any).
 function WEAPON:GetImpactCoordinate()
@@ -875,27 +877,32 @@ function WEAPON:_TrackWeapon(time)
 
     end
 
-    -- Fix: If the weapon was never tracked successfully (gone before the first tick), self.vec3 was nil and the lines below crashed. Now the initial (launcher) position is used.
-    self.vec3 = self.vec3 or self.coordinate:GetVec3()
+    -- Fix: If the weapon was never tracked successfully (gone before the first tick), self.vec3 was nil and the lines below crashed.
+    -- A previous fix used the launch (launcher) position instead, which was then reported as impact point (e.g. a hit right at the
+    -- shooter in RANGE). Now the impact point stays unknown (impactVec3/impactCoord nil) in that case; impact callbacks must handle nil.
 
     -- Safe impact vec3.
     self.impactVec3=ip or self.vec3
 
     -- Safe impact coordinate.
     -- Fix: Was created from self.vec3, i.e. the intercept point estimate was used for impactVec3 but ignored for impactCoord (and thus for mark, smoke, RANGE, ARTY). Now both use the same point.
-    self.impactCoord=COORDINATE:NewFromVec3(self.impactVec3)
+    self.impactCoord=self.impactVec3 and COORDINATE:NewFromVec3(self.impactVec3) or nil
 
     -- Safe impact heading, using last_velocity because self:GetVelocityVec3() is no longer possible
     -- Fix: VecHdg(nil) crashed without any tracked velocity. Now nil.
     self.impactHeading = self.last_velocity and UTILS.VecHdg(self.last_velocity) or nil
 
+    if not self.impactCoord then
+      self:T(self.lid..string.format("Weapon %s vanished before its position could be tracked - impact point unknown!", tostring(self.name)))
+    end
+
     -- Mark impact point on F10 map.
-    if self.impactMark then
+    if self.impactMark and self.impactCoord then
       self.impactCoord:MarkToAll(string.format("Impact point of weapon %s\ntype=%s\nlauncher=%s", self.name, self.typeName, self.launcherName))
     end
 
     -- Smoke on impact point.
-    if self.impactSmoke then
+    if self.impactSmoke and self.impactCoord then
       self.impactCoord:Smoke(self.impactSmokeColor)
     end
 
