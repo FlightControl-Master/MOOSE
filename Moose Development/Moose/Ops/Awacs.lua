@@ -134,7 +134,6 @@ do
 -- 
 -- # AWACS AI Air Controller
 -- 
---  * WIP (beta)
 --  * AWACS replacement for the in-game AWACS
 --  * Will control a fighter engagement zone and assign tasks to AI and human CAP flights
 --  * Callouts referenced from:   
