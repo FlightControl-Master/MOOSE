@@ -278,6 +278,7 @@ function UNIT:GetAltitude(FromGround)
         local point = DCSUnit:getPoint() --DCS#Vec3
         altitude = point.y
         if FromGround then
+            -- Fix: The local variable was named "land" and shadowed the DCS table "land". Renamed for clarity (no functional change).
             local landheight = land.getHeight({ x = point.x, y = point.z }) or 0
             altitude = altitude - landheight
         end
@@ -306,6 +307,7 @@ end
 -- @return Wrapper.Group#GROUP The respawned group or #nil if the respawn failed.
 function UNIT:ReSpawnAt(Coordinate, Heading)
 
+    -- Fix: UTILS.DeepCopy(nil) and the code below crashed if no template exists. Now an error is logged and nil returned.
     local Template = _DATABASE:GetGroupTemplateFromUnitName(self:Name())
 
     if not Template then
@@ -320,6 +322,10 @@ function UNIT:ReSpawnAt(Coordinate, Heading)
     SpawnGroupTemplate.y = Coordinate.z
 
     -- Heading in the template is in radians. MOOSE GetHeading() returns degrees.
+    -- Fix: Headings in degrees were written directly into the template (radians), so units spawned with wrong headings.
+    -- Now all headings are converted with math.rad(). If no heading is given, the current heading is used (was nil = 0°).
+    -- Fix: A first loop over SpawnGroup:GetUnits() was removed. It wrote positions by the index of the *alive* units,
+    -- i.e. into the wrong template slot after a unit died. The loop below sets all units by name anyway.
     if Heading == nil and self:IsAlive() then
         Heading = self:GetHeading()
     end
@@ -373,6 +379,7 @@ function UNIT:ReSpawnAt(Coordinate, Heading)
         UTILS.ValidateAndRepositionGroundUnits(SpawnGroupTemplate.units)
     end
 
+    -- Fix: The spawned group was not returned. Now the GROUP (or nil if DCS could not spawn it) is returned.
     return _DATABASE:Spawn(SpawnGroupTemplate)
 end
 
@@ -786,6 +793,7 @@ function UNIT:GetPrefix()
     local DCSUnit = self:GetDCSObject()
 
     if DCSUnit then
+        -- Fix: string.match() returns nil if the name has no '#', and :sub() on nil crashed. Now the full name is returned in that case.
         local UnitPrefix = string.match(self.UnitName, ".*#")
         if UnitPrefix then
             UnitPrefix = UnitPrefix:sub(1, -2)
@@ -1033,6 +1041,7 @@ function UNIT:HasSensors(...)
     local DCSUnit = self:GetDCSObject()
 
     if DCSUnit then
+        -- Fix: Used unpack(arg), i.e. the implicit Lua 5.0 vararg table, which is fragile. Now the varargs are passed on directly.
         local HasSensors = DCSUnit:hasSensors(...)
         return HasSensors
     end
@@ -1160,6 +1169,7 @@ function UNIT:GetLifeRelative()
     if self and self:IsAlive() then
         local life0 = self:GetLife0()
         local lifeN = self:GetLife()
+        -- Fix: Division by life0 without check (life0 can be 0 for some objects). Now -1 is returned in that case.
         if life0 and life0 > 0 then
             return lifeN / life0
         end
@@ -1482,6 +1492,7 @@ function UNIT:OtherUnitInRadius(AwaitUnit, Radius)
         local UnitVec3 = self:GetVec3()
         local AwaitUnitVec3 = AwaitUnit:GetVec3()
 
+        -- Fix: The other unit (or its position) could be nil (e.g. dead), which crashed the distance calculation. Now nil is returned.
         if not (UnitVec3 and AwaitUnitVec3) then
             return nil
         end
@@ -1637,6 +1648,7 @@ do
     -- @return #boolean true If the TargetUnit is detected by the unit, otherwise false (also if the target does not exist).
     function UNIT:IsDetected(TargetUnit)
 
+        -- Fix: If the target is nil or dead, nil was passed to IsTargetDetected(). Now false is returned directly.
         local DCSTarget = TargetUnit and TargetUnit:GetDCSObject()
 
         if not DCSTarget then
@@ -1654,6 +1666,7 @@ do
     -- @return #boolean true If the TargetUnit has LOS with the unit, otherwise false (also if one of the units does not exist).
     function UNIT:IsLOS(TargetUnit)
 
+        -- Fix: GetPointVec3() of this or the target unit could be nil (dead), which crashed. Now false is returned in that case.
         local Coordinate = self:GetCoordinate()
         local TargetCoordinate = TargetUnit and TargetUnit:GetCoordinate()
 
@@ -1695,6 +1708,7 @@ do
 
                 if object then
 
+                    -- Fix: Was logged with self:I (always in log). Now trace level only. The method now also returns self.
                     self:T(string.format("Unit %s now knows target unit %s. Type known=%s, distance known=%s", self:GetName(), TargetUnit:GetName(), tostring(TypeKnown), tostring(DistanceKnown)))
 
                     Controller:knowTarget(object, TypeKnown, DistanceKnown)
@@ -1942,6 +1956,7 @@ end
 -- @param #number Percent Percent to set, can be 0..100.
 -- @return #UNIT self
 function UNIT:SetLife(Percent)
+    -- Fix: string.format("%d") with a nil ID (unit dead) or nil Percent raised an error. Now checked. Returns self.
     local ID = self:GetID()
     if ID and Percent then
         net.dostring_in("mission",string.format("a_unit_set_life_percentage(%d, %f)", ID, Percent))
@@ -1990,6 +2005,8 @@ end
 -- @param #UNIT self
 -- @return #number Filling Fuel in kgs. Zero if it cannot be determined.
 function UNIT:GetCurrentFuelKgs()
+  -- Fix: GetFuel() is nil if the unit does not exist, which crashed the multiplication. Now 0 is used.
+  -- (The former math.max(fuel, maxfuel) always equals maxfuel, since fuel <= maxfuel.)
   local _, maxfuel = self:GetFuelMassMax()
   local relfuel = self:GetFuel() or 0
   local mass = maxfuel*relfuel

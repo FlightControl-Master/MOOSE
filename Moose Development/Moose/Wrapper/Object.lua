@@ -86,6 +86,7 @@ function OBJECT:Destroy()
   local DCSObject = self:GetDCSObject()
 
   if DCSObject then
+    -- Fix: Was called as destroy(false), but the DCS function takes no argument. No functional change.
     DCSObject:destroy()
     return true
   end

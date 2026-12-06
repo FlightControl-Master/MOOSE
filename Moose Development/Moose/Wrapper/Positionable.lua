@@ -106,6 +106,7 @@ function POSITIONABLE:Destroy( GenerateEvent )
   if DCSObject then
 
     -- Not all positionables have a group (e.g. AIRBASE) and the group might already be gone.
+    -- Fix: self:GetGroup():GetName() crashed in both cases. Now the user flag is only set if there is a group.
     local UnitGroup = self.GetGroup and self:GetGroup() or nil
     local UnitGroupName = UnitGroup and UnitGroup:GetName() or nil
     self:F( { UnitGroupName = UnitGroupName } )
@@ -151,6 +152,7 @@ function POSITIONABLE:GetPosition()
   local DCSPositionable = self:GetDCSObject()
 
   -- A DCS group has no position. Use the first alive unit.
+  -- Fix: GetFirstUnitAlive() is nil if no unit is alive, which crashed on :GetDCSObject(). Now checked.
   if self:IsInstanceOf("GROUP") then
     local FirstUnit = self:GetFirstUnitAlive()
     DCSPositionable = FirstUnit and FirstUnit:GetDCSObject() or nil
@@ -301,6 +303,7 @@ function POSITIONABLE:GetVec2()
 
   if DCSPositionable then
 
+    -- Fix: Used DCSPositionable:getPoint() without nil check. Now GetVec3() is used, which has a fallback to getPosition().p.
     local Vec3 = self:GetVec3() -- DCS#Vec3
 
     if Vec3 then
@@ -324,6 +327,7 @@ function POSITIONABLE:GetVector()
 
     local Vec3 = self:GetVec3() -- DCS#Vec3
 
+    -- Fix: Used DCSPositionable:getPoint() without nil check. Now GetVec3() (with fallback) is used and checked.
     if Vec3 then
       local vector=VECTOR:NewFromVec(Vec3)
       return vector
@@ -371,6 +375,7 @@ function POSITIONABLE:GetPointVec3()
     -- Get 3D vector.
     local PositionableVec3 = self:GetPositionVec3()
 
+    -- Fix: Removed the dead branch "if false and self.pointvec3". Added nil check of the position.
     if PositionableVec3 then
       -- Create a new COORDINATE object.
       self.pointvec3 = COORDINATE:NewFromVec3( PositionableVec3 )
@@ -495,6 +500,8 @@ function POSITIONABLE:GetOffsetCoordinate( x, y, z )
   -- Vector from the origin of the map to the unit.
   local u = self:GetVec3()
 
+  -- Fix: Orientation and position were used without check, which crashed for dead objects. Now nil is returned.
+  -- GetOrientation() calls GetPosition() once instead of three times.
   if not (X and Y and Z and u) then
     return nil
   end
@@ -544,6 +551,7 @@ function POSITIONABLE:GetRelativeCoordinate( x, y, z )
   -- Vectors making up self's local coordinate system.
   local X, Y, Z = self:GetOrientation()
 
+  -- Fix: Orientation and position were used without check, which crashed for dead objects. Now nil is returned.
   if not (X and Y and Z and selfPos) then
     return nil
   end
@@ -752,6 +760,7 @@ function POSITIONABLE:GetAltitude(FromGround)
     local point = DCSPositionable:getPoint() --DCS#Vec3
     altitude = point.y
     if FromGround then
+        -- Fix: The local variable was named "land" and shadowed the DCS table "land". Renamed for clarity (no functional change).
         local landheight = land.getHeight({ x = point.x, y = point.z }) or 0
         altitude = altitude - landheight
     end
@@ -1008,6 +1017,8 @@ function POSITIONABLE:GetRelativeVelocity( Positionable )
     return nil
   end
 
+  -- Fix: Used UTILS.VecAdd(v1, v2), i.e. the sum of both velocities. Relative velocity is the difference v1 - v2.
+  -- Also both vectors are now checked for nil.
   local vrel = UTILS.VecSubstract( v1, v2 )
 
   return UTILS.VecNorm( vrel )
@@ -1101,6 +1112,7 @@ function POSITIONABLE:GetAirspeedTrue()
     -- Velocity vector.
     local vvec3=self:GetVelocityVec3()
 
+    -- Fix: Velocity or wind vector could be nil, which crashed VecSubstract. Now TAS stays 0 in that case.
     if vvec3 and wvec3 then
       --GS=TAS+WIND ==> TAS=GS-WIND
       local tasvec3=UTILS.VecSubstract(vvec3, wvec3)
@@ -1127,6 +1139,7 @@ function POSITIONABLE:GetAirspeedIndicated(oatcorr)
   -- Get altitude.
   local altitude=self:GetAltitude()
 
+  -- Fix: altitude is nil for dead objects, which crashed UTILS.TasToIas (MetersToFeet(nil)). Now 0 is returned.
   if not altitude then
     return 0
   end
@@ -1149,6 +1162,8 @@ function POSITIONABLE:GetGroundSpeed()
   if vel then
     
     -- Project out the vertical component. Note DCS: x=North, z=East, y=up.
+    -- Fix: vec2 was built but UTILS.Vec2Norm(vel) was called with the Vec3. Vec2Norm uses x and y, i.e. North and *vertical*
+    -- instead of North and East (e.g. a ship heading East had ~0 ground speed). Now the horizontal vec2 is used.
     local vec2={x=vel.x, y=vel.z}
 
     gs=UTILS.Vec2Norm(vec2)
@@ -1191,6 +1206,8 @@ function POSITIONABLE:GetAoA()
       AxialVel.z = UTILS.VecDot( unitpos.z, unitvel )
 
       -- AoA is angle between unitpos.x and the x and y velocities.
+      -- Fix: Division by a zero norm (velocity purely sideways) gave NaN, and rounding could push the acos argument
+      -- slightly beyond [-1,1] (NaN). Now 0 is returned for a zero norm and the argument is clamped.
       local norm = UTILS.VecNorm( { x = AxialVel.x, y = AxialVel.y, z = 0 } )
       if norm == 0 then
         return 0
@@ -1275,6 +1292,7 @@ function POSITIONABLE:GetRoll()
     local dp = UTILS.VecDot( cp, unitpos.z )
 
     -- Norms. If the nose points straight up or down, the cross product vanishes and the roll is undefined.
+    -- Fix: This case divided by zero (NaN). Now 0 is returned. The acos argument is clamped against rounding errors.
     local norm = UTILS.VecNorm( cp ) * UTILS.VecNorm( unitpos.z )
     if norm == 0 then
       return 0
@@ -1322,6 +1340,7 @@ function POSITIONABLE:GetYaw()
 
       -- Yaw is the angle between unitpos.x and the x and z velocities
       -- define right yaw as positive
+      -- Fix: Same zero norm / acos clamp issue as in GetAoA().
       local norm = UTILS.VecNorm( { x = AxialVel.x, y = 0, z = AxialVel.z } )
       if norm == 0 then
         return 0
@@ -1334,6 +1353,7 @@ function POSITIONABLE:GetYaw()
       end
 
       -- Return yaw in degrees.
+      -- Fix: Yaw was returned in radians, although documented (and expected e.g. by AIRBOSS) in degrees.
       return math.deg( Yaw )
     end
 
@@ -1516,6 +1536,7 @@ end
 -- @param #string Name (optional) The Name of the sender. If not provided, the Name is the type of the Positionable.
 function POSITIONABLE:MessageToUnit( Message, Duration, MessageUnit, Name )
   self:F2( { Message, Duration } )
+  -- Fix: A second, identical definition of this method further below was removed.
 
   local DCSObject = self:GetDCSObject()
   if DCSObject then
@@ -1613,6 +1634,7 @@ end
 -- @param #string Name (optional) The Name of the sender. If not provided, the Name is the type of the Positionable.
 function POSITIONABLE:MessageToSetUnit( Message, Duration, MessageSetUnit, Name )
   self:F2( { Message, Duration } )
+  -- Fix: A second, identical definition of this method further below was removed.
 
   local DCSObject = self:GetDCSObject()
   if DCSObject then
@@ -1836,6 +1858,7 @@ do -- Cargo
   -- @return #number Descent number of soldiers that fit into the unit. Returns `#nil` for ground and ship units. 
   function POSITIONABLE:GetTroopCapacity()
     local DCSunit=self:GetDCSObject() --DCS#Unit
+    -- Fix: Crashed if the object does not exist or has no getDescentCapacity (e.g. a DCS group). Now nil is returned.
     if DCSunit and DCSunit.getDescentCapacity then
       local capacity=DCSunit:getDescentCapacity()
       return capacity
@@ -1857,6 +1880,7 @@ do -- Cargo
     for CargoName, Cargo in pairs( self.__.Cargo ) do
       CargoWeight = CargoWeight + Cargo:GetWeight()
     end
+    -- Fix: The limit can still be nil (no descriptor), which crashed the subtraction. Now 0 is assumed.
     return ( self.__.CargoBayWeightLimit or 0 ) - CargoWeight
   end
   
@@ -1970,6 +1994,7 @@ do -- Cargo
       local Desc = self:GetDesc()
       self:F({Desc=Desc})
 
+      -- Fix: Desc.typeName crashed if the object is not alive (no descriptor). Now an error is logged.
       if not Desc then
         self:E(string.format("ERROR: Cannot set cargo bay weight limit for %s - no descriptor (object not alive?)", tostring(self:GetName())))
         return
@@ -2055,6 +2080,7 @@ end --- Cargo
 -- @param Utilities.Utils#FLARECOLOR FlareColor
 function POSITIONABLE:Flare( FlareColor )
   self:F2()
+  -- Fix: signalFlare(nil) raised a DCS error for dead objects. Now checked. The colour variants below delegate to this method.
   local Vec3 = self:GetVec3()
   if Vec3 then
     trigger.action.signalFlare( Vec3, FlareColor, 0 )
@@ -2093,6 +2119,9 @@ end
 function POSITIONABLE:Smoke( SmokeColor, Range, AddHeight )
   self:F2()
 
+  -- Fix: "Vec3.y = Vec3.y + AddHeight or 0" is evaluated as "(Vec3.y + AddHeight) or 0", so it crashed if AddHeight was nil
+  -- (e.g. ESCORT: Unit:Smoke(Color)). Also without Range the modified Vec3 was not used (AddHeight ignored).
+  -- Now: get position (random or current), add AddHeight (default 0) to a copy and smoke there. The colour variants below delegate to this method.
   local Vec3 = nil
   if Range then
     Vec3 = self:GetRandomVec3( Range )

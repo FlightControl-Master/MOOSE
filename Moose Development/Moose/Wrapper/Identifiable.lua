@@ -37,7 +37,7 @@ IDENTIFIABLE = {
 local _CategoryName = { 
   [Unit.Category.AIRPLANE]      = "Airplane",
   [Unit.Category.HELICOPTER]    = "Helicopter",
-  [Unit.Category.GROUND_UNIT]   = "Ground Unit",
+  [Unit.Category.GROUND_UNIT]   = "Ground Unit", -- Fix: Was "Ground Identifiable" (search/replace leftover). Now consistent with UNIT:GetCategoryName().
   [Unit.Category.SHIP]          = "Ship",
   [Unit.Category.STRUCTURE]     = "Structure",
   }
@@ -146,6 +146,7 @@ function IDENTIFIABLE:GetCategoryName()
   local DCSIdentifiable = self:GetDCSObject()
 
   if DCSIdentifiable then
+    -- Fix: self:GetDesc().category crashed if GetDesc() returned nil. Now checked.
     local Desc = self:GetDesc()
     local IdentifiableCategoryName = Desc and _CategoryName[ Desc.category ] or nil
     return IdentifiableCategoryName
@@ -241,6 +242,7 @@ end
 function IDENTIFIABLE:GetCountryName()
   self:F2( self.IdentifiableName )
   local countryid=self:GetCountry()
+  -- Fix: Without country (object not existing) the whole country.id table was searched for nil. Now nil is returned directly.
   if countryid==nil then
     return nil
   end

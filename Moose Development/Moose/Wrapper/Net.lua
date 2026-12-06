@@ -171,8 +171,9 @@ function NET:IsAnyBlocked(UCID,Name,PlayerID,PlayerSide,PlayerSlot)
     blocked =  true
   end
   -- ID/Name
-  if PlayerID and not Name then
-    Name = self:GetPlayerIDByName(Name)
+  -- Fix: Called GetPlayerIDByName(Name) with Name == nil, which always returned nil. Now the name is looked up from the player ID.
+  if tonumber(PlayerID) and not Name then
+    Name = net.get_name(tonumber(PlayerID))
   end
   -- Name
   if Name and self.BlockedPilots[Name] and TNow < self.BlockedPilots[Name] then
@@ -217,7 +218,8 @@ function NET:_EventHandler(EventData)
       self:T(self.lid.."Pilot Joining: "..name.." | UCID: "..ucid.." | Event ID: "..data.id)
       -- Check for blockages
       local blocked = self:IsAnyBlocked(ucid,name,PlayerID,PlayerSide,PlayerSlot)  
-      if blocked and PlayerID then -- and tonumber(PlayerID) ~= 1 then
+      -- Fix: PlayerID defaults to the string "none", which is truthy, so net.force_player_slot() got tonumber("none") == nil. Now a numeric ID is required.
+      if blocked and tonumber(PlayerID) then -- and tonumber(PlayerID) ~= 1 then
         self:T("Player blocked")
         -- block pilot
         local outcome = net.force_player_slot(tonumber(PlayerID), PlayerSide, data.IniUnit:GetID() )
@@ -285,23 +287,23 @@ function NET:BlockPlayer(Client,PlayerName,Seconds,Message)
   local name = PlayerName
   if Client and (not PlayerName) then
     name = Client:GetPlayerName()
-  elseif PlayerName then
-    name = PlayerName
-  else
+  end
+  -- Fix: If the client had no player, name was nil and "self.BlockedPilots[nil] = ..." raised "table index is nil". Now checked.
+  if not name then
     self:F(self.lid.."Block: No Client or PlayerName given or nothing found!")
     return self
   end
   local ucid = self:GetPlayerUCID(Client,name)
   local addon = Seconds or self.BlockTime
   self.BlockedPilots[name] = timer.getTime()+addon
-  self.BlockedUCIDs[ucid] = timer.getTime()+addon
-  local message = Message or self.BlockMessage
-  if name then
-    self:SendChatToPlayer(message,name)
-  else
-    self:SendChat(name..": "..message)
+  -- Fix: The UCID is nil if the player is not connected (or in single player), which crashed with "table index is nil". Now only stored if known.
+  if ucid then
+    self.BlockedUCIDs[ucid] = timer.getTime()+addon
   end
-  self:__PlayerBlocked(1,Client,name,Seconds)
+  local message = Message or self.BlockMessage
+  -- Fix: The else branch concatenated the nil name and would have crashed. Removed, name is always set here.
+  self:SendChatToPlayer(message,name)
+  self:__PlayerBlocked(1,Client,name,addon) -- Fix: Passed Seconds, which is nil when the default block time is used. Now the effective time.
   local PlayerID = self:GetPlayerIDByName(name)
   if PlayerID and tonumber(PlayerID) ~= 1 then
     local outcome = net.force_player_slot(tonumber(PlayerID), 0, '' )
@@ -377,8 +379,9 @@ function NET:BlockSide(Side,Seconds)
 end
 
 --- Unblock a specific coalition side. Does NOT unblock specifically blocked playernames or UCIDs.
--- @param #number side The side to block - 1 : Red, 2 : Blue
--- @param #number Seconds Seconds (optional) Number of seconds the player has to wait before rejoining.
+-- @param #NET self
+-- @param #number Side The side to unblock - 1 : Red, 2 : Blue
+-- @param #number Seconds Not used.
 -- @return #NET self
 function NET:UnblockSide(Side,Seconds)
   local addon = Seconds or self.BlockTime
@@ -401,7 +404,8 @@ function NET:BlockSlot(Slot,Seconds)
 end
 
 --- Unblock a specific slot.
--- @param #string slot The slot to block
+-- @param #NET self
+-- @param #string Slot The slot to unblock
 -- @return #NET self
 function NET:UnblockSlot(Slot)
   self:T({Slot})
@@ -416,24 +420,26 @@ end
 -- @param #string Message (optional) Message to be sent via chat.
 -- @return #NET self
 function NET:UnblockPlayer(Client,PlayerName,Message)
+  -- Fix: A given Client always overrode PlayerName. A blocked player is usually not in the slot, so Client:GetPlayerName() was nil and
+  -- "self.BlockedPilots[nil] = nil" crashed. Now PlayerName is preferred (as in BlockPlayer) and nil is checked.
   local name = PlayerName
-  if Client then
+  if Client and (not PlayerName) then
     name = Client:GetPlayerName()
-  elseif PlayerName then
-    name = PlayerName
-  else
+  end
+  if not name then
     self:F(self.lid.."Unblock: No PlayerName given or not found!")
     return self
   end
   local ucid = self:GetPlayerUCID(Client,name)
   self.BlockedPilots[name] = nil
-  self.BlockedUCIDs[ucid] = nil
-  local message = Message or self.UnblockMessage
-  if name then
-    self:SendChatToPlayer(message,name)
-  else
-    self:SendChat(name..": "..message)
+  -- Fix: A nil UCID (player not connected) crashed with "table index is nil". Now only cleared if known.
+  -- Note: if the player is disconnected, the UCID cannot be resolved and its block runs until it expires.
+  if ucid then
+    self.BlockedUCIDs[ucid] = nil
   end
+  local message = Message or self.UnblockMessage
+  -- Fix: The else branch concatenated the nil name and would have crashed. Removed, name is always set here.
+  self:SendChatToPlayer(message,name)
   self:__PlayerUnblocked(1,Client,name)
   return self
 end
@@ -622,15 +628,22 @@ end
 -- @param #NET self
 -- @param Wrapper.Client#CLIENT Client The client object to be used.
 -- @param #string Name Player name to be used.
--- @return #boolean success
+-- @return #string UCID or `nil` if the player cannot be found.
 function NET:GetPlayerUCID(Client,Name)
   local PlayerID = nil
   if Client then
     PlayerID = self:GetPlayerIDFromClient(Client)
-  elseif Name then
+  end
+  -- Fix: If a Client was given but had no player (e.g. already left the slot), Name was ignored. Now Name is used as fallback.
+  if (not PlayerID) and Name then
     PlayerID = self:GetPlayerIDByName(Name)
-  else
+  end
+  if not (Client or Name) then
     self:E(self.lid.."Neither client nor name provided!")
+  end
+  -- Fix: net.get_player_info() was called with nil if no player ID was found. Now nil is returned.
+  if not tonumber(PlayerID) then
+    return nil
   end
   local ucid = net.get_player_info(tonumber(PlayerID), 'ucid')
   return ucid
@@ -718,7 +731,8 @@ end
 -- @return #boolean Success
 function NET:ForceSlot(Client,SideID,SlotID)
   local PlayerID = self:GetPlayerIDFromClient(Client)
-  local SlotID = SlotID or Client:GetID()
+  -- Fix: Client:GetID() crashed if Client was nil. Now guarded (PlayerID is nil in that case anyway).
+  local SlotID = SlotID or (Client and Client:GetID())
   if PlayerID then -- and tonumber(PlayerID) ~= 1 then
     return net.force_player_slot(tonumber(PlayerID), SideID, SlotID )
   else
@@ -733,8 +747,11 @@ end
 function NET:ReturnToSpectators(Client)
   local outcome = self:ForceSlot(Client,0)
   -- workaround
-  local sched = TIMER:New(Client.Destroy,Client,1):Start(1)
-  return outcome 
+  -- Fix: Client.Destroy crashed if Client was nil. Now guarded.
+  if Client then
+    local sched = TIMER:New(Client.Destroy,Client,1):Start(1)
+  end
+  return outcome
 end
 
 --- Converts a lua value to a JSON string.
@@ -800,10 +817,12 @@ end
 function NET:onafterStatus(From,Event,To)
   self:T({From,Event,To})
   
+  -- Fix: Assigned false to the loop variable only (no effect on the table), and the condition was inverted (active blocks, not expired ones).
+  -- Now expired entries are removed from the table. IsAnyBlocked() treats missing entries as not blocked.
   local function HouseHold(tavolo)
     local TNow = timer.getTime()
-    for _,entry in pairs (tavolo) do
-      if type(entry) == "number" and entry >= TNow then entry =  false end
+    for key,entry in pairs (tavolo) do
+      if type(entry) == "number" and entry < TNow then tavolo[key] = nil end
     end
   end
   
