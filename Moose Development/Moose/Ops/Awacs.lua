@@ -428,6 +428,8 @@ do
 --          ZERO = "zero",
 --          VANISHED = "%s, %s Group. Vanished.",
 --          VANISHEDTTS = "%s, %s group vanished.",
+--          FADED = "%s, %s Group. Faded.",
+--          FADEDTTS = "%s, %s group faded.",
 --          SHIFTCHANGE = "%s shift change for %s control.",
 --          GROUPCAP = "Group",
 --          GROUP = "group",
@@ -508,7 +510,7 @@ do
 -- @field #AWACS
 AWACS = {
   ClassName = "AWACS", -- #string
-  version = "0.2.75", -- #string
+  version = "0.2.76", -- #string
   lid = "", -- #string
   coalition = coalition.side.BLUE, -- #number
   coalitiontxt = "blue", -- #string
@@ -740,6 +742,8 @@ AWACS.Messages = {
     ZERO = "zero",
     VANISHED = "%s, %s Group. Vanished.",
     VANISHEDTTS = "%s, %s group vanished.",
+    FADED = "%s, %s Group. Faded.", -- Fix: new. Radar contact lost while the group is still alive.
+    FADEDTTS = "%s, %s group faded.",
     SHIFTCHANGE = "%s shift change for %s control.",
     GROUPCAP = "Group",
     GROUP = "group",
@@ -7030,9 +7034,13 @@ function AWACS:onafterLostContact(From,Event,To,Contact)
   return self
 end
   
---- [Internal] onafterLostCluster
+--- [Internal] onafterLostCluster. The radar (INTEL) lost a cluster. If its groups are still alive and not detected any more
+-- (i.e. not just moved to another cluster), the managed contact is announced as "faded" and removed from the picture.
+-- Open INTERCEPT/VID tasks on this contact are failed (AI missions cancelled), so the flights get released and re-anchored.
+-- If the group is detected again later, INTEL creates a new cluster and AWACS announces it as new contact.
+-- Dead contacts are not handled here but in _CleanUpContacts() ("vanished").
 -- @param #AWACS self
--- @param #string From 
+-- @param #string From
 -- @param #string Event
 -- @param #string To
 -- @param Ops.Intel#INTEL.Cluster Cluster
@@ -7040,6 +7048,71 @@ end
 -- @return #AWACS self
 function AWACS:onafterLostCluster(From,Event,To,Cluster,Mission)
   self:T({From, Event, To})
+  -- Fix: new. Previously nothing happened here, so a contact lost by the radar but still alive stayed in the picture and
+  -- Bogey Dope at its frozen last cluster position, and tasks on it stayed active, until the group died.
+  local CID = Cluster and Cluster.CID
+  if not CID then return self end
+  local contact = self.Contacts:ReadByID(CID) -- #AWACS.ManagedContact
+  if not contact then return self end
+
+  -- Collect the groups of this contact.
+  local groups = {}
+  for _,_c in pairs(Cluster.Contacts or {}) do
+    if _c and _c.group then table.insert(groups,_c.group) end
+  end
+  if contact.Contact and contact.Contact.group then
+    table.insert(groups,contact.Contact.group)
+  end
+
+  local anyalive = false
+  for _,_grp in pairs(groups) do
+    local grp = _grp -- Wrapper.Group#GROUP
+    if grp:IsAlive() then
+      anyalive = true
+      -- Still detected, just moved to another cluster (INTEL re-clustering)? Then this is not a fade.
+      if self.intel and self.intel:GetContactByName(grp:GetName()) then
+        self:T(self.lid.."LostCluster CID="..CID.." - group still detected in another cluster, no fade.")
+        return self
+      end
+    end
+  end
+
+  -- All dead: _CleanUpContacts() removes it and announces "vanished".
+  if not anyalive then return self end
+
+  -- Announce, unless group tags are switched off.
+  if not self.NoGroupTags then
+    local faded = self.gettext:GetEntry("FADED",self.locale)
+    local fadedtts = self.gettext:GetEntry("FADEDTTS",self.locale)
+    local text = string.format(fadedtts,self.callsigntxt, contact.TargetGroupNaming)
+    local textScreen = string.format(faded, self.callsigntxt, contact.TargetGroupNaming)
+    self:_NewRadioEntry(text,textScreen,0,false,self.debug,true,false,true)
+  end
+
+  -- Fail open tasks on this contact. _CheckTaskQueue() then releases and re-anchors the flights.
+  for _,_entry in pairs(self.ManagedTasks:GetPointerStack() or {}) do
+    local task = _entry.data -- #AWACS.ManagedTask
+    if task and (task.ToDo == AWACS.TaskDescription.INTERCEPT or task.ToDo == AWACS.TaskDescription.VID) then
+      local match = (task.Contact and task.Contact.CID == CID) or (task.Cluster and task.Cluster.CID == CID)
+        or (contact.Target and task.Target == contact.Target)
+      if match then
+        self:T(self.lid.."LostCluster CID="..CID.." - failing task TID="..tostring(task.TID))
+        task.Status = AWACS.TaskStatus.FAILED
+        -- AI: the task status follows the AUFTRAG, so cancel it (target alive + mission over -> FAILED).
+        local auftrag = task.Auftrag -- Ops.Auftrag#AUFTRAG
+        if auftrag and auftrag:IsNotOver() then
+          auftrag:__Cancel(1)
+        end
+      end
+    end
+  end
+
+  -- Remove the contact from the picture.
+  self.Contacts:PullByID(CID)
+
+  -- Stop its TARGET once the tasks/missions are gone (_StopContactTarget skips it while still in use).
+  self:ScheduleOnce(30, self._StopContactTarget, self, contact)
+
   return self
 end
 
