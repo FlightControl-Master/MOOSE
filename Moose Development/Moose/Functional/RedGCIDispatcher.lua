@@ -30,7 +30,8 @@
 -- announces new contacts on the dispatcher frequency and dispatches pairs (humans first) against each cluster.
 -- Every engagement is run by a @{Functional.RedGCI2v2#REDGCI2v2} (or a single @{Functional.RedGCI#REDGCI} for a lone
 -- fighter) on its own GCI channel; the dispatch call on the dispatcher frequency names the GCI channel of each fighter
--- (channel numbers from @{#REDGCIDISPATCHER.SetRadioChannelList}). After the engagement
+-- (channel numbers from @{#REDGCIDISPATCHER.SetRadioChannelList}). The dispatcher frequency is always channel 1;
+-- at the end of the intercept the GCI sends the pilots back there. After the engagement
 -- AI fighters RTB and are replaced after RespawnDelay, human pilots are released back to the pool.
 --
 -- For the doctrine, the state flow, the tactics and the player guide see @{Functional.RedGCI}.
@@ -54,7 +55,7 @@
 -- @field #REDGCIDISPATCHER 
 REDGCIDISPATCHER = {
   ClassName = "REDGCIDISPATCHER",
-  version   = "2.0.3",
+  version   = "2.0.4",
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -182,8 +183,6 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
 
     -- Fix: new. Seconds between the dispatch call and the start of the GCI (see SetGCIStartDelay).
     self.GCIStartDelay  = 15
-    -- Fix: new. Cockpit channel of the dispatcher frequency, pilots are sent back there (see SetDispatcherChannel).
-    self.DispatcherChannel = 1
 
     self._pool        = {}
     self._engagements = {}
@@ -302,39 +301,39 @@ function REDGCIDISPATCHER:EnableSRSAutoTranslate(languagecode,provider)
   return self
 end
 
---- Configure available channel numbers and frequencies for pilots.
+--- Configure the GCI channel numbers and frequencies as preset in the client slots.
+-- Channel 1 is always the dispatcher frequency (see SetSRS), so the GCI channels start at 2; an entry [1] is ignored.
+-- Each engagement uses two channels (lead and wingman, 0.5 MHz apart, see SetSRSGCIDetails).
 -- @param #REDGCIDISPATCHER self
--- @param #table RadioTable Table of available channel numbers and their frequencies, indexed by channel number
+-- @param #table RadioTable Table of GCI channel numbers and their frequencies, indexed by channel number
 -- @return #REDGCIDISPATCHER self
 -- @usage
 --  Use as follows, e.g.
---          local RadioTable = {  
---            [1] = 125,
---            [2] = 125.5,
---            [3] = 126,
---            [4] = 126.5,
---            [5] = 127,
---            [6] = 127.5,
---            [7] = 128,
---            [8] = 128.5,
---            [9] = 129,
---            [10] = 129.5,
+--          local RadioTable = {
+--            [2] = 125,
+--            [3] = 125.5,
+--            [4] = 126,
+--            [5] = 126.5,
+--            [6] = 127,
+--            [7] = 127.5,
+--            [8] = 128,
+--            [9] = 128.5,
+--            [10] = 129,
+--            [11] = 129.5,
 --               }
 --            dispatch:SetRadioChannelList(RadioTable)
 function REDGCIDISPATCHER:SetRadioChannelList(RadioTable)
-  self.RadioChannels = RadioTable
-  return self
-end
-
---- Set the cockpit channel of the dispatcher frequency. At the end of an intercept the GCI sends the pilots
--- back to this channel ("back to channel X"). Default 1. If the dispatcher frequency is in the radio channel list,
--- the channel from the list is used instead.
--- @param #REDGCIDISPATCHER self
--- @param #number Channel Channel number, e.g. 1. Use false to switch the call off.
--- @return #REDGCIDISPATCHER self
-function REDGCIDISPATCHER:SetDispatcherChannel(Channel)
-  -- Fix: new.
-  self.DispatcherChannel = Channel
+  -- Fix: channel 1 is reserved for the dispatcher frequency. An entry [1] is dropped (with a warning), otherwise
+  -- a GCI could call "channel 1" for its own frequency while the pilots are sent back to channel 1 = dispatcher.
+  local channels = {}
+  for key, freq in pairs(RadioTable or {}) do
+    if key == 1 then
+      self:E(self.lid .. "SetRadioChannelList: channel 1 is the dispatcher frequency (SetSRS) - entry [1] = " .. tostring(freq) .. " ignored!")
+    else
+      channels[key] = freq
+    end
+  end
+  self.RadioChannels = channels
   return self
 end
 
@@ -342,7 +341,7 @@ end
 -- @param #REDGCIDISPATCHER self
 -- Each engagement uses two consecutive channels (lead on StartFrequency + n MHz, wingman 0.5 MHz above),
 -- so the radio channel list should be spaced 0.5 MHz apart, starting at StartFrequency.
--- @param #number StartFrequency Single Frequency, e.g. 125 (default) - this is the start frequency for channel 1 of the radio channel list.
+-- @param #number StartFrequency Single Frequency, e.g. 125 (default) - this is the frequency of the first GCI channel (channel 2) of the radio channel list.
 -- @param #string Voice The SRS Voice to be used (default: the dispatcher voice).
 -- @return #REDGCIDISPATCHER self 
 function REDGCIDISPATCHER:SetSRSGCIDetails(StartFrequency,Voice)
@@ -1094,12 +1093,8 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
     gci2v2:SetWFRange(self.WFRange)
     gci2v2:SetDebug(self.Debug)
     gci2v2:SetRadioChannelList(self.RadioChannels)
-    -- Fix: new. At the end of the intercept the GCI sends the pilots back to the dispatcher channel.
-    -- Channel from the radio channel list if the dispatcher frequency is in it, else DispatcherChannel (default 1).
-    local returnchannel = self:_ChannelForFreq(self.SRSFreq) or self.DispatcherChannel
-    if returnchannel then
-        gci2v2:SetReturnChannel(returnchannel)
-    end
+    -- Fix: new. At the end of the intercept the GCI sends the pilots back to the dispatcher frequency = channel 1.
+    gci2v2:SetReturnChannel(1)
     -- Fix: no SetChannelCallFrequency() on the GCIs any more. Each GCI made its own "switch to channel X" call
     -- on the dispatcher frequency from its own SRS queue, overlapping with the contact and dispatch calls.
     -- The channels are now part of the dispatch call below (one queue, one call after the other).
