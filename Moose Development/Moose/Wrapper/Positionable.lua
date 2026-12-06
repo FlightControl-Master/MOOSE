@@ -34,9 +34,9 @@
 --
 -- ## Get the current speed
 --
--- There are 3 methods that can be used to determine the speed.
--- Use @{#POSITIONABLE.GetVelocityKMH}() to retrieve the current speed in km/h. Use @{#POSITIONABLE.GetVelocityMPS}() to retrieve the speed in meters per second.
--- The method @{#POSITIONABLE.GetVelocity}() returns the speed vector (a Vec3).
+-- Use @{#POSITIONABLE.GetVelocityMPS}(), @{#POSITIONABLE.GetVelocityKMH}() or @{#POSITIONABLE.GetVelocityKNOTS}() to retrieve the current speed in meters per second, km/h or knots.
+-- The method @{#POSITIONABLE.GetVelocityVec3}() returns the velocity vector (a Vec3).
+-- The method @{#POSITIONABLE.GetVelocity}() returns a @{Core.Velocity#VELOCITY_POSITIONABLE} object, which also creates a speed text according to the settings.
 --
 -- ## Get the current altitude
 --
@@ -924,17 +924,19 @@ function POSITIONABLE:InAir()
   return nil
 end
 
---- Returns the @{Core.Velocity} object from the POSITIONABLE.
+--- Returns a @{Core.Velocity#VELOCITY_POSITIONABLE} that reads the object's current speed.
+-- Use @{Core.Velocity#VELOCITY_POSITIONABLE.Get}() for meters per second or
+-- @{Core.Velocity#VELOCITY_POSITIONABLE.ToString}() for formatted speed.
+-- A previously returned velocity object reports 0 if the DCS object becomes unavailable.
 -- @param #POSITIONABLE self
--- @return Core.Velocity#VELOCITY Velocity The Velocity object.
--- @return #nil The POSITIONABLE is not existing or alive.
+-- @return Core.Velocity#VELOCITY_POSITIONABLE The velocity object, or nil if no DCS object is available when this method is called.
 function POSITIONABLE:GetVelocity()
   self:F2( self.PositionableName )
 
   local DCSPositionable = self:GetDCSObject()
 
   if DCSPositionable then
-    local Velocity = VELOCITY:New( self )
+    local Velocity = VELOCITY_POSITIONABLE:New( self )
     return Velocity
   end
 
@@ -1672,19 +1674,26 @@ function POSITIONABLE:GetBeacon()
   return BEACON:New( self )
 end
 
---- Start Lasing a POSITIONABLE.
+--- Starts lasing a unit or static with a new @{Core.Spot#SPOT}.
+-- Stops the previous spot before attempting the new start. If the stop is rejected, the previous spot is retained.
 -- @param #POSITIONABLE self
--- @param #POSITIONABLE Target The target to lase.
--- @param #number LaserCode Laser code or random number in [1000, 9999].
--- @param #number Duration Duration of lasing in seconds.
--- @return Core.Spot#SPOT
+-- @param #POSITIONABLE Target The unit or static to lase.
+-- @param #number LaserCode (Optional) Laser code. Defaults to a random integer from 1000 to 9999.
+-- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
+-- @return Core.Spot#SPOT The new spot, or nil if the previous spot could not be stopped.
+-- Use @{Core.Spot#SPOT.IsLasing}() on the returned spot to check whether the start succeeded.
 function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
   self:F2()
 
   LaserCode = LaserCode or math.random( 1000, 9999 )
 
-  local RecceDcsUnit = self:GetDCSObject()
-  local TargetVec3 = Target:GetVec3()
+  -- Switch off a running spot, which would otherwise keep lasing without being reachable.
+  -- If a mission callback rejects this, keep the running spot and do not start a second one.
+  self:LaseOff()
+  if self.Spot then
+    self:E( { "Cannot start lasing, the running spot was not switched off", Positionable = self:GetName() } )
+    return nil
+  end
 
   self:F( "building spot" )
   self.Spot = SPOT:New( self ) -- Core.Spot#SPOT
@@ -1695,16 +1704,26 @@ function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
 
 end
 
---- Start Lasing a COORDINATE.
+--- Starts lasing a coordinate with a new @{Core.Spot#SPOT}.
+-- Stops the previous spot before attempting the new start. If the stop is rejected, the previous spot is retained.
 -- @param #POSITIONABLE self
--- @param Core.Point#COORDINATE Coordinate The coordinate where the lase is pointing at.
--- @param #number LaserCode Laser code or random number in [1000, 9999].
--- @param #number Duration Duration of lasing in seconds.
--- @return Core.Spot#SPOT
+-- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
+-- @param #number LaserCode (Optional) Laser code. Defaults to a random integer from 1000 to 9999.
+-- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
+-- @return Core.Spot#SPOT The new spot, or nil if the previous spot could not be stopped.
+-- Use @{Core.Spot#SPOT.IsLasing}() on the returned spot to check whether the start succeeded.
 function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
   self:F2()
 
   LaserCode = LaserCode or math.random( 1000, 9999 )
+
+  -- Switch off a running spot, which would otherwise keep lasing without being reachable.
+  -- If a mission callback rejects this, keep the running spot and do not start a second one.
+  self:LaseOff()
+  if self.Spot then
+    self:E( { "Cannot start lasing, the running spot was not switched off", Positionable = self:GetName() } )
+    return nil
+  end
 
   self.Spot = SPOT:New( self ) -- Core.Spot#SPOT
   self.Spot:LaseOnCoordinate( Coordinate, LaserCode, Duration )
@@ -1713,15 +1732,18 @@ function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
   return self.Spot
 end
 
---- Stop Lasing a POSITIONABLE.
+--- Stops the tracked spot, if any.
+-- Clears the reference when the spot is in the Off state. A mission callback can reject the stop, in which case the spot is retained.
 -- @param #POSITIONABLE self
--- @return #POSITIONABLE
+-- @return #POSITIONABLE self
 function POSITIONABLE:LaseOff()
   self:F2()
 
   if self.Spot then
     self.Spot:LaseOff()
-    self.Spot = nil
+    if self.Spot:Is( "Off" ) then
+      self.Spot = nil
+    end
   end
 
   return self

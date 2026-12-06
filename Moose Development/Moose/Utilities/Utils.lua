@@ -2187,7 +2187,7 @@ end
 -- @param #number Longitude Longitude.
 -- @param #boolean Rising If true, calc sun rise, or sun set otherwise.
 -- @param #number Tlocal Local time offset in hours. E.g. +4 for a location which has GMT+4.
--- @return #number Sun rise/set in seconds of the day.
+-- @return #number Sun rise/set in seconds of the day. The string "N/R" if the sun does not rise (polar night) or "N/S" if it does not set (polar day) on that day, for both rise and set.
 function UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, Rising, Tlocal)
 
   -- Defaults
@@ -2259,7 +2259,8 @@ function UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, Rising, Tlocal)
    -- Calculate the Sun's local hour angle
    local cosH = (cos(zenith) - (sinDec * sin(latitude))) / (cosDec * cos(latitude))
 
-   if rising and cosH > 1 then
+   -- Polar night or day. Checked for both events since acos() is undefined outside [-1, 1].
+   if cosH > 1 then
       return "N/R" -- The sun never rises on this location on the specified date
    elseif cosH < -1 then
       return "N/S" -- The sun never sets on this location on the specified date
