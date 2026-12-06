@@ -52,7 +52,7 @@
 -- @field #REDGCI2v2
 REDGCI2v2 = {}
 REDGCI2v2.ClassName = "REDGCI2v2"
-REDGCI2v2.version   = "1.0.2"
+REDGCI2v2.version   = "1.0.4"
 
 -- ─────────────────────────────────────────────────────────────
 --  Tactic weights (sum must equal 100)
@@ -354,6 +354,16 @@ function REDGCI2v2:SetTargetCount(Count)
     return self
 end
 
+--- Set the channel both pilots are sent back to when their intercept is over (see REDGCI:SetReturnChannel).
+-- @param #REDGCI2v2 self
+-- @param #number Channel Channel number as preset in the cockpit, e.g. 1.
+-- @return #REDGCI2v2 self
+function REDGCI2v2:SetReturnChannel(Channel)
+    -- Fix: new.
+    self.ReturnChannel = Channel
+    return self
+end
+
 --- Set Tick Interval
 --@param #REDGCI2v2 self
 --@param #number Seconds Default 10.0
@@ -493,6 +503,10 @@ function REDGCI2v2:_MakeGCI(FighterGroup, TargetGroup, Callsign, FreqOffSet)
     -- Fix: new. Pass on the target count set with SetTargetCount().
     if self.TargetCount then
       gci:SetTargetCount(self.TargetCount)
+    end
+    -- Fix: new. Pass on the return channel set with SetReturnChannel().
+    if self.ReturnChannel then
+      gci:SetReturnChannel(self.ReturnChannel)
     end
     if self.ChannelCallFreq then
       gci:SetChannelCallFrequency(self.ChannelCallFreq, self.ChannelCallMod)
@@ -760,7 +774,30 @@ function REDGCI2v2:onafterStart(From, Event, To)
     if self.PilotTwoCallsign then
       self._gci2:SetPilotSRS(self.Callsign2, self.PilotTwoSRSCulture, self.PilotTwoSRSVoice, self.PilotTwoSRSSpeaker)
     end
-    
+
+    -- Fix: new. When a sub-GCI finds its target destroyed it asks for the other, still alive target of the flight
+    -- (2v2 only) and continues at once. Before, the sub-GCI ran into its contact-lost path ("target maneuvering")
+    -- until the flight tick reassigned the target.
+    local flight = self
+    local function retarget(gci)
+        for _, name in ipairs({ flight.Target1Group, flight.Target2Group }) do
+            if name and name ~= gci.TargetGroupName and gci:_GetUnitData(name) then
+                local idx = (gci == flight._gci1) and 1 or 2
+                flight._assignment[idx] = name
+                -- as in onafterStatus: new split only if there is still room for it
+                local F = gci:_GetUnitData(gci.FighterGroupName)
+                local T = gci:_GetUnitData(name)
+                if F and T and flight:_Range(F, T) > REDGCI2v2.SPLIT_RANGE then
+                    flight._tactic_applied = false
+                end
+                return name
+            end
+        end
+        return nil
+    end
+    self._gci1.OnTargetDestroyed = retarget
+    self._gci2.OnTargetDestroyed = retarget
+
     self._gci1:Start()
     self._gci2:Start()
 
@@ -891,8 +928,11 @@ function REDGCI2v2:onafterStatus(From, Event, To)
               end
           end
         elseif not alive1 and not alive2 then
-            self:T(self.lid .. "All targets destroyed.")
-            self:Stop()
+            -- Fix: do not stop the flight here. Stopping it at once let the dispatcher send the AI home before
+            -- the sub-GCIs had made their "good kill, RTB" call. The sub-GCIs end themselves on their next tick
+            -- (target destroyed), the flight stops when both have stopped (check at the top).
+            self:T(self.lid .. "All targets destroyed — waiting for the sub-GCIs to end.")
+            self:__Status(-self.TickInterval)
             return
         end
 

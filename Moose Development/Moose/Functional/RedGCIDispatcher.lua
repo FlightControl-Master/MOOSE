@@ -54,7 +54,7 @@
 -- @field #REDGCIDISPATCHER 
 REDGCIDISPATCHER = {
   ClassName = "REDGCIDISPATCHER",
-  version   = "2.0.2",
+  version   = "2.0.3",
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -112,19 +112,20 @@ REDGCIDISPATCHER.Messages = {
     },
 }
 
----
+--- Default GCI channels. Channel 1 is always the dispatcher frequency (see SetSRS), GCI channels start at 2.
 --@field #table RadioChannels
+-- Fix: GCI channels shifted to 2..11 (were 1..10) - channel 1 is the dispatcher frequency.
 REDGCIDISPATCHER.RadioChannels = {
-  [1] = 125,
-  [2] = 125.5,
-  [3] = 126,
-  [4] = 126.5,
-  [5] = 127,
-  [6] = 127.5,
-  [7] = 128,
-  [8] = 128.5,
-  [9] = 129,
-  [10] = 129.5,
+  [2] = 125,
+  [3] = 125.5,
+  [4] = 126,
+  [5] = 126.5,
+  [6] = 127,
+  [7] = 127.5,
+  [8] = 128,
+  [9] = 128.5,
+  [10] = 129,
+  [11] = 129.5,
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -181,6 +182,8 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
 
     -- Fix: new. Seconds between the dispatch call and the start of the GCI (see SetGCIStartDelay).
     self.GCIStartDelay  = 15
+    -- Fix: new. Cockpit channel of the dispatcher frequency, pilots are sent back there (see SetDispatcherChannel).
+    self.DispatcherChannel = 1
 
     self._pool        = {}
     self._engagements = {}
@@ -267,7 +270,8 @@ end
 --- Configure Dispatcher SRS - Radio voice for radar callouts and assignment instructions.
 -- @param #REDGCIDISPATCHER self
 -- @param #string Path (Optional) Defaults to "C:\\Program Files\\DCS-SimpleRadio-Standalone\\ExternalAudio"
--- @param #number Frequency Frequency, e.g. 124, or a table of frequencies, e.g. {121.5,124}
+-- @param #number Frequency Frequency, e.g. 124, or a table of frequencies, e.g. {121.5,124}. This is always cockpit channel 1:
+-- the GCIs send the pilots back to channel 1 at the end of an intercept. Preset it as channel 1 in the client slots.
 -- @param #number Modulation Modulation e.g. radio.modulation.AM, or a table of modulations matching the frequencies
 -- @param #string Culture (Optional) The cultrue string e.g. "en-EN"
 -- @param #string Voice The voice name e.g. MSRS.Voices.Google.Wavenet.de_DE_Wavenet_G
@@ -319,6 +323,18 @@ end
 --            dispatch:SetRadioChannelList(RadioTable)
 function REDGCIDISPATCHER:SetRadioChannelList(RadioTable)
   self.RadioChannels = RadioTable
+  return self
+end
+
+--- Set the cockpit channel of the dispatcher frequency. At the end of an intercept the GCI sends the pilots
+-- back to this channel ("back to channel X"). Default 1. If the dispatcher frequency is in the radio channel list,
+-- the channel from the list is used instead.
+-- @param #REDGCIDISPATCHER self
+-- @param #number Channel Channel number, e.g. 1. Use false to switch the call off.
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetDispatcherChannel(Channel)
+  -- Fix: new.
+  self.DispatcherChannel = Channel
   return self
 end
 
@@ -483,7 +499,8 @@ end
 -- @param #string Key      Message key from Messages table
 -- @param #table  Vars     Token variables
 -- @param #string GroupName (Optional) Group name, or table of group names, for the subtitle.
-function REDGCIDISPATCHER:_Transmit(Key, Vars, GroupName)
+-- @param #number Delay (Optional) Seconds before the transmission starts, default 3.
+function REDGCIDISPATCHER:_Transmit(Key, Vars, GroupName, Delay)
     if not self._gettext or not self._msrs or not self._srs_queue then return end
 
     local template = self._gettext:GetEntry(Key, self.Locale)
@@ -503,7 +520,7 @@ function REDGCIDISPATCHER:_Transmit(Key, Vars, GroupName)
     end
 
     self._srs_queue:NewTransmission( --text,duration,msrs,tstart,interval,subgroups,subtitle,subduration,frequency,modulation,gender,culture,voice,volume,label,coordinate,speed,speaker,priority)
-        srstext, nil, self._msrs, 3.0, 2,
+        srstext, nil, self._msrs, Delay or 3.0, 2, -- Fix: optional Delay (was fixed 3 s), used for RTB_CALL
         #subgroups > 0 and subgroups or nil,
         text, 8,
         nil, nil, nil, nil, nil, nil, "DISPATCH",
@@ -1077,6 +1094,12 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
     gci2v2:SetWFRange(self.WFRange)
     gci2v2:SetDebug(self.Debug)
     gci2v2:SetRadioChannelList(self.RadioChannels)
+    -- Fix: new. At the end of the intercept the GCI sends the pilots back to the dispatcher channel.
+    -- Channel from the radio channel list if the dispatcher frequency is in it, else DispatcherChannel (default 1).
+    local returnchannel = self:_ChannelForFreq(self.SRSFreq) or self.DispatcherChannel
+    if returnchannel then
+        gci2v2:SetReturnChannel(returnchannel)
+    end
     -- Fix: no SetChannelCallFrequency() on the GCIs any more. Each GCI made its own "switch to channel X" call
     -- on the dispatcher frequency from its own SRS queue, overlapping with the contact and dispatch calls.
     -- The channels are now part of the dispatch call below (one queue, one call after the other).
@@ -1170,9 +1193,11 @@ function REDGCIDISPATCHER:_OnEngagementEnd(ClusterKey, F1entry, F2entry)
 
         if entry.isHuman then
             entry.state = REDGCIDISPATCHER.STATE_RTB
+            -- Fix: 15 s delay. With 3 s the call on the dispatcher frequency came while the GCI was still making its
+            -- final call and "back to channel X" on the GCI frequency, so the pilot could not hear it.
             self:_Transmit("RTB_CALL",
                 { CALLSIGN = entry.callsign or entry.groupName },
-                entry.groupName)
+                entry.groupName, 15)
             local name = entry.groupName
             self:ScheduleOnce(300, function()
                 if self._pool[name] then
