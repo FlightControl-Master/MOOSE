@@ -76,6 +76,10 @@ Functional/Tiresias.lua
 Functional/Stratego.lua
 Functional/ClientWatch.lua
 Functional/Formation.lua
+Functional/RedGCIKernel.lua
+Functional/RedGCI.lua
+Functional/RedGCI2v2.lua
+Functional/RedGCIDispatcher.lua
 
 Ops/Airboss.lua
 Ops/RecoveryTanker.lua
