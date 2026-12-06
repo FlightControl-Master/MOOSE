@@ -616,7 +616,7 @@ do -- FSM
 
       -- Error handler.
       local ErrorHandler = function( errmsg )
-        env.info( "Error in SCHEDULER function:" .. errmsg )
+        env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
         if BASE.Debug ~= nil then
           env.info( BASE.Debug.traceback() )
         end
@@ -1072,7 +1072,7 @@ do -- FSM_CONTROLLABLE
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in SCHEDULER function:" .. errmsg )
+      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -1131,7 +1131,7 @@ do -- FSM_PROCESS
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in FSM_PROCESS call handler:" .. errmsg )
+      env.info( "Error in FSM_PROCESS call handler:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -1366,7 +1366,7 @@ do -- FSM_TASK
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in SCHEDULER function:" .. errmsg )
+      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
