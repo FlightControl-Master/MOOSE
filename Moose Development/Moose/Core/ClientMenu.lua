@@ -129,7 +129,7 @@ function CLIENTMENU:NewEntry(Client,Text,Parent,Function,...)
   if not self.Generic and self.active == false then
     if Function ~= nil then
       local ErrorHandler = function( errmsg )
-        env.info( "MOOSE Error in CLIENTMENU COMMAND function: " .. errmsg )
+        env.info( "MOOSE Error in CLIENTMENU COMMAND function: " .. tostring( errmsg ) )
         if BASE.Debug ~= nil then
           env.info( BASE.Debug.traceback() )
         end
