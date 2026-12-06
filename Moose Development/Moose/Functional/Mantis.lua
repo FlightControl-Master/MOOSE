@@ -214,7 +214,7 @@
 --        
 -- ### 2.1.2 Change the number of long-, mid- and short-range, point defense systems going live on a detected target:   
 -- 
---        -- parameters are numbers. Defaults are 1,2,2,6,6 respectively
+--        -- parameters are numbers. Defaults are 2,2,1,6,6 respectively
 --        mybluemantis:SetMaxActiveSAMs(Short,Mid,Long,Classic,Point)
 -- 
 -- ### 2.1.3 SHORAD/Point defense will automatically be added from SAM sites of type "point" or if the range is less than 5km or if the type is AAA. 
@@ -225,8 +225,8 @@
 --        -- also see engagerange below.   
 --            self.radiusscale[MANTIS.SamType.LONG] = 1.1   
 --            self.radiusscale[MANTIS.SamType.MEDIUM] = 1.2   
---            self.radiusscale[MANTIS.SamType.SHORT] = 1.3 
---            self.radiusscale[MANTIS.SamType.POINT] = 1.4 
+--            self.radiusscale[MANTIS.SamType.SHORT] = 1.75
+--            self.radiusscale[MANTIS.SamType.POINT] = 3
 --        
 -- ### 2.1.5 Friendlies check in firing range
 -- 
@@ -465,7 +465,7 @@ MANTIS.radiusscale[MANTIS.SamType.POINT] = 3
 --- SAM data
 -- @type MANTIS.SamData
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -522,7 +522,7 @@ MANTIS.SamData = {
 --- SAM data HDS
 -- @type MANTIS.SamDataHDS
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -538,15 +538,16 @@ MANTIS.SamDataHDS = {
   ["SA-12 HDS"] = { Range=100, Blindspot=6, Height=30, Type="Long" , Radar="S-300V 9A82 l", ARMCapacity=12},
   ["SA-23 HDS"] = { Range=200, Blindspot=1, Height=50, Type="Long", Radar="S-300VM 9A82ME", ARMCapacity=14 },
   ["HQ-2 HDS"] = { Range=50, Blindspot=6, Height=35, Type="Medium", Radar="HQ_2_Guideline_LN" },
-  ["SAMPT Block 1 HDS"] = { Range=120, Blindspot=1, Height=20, Type="long", Radar="SAMPT_MLT_Blk1" }, -- Block 1 Launcher
-  ["SAMPT Block 1INT HDS"] = { Range=150, Blindspot=1, Height=25, Type="long", Radar="SAMPT_MLT_Blk1NT" }, -- Block 1-INT Launcher
-  ["SAMPT Block 2 HDS"] = { Range=200, Blindspot=10, Height=70, Type="long", Radar="SAMPT_MLT_Blk2" }, -- Block 2 Launcher
+  -- Fix: Type was "long" (lower case); radiusscale["long"] is nil, so classifying a SAMPT group raised an arithmetic error. Now "Long" like MANTIS.SamType.LONG.
+  ["SAMPT Block 1 HDS"] = { Range=120, Blindspot=1, Height=20, Type="Long", Radar="SAMPT_MLT_Blk1" }, -- Block 1 Launcher
+  ["SAMPT Block 1INT HDS"] = { Range=150, Blindspot=1, Height=25, Type="Long", Radar="SAMPT_MLT_Blk1NT" }, -- Block 1-INT Launcher
+  ["SAMPT Block 2 HDS"] = { Range=200, Blindspot=10, Height=70, Type="Long", Radar="SAMPT_MLT_Blk2" }, -- Block 2 Launcher
 }
 
 --- SAM data SMA
 -- @type MANTIS.SamDataSMA
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -570,7 +571,7 @@ MANTIS.SamDataSMA = {
 --- SAM data CH
 -- @type MANTIS.SamDataCH
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -1223,12 +1224,13 @@ do
     end
     
     self.ewr_templates = {}
-    if type(samprefix) ~= "table" then
-      self.SAM_Templates_Prefix = {samprefix}
+    -- Fix: wrapped the raw argument ({samprefix}/{ewrprefix}), so a nil prefix became an empty table and the "Red SAM"/"Red EWR" defaults were lost. Now wraps the already defaulted value.
+    if type(self.SAM_Templates_Prefix) ~= "table" then
+      self.SAM_Templates_Prefix = {self.SAM_Templates_Prefix}
     end
-    
-    if type(ewrprefix) ~= "table" then
-      self.EWR_Templates_Prefix = {ewrprefix}
+
+    if type(self.EWR_Templates_Prefix) ~= "table" then
+      self.EWR_Templates_Prefix = {self.EWR_Templates_Prefix}
     end
     
     for _,_group in pairs (self.SAM_Templates_Prefix) do
@@ -1322,6 +1324,7 @@ do
   -- @param #number delay Delay in seconds.
 
   --- Triggers the FSM event "Stop". Stops the MANTIS and all its event handlers.
+  -- @function [parent=#MANTIS] Stop
   -- @param #MANTIS self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the MANTIS and all its event handlers.
@@ -1417,7 +1420,7 @@ do
   -- @param #string Name Name of the suppressed group
   
   --- On After "SAMUnitHit" event. A SAM Unit was hit.
-  -- @function [parent=#MANTIS] OnAfterSeadSuppressionEnd
+  -- @function [parent=#MANTIS] OnAfterSAMUnitHit
   -- @param #MANTIS self
   -- @param #string From The From State
   -- @param #string Event The Event
@@ -1425,8 +1428,8 @@ do
   -- @param Wrapper.Group#GROUP Group The GROUP of the hit UNIT object
   -- @param #string Name Name of the suppressed group
   
-  --- On After "SAMUnitLoast" event. A SAM Unit was lost.
-  -- @function [parent=#MANTIS] OnAfterSeadSuppressionEnd
+  --- On After "SAMUnitLost" event. A SAM Unit was lost.
+  -- @function [parent=#MANTIS] OnAfterSAMUnitLost
   -- @param #MANTIS self
   -- @param #string From The From State
   -- @param #string Event The Event
@@ -1843,7 +1846,10 @@ do
     end
     self.engagerange = range
     self:_RefreshSAMTable()
-    self.mysead.EngagementRange = range
+    -- Fix: self.mysead was indexed unconditionally and raised an error before Start (SEAD is created in SetSAMStartState). Now only set when SEAD exists.
+    if self.mysead then
+      self.mysead.EngagementRange = range
+    end
     return self
   end
 
@@ -2005,6 +2011,8 @@ do
           return false
         end
       end
+      -- Fix: an HQ group that could not be found fell through to "return self", which is truthy, so a missing HQ counted as alive in _CalcAdvState. Now false.
+      return false
     end
     return self
   end
@@ -2041,15 +2049,31 @@ do
     return self
   end
   
-  --- [Internal] Check if any EWR or AWACS is still alive
+  --- [Internal] Check if any EWR or AWACS is still alive.
+  -- Only groups matching the EWR prefixes (or NAVYGROUPs added with Role "EWR") count; the detection set
+  -- also contains the SAM groups, which are dark while GREEN and therefore no EWR replacement.
   -- @param #MANTIS self
   -- @return #boolean outcome
     function MANTIS:_CheckAnyEWRAlive()
       self:T(self.lid .. "_CheckAnyEWRAlive")
-    
+
+      -- Fix: every alive group of EWR_Group counted, but that set also holds the SAM prefixes, so this was true as long as any SAM lived and the
+      -- "switch on a random SR/TR if no EWR is left" fallback in onbeforeStatus never fired. Now only EWR-prefix groups and EWR-role NAVYGROUPs count.
       for _, group in pairs(self.EWR_Group:GetSet()) do
         if group and group:IsAlive() then
-          return true
+          local name = group:GetName()
+          local isewr = self._navyRoles and self._navyRoles[name] == "EWR" or false
+          if not isewr then
+            for _,prefix in pairs(self.EWR_Templates_Prefix or {}) do
+              if string.find(name,prefix,1,true) then
+                isewr = true
+                break
+              end
+            end
+          end
+          if isewr then
+            return true
+          end
         end
       end
       if self.AWACS_Prefix then
@@ -2507,7 +2531,8 @@ do
         radiusscale = self.radiusscale[type]
         range = _entry.Range * 1000 * radiusscale -- max firing range used as switch-on
         height = _entry.Height * 1000 -- max firing height
-        blind = _entry.Blindspot * 100 -- blind spot range
+        -- Fix: Blindspot (km) was multiplied by 100, the group-name and naval paths used the raw value; _CheckLoop compares it with distances in meters. Now km -> m everywhere.
+        blind = _entry.Blindspot * 1000 -- blind spot range in meters
         ARMCapacity = _entry.ARMCapacity
         self:T(string.format("Match: %s - %s",string.lower(_entry.Radar),type))
         -- Stash the jammer curve by DESIGNATION (table key), so groups named
@@ -2580,7 +2605,7 @@ do
           local radiusscale = self.radiusscale[type] or 1
           range = entry.Range * 1000 * radiusscale
           height = entry.Height * 1000
-          blind = entry.Blindspot
+          blind = entry.Blindspot * 1000 -- Fix: raw km value was used as meters; now converted to meters
           ARMCapacity = entry.ARMCapacity or 0
           self._samJammerParams[grpname] = self.JammerSAMParamsNaval[entry.Radar]
           self:T(string.format("Naval match: %s -> %s (range %sm)", typename, tostring(type), tostring(range)))
@@ -2616,7 +2641,7 @@ do
             local radiusscale = self.radiusscale[type] or 1
             local range = entry.Range * 1000 * radiusscale
             local height = entry.Height * 1000
-            local blind = entry.Blindspot
+            local blind = entry.Blindspot * 1000 -- Fix: raw km value was used as meters; now converted to meters
             local coord = _unit:GetCoordinate()
             local record = {unitname, coord, range, height, blind, type, nil, grpname}
             table.insert( SAM_Tbl, record )
@@ -2827,20 +2852,29 @@ do
       CHMod = true
     end
     --if self.automode then
+      -- Fix: the first key found by pairs() won, so "SA-2" could match "SA-20A"/"SA-20B" groups and "SA-10" could match "SA-10B" groups,
+      -- depending on table order. Now the longest matching key wins, and a key ending in a digit must not be followed by another digit.
+      local bestidx, bestentry = nil, nil
       for idx,entry in pairs(self.SamData) do
         self:T2("ID = " .. idx)
-        if string.find(grpname,idx,1,true) then
-          local _entry = entry -- #MANTIS.SamData
+        local s, e = string.find(grpname,idx,1,true)
+        if s and (not bestidx or #idx > #bestidx) then
+          local nextchar = string.sub(grpname,e+1,e+1)
+          if not (string.match(idx,"%d$") and string.match(nextchar,"%d")) then
+            bestidx, bestentry = idx, entry
+          end
+        end
+      end
+      if bestentry then
+          local _entry = bestentry -- #MANTIS.SamData
           type = _entry.Type
           radiusscale = self.radiusscale[type]
           range = _entry.Range * 1000 * radiusscale -- max firing range
           height = _entry.Height * 1000 -- max firing height        
-          blind = _entry.Blindspot 
+          blind = _entry.Blindspot * 1000 -- Fix: raw km value was used as meters; now converted to meters
           ARMCapacity = _entry.ARMCapacity or 0
           self:T("Matching Groupname = " .. grpname .. " Range= " .. range)
           found = true
-          break
-        end
       end
     --end
     --- Secondary - AAA or Point Defense
@@ -2894,11 +2928,12 @@ do
         end
       else
         -- Raw DCS spawns may have no registered MOOSE template.
-        for _,unit in pairs(Units or group:GetUnits()) do
+        for _,unit in pairs(Units or group:GetUnits() or {}) do
           local name = unit:GetName()
           local DCSUnit = unit:GetDCSObject() -- DCS#Unit
           if ammo.units then ammo.units[name] = DCSUnit end
-          if DCSUnit:getDesc().attributes["SAM TR"] then ammo.trUnits[name] = true end
+          -- Fix: DCSUnit:getDesc() was called without a check and raised an error for a unit that no longer exists. Now skipped.
+          if DCSUnit and DCSUnit:getDesc().attributes["SAM TR"] then ammo.trUnits[name] = true end
         end
       end
     end
@@ -3138,8 +3173,12 @@ do
               end
             else
               self.ShoradGroupSet:Add(grpname,group)
+              -- Fix: self.Shorad was indexed without a check and raised an error when the table was refreshed before Start (e.g. AddNavyGroup,
+              -- SetNewSAMRangeWhileRunning). Ground POINT groups were also dropped from SEAD here, while SetSAMStartState adds them when autoshorad is off.
               if self.autoshorad then
-                self.Shorad.Groupset = self.ShoradGroupSet
+                if self.Shorad then self.Shorad.Groupset = self.ShoradGroupSet end
+              else
+                table.insert( SEAD_Grps, grpname )
               end
             end
           end
@@ -3168,10 +3207,11 @@ do
     local Shorad = Shorad or nil
     local ShoradTime = Shoradtime or 600
     local ShoradLink = true
-    if Shorad:IsInstanceOf("SHORAD") then
+    -- Fix: stored the raw Shoradtime argument, so omitting it set self.ShoradTime to nil and the hit handler failed on "timer.getTime()-lasthit > self.ShoradTime"; a nil Shorad raised an error. Now uses the 600s default and checks Shorad.
+    if Shorad and Shorad.IsInstanceOf and Shorad:IsInstanceOf("SHORAD") then
       self.ShoradLink = ShoradLink
       self.Shorad = Shorad --#SHORAD
-      self.ShoradTime = Shoradtime -- #number
+      self.ShoradTime = ShoradTime -- #number
     end
     return self
   end
@@ -3244,7 +3284,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   ----------------------------------------------------------------
   -- LOOK UP ARM CAPACITY FOR THIS SAM
   ----------------------------------------------------------------
-  local armcap = targetGroup:GetProperty("ARMCapacity")
+  -- Fix: targetGroup was indexed before the nil check of the decision gate below. Now guarded.
+  local armcap = targetGroup and targetGroup:GetProperty("ARMCapacity")
   
   if not armcap then
     for _, sam in pairs(self.SAM_Table or {}) do
@@ -3268,15 +3309,25 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   local now = timer.getTime()
   local last = self.LastThreatEval[targetName] or 0
   
+  -- Fix: InboundARMs[targetName] was a counter that was only reset at SeadSuppressionEnd, so denied ARMs (shot down, missed) added up over
+  -- the whole mission and single ARMs hours apart eventually reached ARMCapacity. Now it holds one expiry time per ARM (now + tti + 30s,
+  -- 300s without tti); only ARMs that can still be in the air count as inbound.
+  local arms = self.InboundARMs[targetName] or {}
+  self.InboundARMs[targetName] = arms
+  for i = #arms, 1, -1 do
+    if arms[i] <= now then table.remove(arms, i) end
+  end
+
   if (now - last) >= THREAT_WINDOW then
-    self.InboundARMs[targetName] = (self.InboundARMs[targetName] or 0) + 1
+    local flighttime = (type(tti) == "number" and tti > 0) and (tti + 30) or 300
+    table.insert(arms, now + flighttime)
     self.LastThreatEval[targetName] = now
-    self:T(string.format("MANTIS:SeadAllowSuppression NEW threat accepted | Δt=%.3f",now - last))
+    self:T(string.format("MANTIS:SeadAllowSuppression NEW threat accepted | Δt=%.3f | counted for %ds",now - last, flighttime))
   else
     self:T(string.format("MANTIS:SeadAllowSuppression duplicate evaluation ignored | Δt=%.3f",now - last))
   end
 
-  local inbound = self.InboundARMs[targetName] or 0
+  local inbound = #arms
 
   self:T(string.format("MANTIS:SeadAllowSuppression THREAT COUNT | target=%s | inboundThreats=%d",tostring(targetName),inbound))
 
@@ -3712,6 +3763,11 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   -- @return #MANTIS self
   function MANTIS:onbeforeStatus(From, Event, To)
     self:T({From, Event, To})
+    -- Fix: the Status loop kept running after Stop. It switched SAMs, and _CheckDLinkState even started a new DETECTION because the stopped INTEL_DLINK was no longer running.
+    -- Now returning false here cancels the Status event, so onafterStatus does not schedule the next one.
+    if self:Is("Stopped") then
+      return false
+    end
     -- update SAM Table evey 3 runs
     if self.checkcounter%3 == 0 then
       self:_RefreshSAMTable()
@@ -3918,7 +3974,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   function MANTIS:onafterSeadSuppressionEnd(From, Event, To, Group, Name)
     self:T({From, Event, To, Name})
     self.SuppressedGroups[Name] = false
-    self.InboundARMs[Name] = 0
+    self.InboundARMs[Name] = nil -- Fix: was reset to 0; InboundARMs now holds a list of ARM expiry times per target, nil clears it
     local ammo = Group:GetProperty("MANTIS_AMMO") -- #table
     if ammo and (ammo.trLost or ammo.canSleep and ammo.empty) and Group:IsAlive() then
       if self.UseEmOnOff then Group:EnableEmission(false) else Group:OptionAlarmStateGreen() end
@@ -4620,7 +4676,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
 
   --- [Internal] Override: onbeforeStatus with jammer update.
   function MANTIS:onbeforeStatus(From, Event, To)
-    if self._jammerEnabled then
+    -- Fix: jammer state was updated even after Stop. Now skipped when stopped; the original handler then cancels the Status loop.
+    if self._jammerEnabled and not self:Is("Stopped") then
       self:_UpdateJammers()
       self:_ComputeJammedSAMs()
     end
@@ -4641,21 +4698,8 @@ end
 -- spawn-time option reset does not fight MANTIS.
 -- ===================================================================================================
 do
-  -- Guard MOOSE's ground relocation against ships. SEAD suppression (and any other
-  -- caller) invokes RelocateGroundRandomInRadius on suppressed SAM groups without a
-  -- category check; on a ship this clobbers the sailing route with a ground-formation
-  -- hop (and with onland=true can target a LAND point near a coast). Radar-off
-  -- evasion still applies to ships; only the ground move becomes a no-op.
-  if CONTROLLABLE and CONTROLLABLE.RelocateGroundRandomInRadius and not CONTROLLABLE._MANTISNavalRelocateGuard then
-    CONTROLLABLE._MANTISNavalRelocateGuard = true
-    local _origRelocate = CONTROLLABLE.RelocateGroundRandomInRadius
-    function CONTROLLABLE:RelocateGroundRandomInRadius( speed, radius, onroad, shortcut, formation, onland )
-      if self.IsShip and self:IsShip() then
-        return self
-      end
-      return _origRelocate( self, speed, radius, onroad, shortcut, formation, onland )
-    end
-  end
+  -- Fix: this block replaced CONTROLLABLE:RelocateGroundRandomInRadius globally with a wrapper that skipped ships. Removed:
+  -- CONTROLLABLE:RelocateGroundRandomInRadius itself now returns early for ships, so SEAD/MANTIS relocation of ship groups stays a no-op.
 
   --- [Internal] Check if any enemy surface combatant is within radius of a coordinate.
   -- Builds a live enemy-ship SET_GROUP lazily on first use.
@@ -4706,9 +4750,10 @@ do
 
   --- Enable/disable PER-UNIT classification and switching for naval groups. Default: ENABLED.
   -- Mixed-hull ship groups (e.g. a carrier escorted by destroyers) get one SAM entry PER
-  -- SHIP -- each hull with its own type, range, state and jamming curve, switched via
-  -- UNIT:EnableEmission while the group stays alarm RED (weapons hot). Disable to revert
-  -- to legacy group-level naval handling (first matched hull defines the whole group).
+  -- SHIP -- each hull with its own type, range, state and jamming curve. DCS reliably honors
+  -- only the GROUP alarm state on ships, so the per-unit states are combined into one group
+  -- alarm state per cycle (RED if any unjammed unit wants RED, see _ApplyNavalAlarmState).
+  -- Disable to revert to legacy group-level naval handling (first matched hull defines the whole group).
   -- @param #MANTIS self
   -- @param #boolean onoff Enable (true) or disable (false).
   -- @return #MANTIS self
@@ -5194,7 +5239,8 @@ do
       self.SAM_Group:AddGroup(grp)
       -- If MANTIS is already up, classify the new ship immediately; otherwise
       -- SetSAMStartState will pick it up at Start.
-      if self.SAM_Table then
+      -- Fix: checked self.SAM_Table, which New() always sets to {}, so the table was also refreshed before Start. Now only when MANTIS is not stopped.
+      if not self:Is("Stopped") then
         self:_RefreshSAMTable()
       end
     elseif role == "EWR" then
