@@ -40,7 +40,7 @@
 --- The SCHEDULER class
 -- @type SCHEDULER
 -- @field #table Schedules Table of schedules.
--- @field #table MasterObject Master object given to @{#SCHEDULER.New}(). Each schedule keeps its own master object given to @{#SCHEDULER.Schedule}().
+-- @field #table MasterObject Not used. Each schedule keeps its own master object given to @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}(), so the SCHEDULER does not keep it after the schedule has ended.
 -- @field #boolean ShowTrace Trace info if true.
 -- @extends Core.Base#BASE
 
@@ -74,7 +74,8 @@
 --
 -- ### Construct a SCHEDULER object without a volatile schedule, but volatile to the Object existence...
 --
---   * @{#SCHEDULER.New}( Object ): Setup a new SCHEDULER object, which is linked to the Object. The Object is passed as first argument to the scheduled functions.
+--   * @{#SCHEDULER.New}( Object ): Setup a new SCHEDULER object for the Object. Without a function, New() plans nothing and does not keep the Object.
+--     Pass the Object again to @{#SCHEDULER.Schedule}() to bind a schedule to it; it is then passed as first argument to the scheduled function.
 --
 --     ZoneObject = ZONE:New( "ZoneName" )
 --     MasterObject = SCHEDULER:New( ZoneObject )
@@ -215,7 +216,7 @@ function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Sta
 
   local ScheduleID = nil
 
-  self.MasterObject = MasterObject
+  -- The master object is stored with the schedule only, so the scheduler does not keep it after the schedule has ended.
   self.ShowTrace = false
 
   if SchedulerFunction then
