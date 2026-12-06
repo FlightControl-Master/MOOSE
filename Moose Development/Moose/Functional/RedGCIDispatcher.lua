@@ -127,8 +127,8 @@ REDGCIDISPATCHER.RadioChannels = {
 --- Create a new REDGCIDISPATCHER instance.
 -- @param #REDGCIDISPATCHER self
 -- @param #string TemplateName     Name of the late-activated template group (1 unit)
--- @param Core.Set#SET_ZONE ZoneSet SET_ZONE mit CAP-Holding-Zonen
--- @param Ops.Intel#INTEL Intel     Laufende INTEL-Instanz
+-- @param Core.Set#SET_ZONE ZoneSet SET_ZONE with the CAP holding zones
+-- @param Ops.Intel#INTEL Intel     Running INTEL instance with cluster analysis switched on
 -- @param #number Coalition         coalition.side.RED / BLUE
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
@@ -160,7 +160,7 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
     self.SRSPort     = 5002
     self.SRSSpeed    = 1
     self.SRSProvider = nil
-    self.SRSFreqPilotsStart = self.SRSFreq + 1
+    -- Fix: removed unused field SRSFreqPilotsStart (see SetSRS).
     -- GCI (engagement) radio defaults, see SetSRSGCIDetails()
     self.SRSGCIFrequency = 125
     self.SRSGCIVoice     = nil   -- nil = use SRSVoice
@@ -257,8 +257,8 @@ end
 --- Configure Dispatcher SRS - Radio voice for radar callouts and assignment instructions.
 -- @param #REDGCIDISPATCHER self
 -- @param #string Path (Optional) Defaults to "C:\\Program Files\\DCS-SimpleRadio-Standalone\\ExternalAudio"
--- @param #number Frequency Single Frequency, e.g. 124
--- @param #number Modulation Modluation e.g. radio.modulation.AM
+-- @param #number Frequency Frequency, e.g. 124, or a table of frequencies, e.g. {121.5,124}
+-- @param #number Modulation Modulation e.g. radio.modulation.AM, or a table of modulations matching the frequencies
 -- @param #string Culture (Optional) The cultrue string e.g. "en-EN"
 -- @param #string Voice The voice name e.g. MSRS.Voices.Google.Wavenet.de_DE_Wavenet_G
 -- @param #number Port (Optional) The SRS Server port, defaults to 5002.
@@ -272,7 +272,7 @@ function REDGCIDISPATCHER:SetSRS(Path, Frequency, Modulation, Culture, Voice, Po
     self.SRSVoice   = Voice      or self.SRSVoice
     self.SRSPort    = Port       or self.SRSPort
     self.SRSSpeed   = Speed      or 1
-    self.SRSFreqPilotsStart = self.SRSFreq + 1
+    -- Fix: removed unused SRSFreqPilotsStart = SRSFreq + 1, which raised an arithmetic error when several frequencies were given as table (e.g. {121.5,124}).
     return self
 end
 
