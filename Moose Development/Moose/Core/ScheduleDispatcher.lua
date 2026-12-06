@@ -12,14 +12,13 @@
 --   - Scheduled functions are repeated when requested, according the SCHEDULER object parameters.
 --   - Scheduled functions are automatically removed when the schedule is finished, according the SCHEDULER object parameters.
 --
--- The SCHEDULEDISPATCHER class will manage SCHEDULER object in memory during garbage collection:
+-- The SCHEDULEDISPATCHER class keeps SCHEDULER objects in memory as follows:
 --
---   - When a SCHEDULER object is not attached to another object (that is, it's first :Schedule() parameter is nil), then the SCHEDULER object is _persistent_ within memory.
---   - When a SCHEDULER object *is* attached to another object, then the SCHEDULER object is _not persistent_ within memory after a garbage collection!
---
--- The non-persistency of SCHEDULERS attached to objects is required to allow SCHEDULER objects to be garbage collected when the parent object is destroyed, or set to nil and garbage collected.
--- Even when there are pending timer scheduled functions to be executed for the SCHEDULER object,
--- these will not be executed anymore when the SCHEDULER object has been destroyed.
+--   - When a SCHEDULER object is not attached to another object (that is, its first :Schedule() parameter is nil), then the SCHEDULER object is _persistent_ within memory.
+--   - When a SCHEDULER object *is* attached to another object (the master object), the dispatcher keeps the SCHEDULER object and its master object alive
+--     as long as the SCHEDULER object has registered schedules, planned or stopped. Pending schedules therefore still run when the mission no longer references the master object.
+--   - Once all schedules of the SCHEDULER object have finished or were removed, for example with @{Core.Scheduler#SCHEDULER.Clear}(),
+--     the dispatcher no longer references it, and the master object can be garbage collected.
 --
 -- The SCHEDULEDISPATCHER allows multiple scheduled functions to be planned and executed for one SCHEDULER object.
 -- The SCHEDULER object therefore keeps a table of "CallID's", which are returned after each planning of a new scheduled function by the SCHEDULEDISPATCHER.
@@ -93,6 +92,9 @@ end
 function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm )
   self:F2( { Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm } )
 
+  -- A missing start delay means the next possible time.
+  Start = Start or 0
+
   -- Increase counter.
   self.CallID = self.CallID + 1
 
@@ -125,7 +127,7 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   self.Schedule[Scheduler][CallID] = {} -- #SCHEDULEDISPATCHER.ScheduleData
   self.Schedule[Scheduler][CallID].Function = ScheduleFunction
   self.Schedule[Scheduler][CallID].Arguments = ScheduleArguments
-  self.Schedule[Scheduler][CallID].StartTime = timer.getTime() + ( Start or 0 )
+  self.Schedule[Scheduler][CallID].StartTime = timer.getTime() + Start
   self.Schedule[Scheduler][CallID].Start = Start + 0.001
   self.Schedule[Scheduler][CallID].Repeat = Repeat or 0
   self.Schedule[Scheduler][CallID].Randomize = Randomize or 0
@@ -242,23 +244,23 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       -- Debug info.
       self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = MasterObject, CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
 
-      if Status and ((Result == nil) or (Result and Result ~= false)) then
-
-        if Repeat ~= 0 and ((Stop == 0) or (Stop ~= 0 and CurrentTime <= StartTime + Stop)) then
-          local ScheduleTime = CurrentTime + Repeat + math.random( -(Randomize * Repeat / 2), (Randomize * Repeat / 2) ) + 0.0001 -- Accuracy
-          -- self:T3( { Repeat = CallID, CurrentTime, ScheduleTime, ScheduleArguments } )
-          return ScheduleTime -- returns the next time the function needs to be called.
-        elseif Repeat == 0 then
+      -- The function may have stopped, removed or restarted its own schedule. Then this timer run must not plan it again.
+      if Schedules[CallID] ~= Schedule or Schedule.ScheduleID ~= ScheduleID then
+        if Repeat == 0 and Schedules[CallID] == Schedule and not Schedule.ScheduleID then
+          -- A once schedule stopped by its own function has run and is released.
           self:_Reclaim( Scheduler, CallID )
-        else
-          self:Stop( Scheduler, CallID )
         end
-
-      elseif Repeat == 0 then
-        self:_Reclaim( Scheduler, CallID )
-      else
-        self:Stop( Scheduler, CallID )
+        return nil
       end
+
+      if Status and Result ~= false and Repeat ~= 0 and (Stop == 0 or CurrentTime <= StartTime + Stop) then
+        -- Plan the next call. The randomization varies the interval by up to +/- Randomize * Repeat / 2.
+        local ScheduleTime = CurrentTime + Repeat + (math.random() - 0.5) * Randomize * Repeat + 0.0001 -- Accuracy
+        return ScheduleTime -- returns the next time the function needs to be called.
+      end
+
+      -- The schedule has ended: it ran once, returned false, raised an error or reached its stop time.
+      self:_Reclaim( Scheduler, CallID )
     else
       self:I( "<<<>" .. Name .. ":" .. Line .. " (" .. Source .. ")" )
     end
@@ -401,13 +403,10 @@ function SCHEDULEDISPATCHER:_Reclaim( Scheduler, CallID )
   if Schedules then
     Schedules[CallID] = nil
     if next( Schedules ) == nil then
+      -- Without registered schedules, the dispatcher no longer keeps the scheduler and its master object alive.
       self.Schedule[Scheduler] = nil
-      local master = self.KeepAlive and self.KeepAlive[Scheduler] and Scheduler.MasterObject
-      if master and type( master.Is ) == "function" then
-        local ok, stopped = pcall( master.Is, master, "Stopped" )
-        if ok and stopped then
-          self.KeepAlive[Scheduler] = nil
-        end
+      if self.KeepAlive then
+        self.KeepAlive[Scheduler] = nil
       end
     end
   end

@@ -74,19 +74,19 @@
 --
 -- ### Construct a SCHEDULER object without a volatile schedule, but volatile to the Object existence...
 --
---   * @{#SCHEDULER.New}( Object ): Setup a new SCHEDULER object, which is linked to the Object. When the Object is set to nil or destroyed, the SCHEDULER object will also be destroyed and stopped after garbage collection.
+--   * @{#SCHEDULER.New}( Object ): Setup a new SCHEDULER object, which is linked to the Object. The Object is passed as first argument to the scheduled functions.
 --
 --     ZoneObject = ZONE:New( "ZoneName" )
 --     MasterObject = SCHEDULER:New( ZoneObject )
 --     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {} )
 --     ...
---     ZoneObject = nil
---     garbagecollect()
+--     MasterObject:Clear()
 --
 -- The above example creates a new MasterObject, but does not schedule anything, and is bound to the existence of ZoneObject, which is a ZONE.
 -- A separate schedule is created by using the MasterObject using the method :Schedule()..., which returns a ScheduleID
--- Later in the logic, the ZoneObject is put to nil, and garbage is collected.
--- As a result, the MasterObject will cancel any planned schedule.
+-- Later in the logic, all schedules of the MasterObject are removed with :Clear().
+-- While a SCHEDULER object has registered schedules, planned or stopped, it keeps its Object alive, even when the mission no longer references the Object.
+-- Once its schedules have finished or were removed, the Object can be garbage collected.
 --
 -- ### Construct a SCHEDULER object with a persistent schedule.
 --
@@ -105,21 +105,23 @@
 --     MasterObject, SchedulerID = SCHEDULER:New( ZoneObject, ScheduleFunction, {} )
 --     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {} )
 --     ...
---     ZoneObject = nil
---     garbagecollect()
+--     MasterObject:Clear()
 --
 -- The above example creates a new MasterObject, and schedules a method call (ScheduleFunction), 
 -- and is bound to the existence of ZoneObject, which is a ZONE object (ZoneObject).
 -- Both a MasterObject and a SchedulerID variable are returned.
--- Later in the logic, the ZoneObject is put to nil, and garbage is collected.
--- As a result, the MasterObject will cancel the planned schedule.
+-- Later in the logic, the planned schedules are removed with :Clear().
 --
 -- ## SCHEDULER timer stopping and (re-)starting.
 --
 -- The SCHEDULER can be stopped and restarted with the following methods:
 --
 --  * @{#SCHEDULER.Start}(): (Re-)Start the schedules within the SCHEDULER object. If a CallID is provided to :Start(), only the schedule referenced by CallID will be (re-)started.
+--    A restarted schedule waits its Start delay again, and its Stop time counts from the restart.
 --  * @{#SCHEDULER.Stop}(): Stop the schedules within the SCHEDULER object. If a CallID is provided to :Stop(), then only the schedule referenced by CallID will be stopped.
+--    A stopped schedule stays registered and can be restarted. Use @{#SCHEDULER.Remove}() or @{#SCHEDULER.Clear}() to release it.
+--
+-- A repeating schedule ends and is released when its function returns false or raises an error, or when its Stop time has passed.
 --
 --     ZoneObject = ZONE:New( "ZoneName" )
 --     MasterObject, SchedulerID = SCHEDULER:New( ZoneObject, ScheduleFunction, {} )
@@ -172,8 +174,8 @@
 -- The above example schedules a new ScheduleFunction call to be executed asynchronously, within 10 seconds,
 -- and repeating 60 seconds, with a 50% time interval randomization ...
 -- So the repeating time interval will be randomized using the **0.5**,
--- and will calculate between **60 - ( 60 * 0.5 )** and **60 + ( 60 * 0.5 )** for each repeat,
--- which is in this example between **30** and **90** seconds.
+-- and will calculate between **60 - ( 60 * 0.5 / 2 )** and **60 + ( 60 * 0.5 / 2 )** for each repeat,
+-- which is in this example between **45** and **75** seconds.
 --
 -- ### A schedule with a repeating time interval, planned over time, with time interval randomization, and stop after a time interval
 --
@@ -182,9 +184,9 @@
 -- The above example schedules a new ScheduleFunction call to be executed asynchronously, within 10 seconds,
 -- The schedule will repeat every 60 seconds.
 -- So the repeating time interval will be randomized using the **0.5**,
--- and will calculate between **60 - ( 60 * 0.5 )** and **60 + ( 60 * 0.5 )** for each repeat,
--- which is in this example between **30** and **90** seconds.
--- The schedule will stop after **300** seconds.
+-- and will calculate between **60 - ( 60 * 0.5 / 2 )** and **60 + ( 60 * 0.5 / 2 )** for each repeat,
+-- which is in this example between **45** and **75** seconds.
+-- The schedule will stop after **300** seconds, counted from the start of the schedule.
 --
 -- @field #SCHEDULER
 SCHEDULER = {
@@ -199,9 +201,9 @@ SCHEDULER = {
 -- @param #table MasterObject Specified for which Moose object the timer is setup. If a value of nil is provided, a scheduler will be setup without an object reference.
 -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
 -- @param #table SchedulerArguments Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
--- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
+-- @param #number Start (Optional) Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called. Default 0.
 -- @param #number Repeat Specifies the interval in seconds when the scheduler will call the event function.
--- @param #number RandomizeFactor Specifies a randomization factor between 0 and 1 to randomize the Repeat.
+-- @param #number RandomizeFactor (Optional) Specifies a randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2.
 -- @param #number Stop Specifies the amount of seconds when the scheduler will be stopped.
 -- @return #SCHEDULER self.
 -- @return #string The ScheduleID of the planned schedule.
@@ -227,9 +229,9 @@ end
 -- @param #table MasterObject Specified for which Moose object the timer is setup. If a value of nil is provided, a scheduler will be setup without an object reference.
 -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
 -- @param #table SchedulerArguments Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
--- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
+-- @param #number Start (Optional) Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called. Default 0.
 -- @param #number Repeat Specifies the time interval in seconds when the scheduler will call the event function.
--- @param #number RandomizeFactor Specifies a randomization factor between 0 and 1 to randomize the Repeat.
+-- @param #number RandomizeFactor (Optional) Specifies a randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2.
 -- @param #number Stop Time interval in seconds after which the scheduler will be stopped.
 -- @param #number TraceLevel (Optional) Trace level [0,3]. Default 3.
 -- @param Core.Fsm#FSM Fsm Finite state model.
