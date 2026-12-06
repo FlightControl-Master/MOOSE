@@ -96,7 +96,7 @@ end
 -- @param #REPORT self
 -- @param #string Text The report text. Other values are converted with `tostring`. A `nil` value adds no line.
 -- @param #string Separator (Optional) The start of each report line can begin with an optional separator character. This can be a "-", or "#", or "*". You're free to choose what you find the best.
---   The separator is followed by at least one space. A separator that is wider than the indent widens the indent of this text.
+--   The separator is followed by at least one space. A separator that is wider than the indent widens the indent of this text. The width counts UTF-8 characters.
 -- @return #REPORT self
 function REPORT:AddIndent( Text, Separator )
 
@@ -105,13 +105,17 @@ function REPORT:AddIndent( Text, Separator )
   end
 
   -- The first line starts with the separator, which is followed by at least one space.
+  -- The width of the separator counts UTF-8 characters, so that a marker like "•" takes one column.
   local Width = self.Indent
-  local Prefix = ""
+  local Prefix
   if Separator then
-    Width = math.max( Width, #Separator + 1 )
-    Prefix = Separator
+    Separator = tostring( Separator )
+    local SeparatorWidth = #( Separator:gsub( "[\128-\191]", "" ) )
+    Width = math.max( Width, SeparatorWidth + 1 )
+    Prefix = Separator .. string.rep( " ", Width - SeparatorWidth )
+  else
+    Prefix = string.rep( " ", Width )
   end
-  Prefix = Prefix .. string.rep( " ", Width - #Prefix )
 
   -- Following lines of a multi-line text start at the same column as the first line.
   local Lines = tostring( Text ):gsub( "\n", "\n" .. string.rep( " ", Width ) )
