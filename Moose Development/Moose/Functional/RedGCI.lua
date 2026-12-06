@@ -206,7 +206,7 @@ REDGCI = {}
 REDGCI.ClassName = "REDGCI"
 
 --- Version
-REDGCI.version = "2.0.1"
+REDGCI.version = "2.0.3"
 
 --- Waypoint lookahead: WP is clamped to this factor × speed × tick_interval (minimum 15 km)
 -- @field #number WP_DISTANCE_FACTOR
@@ -263,6 +263,7 @@ REDGCI.Messages = {
         RADAR_ON            = "{CALLSIGN}, radar on.",
         WEAPONS_FREE        = "{CALLSIGN}, WEAPONS FREE.",
         RADIO_SWITCH_CHANNEL = "{CALLSIGN}, switch to channel {CHNL} for GCI.",
+        RADIO_RETURN_CHANNEL = "{CALLSIGN}, back to channel {CHNL}.", -- Fix: new, see SetReturnChannel
         -- Pilot → GCI acknowledgements
         ACK_VECTOR          = "Copy, {HDG}.",
         ACK_COMMIT          = "Copy.",
@@ -297,6 +298,7 @@ REDGCI.Messages = {
         RADAR_ON            = "{CALLSIGN}, Radar an.",
         WEAPONS_FREE        = "{CALLSIGN}, Feuer frei.",
         RADIO_SWITCH_CHANNEL = "{CALLSIGN}, umschalten auf Kanal {CHNL} für Anweisungen.",
+        RADIO_RETURN_CHANNEL = "{CALLSIGN}, zurück auf Kanal {CHNL}.", -- Fix: new, see SetReturnChannel
         -- Pilot → GCI acknowledgements
         ACK_VECTOR          = "Verstanden, Kurs {HDG}.",
         ACK_COMMIT          = "Verstanden.",
@@ -331,6 +333,7 @@ REDGCI.Messages = {
         RADAR_ON            = "{CALLSIGN}, локатор.",
         WEAPONS_FREE        = "{CALLSIGN}, цель разрешена.",
         RADIO_SWITCH_CHANNEL = "{CALLSIGN}, переключись на канал {CHNL} для указаний.",
+        RADIO_RETURN_CHANNEL = "{CALLSIGN}, вернись на канал {CHNL}.", -- Fix: new, see SetReturnChannel
         -- Pilot → GCI acknowledgements (kurz und militärisch)
         ACK_VECTOR          = "Понял, курс {HDG}.",
         ACK_COMMIT          = "Понял.",
@@ -733,6 +736,27 @@ function REDGCI:SetChannelCallFrequency(Frequency, Modulation)
     return self
 end
 
+--- Set the channel the pilot is sent back to when the intercept is over (e.g. the dispatcher channel).
+-- After the final call (good kill, target escaped, abort) the GCI then calls "back to channel X" on the GCI frequency.
+-- If not set, no such call is made.
+-- @param #REDGCI self
+-- @param #number Channel Channel number as preset in the cockpit, e.g. 1.
+-- @return #REDGCI self
+function REDGCI:SetReturnChannel(Channel)
+    -- Fix: new.
+    self.ReturnChannel = Channel
+    return self
+end
+
+--- [INTERNAL] "Back to channel X" call, if a return channel is set (see SetReturnChannel).
+-- @param #REDGCI self
+function REDGCI:_ReturnChannelCall()
+    -- Fix: new. Priority 90 = after the final call (priority 100) in the same queue.
+    if self.ReturnChannel then
+        self:_Transmit("RADIO_RETURN_CHANNEL|channel=" .. tostring(self.ReturnChannel) .. "|delay=1.5", nil, nil, 90)
+    end
+end
+
 --- Set how many consecutive ticks without a target contact are tolerated
 -- before the GCI declares the intercept over.
 --
@@ -744,6 +768,10 @@ end
 -- One tick = TickInterval seconds (default 10 s), so the default of 3 ticks
 -- means ~30 s of tolerance — enough to cover a typical notch manoeuvre or
 -- brief Doppler blind spot without falsely declaring a kill.
+--
+-- Contact gaps only exist with an INTEL source (see SetIntelSource). Without INTEL the
+-- target position comes from the target group itself; if it has no alive unit any more
+-- the target counts as destroyed and the intercept ends at once (MERGE_SPLASH).
 -- @param #REDGCI self
 -- @param #number Ticks  Number of ticks (default 3).
 -- @return #REDGCI self
@@ -1633,6 +1661,8 @@ function REDGCI:_EndIntercept(Fighter, MessageKey)
     if MessageKey then
         self:_Transmit(MessageKey .. "|delay=1.5", nil, nil, 100)
     end
+    -- Fix: new. Send the pilot back to the return channel (e.g. dispatcher), see SetReturnChannel.
+    self:_ReturnChannelCall()
     if self.IsAIPlane and self.HomeBase and Fighter then
         self:_PushWaypoint(
             self.HomeBase.x, self.HomeBase.y,
@@ -1654,6 +1684,26 @@ function REDGCI:onafterStatus(From, Event, To)
 
     local t = self.Intel and self:_GetTargetFromIntel(f)
            or self:_GetUnitData(self.TargetGroupName)
+
+    -- Fix: without INTEL a missing target means the target group is dead or gone (no alive unit), not a contact gap.
+    -- Before, this ran into the contact-lost path: "target maneuvering, standby", then up to ContactLostTimeout
+    -- silent ticks before "good kill". Now: ask OnTargetDestroyed (set by REDGCI2v2) for a new target, else end
+    -- the intercept at once with "good kill, RTB".
+    if not t and not self.Intel then
+        local newtarget = self.OnTargetDestroyed and self.OnTargetDestroyed(self) or nil
+        if newtarget and newtarget ~= self.TargetGroupName then
+            self:T(self.lid .. "Target '" .. self.TargetGroupName .. "' destroyed — new target '" .. newtarget .. "'.")
+            self.TargetGroupName = newtarget
+            -- new intercept: state back to VECTOR, radar and weapons free off (MERGE etc. belonged to the old target)
+            self:Reset()
+            t = self:_GetUnitData(newtarget)
+        end
+        if not t then
+            self:T(self.lid .. "Target '" .. self.TargetGroupName .. "' destroyed or gone.")
+            self:_EndIntercept(f, "MERGE_SPLASH")
+            return
+        end
+    end
 
     -- Retry weapons free if it was requested but blocked (e.g. by the 2v2 WF gate)
     if self._wf_requested and not self._wf_applied then
@@ -1973,6 +2023,8 @@ function REDGCI:onafterStatus(From, Event, To)
     -- two ticks, then stop this GCI (so 2v2/dispatcher get the fighter back).
     if state == "ABORT" and self._ticks_in_state >= 2 then
         self:T(self.lid .. "Abort complete — stopping.")
+        -- Fix: new. Send the pilot back to the return channel (e.g. dispatcher), see SetReturnChannel.
+        self:_ReturnChannelCall()
         self:Stop()
         return
     end

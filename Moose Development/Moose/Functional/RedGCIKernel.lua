@@ -13,7 +13,7 @@
 -- ===
 -- @module Functional.RedGCIKernel
 -- @image Func_RedGCI.png
--- @version 1.0.1
+-- @version 1.0.2
 
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -38,7 +38,7 @@
 --
 -- @field #REDGCI_KERNEL
 REDGCI_KERNEL = {}
-REDGCI_KERNEL.version = "1.0.1"
+REDGCI_KERNEL.version = "1.0.2"
 
 -- ─────────────────────────────────────────────────────────────
 --  Konstanten (aus gci_types.h)
@@ -538,7 +538,9 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
     elseif state == "NOTCH" then
         if prev_state ~= "NOTCH" then
             emit("NOTCH_ENTRY|delay=1.5")
-        elseif ticks % 8 == 0 then
+        -- Fix: update every 3 ticks (30 s at 10 s ticks). Was every 8 ticks, so after "target maneuvering,
+        -- standby" the pilot heard nothing for 80 s.
+        elseif ticks % 3 == 0 then
             emit("NOTCH_UPDATE|rng=%d|aspect=%d|delay=%.1f",
                 rng_km, aspect_i, delay)
         else
