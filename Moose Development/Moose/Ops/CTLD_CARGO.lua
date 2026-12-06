@@ -11,7 +11,7 @@ do
 -- @field #number ID ID of this cargo.
 -- @field #string Name Name for menu.
 -- @field #string DisplayName Display name for menu/messages.
--- @field #table Templates Table of #POSITIONABLE objects.
+-- @field #table Templates Table of #string group template names (or a single #string; for statics the static type name).
 -- @field #string CargoType Enumerator of Type.
 -- @field #boolean HasBeenMoved Flag for moving.
 -- @field #boolean LoadDirectly Flag for direct loading.
@@ -29,6 +29,10 @@ do
 -- @field #string StaticCategory Individual static category if set.
 -- @field #list<#string> TypeNames Table of unit types able to pick this cargo up.
 -- @field #number Stock0 Initial stock, if any given.
+-- @field #table Mark Engineer search mark `{tag=#string, timestamp=#number}`, or nil.
+-- @field #boolean IsHercDrop True if the crate was dropped by a fixed-wing (C-130) airdrop.
+-- @field #boolean NoMoveToZone If true, built/deployed groups do not move to a MOVE zone.
+-- @field #string C130TypeName Optional static type name used when a C-130J-30 gets these crates.
 -- @extends Core.Base#BASE
 
 ---
@@ -78,7 +82,7 @@ CTLD_CARGO = {
   -- @param #CTLD_CARGO self
   -- @param #number ID ID of this #CTLD_CARGO
   -- @param #string Name Name for menu.
-  -- @param #table Templates Table of #POSITIONABLE objects.
+  -- @param #table Templates Table of #string group template names (or a single #string).
   -- @param #CTLD_CARGO.Enum Sorte Enumerator of Type.
   -- @param #boolean HasBeenMoved Flag for moving.
   -- @param #boolean LoadDirectly Flag for direct loading.
@@ -307,9 +311,9 @@ CTLD_CARGO = {
     self.HasBeenMoved = moved or false
   end
   
-   --- Query if cargo has been loaded.
+  --- Query if cargo has been loaded (moved and not dropped).
   -- @param #CTLD_CARGO self
-  -- @param #boolean loaded
+  -- @return #boolean loaded
   function CTLD_CARGO:Isloaded()
     if self.HasBeenMoved and not self:WasDropped() then
       return true
@@ -353,7 +357,8 @@ CTLD_CARGO = {
   -- @param #CTLD_CARGO self
   -- @return #number Stock Percentage like 75, or -1 if unlimited.
   function CTLD_CARGO:GetRelativeStock()
-    if self.Stock and self.Stock0 then
+    -- Fix: Stock0 of 0 divided by zero (NaN/inf) and a negative (-1 = unlimited) stock gave a bogus percentage; treat both as "unlimited".
+    if self.Stock and self.Stock0 and self.Stock0 > 0 and self.Stock >= 0 then
       return math.floor((self.Stock/self.Stock0)*100)
     else
       return -1
@@ -365,7 +370,8 @@ CTLD_CARGO = {
   -- @param #number Number to add, none if nil.
   -- @return #CTLD_CARGO self
   function CTLD_CARGO:AddStock(Number)
-    if self.Stock then -- Stock nil?
+    -- Fix: a stock of -1 (unlimited, as returned by GetStock) became limited (-1 + 1 = 0); negative stock is now left untouched.
+    if self.Stock and self.Stock >= 0 then -- Stock nil or unlimited?
       local number = Number or 1
       self.Stock = self.Stock + number
     end
@@ -377,7 +383,8 @@ CTLD_CARGO = {
   -- @param #number Number to reduce, none if nil.
   -- @return #CTLD_CARGO self
   function CTLD_CARGO:RemoveStock(Number)
-    if self.Stock then -- Stock nil?
+    -- Fix: a stock of -1 (unlimited) was clamped to 0 on the first removal, i.e. "unlimited" ran out immediately; negative stock is now left untouched.
+    if self.Stock and self.Stock >= 0 then -- Stock nil or unlimited?
       local number = Number or 1
       self.Stock = self.Stock - number
       if self.Stock < 0 then self.Stock = 0 end
@@ -387,7 +394,7 @@ CTLD_CARGO = {
   
   --- Set Stock.
   -- @param #CTLD_CARGO self
-  -- @param #number Number to set, nil means unlimited.
+  -- @param #number Number to set, nil or -1 means unlimited.
   -- @return #CTLD_CARGO self
   function CTLD_CARGO:SetStock(Number)
     self.Stock = Number
@@ -396,7 +403,7 @@ CTLD_CARGO = {
   
   --- Query crate type for REPAIR
   -- @param #CTLD_CARGO self
-  -- @param #boolean 
+  -- @return #boolean
   function CTLD_CARGO:IsRepair()
    if self.CargoType == "Repair" then
     return true
@@ -418,15 +425,16 @@ CTLD_CARGO = {
   
   --- Add mark
   -- @param #CTLD_CARGO self
+  -- @param #table Mark Mark table, e.g. `{tag="Engineers", timestamp=timer.getAbsTime()}`.
   -- @return #CTLD_CARGO self
   function CTLD_CARGO:AddMark(Mark)
     self.Mark = Mark
     return self
   end
-  
+
   --- Get mark
   -- @param #CTLD_CARGO self
-  -- @return #string Mark
+  -- @return #table Mark or nil
   function CTLD_CARGO:GetMark(Mark)
     return self.Mark
   end
@@ -465,6 +473,10 @@ do
 -- @field Wrapper.Group#GROUP HeliGroup
 -- @field Wrapper.Unit#UNIT HeliUnit
 -- @field #string State
+-- @field Core.Point#COORDINATE currwpt Current target position (crate) while moving.
+-- @field #number marktimer Seconds before a crate that was already tried is considered again. Default 300.
+-- @field #number movetimeout Seconds after which moving to a crate is given up. Default 300.
+-- @field #number movestart Absolute time when the current move started.
 -- @extends Core.Base#BASE
 
 ---
@@ -501,7 +513,8 @@ CTLD_ENGINEERING = {
     
     self.Name = Name or "Engineer Squad" -- #string
     self.Group = GROUP:FindByName(GroupName) -- Wrapper.Group#GROUP
-    self.Unit = self.Group:GetUnit(1) -- Wrapper.Unit#UNIT
+    -- Fix: crashed on a nil group (e.g. spawn failed); CTLD:_CheckEngineers stops entries without a live group anyway.
+    self.Unit = self.Group and self.Group:GetUnit(1) or nil -- Wrapper.Unit#UNIT
     self.HeliGroup = HeliGroup -- Wrapper.Group#GROUP
     self.HeliUnit = HeliUnit -- Wrapper.Unit#UNIT
     self.currwpt = nil -- Core.Point#COORDINATE
@@ -509,6 +522,8 @@ CTLD_ENGINEERING = {
       -- Start State.
     self.State = "Stopped"
     self.marktimer = 300 -- wait this many secs before trying a crate again
+    self.movetimeout = 300 -- give up moving to a crate after this many secs (e.g. unreachable terrain)
+    self.movestart = nil
     self:Start()
     local parent = self:GetParent(self)
     return self
@@ -597,20 +612,24 @@ CTLD_ENGINEERING = {
     local dist = self.distance -- #number
     local group = self.Group -- Wrapper.Group#GROUP
     --local crates,number = COps:_FindCratesNearby(group,nil, dist) -- #table
-    local ctable = {}
-    local ind = 0
-    if number > 0 then
+    local gpos = group:GetCoord() -- Core.Point#COORDINATE
+    -- Fix: previously every eligible crate was marked on each search but only ctable[1] (list order, not distance) was visited,
+    -- so all other crates were ignored for marktimer seconds. Now the nearest unmarked dropped crate is chosen and only that one is marked.
+    local crate = nil -- Ops.CTLD#CTLD_CARGO
+    local crate_pos = nil -- Core.Point#COORDINATE
+    local distance = -1
+    if (number or 0) > 0 and gpos then
       -- get set of dropped only
       for _,_cargo in pairs (crates) do
        local cgotype = _cargo:GetType()
-       if _cargo:WasDropped() and cgotype ~= CTLD_CARGO.Enum.STATIC then
+       local static = _cargo:GetPositionable() -- Wrapper.Static#STATIC
+       if _cargo:WasDropped() and cgotype ~= CTLD_CARGO.Enum.STATIC and static and static:IsAlive() then
         local ok = false
         local chalk = _cargo:GetMark()
         if chalk == nil then
           ok = true
         else
          -- have we tried this cargo recently?
-         local tag = chalk.tag or "none"
          local timestamp = chalk.timestamp or 0
          -- enough time gone?
          local gone = timer.getAbsTime() - timestamp
@@ -620,29 +639,28 @@ CTLD_ENGINEERING = {
          end -- end time check
         end -- end chalk
         if ok then
-          local chalk = {}
-          chalk.tag = "Engineers"
-          chalk.timestamp = timer.getAbsTime()
-          _cargo:AddMark(chalk)
-          ind = ind + 1
-          table.insert(ctable,ind,_cargo)
-        end     
+          local cpos = static:GetCoordinate()
+          local cdist = self:_GetDistance(gpos,cpos)
+          if cdist ~= -1 and (crate == nil or cdist < distance) then
+            crate = _cargo
+            crate_pos = cpos
+            distance = cdist
+          end
+        end
        end -- end dropped
       end -- end for
     end -- end number
-    
-    if ind > 0 then
-      local crate = ctable[1] -- Ops.CTLD#CTLD_CARGO
-      local static = crate:GetPositionable() -- Wrapper.Static#STATIC
-      local crate_pos = static:GetCoordinate() -- Core.Point#COORDINATE
-      local gpos = group:GetCoord() -- Core.Point#COORDINATE
-      -- see how far we are from the crate
-      local distance = self:_GetDistance(gpos,crate_pos)
+
+    if crate then
+      -- mark only the crate we are going for
+      crate:AddMark({tag = "Engineers", timestamp = timer.getAbsTime()})
       self:T(string.format("%s Distance to crate: %d", self.lid, distance))
       -- move there
-      if distance > 30 and distance ~= -1 and self:IsStatus("Searching") then
+      if distance > 30 and self:IsStatus("Searching") then
         group:RouteGroundTo(crate_pos,15,"Line abreast",1)
         self.currwpt = crate_pos -- Core.Point#COORDINATE
+        -- Fix: new. Remember when the move started so Move() can give up on unreachable crates.
+        self.movestart = timer.getAbsTime()
         self:Move()
       elseif distance <= 30 and distance ~= -1 then
         -- arrived
@@ -671,6 +689,13 @@ CTLD_ENGINEERING = {
     if distance <= 30 and distance ~= -1 then
         -- arrived
         self:Arrive()
+    elseif distance == -1 or (self.movestart and timer.getAbsTime() - self.movestart > self.movetimeout) then
+      -- Fix: new. Without a target or when the crate is unreachable the team stayed in "Moving" forever; stop and search again (the crate stays marked for marktimer seconds).
+      self:T(self.lid.."Move timeout or no target, searching again.")
+      self.currwpt = nil
+      self.movestart = nil
+      self.Group:RouteStop()
+      self:SetStatus("Running")
     end
     return self
   end
@@ -682,6 +707,7 @@ CTLD_ENGINEERING = {
     self:T(self.lid.."Arrive")
     self:SetStatus("Arrived")
     self.currwpt = nil
+    self.movestart = nil
     local Grp = self.Group -- Wrapper.Group#GROUP
     Grp:RouteStop()
     return self

@@ -896,10 +896,11 @@ end
 -- @param #DYNAMICCARGO self
 -- @param Core.Point#COORDINATE pos
 -- @param #boolean loading If true measure distance for loading else for unloading
+-- @param #table moveVec (Optional) Cargo displacement {x,y,z} since the last check, used to verify joint movement when sling loading.
 -- @return #boolean Success
 -- @return Wrapper.Client#CLIENT Helo
 -- @return #string PlayerName
-function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
+function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading,moveVec)
   local set = _DYNAMICCARGO_HELOS:GetAliveSet()
   local success = false
   local Helo = nil
@@ -945,7 +946,23 @@ function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
         end
         -- loading
         -- Fix: Sling check was "delta3D == ropelength", an exact float comparison that is practically never true, so sling loading was never detected. Now "<=".
-        if loading == true and ((delta2D < dimensions.length and delta2D < dimensions.width and helolanded) or (delta3D <= dimensions.ropelength and helo:InAir())) then -- Loaded via ground or sling
+        -- Fix: "<=" alone let a helo flying past within rope length (e.g. 25 m to the side) "load" a crate that moved for another reason.
+        -- Now the cargo must also hang below the helo (rope angle <= 45 deg) and, if the helo is moving, move in the same direction.
+        local slung = false
+        if loading == true and delta3D <= dimensions.ropelength and helo:InAir() then
+          local below = hpos.y - pos.y
+          slung = below > 2 and delta2D <= math.max(below, dimensions.width)
+          if slung and moveVec then
+            local hvel = helo:GetVelocityVec3()
+            local hspeed2D = hvel and math.sqrt(hvel.x^2 + hvel.z^2) or 0
+            local cmove2D = math.sqrt(moveVec.x^2 + moveVec.z^2)
+            if hspeed2D > 2 and cmove2D > 0.1 then
+              local cosang = (hvel.x*moveVec.x + hvel.z*moveVec.z) / (hspeed2D*cmove2D)
+              slung = cosang > 0.5
+            end
+          end
+        end
+        if loading == true and ((delta2D < dimensions.length and delta2D < dimensions.width and helolanded) or slung) then -- Loaded via ground or sling
           success = true
           Helo = helo
           Playername = name
@@ -981,7 +998,9 @@ function DYNAMICCARGO:_UpdatePosition()
         -- LOAD Cargo
         ---------------
         if self.CargoState == DYNAMICCARGO.State.NEW or self.CargoState == DYNAMICCARGO.State.UNLOADED then
-          local isloaded, client, playername = self:_GetPossibleHeloNearby(pos,true)
+          -- Fix: pass the cargo displacement so the sling check can verify that cargo and helo move together.
+          local moveVec = { x = pos.x - self.LastPosition.x, y = pos.y - self.LastPosition.y, z = pos.z - self.LastPosition.z }
+          local isloaded, client, playername = self:_GetPossibleHeloNearby(pos,true,moveVec)
           if isloaded then
             self:T(self.lid.." moved! NEW -> LOADED by "..tostring(playername))
             self.CargoState = DYNAMICCARGO.State.LOADED
