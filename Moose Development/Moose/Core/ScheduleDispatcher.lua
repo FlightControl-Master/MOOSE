@@ -89,9 +89,11 @@ end
 -- @param #number Stop Stop time in seconds.
 -- @param #number TraceLevel Trace level [0,3].
 -- @param Core.Fsm#FSM Fsm Finite state model.
+-- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to the ScheduleFunction, and the schedule is bound to it.
 -- @return #string Call ID or nil.
-function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm )
+function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm, MasterObject )
   self:F2( { Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm } )
+
 
   -- A missing start delay means the next possible time.
   Start = Start or 0
@@ -100,7 +102,7 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   self.CallID = self.CallID + 1
 
   -- Create ID.
-  local CallID = self.CallID .. "#" .. (Scheduler.MasterObject and Scheduler.MasterObject.GetClassNameAndID and Scheduler.MasterObject:GetClassNameAndID() or "") or ""
+  local CallID = self.CallID .. "#" .. (MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID() or "") or ""
 
   self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
 
@@ -111,12 +113,12 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   -- If the object used as the key is nil, then the garbage collector will remove the item from the Functions array.
   self.ObjectSchedulers = self.ObjectSchedulers or setmetatable( {}, { __mode = "v" } )
 
-  if Scheduler.MasterObject then
+  if MasterObject then
     --env.info("FF Object Scheduler")
     self.ObjectSchedulers[CallID] = Scheduler
     self.KeepAlive = self.KeepAlive or {}
     self.KeepAlive[Scheduler] = true
-    self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( Scheduler.MasterObject ) } )
+    self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
   else
     --env.info("FF Persistent Scheduler")
     self.PersistentSchedulers[CallID] = Scheduler
@@ -126,7 +128,7 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   self.Schedule = self.Schedule or setmetatable( {}, { __mode = "k" } )
   self.Schedule[Scheduler] = self.Schedule[Scheduler] or {}
   self.Schedule[Scheduler][CallID] = {} -- #SCHEDULEDISPATCHER.ScheduleData
-  self.Schedule[Scheduler][CallID].MasterObject = Scheduler.MasterObject
+  self.Schedule[Scheduler][CallID].MasterObject = MasterObject
   self.Schedule[Scheduler][CallID].Function = ScheduleFunction
   self.Schedule[Scheduler][CallID].Arguments = ScheduleArguments
   self.Schedule[Scheduler][CallID].StartTime = timer.getTime() + Start

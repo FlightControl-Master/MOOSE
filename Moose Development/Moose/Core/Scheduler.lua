@@ -40,7 +40,7 @@
 --- The SCHEDULER class
 -- @type SCHEDULER
 -- @field #table Schedules Table of schedules.
--- @field #table MasterObject Master object.
+-- @field #table MasterObject Master object given to @{#SCHEDULER.New}(). Each schedule keeps its own master object given to @{#SCHEDULER.Schedule}().
 -- @field #boolean ShowTrace Trace info if true.
 -- @extends Core.Base#BASE
 
@@ -249,10 +249,7 @@ function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments
   end
   self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
 
-  -- Set master object.
-  self.MasterObject = MasterObject
-
-  -- Add schedule.
+  -- Add schedule. The master object is stored with this schedule only, so the scheduler does not keep it after the schedule has ended.
   local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( self,
                                                       SchedulerFunction,
                                                       SchedulerArguments,
@@ -261,7 +258,8 @@ function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments
                                                       RandomizeFactor,
                                                       Stop,
                                                       TraceLevel or 3,
-                                                      Fsm
+                                                      Fsm,
+                                                      MasterObject
                                                     )
 
   return ScheduleID
