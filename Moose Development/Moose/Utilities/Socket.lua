@@ -85,8 +85,13 @@ function SOCKET:New(Port, Host)
   -- Inherit everything from FSM class.
   local self=BASE:Inherit(self, FSM:New()) --#SOCKET
   
-  package.path  = package.path..";.\\LuaSocket\\?.lua;"
-  package.cpath = package.cpath..";.\\LuaSocket\\?.dll;"
+  -- Fix: the LuaSocket paths were appended on every SOCKET:New(), so package.path/cpath grew with each new socket. Now only added once.
+  if not string.find(package.path, ".\\LuaSocket\\?.lua", 1, true) then
+    package.path  = package.path..";.\\LuaSocket\\?.lua;"
+  end
+  if not string.find(package.cpath, ".\\LuaSocket\\?.dll", 1, true) then
+    package.cpath = package.cpath..";.\\LuaSocket\\?.dll;"
+  end
   
   self.socket = require("socket")
   
@@ -107,6 +112,8 @@ end
 -- @return #SOCKET self
 function SOCKET:SetPort(Port)
   self.port=Port or 10042
+  -- Fix: returned nil, so it could not be chained as documented. Now returns self.
+  return self
 end
 
 --- Set host.
@@ -115,6 +122,8 @@ end
 -- @return #SOCKET self
 function SOCKET:SetHost(Host)
   self.host=Host or "127.0.0.1"
+  -- Fix: returned nil, so it could not be chained as documented. Now returns self.
+  return self
 end
 
 
@@ -135,7 +144,11 @@ function SOCKET:SendTable(Table)
   self:T(json)
   
   -- Send data.
-  self.socket.try(self.UDPSendSocket:sendto(json, self.host, self.port))
+  -- Fix: socket.try() raised a Lua error when sending failed (e.g. no listener / network error), breaking the calling script. Now the error is only logged.
+  local ok, err = self.UDPSendSocket:sendto(json, self.host, self.port)
+  if not ok then
+    self:E(string.format("SOCKET: Error sending data to %s:%s - %s", tostring(self.host), tostring(self.port), tostring(err)))
+  end
 
   return self
 end

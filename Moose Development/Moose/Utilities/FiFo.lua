@@ -56,7 +56,7 @@ do
 FIFO = {
   ClassName = "FIFO",
   lid = "",
-  version = "0.0.5",
+  version = "0.0.6",
   counter = 0,
   pointer = 0,
   stackbypointer = {},
@@ -103,11 +103,25 @@ end
 function FIFO:Push(Object,UniqueID)
   self:T(self.lid.."Push")
   self:T({Object,UniqueID})
-  self.pointer = self.pointer + 1 
+  -- Fix: pushing an already existing UniqueID created a second pointer entry (counter +1, orphan entry in the pointer stack).
+  -- Now the data of the existing entry is replaced in place, position and count stay unchanged.
+  if UniqueID ~= nil and self.stackbyid[UniqueID] then
+    local entry = self.stackbyid[UniqueID] -- #FIFO.IDEntry
+    entry.data = Object
+    if self.stackbypointer[entry.pointer] then
+      self.stackbypointer[entry.pointer].data = Object
+    end
+    return self
+  end
+  self.pointer = self.pointer + 1
   self.counter = self.counter + 1
   local uniID = UniqueID
   if not UniqueID then
     self.uniquecounter = self.uniquecounter + 1
+    -- Fix: an auto-generated ID could collide with a numeric UniqueID given by the user earlier. Now skip IDs already in use.
+    while self.stackbyid[self.uniquecounter] do
+      self.uniquecounter = self.uniquecounter + 1
+    end
     uniID = self.uniquecounter
   end
   self.stackbyid[uniID] = { pointer = self.pointer, data = Object, uniqueID = uniID }
@@ -206,9 +220,13 @@ function FIFO:Flatten()
   local pointerstack = {}
   local idstack = {}
   local counter = 0
-  for _ID,_entry in pairs(self.stackbypointer) do
-    counter = counter + 1
-    pointerstack[counter] = { pointer = counter, data = _entry.data, uniqueID = _entry.uniqueID}
+  -- Fix: pairs() does not guarantee any order, so the queue order could get mixed up when rebuilding. Now iterate the pointers numerically in ascending order.
+  for _ID=1,table.maxn(self.stackbypointer) do
+    local _entry = self.stackbypointer[_ID]
+    if _entry then
+      counter = counter + 1
+      pointerstack[counter] = { pointer = counter, data = _entry.data, uniqueID = _entry.uniqueID}
+    end
   end
   for _ID,_entry in pairs(pointerstack) do
       idstack[_entry.uniqueID] = { pointer = _entry.pointer , data = _entry.data, uniqueID = _entry.uniqueID}
@@ -295,11 +313,8 @@ function FIFO:GetIDStackSorted()
     
     self:T({"pre",_id})
   end
-  
-  local function sortID(a, b)
-      return a < b
-  end
-  
+
+  -- Fix: removed unused local sortID function, table.sort() uses the default "<" comparison.
   table.sort(idstack)
  
   return idstack
@@ -311,8 +326,12 @@ end
 function FIFO:GetDataTable()
   self:T(self.lid.."GetDataTable")
   local datatable = {}
-  for _,_entry in pairs(self.stackbypointer) do
-    datatable[#datatable+1] = _entry.data
+  -- Fix: pairs() gave no guaranteed order. Now ascending pointer order.
+  for _ID=1,table.maxn(self.stackbypointer) do
+    local _entry = self.stackbypointer[_ID]
+    if _entry then
+      datatable[#datatable+1] = _entry.data
+    end
   end
   return datatable
 end
@@ -345,7 +364,10 @@ function FIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
 
   local function CoRoutine()
     local Count = 0
-    for ObjectID, ObjectData in pairs( Set ) do
+    -- Fix: pairs() gave no guaranteed order. Now ascending pointer order.
+    for ObjectID=1,table.maxn( Set ) do
+      local ObjectData = Set[ObjectID]
+      if ObjectData then
       local Object = ObjectData.data
         self:T( {Object} )
         if Function then
@@ -356,6 +378,7 @@ function FIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
           IteratorFunction( Object, unpack( Arg ) )
         end
         Count = Count + 1
+      end
     end
     return true
   end
@@ -444,7 +467,7 @@ do
 LIFO = {
   ClassName = "LIFO",
   lid = "",
-  version = "0.0.5",
+  version = "0.0.6",
   counter = 0,
   pointer = 0,
   stackbypointer = {},
@@ -491,11 +514,25 @@ end
 function LIFO:Push(Object,UniqueID)
   self:T(self.lid.."Push")
   self:T({Object,UniqueID})
-  self.pointer = self.pointer + 1 
+  -- Fix: pushing an already existing UniqueID created a second pointer entry (counter +1, orphan entry in the pointer stack).
+  -- Now the data of the existing entry is replaced in place, position and count stay unchanged.
+  if UniqueID ~= nil and self.stackbyid[UniqueID] then
+    local entry = self.stackbyid[UniqueID] -- #LIFO.IDEntry
+    entry.data = Object
+    if self.stackbypointer[entry.pointer] then
+      self.stackbypointer[entry.pointer].data = Object
+    end
+    return self
+  end
+  self.pointer = self.pointer + 1
   self.counter = self.counter + 1
   local uniID = UniqueID
   if not UniqueID then
     self.uniquecounter = self.uniquecounter + 1
+    -- Fix: an auto-generated ID could collide with a numeric UniqueID given by the user earlier. Now skip IDs already in use.
+    while self.stackbyid[self.uniquecounter] do
+      self.uniquecounter = self.uniquecounter + 1
+    end
     uniID = self.uniquecounter
   end
   self.stackbyid[uniID] = { pointer = self.pointer, data = Object, uniqueID = uniID }
@@ -593,9 +630,13 @@ function LIFO:Flatten()
   local pointerstack = {}
   local idstack = {}
   local counter = 0
-  for _ID,_entry in pairs(self.stackbypointer) do
-    counter = counter + 1
-    pointerstack[counter] = { pointer = counter, data = _entry.data, uniqueID = _entry.uniqueID}
+  -- Fix: pairs() does not guarantee any order, so the queue order could get mixed up when rebuilding. Now iterate the pointers numerically in ascending order.
+  for _ID=1,table.maxn(self.stackbypointer) do
+    local _entry = self.stackbypointer[_ID]
+    if _entry then
+      counter = counter + 1
+      pointerstack[counter] = { pointer = counter, data = _entry.data, uniqueID = _entry.uniqueID}
+    end
   end
   for _ID,_entry in pairs(pointerstack) do
       idstack[_entry.uniqueID] = { pointer = _entry.pointer , data = _entry.data, uniqueID = _entry.uniqueID}
@@ -670,11 +711,8 @@ function LIFO:GetIDStackSorted()
     
     self:T({"pre",_id})
   end
-  
-  local function sortID(a, b)
-      return a < b
-  end
-  
+
+  -- Fix: removed unused local sortID function, table.sort() uses the default "<" comparison.
   table.sort(idstack)
  
   return idstack
@@ -714,8 +752,12 @@ end
 function LIFO:GetDataTable()
   self:T(self.lid.."GetDataTable")
   local datatable = {}
-  for _,_entry in pairs(self.stackbypointer) do
-    datatable[#datatable+1] = _entry.data
+  -- Fix: pairs() gave no guaranteed order. Now ascending pointer order.
+  for _ID=1,table.maxn(self.stackbypointer) do
+    local _entry = self.stackbypointer[_ID]
+    if _entry then
+      datatable[#datatable+1] = _entry.data
+    end
   end
   return datatable
 end
@@ -748,7 +790,10 @@ function LIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
 
   local function CoRoutine()
     local Count = 0
-    for ObjectID, ObjectData in pairs( Set ) do
+    -- Fix: pairs() gave no guaranteed order. Now ascending pointer order.
+    for ObjectID=1,table.maxn( Set ) do
+      local ObjectData = Set[ObjectID]
+      if ObjectData then
       local Object = ObjectData.data
         self:T( {Object} )
         if Function then
@@ -759,6 +804,7 @@ function LIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
           IteratorFunction( Object, unpack( Arg ) )
         end
         Count = Count + 1
+      end
     end
     return true
   end
