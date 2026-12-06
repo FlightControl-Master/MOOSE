@@ -31,7 +31,7 @@
 -- @image OPS_CSAR.jpg
 
 ---
--- Last Update Feb 2026
+-- Last Update December 2026
 
 -------------------------------------------------------------------------
 --- **CSAR** class, extends Core.Base#BASE, Core.Fsm#FSM
@@ -306,7 +306,8 @@ CSAR = {
   UsedVHFFrequencies = {},
   takenOff = {},
   csarUnits = {},  -- table of unit names
-  downedPilots = {},
+  -- Fix: downedPilots was a plain table indexed by a counter (rescued/dead entries stayed in, holes, random pairs() order). Now a FIFO stack, created in New().
+  downedPilots = nil,
   -- = {},
   landedStatus = {},
   addedTo = {},
@@ -510,7 +511,7 @@ CSAR.AircraftType["AV8BNA"] = 0
 
 --- CSAR class version.
 -- @field #string version
-CSAR.version="1.1.39"
+CSAR.version="1.2.40"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -606,7 +607,9 @@ function CSAR:New(Coalition, Template, Alias)
   self.smokeMarkers = {} -- tracks smoke markers for groups
   self.UsedVHFFrequencies = {}
   self.woundedGroups = {} -- contains the new group of units
-  self.downedPilots = {} -- Replacement woundedGroups
+  -- Fix: downedPilots is now a FIFO stack (Utilities.FiFo#FIFO) of #CSAR.DownedPilot entries with the group name as unique ID.
+  -- Order = order of ejection (oldest first), rescued/dead pilots are removed instead of only flagged, lookup by name without a loop.
+  self.downedPilots = FIFO:New() -- Utilities.FiFo#FIFO
   self.downedpilotcounter = 1
   -- Fix: new. Pending player ejections for csarUsePara (matched on LandingAfterEjection) and Returning event throttle per heli.
   self.paraEjections = {}
@@ -901,12 +904,9 @@ function CSAR:_CreateDownedPilotTrack(Group,Groupname,Side,OriginalUnit,Descript
   DownedPilot.BeaconName = BeaconName
   
   -- Add Pilot
-  local PilotTable = self.downedPilots
-  local counter = self.downedpilotcounter
-  PilotTable[counter] = {}
-  PilotTable[counter] = DownedPilot
-  self:T({Table=PilotTable})
-  self.downedPilots = PilotTable
+  -- Fix: was stored at downedPilots[counter]. Now pushed to the FIFO with the group name as unique ID (an existing entry with the same name is replaced in place).
+  self.downedPilots:Push(DownedPilot, DownedPilot.name)
+  self:T({Table=self.downedPilots:GetDataTable()})
   -- Increase counter
   self.downedpilotcounter = self.downedpilotcounter+1
   return self
@@ -1432,9 +1432,10 @@ function CSAR:_EventHandler(EventData)
 
     -- Remove downed pilot if already exists to replace with new one.
     if _event.IniPlayerName then
-      local PilotTable = self.downedPilots --#CSAR.DownedPilot
+      -- Fix: downedPilots is a FIFO now, iterate its ordered data table.
+      local PilotTable = self.downedPilots:GetDataTable() --#CSAR.DownedPilot
       local _foundPilot = nil
-      for _,_pilot in pairs(PilotTable) do
+      for _,_pilot in ipairs(PilotTable) do
         if _pilot.player == _event.IniPlayerName and _pilot.alive == true then
           _foundPilot = _pilot
           break
@@ -1662,33 +1663,60 @@ end
 -- @return #boolean Outcome.
 -- @return #CSAR.DownedPilot Table if found else nil.
 function CSAR:_CheckNameInDownedPilots(name)
-  local PilotTable = self.downedPilots --#CSAR.DownedPilot
-  local found = false
-  local table = nil
-  for _,_pilot in pairs(PilotTable) do
-    if _pilot.name == name and _pilot.alive == true then
-      found = true
-      table = _pilot
-      break
-    end
+  -- Fix: was a loop over the whole table. Now direct lookup by ID (group name) in the FIFO.
+  local pilot = name and self.downedPilots:ReadByID(name) or nil --#CSAR.DownedPilot
+  if pilot and pilot.alive == true then
+    return true, pilot
   end
-  return found, table
+  return false, nil
 end
 
 --- (Internal) Check if a name is in downed pilot table and remove it.
+-- Also stops the radio beacon of this pilot.
 -- @param #CSAR self
 -- @param #string name Name to search for.
--- @param #boolean force Force removal.
--- @return #boolean Outcome.
+-- @param #boolean force Force removal (not used any more, entries are always removed).
+-- @return #boolean Outcome True if the pilot was found and removed.
 function CSAR:_RemoveNameFromDownedPilots(name,force)
-  local PilotTable = self.downedPilots --#CSAR.DownedPilot
-  local found = false
-  for _index,_pilot in pairs(PilotTable) do
-    if _pilot.name == name then
-      self.downedPilots[_index].alive = false
-    end
+  -- Fix: entries were only flagged alive=false and stayed in the table (until the next status cleanup, and forever if the group stayed alive), and the
+  -- function always returned false. Now the entry is pulled from the FIFO, flagged not alive (for holders of a reference), its beacon stopped, returns true if found.
+  if not name then return false end
+  local pilot = self.downedPilots:PullByID(name) --#CSAR.DownedPilot
+  if pilot then
+    pilot.alive = false
+    self:_StopPilotBeacon(pilot)
+    return true
   end
-  return found
+  return false
+end
+
+--- (Internal) Stop the radio beacon of a downed pilot, if any.
+-- @param #CSAR self
+-- @param #CSAR.DownedPilot Pilot The downed pilot entry.
+-- @return #CSAR self
+function CSAR:_StopPilotBeacon(Pilot)
+  -- Fix: new. The looping beacon transmission was only stopped by the beacon timer while the dead/rescued entry was still in the table,
+  -- and not at all for the last pilot (timer skipped when no active pilots were left). Now stopped when the pilot leaves the list.
+  if Pilot and Pilot.BeaconName and (Pilot.frequency or 0) > 0 then
+    trigger.action.stopRadioTransmission(Pilot.BeaconName)
+  end
+  return self
+end
+
+--- [User] Get a list of all downed pilots currently in the field, in order of ejection (oldest first).
+-- @param #CSAR self
+-- @return #table Table of #CSAR.DownedPilot entries, indexed [1] to [n]. Might be empty.
+function CSAR:GetDownedPilots()
+  -- Fix: new. Public accessor, since downedPilots is a FIFO object now and not a plain table any more.
+  return self.downedPilots:GetDataTable()
+end
+
+--- [User] Get the number of downed pilots currently in the field.
+-- @param #CSAR self
+-- @return #number Number of downed pilots.
+function CSAR:CountDownedPilots()
+  -- Fix: new. Public accessor for the number of downed pilots.
+  return self:_CountActiveDownedPilots()
 end
 
 --- [User] Set callsign options for TTS output. See @{Wrapper.Group#GROUP.GetCustomCallSign}() on how to set customized callsigns.
@@ -2280,9 +2308,10 @@ function CSAR:_DisplayActiveSAR(_unitName)
   local _heliSide = self.coalition
   local _csarList = {}
 
-  local _DownedPilotTable = self.downedPilots
+  -- Fix: downedPilots is a FIFO now, iterate its ordered data table.
+  local _DownedPilotTable = self.downedPilots:GetDataTable()
   self:T({Table=_DownedPilotTable})
-  for _, _value in pairs(_DownedPilotTable) do
+  for _, _value in ipairs(_DownedPilotTable) do
     local _groupName = _value.name
     self:T(string.format("Display Active Pilot: %s", tostring(_groupName)))
     self:T({Table=_value})
@@ -2344,10 +2373,10 @@ function CSAR:_GetClosestDownedPilot(_heli)
     return nil
   end
 
-  local DownedPilotsTable = self.downedPilots
+  -- Fix: downedPilots is a FIFO now, iterate its ordered data table (oldest first, replaces UTILS.spairs on the counter index).
+  local DownedPilotsTable = self.downedPilots:GetDataTable()
 
-  for _, _groupInfo in UTILS.spairs(DownedPilotsTable) do
-    --for _, _groupInfo in pairs(DownedPilotsTable) do
+  for _, _groupInfo in ipairs(DownedPilotsTable) do
     local _woundedName = _groupInfo.name
     local _tempWounded = _groupInfo.group
 
@@ -2854,8 +2883,9 @@ function CSAR:_RefreshRadioBeacons()
   self:T(self.lid .. " _RefreshRadioBeacons")
   if self.CreateRadioBeacons == false then return end
   if self:_CountActiveDownedPilots() > 0 then
-    local PilotTable = self.downedPilots
-    for _,_pilot in pairs (PilotTable) do
+    -- Fix: downedPilots is a FIFO now, iterate its ordered data table.
+    local PilotTable = self.downedPilots:GetDataTable()
+    for _,_pilot in ipairs (PilotTable) do
       self:T({_pilot.name})
       local pilot = _pilot -- #CSAR.DownedPilot
       local group = pilot.group
@@ -2879,8 +2909,9 @@ end
 -- @return #number Number of pilots in the field.
 function CSAR:_CountActiveDownedPilots()
   self:T(self.lid .. " _CountActiveDownedPilots")
+  -- Fix: downedPilots is a FIFO now, iterate its ordered data table. Rescued/dead pilots are removed, the alive check stays as safety net.
   local PilotsInFieldN = 0
-  for _, _unitName in pairs(self.downedPilots) do
+  for _, _unitName in ipairs(self.downedPilots:GetDataTable()) do
     self:T({_unitName.desc})
     if _unitName.alive == true then
       PilotsInFieldN = PilotsInFieldN + 1
@@ -2899,14 +2930,13 @@ function CSAR:_ReachedPilotLimit()
   local count = self:_CountActiveDownedPilots()
   if islimited and (count >= limit) then
     if self.useFIFOLimitReplacement then
-      local oldIndex  = -1
       local oldDownedPilot = nil
       -- Fix: pairs() order is undefined and the first entry could be a pilot already marked dead, so FIFO replaced a random (or no) pilot
-      -- and the limit stayed reached. Now pick the alive pilot with the lowest (= oldest) index.
-      for _index, _downedpilot in pairs(self.downedPilots) do
-        if _downedpilot.alive == true and (oldIndex == -1 or _index < oldIndex) then
-          oldIndex = _index
+      -- and the limit stayed reached. downedPilots is a FIFO now: the first alive entry is the oldest pilot.
+      for _, _downedpilot in ipairs(self.downedPilots:GetDataTable()) do
+        if _downedpilot.alive == true then
           oldDownedPilot = _downedpilot
+          break
         end
       end
       if oldDownedPilot then
@@ -2914,7 +2944,8 @@ function CSAR:_ReachedPilotLimit()
         if oldDownedPilot.group then
           oldDownedPilot.group:Destroy(false)
         end
-        oldDownedPilot.alive = false
+        -- Fix: was only flagged alive=false. Now removed from the FIFO (also stops the beacon).
+        self:_RemoveNameFromDownedPilots(oldDownedPilot.name)
         self:_CheckDownedPilotTable()
         return false
       end
@@ -3027,21 +3058,19 @@ end
 --- (Internal) Function called before Status() event.
 -- @param #CSAR self
 function CSAR:_CheckDownedPilotTable()
-  local pilots = self.downedPilots
-  local npilots = {}
-
-  for _ind,_entry in pairs(pilots) do
+  -- Fix: rebuilt a new plain table every time. Now removes entries with a dead group (or no group) from the FIFO in place, beacon is stopped.
+  -- Iterates a copy of the data table, so pulling entries does not interfere with the loop.
+  for _,_entry in ipairs(self.downedPilots:GetDataTable()) do
     local _group = _entry.group
     -- Fix: guard against entries without a group object (nil index error).
-    if _group and _group:IsAlive() then
-      npilots[_ind] = _entry
-    else
-      if _entry.alive then
+    if not (_group and _group:IsAlive()) then
+      local wasalive = _entry.alive
+      self:_RemoveNameFromDownedPilots(_entry.name)
+      if wasalive then
         self:__KIA(1,_entry.desc)
       end
     end
   end
-  self.downedPilots = npilots
   return self
 end
 
@@ -3064,8 +3093,9 @@ function CSAR:onbeforeStatus(From, Event, To)
 
   self:_CheckDownedPilotTable()
   for _,_sar in pairs (self.csarUnits) do
-    local PilotTable = self.downedPilots
-    for _,_entry in pairs (PilotTable) do
+    -- Fix: downedPilots is a FIFO now, iterate its ordered data table.
+    local PilotTable = self.downedPilots:GetDataTable()
+    for _,_entry in ipairs (PilotTable) do
       if _entry.alive then
         local entry = _entry -- #CSAR.DownedPilot
         local name = entry.name
@@ -3325,12 +3355,13 @@ function CSAR:onafterSave(From, Event, To, path, filename)
     filename=path.."\\"..filename
   end
 
-  local pilots = self.downedPilots
+  -- Fix: downedPilots is a FIFO now, iterate its ordered data table (pilots are saved in order of ejection).
+  local pilots = self.downedPilots:GetDataTable()
 
   --local data = "LoadedData = {\n"
   local data = "playerName,x,y,z,coalition,country,description,typeName,unitName,freq\n"
   local n = 0
-  for _,_grp in pairs(pilots) do
+  for _,_grp in ipairs(pilots) do
     local DownedPilot = _grp -- Wrapper.Group#GROUP
     -- Fix: an entry flagged alive whose group is already gone (killed between status checks) crashed the save on group:GetVec3() == nil. Skip it.
     if DownedPilot and DownedPilot.alive and DownedPilot.group and DownedPilot.group:IsAlive() and DownedPilot.group:GetVec3() then
