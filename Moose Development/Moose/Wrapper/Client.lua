@@ -77,8 +77,8 @@ CLIENT = {
 --- Finds a CLIENT from the _DATABASE using the relevant DCS Unit.
 -- @param #CLIENT self
 -- @param DCS#Unit DCSUnit The DCS unit of the client.
--- @param #boolean Error Throw an error message.
--- @return #CLIENT The CLIENT found in the _DATABASE.
+-- @param #boolean Error (Optional) **Note the inverted logic:** By default (`nil`/`false`) a Lua error is raised if the CLIENT cannot be found. Pass `true` (or any non-false value) to suppress the error and return `nil` instead.
+-- @return #CLIENT The CLIENT found in the _DATABASE or `nil`.
 function CLIENT:Find(DCSUnit, Error)
 
   local ClientName = DCSUnit:getName()
@@ -116,9 +116,9 @@ end
 -- As an optional parameter, a briefing text can be given also.
 -- @param #CLIENT self
 -- @param #string ClientName Name of the DCS **Unit** as defined within the Mission Editor.
--- @param #string ClientBriefing Text that describes the briefing of the mission when a Player logs into the Client.
--- @param #boolean Error (Optional) A flag that indicates whether an error should be raised if the CLIENT cannot be found. By default an error will be raised.
--- @return #CLIENT
+-- @param #string ClientBriefing (Optional) Text that describes the briefing of the mission when a Player logs into the Client. If `nil` or empty, an existing briefing is kept.
+-- @param #boolean Error (Optional) **Note the inverted logic:** By default (`nil`/`false`) a Lua error is raised if the CLIENT cannot be found. Pass `true` to suppress the error and return `nil` instead.
+-- @return #CLIENT The CLIENT or `nil`.
 -- @usage
 -- -- Create new Clients.
 --  local Mission = MISSIONSCHEDULER.AddMission( 'Russia Transport Troops SA-6', 'Operational', 'Transport troops from the control center to one of the SA-6 SAM sites to activate their operation.', 'Russia' )
@@ -136,8 +136,11 @@ function CLIENT:FindByName( ClientName, ClientBriefing, Error )
   if ClientFound then
     ClientFound:F( { ClientName, ClientBriefing } )
     
-    ClientFound:AddBriefing(ClientBriefing)
-    
+    -- Fix: AddBriefing() was called unconditionally. EVENT calls FindByName(name, '', true) for every player event, which wiped a briefing set by the mission designer and reset the "shown" flag. Now only a non-empty briefing replaces the existing one.
+    if ClientBriefing and ClientBriefing ~= "" then
+      ClientFound:AddBriefing(ClientBriefing)
+    end
+
     ClientFound.MessageSwitch = true
 
     return ClientFound
@@ -304,7 +307,8 @@ function CLIENT:IsMultiSeated()
   }
   
   if self:IsAlive() then
-    local ClientTypeName = self:GetClientGroupUnit():GetTypeName()
+    -- Fix: Was self:GetClientGroupUnit():GetTypeName(), which crashed if the unit was not in the database (e.g. dynamic slots). CLIENT is a UNIT, so the type is taken directly.
+    local ClientTypeName = self:GetTypeName()
     if ClientMultiSeatedTypes[ClientTypeName] then
       return true
     end
@@ -322,7 +326,13 @@ function CLIENT:Alive( CallBackFunction, ... )
   self:F()
   
   self.ClientCallBack = CallBackFunction
-  self.ClientParameters = arg
+  -- Fix: Used the implicit Lua 5.0 "arg" table, which is nil if vararg compatibility is off, so unpack() in the scheduler crashed. Now the varargs are packed explicitly.
+  self.ClientParameters = { ... }
+
+  -- Fix: Calling Alive() again started a second scheduler, so the callback fired twice. The previous scheduler is stopped first.
+  if self.AliveCheckScheduler then
+    self.AliveCheckScheduler:Stop()
+  end
 
   self.AliveCheckScheduler = SCHEDULER:New( self, self._AliveCheckScheduler, { "Client Alive " .. self.ClientName }, 0.1, 5, 0.5 )
   self.AliveCheckScheduler:NoTrace()
@@ -379,7 +389,8 @@ function CLIENT:GetDCSGroup()
   
   local ClientUnit = Unit.getByName( self.ClientName )
 
-  local CoalitionsData = { AlivePlayersRed = coalition.getPlayers( coalition.side.RED ), AlivePlayersBlue = coalition.getPlayers( coalition.side.BLUE ) }
+  -- Fix: Only RED and BLUE players were checked, so players in NEUTRAL slots never got ClientGroupID/ClientGroupName set. NEUTRAL is included now.
+  local CoalitionsData = { AlivePlayersRed = coalition.getPlayers( coalition.side.RED ), AlivePlayersBlue = coalition.getPlayers( coalition.side.BLUE ), AlivePlayersNeutral = coalition.getPlayers( coalition.side.NEUTRAL ) }
   
   for CoalitionId, CoalitionData in pairs( CoalitionsData ) do
     self:T3( { "CoalitionData:", CoalitionData } )
@@ -395,9 +406,12 @@ function CLIENT:GetDCSGroup()
           if ClientGroup then
             self:T3( "ClientGroup = " .. self.ClientName )
             
-            if ClientGroup:isExist() and UnitData:getGroup():isExist() then
-             
-              if ClientGroup:getID() == UnitData:getGroup():getID() then
+            -- Fix: UnitData:getGroup() was called without nil check and could crash. Now checked once.
+            local PlayerGroup = UnitData:getGroup()
+
+            if ClientGroup:isExist() and PlayerGroup and PlayerGroup:isExist() then
+
+              if ClientGroup:getID() == PlayerGroup:getID() then
                 self:T3( "Normal logic" )
                 self:T3( self.ClientName .. " : group found!" )
                 self.ClientGroupID = ClientGroup:getID()
@@ -411,11 +425,13 @@ function CLIENT:GetDCSGroup()
               -- Consult the database for the units of the Client Group. (ClientGroup:getUnits() returns nil)
               self:T3( "Bug 1.5 logic" )
               
-              local ClientGroupTemplate = _DATABASE.Templates.Units[self.ClientName].GroupTemplate
-              
-              self.ClientGroupID = ClientGroupTemplate.groupId
-              
-              self.ClientGroupName = _DATABASE.Templates.Units[self.ClientName].GroupName
+              -- Fix: The template lookup crashed for units without a mission editor template (e.g. dynamic slots). Now guarded.
+              local UnitTemplate = _DATABASE.Templates.Units[self.ClientName]
+
+              if UnitTemplate then
+                self.ClientGroupID = UnitTemplate.GroupTemplate and UnitTemplate.GroupTemplate.groupId
+                self.ClientGroupName = UnitTemplate.GroupName
+              end
               
               self:T3( self.ClientName .. " : group found in bug 1.5 resolvement logic!" )
               return ClientGroup
@@ -436,9 +452,12 @@ function CLIENT:GetDCSGroup()
     local ClientGroup = ClientUnit:getGroup()
     if ClientGroup then
       self:T3( "ClientGroup = " .. self.ClientName )
-      if ClientGroup:isExist() then 
+      if ClientGroup:isExist() then
         self:T3( "Normal logic" )
         self:T3( self.ClientName .. " : group found!" )
+        -- Fix: ClientGroupID/ClientGroupName were not updated here, so GetClientGroupID()/GetClientGroupName() returned stale values or nil. Now set as in the player branch.
+        self.ClientGroupID = ClientGroup:getID()
+        self.ClientGroupName = ClientGroup:getName()
         return ClientGroup
       end
     end
@@ -483,7 +502,7 @@ function CLIENT:GetClientGroupUnit()
   
   local ClientDCSUnit = Unit.getByName( self.ClientName )
 
-  self:T( self.ClientDCSUnit )
+  self:T( ClientDCSUnit ) -- Fix: Traced the non-existing field self.ClientDCSUnit (always nil) instead of the local.
   
   if ClientDCSUnit and ClientDCSUnit:isExist() then
     local ClientUnit=_DATABASE:FindUnit( self.ClientName )
@@ -527,7 +546,7 @@ function CLIENT:Message( Message, MessageDuration, MessageCategory, MessageInter
         self.Messages[MessageID] = {}
         self.Messages[MessageID].MessageId = MessageID
         self.Messages[MessageID].MessageTime = timer.getTime()
-        self.Messages[MessageID].MessageDuration = MessageDuration
+        self.Messages[MessageID].MessageDuration = MessageDuration or 0 -- Fix: A nil duration crashed the "MessageDuration + 10" arithmetic on the next call.
         if MessageInterval == nil then
           self.Messages[MessageID].MessageInterval = 600
         else
@@ -555,10 +574,14 @@ end
 
 --- [Multi-Player Server] Get UCID from a CLIENT.
 -- @param #CLIENT self
--- @return #string UCID
+-- @return #string UCID or `nil` if no player is in this slot.
 function CLIENT:GetUCID()
   local PID = NET.GetPlayerIDByName(nil,self:GetPlayerName())
-  return net.get_player_info(tonumber(PID), 'ucid')
+  -- Fix: net.get_player_info() was called with nil if no player was found. Now nil is returned, like in GetPlayerInfo().
+  if PID then
+    return net.get_player_info(tonumber(PID), 'ucid')
+  end
+  return nil
 end
 
 --- [Multi-Player Server] Return a table of attributes from CLIENT. If optional attribute is present, only that value is returned. 

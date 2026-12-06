@@ -166,26 +166,26 @@ end
 --- Find the first(!) UNIT matching using patterns. Note that this is **a lot** slower than `:FindByName()`!
 -- @param #UNIT self
 -- @param #string Pattern The pattern to look for. Refer to [LUA patterns](http://www.easyuo.com/openeuo/wiki/index.php/Lua_Patterns_and_Captures_\(Regular_Expressions\)) for regular expressions in LUA.
--- @return #UNIT The UNIT.
+-- @return #UNIT The UNIT or #nil if no unit matches. Note that "first" refers to the (unordered) iteration over the database.
 -- @usage
---          -- Find a group with a partial group name
+--          -- Find a unit with a partial unit name
 --          local unit = UNIT:FindByMatching( "Apple" )
---          -- will return e.g. a group named "Apple-1-1"
---          
+--          -- will return e.g. a unit named "Apple-1-1"
+--
 --          -- using a pattern
 --          local unit = UNIT:FindByMatching( ".%d.%d$" )
---          -- will return the first group found ending in "-1-1" to "-9-9", but not e.g. "-10-1"
+--          -- will return the first unit found ending in "-1-1" to "-9-9", but not e.g. "-10-1"
 function UNIT:FindByMatching(Pattern)
-    local GroupFound = nil
+    local UnitFound = nil
 
-    for name, group in pairs(_DATABASE.UNITS) do
+    for name, unit in pairs(_DATABASE.UNITS) do
         if string.match(name, Pattern) then
-            GroupFound = group
+            UnitFound = unit
             break
         end
     end
 
-    return GroupFound
+    return UnitFound
 end
 
 --- Find all UNIT objects matching using patterns. Note that this is **a lot** slower than `:FindByName()`!
@@ -193,23 +193,23 @@ end
 -- @param #string Pattern The pattern to look for. Refer to [LUA patterns](http://www.easyuo.com/openeuo/wiki/index.php/Lua_Patterns_and_Captures_\(Regular_Expressions\)) for regular expressions in LUA.
 -- @return #table Units Table of matching #UNIT objects found
 -- @usage
---          -- Find all group with a partial group name
+--          -- Find all units with a partial unit name
 --          local unittable = UNIT:FindAllByMatching( "Apple" )
 --          -- will return all units with "Apple" in the name
---          
+--
 --          -- using a pattern
 --          local unittable = UNIT:FindAllByMatching( ".%d.%d$" )
---          -- will return the all units found ending in "-1-1" to "-9-9", but not e.g. "-10-1" or "-1-10"
+--          -- will return all units found ending in "-1-1" to "-9-9", but not e.g. "-10-1" or "-1-10"
 function UNIT:FindAllByMatching(Pattern)
-    local GroupsFound = {}
+    local UnitsFound = {}
 
-    for name, group in pairs(_DATABASE.UNITS) do
+    for name, unit in pairs(_DATABASE.UNITS) do
         if string.match(name, Pattern) then
-            GroupsFound[#GroupsFound + 1] = group
+            UnitsFound[#UnitsFound + 1] = unit
         end
     end
 
-    return GroupsFound
+    return UnitsFound
 end
 
 --- Return the name of the UNIT.
@@ -278,8 +278,9 @@ function UNIT:GetAltitude(FromGround)
         local point = DCSUnit:getPoint() --DCS#Vec3
         altitude = point.y
         if FromGround then
-            local land = land.getHeight({ x = point.x, y = point.z }) or 0
-            altitude = altitude - land
+            -- Fix: The local variable was named "land" and shadowed the DCS table "land". Renamed for clarity (no functional change).
+            local landheight = land.getHeight({ x = point.x, y = point.z }) or 0
+            altitude = altitude - landheight
         end
         return altitude
     end
@@ -289,72 +290,69 @@ function UNIT:GetAltitude(FromGround)
 end
 
 --- Respawn the @{Wrapper.Unit} using a (tweaked) template of the parent Group.
--- 
+--
 -- This function will:
--- 
---  * Get the current position and heading of the group.
---  * When the unit is alive, it will tweak the template x, y and heading coordinates of the group and the embedded units to the current units positions.
+--
+--  * Take the group template from the database.
+--  * Place this unit at the given coordinate and heading.
+--  * Place all other units of the group, which are still alive, at their current position and heading.
+--  * Remove all other units of the group, which are dead, from the template.
 --  * Then it will respawn the re-modelled group.
---  
+--
+-- **Note** that the whole group is respawned, not only this unit.
+--
 -- @param #UNIT self
 -- @param Core.Point#COORDINATE Coordinate The position where to Spawn the new Unit at.
--- @param #number Heading The heading of the unit respawn.
+-- @param #number Heading (Optional) The heading of the unit respawn in **degrees**. Default is the current heading of the unit (if alive) or the template heading.
+-- @return Wrapper.Group#GROUP The respawned group or #nil if the respawn failed.
 function UNIT:ReSpawnAt(Coordinate, Heading)
 
-    --self:T( self:Name() )
-    local SpawnGroupTemplate = UTILS.DeepCopy(_DATABASE:GetGroupTemplateFromUnitName(self:Name()))
-    --self:T( SpawnGroupTemplate )
+    -- Fix: UTILS.DeepCopy(nil) and the code below crashed if no template exists. Now an error is logged and nil returned.
+    local Template = _DATABASE:GetGroupTemplateFromUnitName(self:Name())
 
-    local SpawnGroup = self:GetGroup()
-    --self:T( { SpawnGroup = SpawnGroup } )
+    if not Template then
+        self:E(string.format("ERROR: UNIT:ReSpawnAt - no group template found for unit %s!", tostring(self:Name())))
+        return nil
+    end
 
-    if SpawnGroup then
+    local SpawnGroupTemplate = UTILS.DeepCopy(Template)
 
-        local Vec3 = SpawnGroup:GetVec3()
-        SpawnGroupTemplate.x = Coordinate.x
-        SpawnGroupTemplate.y = Coordinate.z
+    -- Group position is the new position of this unit.
+    SpawnGroupTemplate.x = Coordinate.x
+    SpawnGroupTemplate.y = Coordinate.z
 
-        --self:F( #SpawnGroupTemplate.units )
-        for UnitID, UnitData in pairs(SpawnGroup:GetUnits() or {}) do
-            local GroupUnit = UnitData -- #UNIT
-            --self:F( GroupUnit:GetName() )
-            if GroupUnit:IsAlive() then
-                local GroupUnitVec3 = GroupUnit:GetVec3()
-                local GroupUnitHeading = GroupUnit:GetHeading()
-                SpawnGroupTemplate.units[UnitID].alt = GroupUnitVec3.y
-                SpawnGroupTemplate.units[UnitID].x = GroupUnitVec3.x
-                SpawnGroupTemplate.units[UnitID].y = GroupUnitVec3.z
-                SpawnGroupTemplate.units[UnitID].heading = GroupUnitHeading
-                --self:F( { UnitID, SpawnGroupTemplate.units[UnitID], SpawnGroupTemplate.units[UnitID] } )
-            end
-        end
+    -- Heading in the template is in radians. MOOSE GetHeading() returns degrees.
+    -- Fix: Headings in degrees were written directly into the template (radians), so units spawned with wrong headings.
+    -- Now all headings are converted with math.rad(). If no heading is given, the current heading is used (was nil = 0°).
+    -- Fix: A first loop over SpawnGroup:GetUnits() was removed. It wrote positions by the index of the *alive* units,
+    -- i.e. into the wrong template slot after a unit died. The loop below sets all units by name anyway.
+    if Heading == nil and self:IsAlive() then
+        Heading = self:GetHeading()
     end
 
     for UnitTemplateID, UnitTemplateData in pairs(SpawnGroupTemplate.units) do
-        --self:T( { UnitTemplateData.name, self:Name() } )
-        SpawnGroupTemplate.units[UnitTemplateID].unitId = nil
+        UnitTemplateData.unitId = nil
         if UnitTemplateData.name == self:Name() then
-            --self:T("Adjusting")
-            SpawnGroupTemplate.units[UnitTemplateID].alt = Coordinate.y
-            SpawnGroupTemplate.units[UnitTemplateID].x = Coordinate.x
-            SpawnGroupTemplate.units[UnitTemplateID].y = Coordinate.z
-            SpawnGroupTemplate.units[UnitTemplateID].heading = Heading
-            --self:F( { UnitTemplateID, SpawnGroupTemplate.units[UnitTemplateID], SpawnGroupTemplate.units[UnitTemplateID] } )
+            UnitTemplateData.alt = Coordinate.y
+            UnitTemplateData.x = Coordinate.x
+            UnitTemplateData.y = Coordinate.z
+            if Heading then
+                UnitTemplateData.heading = math.rad(Heading)
+            end
         else
-            --self:F( SpawnGroupTemplate.units[UnitTemplateID].name )
-            local GroupUnit = UNIT:FindByName(SpawnGroupTemplate.units[UnitTemplateID].name) -- #UNIT
+            local GroupUnit = UNIT:FindByName(UnitTemplateData.name) -- #UNIT
             if GroupUnit and GroupUnit:IsAlive() then
                 local GroupUnitVec3 = GroupUnit:GetVec3()
                 local GroupUnitHeading = GroupUnit:GetHeading()
                 UnitTemplateData.alt = GroupUnitVec3.y
                 UnitTemplateData.x = GroupUnitVec3.x
                 UnitTemplateData.y = GroupUnitVec3.z
-                UnitTemplateData.heading = GroupUnitHeading
-            else
-                if SpawnGroupTemplate.units[UnitTemplateID].name ~= self:Name() then
-                    --self:T("nilling")
-                    SpawnGroupTemplate.units[UnitTemplateID].delete = true
+                if GroupUnitHeading then
+                    UnitTemplateData.heading = math.rad(GroupUnitHeading)
                 end
+            else
+                -- Unit is dead ==> remove from template.
+                UnitTemplateData.delete = true
             end
         end
     end
@@ -381,7 +379,8 @@ function UNIT:ReSpawnAt(Coordinate, Heading)
         UTILS.ValidateAndRepositionGroundUnits(SpawnGroupTemplate.units)
     end
 
-    _DATABASE:Spawn(SpawnGroupTemplate)
+    -- Fix: The spawned group was not returned. Now the GROUP (or nil if DCS could not spawn it) is returned.
+    return _DATABASE:Spawn(SpawnGroupTemplate)
 end
 
 
@@ -439,9 +438,10 @@ function UNIT:IsAlive()
     return nil
 end
 
---- Returns if the Unit is dead.
--- @param #UNIT self  
--- @return #boolean `true` if Unit is dead, else false or nil if the unit does not exist
+--- Returns if the Unit is dead, i.e. `not self:IsAlive()`.
+-- **Note:** This also returns `true` for units which exist but are not (yet) active, e.g. late activated units.
+-- @param #UNIT self
+-- @return #boolean `true` if Unit is dead, does not exist or is not active, `false` if alive and active.
 function UNIT:IsDead()
     return not self:IsAlive()
 end
@@ -783,17 +783,23 @@ end
 --- Returns the prefix name of the DCS Unit. A prefix name is a part of the name before a '#'-sign.
 -- DCS Units spawned with the @{Core.Spawn#SPAWN} class contain a '#'-sign to indicate the end of the (base) DCS Unit name. 
 -- The spawn sequence number and unit number are contained within the name after the '#' sign. 
+-- If the unit name does not contain a '#'-sign, the full unit name is returned.
 -- @param #UNIT self
--- @return #string The name of the DCS Unit.
--- @return #nil The DCS Unit is not existing or alive.  
+-- @return #string The prefix of the unit name.
+-- @return #nil The DCS Unit is not existing or alive.
 function UNIT:GetPrefix()
     --self:F2( self.UnitName )
 
     local DCSUnit = self:GetDCSObject()
 
     if DCSUnit then
-        local UnitPrefix = string.match(self.UnitName, ".*#"):sub(1, -2)
-        --self:T3( UnitPrefix )
+        -- Fix: string.match() returns nil if the name has no '#', and :sub() on nil crashed. Now the full name is returned in that case.
+        local UnitPrefix = string.match(self.UnitName, ".*#")
+        if UnitPrefix then
+            UnitPrefix = UnitPrefix:sub(1, -2)
+        else
+            UnitPrefix = self.UnitName
+        end
         return UnitPrefix
     end
 
@@ -1024,15 +1030,19 @@ end
 --  unit:hasSensors(Unit.SensorType.RADAR, Unit.RadarType.AS)
 
 --- Returns if the unit has sensors of a certain type.
+-- This function is more preferable than @{#UNIT.GetSensors}() if you don't want to get information about all the unit's sensors, and just want to check if the unit has specified types of sensors.
 -- @param #UNIT self
--- @return #boolean returns true if the unit has specified types of sensors. This function is more preferable than Unit.getSensors() if you don't want to get information about all the unit's sensors, and just want to check if the unit has specified types of sensors. 
+-- @param ... Sensor type and optional sub type, e.g. `Unit.SensorType.RADAR, Unit.RadarType.AS`. See [hasSensors](https://wiki.hoggitworld.com/view/DCS_func_hasSensors).
+-- @return #boolean Returns true if the unit has specified types of sensors, `nil` if the unit does not exist.
+-- @usage
+--      local hasAirRadar = myUnit:HasSensors(Unit.SensorType.RADAR, Unit.RadarType.AS)
 function UNIT:HasSensors(...)
-    --self:F2( arg )
 
     local DCSUnit = self:GetDCSObject()
 
     if DCSUnit then
-        local HasSensors = DCSUnit:hasSensors(unpack(arg))
+        -- Fix: Used unpack(arg), i.e. the implicit Lua 5.0 vararg table, which is fragile. Now the varargs are passed on directly.
+        local HasSensors = DCSUnit:hasSensors(...)
         return HasSensors
     end
 
@@ -1102,7 +1112,7 @@ end
 
 --- Returns a list of one @{Wrapper.Unit}.
 -- @param #UNIT self
--- @return #list<Wrapper.Unit#UNIT> A list of one @{Wrapper.Unit}.
+-- @return #list<Wrapper.Unit#UNIT> A list of one @{Wrapper.Unit} or #nil if the unit does not exist.
 function UNIT:GetUnits()
     --self:F3( { self.UnitName } )
     local DCSUnit = self:GetDCSObject()
@@ -1159,7 +1169,10 @@ function UNIT:GetLifeRelative()
     if self and self:IsAlive() then
         local life0 = self:GetLife0()
         local lifeN = self:GetLife()
-        return lifeN / life0
+        -- Fix: Division by life0 without check (life0 can be 0 for some objects). Now -1 is returned in that case.
+        if life0 and life0 > 0 then
+            return lifeN / life0
+        end
     end
 
     return -1
@@ -1242,61 +1255,50 @@ function UNIT:GetCategoryName()
 end
 
 
---- Returns the Unit's A2G threat level on a scale from 1 to 10 ...
--- Depending on the era and the type of unit, the following threat levels are foreseen:
--- 
--- **Modern**:
--- 
---   * Threat level  0: Unit is unarmed.
---   * Threat level  1: Unit is infantry.
---   * Threat level  2: Unit is an infantry vehicle.
---   * Threat level  3: Unit is ground artillery.
---   * Threat level  4: Unit is a tank.
---   * Threat level  5: Unit is a modern tank or ifv with ATGM.
---   * Threat level  6: Unit is a AAA.
---   * Threat level  7: Unit is a SAM or manpad, IR guided.
---   * Threat level  8: Unit is a Short Range SAM, radar guided.
---   * Threat level  9: Unit is a Medium Range SAM, radar guided.
---   * Threat level 10: Unit is a Long Range SAM, radar guided.
--- 
--- **Cold**:
--- 
---   * Threat level  0: Unit is unarmed.
---   * Threat level  1: Unit is infantry.
---   * Threat level  2: Unit is an infantry vehicle.
---   * Threat level  3: Unit is ground artillery.
---   * Threat level  4: Unit is a tank.
---   * Threat level  5: Unit is a modern tank or ifv with ATGM.
---   * Threat level  6: Unit is a AAA.
---   * Threat level  7: Unit is a SAM or manpad, IR guided.
---   * Threat level  8: Unit is a Short Range SAM, radar guided.
---   * Threat level  10: Unit is a Medium Range SAM, radar guided.
---  
--- **Korea**:
--- 
---   * Threat level  0: Unit is unarmed.
---   * Threat level  1: Unit is infantry.
---   * Threat level  2: Unit is an infantry vehicle.
---   * Threat level  3: Unit is ground artillery.
---   * Threat level  5: Unit is a tank.
---   * Threat level  6: Unit is a AAA.
---   * Threat level  7: Unit is a SAM or manpad, IR guided.
---   * Threat level  10: Unit is a Short Range SAM, radar guided.
---  
--- **WWII**:
--- 
---   * Threat level  0: Unit is unarmed.
---   * Threat level  1: Unit is infantry.
---   * Threat level  2: Unit is an infantry vehicle.
---   * Threat level  3: Unit is ground artillery.
---   * Threat level  5: Unit is a tank.
---   * Threat level  7: Unit is FLAK.
---   * Threat level  10: Unit is AAA.
---  
--- 
+--- Returns the Unit's threat level on a scale from 0 to 10 and a short description text.
+-- The threat level is derived from the DCS unit attributes. The scale depends on the unit category:
+--
+-- **Ground units**:
+--
+--   * Threat level  0: Unarmed.
+--   * Threat level  1: Infantry or EWR.
+--   * Threat level  2: Old tanks, APCs or artillery.
+--   * Threat level  3: Tanks or IFVs without ATGM.
+--   * Threat level  4: Tanks or IFVs with ATGM.
+--   * Threat level  5: Modern tanks.
+--   * Threat level  6: AAA.
+--   * Threat level  7: IR guided SAMs or MANPADS.
+--   * Threat level  8: Short range SAMs, radar guided.
+--   * Threat level  9: Medium range SAMs.
+--   * Threat level 10: Long range SAMs.
+--
+-- **Air units**:
+--
+--   * Threat level  0: Unarmed.
+--   * Threat level  1: Tanker.
+--   * Threat level  2: AWACS.
+--   * Threat level  3: Transport helicopter.
+--   * Threat level  4: UAV.
+--   * Threat level  5: Bomber.
+--   * Threat level  6: Strategic bomber.
+--   * Threat level  7: Attack helicopter.
+--   * Threat level  8: Battleplane.
+--   * Threat level  9: Multirole fighter or interceptor.
+--   * Threat level 10: Fighter.
+--
+-- **Ships**:
+--
+--   * Threat level  0: Unarmed ship.
+--   * Threat level  1: Light armed ship.
+--   * Threat level  2: Corvette.
+--   * Threat level  4: Frigate.
+--   * Threat level  6: Cruiser.
+--   * Threat level  8: Destroyer.
+--   * Threat level 10: Aircraft carrier.
+--
 -- @param #UNIT self
 -- @return #number Number between 0 (low threat level) and 10 (high threat level).
--- @return #string Some text.
+-- @return #string Short description of the threat category, e.g. "MR SAMs". Empty string if the unit does not exist.
 function UNIT:GetThreatLevel()
 
 
@@ -1478,17 +1480,22 @@ end
 --- Returns true if there is an **other** DCS Unit within a radius of the current 2D point of the DCS Unit.
 -- @param #UNIT self
 -- @param #UNIT AwaitUnit The other UNIT wrapper object.
--- @param Radius The radius in meters with the DCS Unit in the centre.
--- @return true If the other DCS Unit is within the radius of the 2D point of the DCS Unit. 
--- @return #nil The DCS Unit is not existing or alive.  
+-- @param #number Radius The radius in meters with the DCS Unit in the centre.
+-- @return #boolean `true` if the other DCS Unit is within the radius of the 2D point of the DCS Unit, `false` otherwise.
+-- @return #nil This or the other DCS Unit is not existing or alive.
 function UNIT:OtherUnitInRadius(AwaitUnit, Radius)
     --self:F2( { self.UnitName, AwaitUnit.UnitName, Radius } )
 
     local DCSUnit = self:GetDCSObject()
 
-    if DCSUnit then
+    if DCSUnit and AwaitUnit then
         local UnitVec3 = self:GetVec3()
         local AwaitUnitVec3 = AwaitUnit:GetVec3()
+
+        -- Fix: The other unit (or its position) could be nil (e.g. dead), which crashed the distance calculation. Now nil is returned.
+        if not (UnitVec3 and AwaitUnitVec3) then
+            return nil
+        end
 
         if (((UnitVec3.x - AwaitUnitVec3.x) ^ 2 + (UnitVec3.z - AwaitUnitVec3.z) ^ 2) ^ 0.5 <= Radius) then
             --self:T3( "true" )
@@ -1508,9 +1515,10 @@ end
 
 
 
---- Returns if the unit is a friendly unit.
+--- Returns if the unit is a friendly unit, i.e. belongs to the given coalition.
 -- @param #UNIT self
--- @return #boolean IsFriendly evaluation result.
+-- @param #number FriendlyCoalition The coalition to compare with, e.g. `coalition.side.BLUE`.
+-- @return #boolean IsFriendly evaluation result or #nil if the unit does not exist.
 function UNIT:IsFriendly(FriendlyCoalition)
     --self:F2()
 
@@ -1636,24 +1644,37 @@ do
 
     --- Returns if a unit is detecting the TargetUnit.
     -- @param #UNIT self
-    -- @param #UNIT TargetUnit
-    -- @return #boolean true If the TargetUnit is detected by the unit, otherwise false.
+    -- @param #UNIT TargetUnit The target unit.
+    -- @return #boolean true If the TargetUnit is detected by the unit, otherwise false (also if the target does not exist).
     function UNIT:IsDetected(TargetUnit)
-        --R2.1
 
-        local TargetIsDetected, TargetIsVisible, TargetLastTime, TargetKnowType, TargetKnowDistance, TargetLastPos, TargetLastVelocity = self:IsTargetDetected(TargetUnit:GetDCSObject())
+        -- Fix: If the target is nil or dead, nil was passed to IsTargetDetected(). Now false is returned directly.
+        local DCSTarget = TargetUnit and TargetUnit:GetDCSObject()
+
+        if not DCSTarget then
+            return false
+        end
+
+        local TargetIsDetected = self:IsTargetDetected(DCSTarget)
 
         return TargetIsDetected
     end
 
     --- Returns if a unit has Line of Sight (LOS) with the TargetUnit.
     -- @param #UNIT self
-    -- @param #UNIT TargetUnit
-    -- @return #boolean true If the TargetUnit has LOS with the unit, otherwise false.
+    -- @param #UNIT TargetUnit The target unit.
+    -- @return #boolean true If the TargetUnit has LOS with the unit, otherwise false (also if one of the units does not exist).
     function UNIT:IsLOS(TargetUnit)
-        --R2.1
 
-        local IsLOS = self:GetPointVec3():IsLOS(TargetUnit:GetPointVec3())
+        -- Fix: GetPointVec3() of this or the target unit could be nil (dead), which crashed. Now false is returned in that case.
+        local Coordinate = self:GetCoordinate()
+        local TargetCoordinate = TargetUnit and TargetUnit:GetCoordinate()
+
+        if not (Coordinate and TargetCoordinate) then
+            return false
+        end
+
+        local IsLOS = Coordinate:IsLOS(TargetCoordinate)
 
         return IsLOS
     end
@@ -1664,6 +1685,7 @@ do
     -- @param #UNIT TargetUnit The unit to be known.
     -- @param #boolean TypeKnown The target type is known. If *false*, the type is not known.
     -- @param #boolean DistanceKnown The distance to the target is known. If *false*, distance is unknown.
+    -- @return #UNIT self
     function UNIT:KnowUnit(TargetUnit, TypeKnown, DistanceKnown)
 
         -- Defaults.
@@ -1686,7 +1708,8 @@ do
 
                 if object then
 
-                    self:I(string.format("Unit %s now knows target unit %s. Type known=%s, distance known=%s", self:GetName(), TargetUnit:GetName(), tostring(TypeKnown), tostring(DistanceKnown)))
+                    -- Fix: Was logged with self:I (always in log). Now trace level only. The method now also returns self.
+                    self:T(string.format("Unit %s now knows target unit %s. Type known=%s, distance known=%s", self:GetName(), TargetUnit:GetName(), tostring(TypeKnown), tostring(DistanceKnown)))
 
                     Controller:knowTarget(object, TypeKnown, DistanceKnown)
 
@@ -1696,6 +1719,7 @@ do
 
         end
 
+        return self
     end
 
 end
@@ -1909,7 +1933,8 @@ function UNIT:IsEWR()
     return false
 end
 
---- [GROUND] Determine if a UNIT is a AAA unit, i.e. has no radar or optical tracker but the AAA = true or the "Mobile AAA" = true attribute.
+--- [GROUND] Determine if a UNIT is a AAA unit, i.e. has no radar or optical tracker (see @{#UNIT.HasSEAD}) but the "AAA" or the "SAM related" attribute.
+-- **Note:** Due to the "SAM related" attribute, SAM components without own radar/optical tracker (e.g. some launchers) are also counted as AAA.
 -- @param #UNIT self
 -- @return #boolean IsAAA True if AAA, else false
 function UNIT:IsAAA()
@@ -1925,18 +1950,27 @@ function UNIT:IsAAA()
     return false
 end
 
---- Set the relative life points of a UNIT object
+--- Set the relative life points of a UNIT object.
+-- **Note:** Uses `net.dostring_in` into the mission environment, which requires that this is allowed by the server (i.e. not sanitized).
 -- @param #UNIT self
 -- @param #number Percent Percent to set, can be 0..100.
+-- @return #UNIT self
 function UNIT:SetLife(Percent)
-    net.dostring_in("mission",string.format("a_unit_set_life_percentage(%d, %f)", self:GetID(), Percent))
+    -- Fix: string.format("%d") with a nil ID (unit dead) or nil Percent raised an error. Now checked. Returns self.
+    local ID = self:GetID()
+    if ID and Percent then
+        net.dostring_in("mission",string.format("a_unit_set_life_percentage(%d, %f)", ID, Percent))
+    end
+    return self
 end
 
 --- Set the carrier illumination mode. -2: OFF, -1: AUTO, 0: NAVIGATION, 1: AC LAUNCH, 2: AC RECOVERY
 -- @param #UNIT self
 -- @param #number Mode Illumination mode, can be -2: OFF, -1: AUTO, 0: NAVIGATION, 1: AC LAUNCH, 2: AC RECOVERY
+-- @return #UNIT self
 function UNIT:SetCarrierIlluminationMode(Mode)
     UTILS.SetCarrierIlluminationMode(self:GetID(), Mode)
+    return self
 end
 
 --- This function uses Disposition and other fallback logic to find better ground positions for ground units.
@@ -1946,14 +1980,18 @@ end
 --- Uses UTILS.ValidateAndRepositionGroundUnits.
 -- @param #UNIT self
 -- @param #boolean Enabled Enable/disable the feature.
+-- @return #UNIT self
 function UNIT:SetValidateAndRepositionGroundUnits(Enabled)
     self.ValidateAndRepositionGroundUnits = Enabled
+    return self
 end
 
---- Get the max kgs of fuel this unit can hold in its *internal* tank(s) and overall (with external tanks) in kgs.
+--- Get the fuel mass of this unit in its *internal* tank(s) and the max internal fuel capacity, both in kgs.
+-- The first value is the current internal fuel, i.e. capacity times relative fuel, capped at 100% (external tanks are not counted).
+-- If the relative fuel cannot be determined (e.g. late activated unit), a full internal tank is assumed.
 -- @param #UNIT self
--- @return #number InternalFuel Max internal fuel in kgs. Zero if it cannot be determined.
--- @return #number Overall Fuel Overall max in case there are external tanks in kgs. Zero if it cannot be determined.
+-- @return #number InternalFuel Current internal fuel in kgs. Zero if it cannot be determined.
+-- @return #number InternalFuelMax Max internal fuel capacity (`fuelMassMax` of the unit descriptor) in kgs. Zero if it cannot be determined.
 function UNIT:GetFuelMassMax()
   local Desc = self:GetDesc() or {}
   local massFuelMax=Desc.fuelMassMax or 0
@@ -1963,12 +2001,14 @@ function UNIT:GetFuelMassMax()
 end
 
 --- Get the current kgs of fuel this unit holds in all of its tanks.
+-- This is estimated as internal fuel capacity times the relative fuel. Since the relative fuel can be greater than 1 with external tanks, the result can exceed the internal capacity.
 -- @param #UNIT self
--- @param #number Filling Fuel in kgs.
+-- @return #number Filling Fuel in kgs. Zero if it cannot be determined.
 function UNIT:GetCurrentFuelKgs()
-  local fuel, maxfuel = self:GetFuelMassMax()
-  local relfuel = self:GetFuel()
-  local maxfilling = math.max(fuel,maxfuel)
-  local mass = maxfilling*relfuel
+  -- Fix: GetFuel() is nil if the unit does not exist, which crashed the multiplication. Now 0 is used.
+  -- (The former math.max(fuel, maxfuel) always equals maxfuel, since fuel <= maxfuel.)
+  local _, maxfuel = self:GetFuelMassMax()
+  local relfuel = self:GetFuel() or 0
+  local mass = maxfuel*relfuel
   return mass
 end

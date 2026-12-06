@@ -247,7 +247,8 @@ function STORAGE:NewFromStaticCargo(StaticCargoName)
 
   self.airbase=StaticObject.getByName(StaticCargoName)
 
-  if Airbase.getWarehouse then
+  -- Fix: Warehouse.getCargoAsWarehouse() was called with nil if the static does not exist. Now checked.
+  if Airbase.getWarehouse and self.airbase then
     self.warehouse=Warehouse.getCargoAsWarehouse(self.airbase)
   end
 
@@ -267,7 +268,8 @@ function STORAGE:NewFromDynamicCargo(DynamicCargoName)
 
   self.airbase=Unit.getByName(DynamicCargoName) or StaticObject.getByName(DynamicCargoName)
 
-  if Airbase.getWarehouse then
+  -- Fix: Warehouse.getCargoAsWarehouse() was called with nil if the cargo does not exist. Now checked.
+  if Airbase.getWarehouse and self.airbase then
     self.warehouse=Warehouse.getCargoAsWarehouse(self.airbase)
   end
 
@@ -338,6 +340,9 @@ end
 -- @param #string Name Name of the item.
 -- @return #number Amount of items.
 function STORAGE:GetItemAmount(Name)
+
+  -- Fix: Crashed if no DCS warehouse is available (object not found or DCS version without warehouses). Now returns 0.
+  if not self.warehouse then return 0 end
 
   local N=self.warehouse:getItemCount(Name)
 
@@ -411,6 +416,9 @@ end
 -- @param #number Type Type of liquid.
 -- @return #number Amount of liquid in kg.
 function STORAGE:GetLiquidAmount(Type)
+
+  -- Fix: Crashed if no DCS warehouse is available. Now returns 0.
+  if not self.warehouse then return 0 end
 
   local N=self.warehouse:getLiquidAmount(Type)
 
@@ -624,9 +632,10 @@ end
 -- @return #table Table of weapons and other equipment. Table is emtpy `{}` if number of liquids is set to be unlimited.
 function STORAGE:GetInventory(Item)
 
-  local inventory=self.warehouse:getInventory(Item)
+  -- Fix: Crashed if no DCS warehouse is available or getInventory() returned nil. Now empty tables are returned.
+  local inventory=self.warehouse and self.warehouse:getInventory(Item) or {}
 
-  return inventory.aircraft, inventory.liquids, inventory.weapon
+  return inventory.aircraft or {}, inventory.liquids or {}, inventory.weapon or {}
 end
 
 --- Save the contents of a STORAGE to files in CSV format. Filenames created are the Filename given amended by "_Liquids", "_Aircraft" and "_Weapons" followed by a ".csv". Requires io and lfs to be desanitized to be working.
@@ -651,7 +660,8 @@ function STORAGE:SaveToFile(Path,Filename)
     local DataLiquids = ""
     local DataWeapons = ""
     
-    if #lq > 0 then
+    -- Fix: Was "#lq > 0". The liquids table is keyed by liquid type starting at 0 (jet fuel), so with only jet fuel #lq was 0 and nothing was saved. Now the entries are counted.
+    if UTILS.TableLength(lq) > 0 then
       DataLiquids = DataLiquids .."Liquids in Storage:\n"
       for key,amount in pairs(lq) do
         DataLiquids = DataLiquids..tostring(key).."="..tostring(amount).."\n"
@@ -686,31 +696,8 @@ function STORAGE:SaveToFile(Path,Filename)
         end
       end
 
-      -- Gazelle table keys
-      for key,amount in pairs(ENUMS.Storage.weapons.Gazelle) do
-        amount = self:GetItemAmount(ENUMS.Storage.weapons.Gazelle[key])
-        DataWeapons = DataWeapons.."ENUMS.Storage.weapons.Gazelle."..tostring(key).."="..tostring(amount).."\n"
-      end
-      -- CH47
-      for key,amount in pairs(ENUMS.Storage.weapons.CH47) do
-        amount = self:GetItemAmount(ENUMS.Storage.weapons.CH47[key])
-        DataWeapons = DataWeapons.."ENUMS.Storage.weapons.CH47."..tostring(key).."="..tostring(amount).."\n"
-      end
-      -- UH1H
-      for key,amount in pairs(ENUMS.Storage.weapons.UH1H) do
-        amount = self:GetItemAmount(ENUMS.Storage.weapons.UH1H[key])
-        DataWeapons = DataWeapons.."ENUMS.Storage.weapons.UH1H."..tostring(key).."="..tostring(amount).."\n"
-      end
-      -- OH58D
-      for key,amount in pairs(ENUMS.Storage.weapons.OH58) do
-        amount = self:GetItemAmount(ENUMS.Storage.weapons.OH58[key])
-        DataWeapons = DataWeapons.."ENUMS.Storage.weapons.OH58."..tostring(key).."="..tostring(amount).."\n"
-      end
-      -- AH64D
-      for key,amount in pairs(ENUMS.Storage.weapons.AH64D) do
-        amount = self:GetItemAmount(ENUMS.Storage.weapons.AH64D[key])
-        DataWeapons = DataWeapons.."ENUMS.Storage.weapons.AH64D."..tostring(key).."="..tostring(amount).."\n"
-      end
+      -- Fix: Extra loops for the Gazelle/CH47/UH1H/OH58/AH64D tables were removed. These tables are categories of ENUMS.Storage.weapons and already saved by the loop above.
+      -- The extra lines were written as "ENUMS.Storage.weapons.X.key=n", which LoadFromFile() would have set as a (non-existing) item name.
        UTILS.SaveToFile(Path,Filename.."_Weapons.csv",DataWeapons)
        if self.verbose and self.verbose > 0 then
          self:I(self.lid.."Saving Weapons to "..tostring(Path).."\\"..tostring(Filename).."_Weapons.csv")
@@ -749,7 +736,10 @@ function STORAGE:LoadFromFile(Path,Filename)
             local tbl=UTILS.Split(_line,"=")
             local lqno = tonumber(tbl[1])
             local lqam = tonumber(tbl[2])
-            self:SetLiquid(lqno,lqam)
+            -- Fix: Empty or malformed lines (e.g. trailing newline) gave nil values and crashed in SetLiquid(). Now skipped.
+            if lqno and lqam then
+              self:SetLiquid(lqno,lqam)
+            end
         end
       end
     else
@@ -769,7 +759,10 @@ function STORAGE:LoadFromFile(Path,Filename)
             local tbl=UTILS.Split(_line,"=")
             local acname = tbl[1]
             local acnumber = tonumber(tbl[2])
-            self:SetAmount(acname,acnumber)
+            -- Fix: Empty or malformed lines crashed in SetAmount(). Now skipped.
+            if acname and acnumber then
+              self:SetAmount(acname,acnumber)
+            end
         end
       end
     else
@@ -789,16 +782,20 @@ function STORAGE:LoadFromFile(Path,Filename)
             local tbl=UTILS.Split(_line,"=")
             local wpname = tbl[1]
             local wpnumber = tonumber(tbl[2])
-            if string.find(wpname,"{") == 1 then
+            -- Fix: Empty or malformed lines crashed in string.find(nil). Now skipped.
+            if wpname==nil or wpnumber==nil then
+             -- skip
+            elseif string.find(wpname,"{") == 1 then
              --self:I("Found a table: "..wpname)
              wpname = string.gsub(wpname,"{","")
              wpname = string.gsub(wpname,"}","")
              local tbl = UTILS.Split(wpname,",")
              local wptbl = {}
              for _id,_key in ipairs(tbl) do
-                table.insert(wptbl,_id,_key)
+                -- Fix: The wsType entries were inserted as strings ("4" instead of 4), so DCS did not recognise the item. Now converted to numbers.
+                table.insert(wptbl,_id,tonumber(_key) or _key)
              end
-             self:SetAmount(wptbl,wpnumber)  
+             self:SetAmount(wptbl,wpnumber)
             else
              self:SetAmount(wpname,wpnumber)
             end
@@ -824,6 +821,8 @@ function STORAGE:StartAutoSave(Path,Filename,Interval,LoadOnce)
     self:LoadFromFile(Path,Filename)
   end
   local interval = Interval or 300
+  -- Fix: A second call started a second timer, the first one could not be stopped any more. Now a running autosave is stopped first.
+  self:StopAutoSave()
   self.SaverTimer = TIMER:New(STORAGE.SaveToFile,self,Path,Filename)
   self.SaverTimer:Start(interval,interval)
   return self

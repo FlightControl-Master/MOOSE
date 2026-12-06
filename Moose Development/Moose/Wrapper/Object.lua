@@ -4,7 +4,7 @@
 -- 
 -- ### Author: **FlightControl**
 -- 
--- ### Contributions: **funkyfranky
+-- ### Contributions: **funkyfranky**
 -- 
 -- ===
 -- 
@@ -59,9 +59,10 @@ function OBJECT:New( ObjectName)
 end
 
 
---- Returns the unit's unique identifier.
+--- Returns the object's unique identifier.
+-- **Note:** OBJECT itself has no `GetDCSObject()`; this is provided by the derived classes (UNIT, GROUP, STATIC, ...).
 -- @param Wrapper.Object#OBJECT self
--- @return DCS#Object.ID ObjectID or #nil if the DCS Object is not existing or alive. Note that the ID is passed as a string and not a number. 
+-- @return DCS#Object.ID ObjectID (a number) or #nil if the DCS Object is not existing or alive.
 function OBJECT:GetID()
 
   local DCSObject = self:GetDCSObject()
@@ -77,15 +78,16 @@ function OBJECT:GetID()
 end
 
 --- Destroys the OBJECT.
+-- **Note:** No DCS event (dead, crash, ...) is triggered by this. Derived classes (POSITIONABLE and thus UNIT, STATIC, ..., as well as GROUP) have their own `Destroy()` with an option to generate an event.
 -- @param #OBJECT self
--- @return #boolean Returns `true` if the object is destroyed or #nil if the object is nil.
+-- @return #boolean Returns `true` if the object is destroyed or #nil if the DCS object does not exist.
 function OBJECT:Destroy()
 
   local DCSObject = self:GetDCSObject()
-  
+
   if DCSObject then
-    --BASE:CreateEventCrash( timer.getTime(), DCSObject )
-    DCSObject:destroy( false )
+    -- Fix: Was called as destroy(false), but the DCS function takes no argument. No functional change.
+    DCSObject:destroy()
     return true
   end
 
