@@ -2249,9 +2249,10 @@ function ARTY._FuncImpact(weapon, self, target)
 
   -- Get impact coordinate.
   local _impactcoord=weapon:GetImpactCoordinate()
-    
+
   -- Create a "nuclear" explosion and blast at the impact point.
-  if target.weapontype==ARTY.WeaponType.TacticalNukes then
+  -- Fix: the impact coordinate can be nil now (weapon vanished before it was tracked); no blast without a known impact point.
+  if target.weapontype==ARTY.WeaponType.TacticalNukes and _impactcoord then
     self:T(self.lid..string.format("ARTY %s triggering nuclear explosion in one second.", self.groupname))
     --SCHEDULER:New(nil, ARTY._NuclearBlast, {self,_impactcoord}, 1.0)
     self:ScheduleOnce(1.0, ARTY._NuclearBlast, self, _impactcoord)

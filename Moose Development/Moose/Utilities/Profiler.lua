@@ -110,7 +110,9 @@ PROFILER = {
   ThreshCPS      = 0.0,
   ThreshTtot     = 0.005,
   fileNamePrefix = "MooseProfiler",
-  fileNameSuffix = "txt"
+  fileNameSuffix = "txt",
+  -- Fix: new. Running flag, so Stop() without Start() or a second Stop() (Duration + mission end) does nothing.
+  isRunning      = false,
 }
 
 --- Waypoint data.
@@ -152,6 +154,13 @@ function PROFILER.Start( Delay, Duration )
     BASE:ScheduleOnce( Delay, PROFILER.Start, 0, Duration )
   else
 
+    -- Fix: a second Start() added the event handler again and reset the start times. Now ignored while running.
+    if PROFILER.isRunning then
+      env.info("Profiler is already running!")
+      return
+    end
+    PROFILER.isRunning=true
+
     -- Set start time.
     PROFILER.TstartGame=timer.getTime()
     PROFILER.TstartOS=os.clock()
@@ -168,8 +177,9 @@ function PROFILER.Start( Delay, Duration )
     end
     env.info(string.format("- Calls per second threshold %.3f/sec", PROFILER.ThreshCPS))
     env.info(string.format("- Total function time threshold %.3f sec", PROFILER.ThreshTtot))
-    env.info(string.format("- Output file \"%s\" in your DCS log file folder", PROFILER.getfilename(PROFILER.fileNameSuffix)))
-    env.info(string.format("- Output file \"%s\" in CSV format", PROFILER.getfilename("csv")))
+    -- Fix: getfilename() can return nil, which made string.format fail. Now wrapped in tostring().
+    env.info(string.format("- Output file \"%s\" in your DCS log file folder", tostring(PROFILER.getfilename(PROFILER.fileNameSuffix))))
+    env.info(string.format("- Output file \"%s\" in CSV format", tostring(PROFILER.getfilename("csv"))))
     env.info('###############################################################################')
 
 
@@ -190,15 +200,8 @@ function PROFILER.Start( Delay, Duration )
 end
 
 --- Stop profiler.
--- @param #number Delay Delay before stop in seconds.
-function PROFILER.Stop( Delay )
-
-  if Delay and Delay > 0 then
-
-    BASE:ScheduleOnce( Delay, PROFILER.Stop )
-  end
-end
-
+-- @param #number Delay (Optional) Delay before stop in seconds. Default is immediately.
+-- Fix: removed a first, dead definition of PROFILER.Stop, which was overwritten by this one anyway.
 function PROFILER.Stop(Delay)
 
   if Delay and Delay>0 then
@@ -207,8 +210,17 @@ function PROFILER.Stop(Delay)
 
   else
 
+    -- Fix: Stop() without Start() crashed (TstartGame nil), a second Stop() (Duration + mission end) wrote the report twice. Now only stops a running profiler.
+    if not PROFILER.isRunning then
+      return
+    end
+    PROFILER.isRunning=false
+
     -- Remove hook.
     debug.sethook()
+
+    -- Fix: event handler was never removed. Now removed on stop.
+    world.removeEventHandler(PROFILER.eventHandler)
 
 
     -- Run time game.
@@ -333,10 +345,16 @@ function PROFILER.printCSV( data, runTimeGame )
 
   -- Output file.
   local file = PROFILER.getfilename( "csv" )
-  local g = io.open( file, 'w' )
+  -- Fix: io.open result was not checked, a nil file (no free name / no write access) crashed. Now logged and skipped.
+  local g = file and io.open( file, 'w' ) or nil
+  if not g then
+    env.error(string.format("ERROR: Profiler could not open CSV file %s", tostring(file)))
+    return
+  end
 
   -- Header.
-  local text="Function,Total Calls,Calls per Sec,Total Time,Total in %,Sec per Call,Source File;Line Number,"
+  -- Fix: header had "Source File;Line Number" (semicolon), which did not match the comma separated data columns. Now comma.
+  local text="Function,Total Calls,Calls per Sec,Total Time,Total in %,Sec per Call,Source File,Line Number,"
   g:write(text.."\r\n")
 
   -- Loop over data.
@@ -356,9 +374,9 @@ function PROFILER.printCSV( data, runTimeGame )
   g:close()
 end
 
---- Write info to output file.
+--- Get a free output file name in the DCS Logs folder.
 -- @param #string ext Extension.
--- @return #string File name.
+-- @return #string File name or nil if no free file name was found (999 files exist already).
 function PROFILER.getfilename(ext)
 
   local dir=lfs.writedir()..[[Logs\]]
@@ -390,7 +408,12 @@ function PROFILER.showInfo( runTimeGame, runTimeOS )
 
   -- Output file.
   local file=PROFILER.getfilename(PROFILER.fileNameSuffix)
-  local f=io.open(file, 'w')
+  -- Fix: io.open result was not checked, a nil file (no free name / no write access) crashed. Now logged and aborted.
+  local f=file and io.open(file, 'w') or nil
+  if not f then
+    env.error(string.format("ERROR: Profiler could not open output file %s", tostring(file)))
+    return
+  end
 
   -- Gather data.
   local Ttot=0
@@ -487,7 +510,8 @@ function PROFILER.showInfo( runTimeGame, runTimeOS )
   env.info(string.format("* Total functions  : %d", #t))
   env.info(string.format("* Total func calls : %d", Calls))
   env.info(string.format("* Writing to file  : \"%s\"", file))
-  env.info(string.format("* Writing to file  : \"%s\"", PROFILER.getfilename("csv")))
+  -- Fix: getfilename() can return nil, which made string.format fail. Now wrapped in tostring().
+  env.info(string.format("* Writing to file  : \"%s\"", tostring(PROFILER.getfilename("csv"))))
   env.info("##############################################################################")
 
   -- Sort by total time.

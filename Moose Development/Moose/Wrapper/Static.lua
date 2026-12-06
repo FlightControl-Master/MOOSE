@@ -135,9 +135,8 @@ function STATIC:FindByName( StaticName, RaiseError )
   -- Find static in DB.
   local StaticFound = _DATABASE:FindStatic( StaticName )
 
-  -- Set static name.
-  self.StaticName = StaticName
-  
+  -- Fix: "self.StaticName = StaticName" was set here. Called as STATIC:FindByName() this wrote into the global STATIC class table; called on an instance it renamed that instance. Removed, the name belongs to the found object only.
+
   if StaticFound then
     return StaticFound
   end
@@ -151,8 +150,8 @@ end
 
 --- Destroys the STATIC.
 -- @param #STATIC self
--- @param #boolean GenerateEvent (Optional) true if you want to generate a crash or dead event for the static.
--- @return #nil The DCS StaticObject is not existing or alive.  
+-- @param #boolean GenerateEvent (Optional) `true`: generate a crash (air) or dead event. `false`: no event at all. `nil` (default): a "remove unit" event is generated.
+-- @return #boolean `true` if destroyed or `nil` if the DCS StaticObject is not existing or alive.
 -- @usage
 -- -- Air static example: destroy the static Helicopter and generate a S_EVENT_CRASH.
 -- Helicopter = STATIC:FindByName( "Helicopter" )
@@ -247,7 +246,8 @@ end
 -- @param #STATIC self
 -- @param Core.Point#COORDINATE Coordinate The coordinate where to spawn the new Static.
 -- @param #number Heading (Optional) The heading of the static respawn in degrees. Default is 0 deg.
--- @param #number Delay Delay in seconds before the static is spawned.
+-- @param #number Delay (Optional) Delay in seconds before the static is spawned.
+-- @return #STATIC self
 function STATIC:SpawnAt(Coordinate, Heading, Delay)
 
   Heading=Heading or 0
@@ -271,8 +271,9 @@ end
 --- Respawn the @{Wrapper.Static} at the same location with the same properties.
 -- This is useful to respawn a cargo after it has been destroyed.
 -- @param #STATIC self
--- @param DCS#country.id CountryID (Optional) The country ID used for spawning the new static. Default is same as currently.
+-- @param DCS#country.id CountryID (Optional) The country ID used for spawning the new static. Default is same as currently, or the template country if the static does not exist any more.
 -- @param #number Delay (Optional) Delay in seconds before static is respawned. Default now.
+-- @return #STATIC self
 function STATIC:ReSpawn(CountryID, Delay)
 
   if Delay and Delay>0 then
@@ -293,11 +294,12 @@ function STATIC:ReSpawn(CountryID, Delay)
 end
 
 
---- Respawn the @{Wrapper.Unit} at a defined Coordinate with an optional heading.
+--- Respawn the @{Wrapper.Static} at a defined Coordinate with an optional heading.
 -- @param #STATIC self
 -- @param Core.Point#COORDINATE Coordinate The coordinate where to spawn the new Static.
--- @param #number Heading (Optional) The heading of the static respawn in degrees. Default the current heading.
+-- @param #number Heading (Optional) The heading of the static respawn in degrees. Default is the heading of the mission editor template.
 -- @param #number Delay (Optional) Delay in seconds before static is respawned. Default now.
+-- @return #STATIC self
 function STATIC:ReSpawnAt(Coordinate, Heading, Delay)
 
   --Heading=Heading or 0

@@ -225,7 +225,9 @@ function WEAPON:New(WeaponObject)
   end
 
   -- Init the coordinate of the weapon from that of the launcher.
-  self.coordinate=COORDINATE:NewFromVec3(self.launcher:getPoint())
+  -- Fix: Crashed if the weapon had no launcher (getLauncher() == nil, e.g. launcher already dead). Now the weapon position is used as fallback.
+  local initVec3=(self.launcher and self.launcher:isExist() and self.launcher:getPoint()) or WeaponObject:getPoint()
+  self.coordinate=COORDINATE:NewFromVec3(initVec3)
 
   -- Set log ID.
   self.lid=string.format("[%s] %s | ", self.typeName, self.name)
@@ -330,7 +332,8 @@ end
 -- @return #WEAPON self
 function WEAPON:SetFuncTrack(FuncTrack, ...)
   self.trackFunc=FuncTrack
-  self.trackArg=arg or {}
+  -- Fix: Used the implicit Lua 5.0 "arg" table (nil without vararg compatibility, so the arguments were lost). Now packed explicitly, including the count for nil arguments.
+  self.trackArg={n=select("#", ...), ...}
   return self
 end
 
@@ -354,7 +357,8 @@ end
 --
 function WEAPON:SetFuncImpact(FuncImpact, ...)
   self.impactFunc=FuncImpact
-  self.impactArg=arg or {}
+  -- Fix: Used the implicit Lua 5.0 "arg" table. Now packed explicitly, including the count for nil arguments.
+  self.impactArg={n=select("#", ...), ...}
   return self
 end
 
@@ -373,7 +377,8 @@ function WEAPON:GetTarget()
 
   local target=nil --Wrapper.Object#OBJECT
 
-  if self.weapon then
+  -- Fix: Calling DCS methods on a weapon that no longer exists raises a Lua error (e.g. in the impact callback). Now isExist() is checked first.
+  if self.weapon and self.weapon:isExist() then
 
     -- Get the DCS target object, which can be a Unit, Weapon, Static, Scenery, Airbase.
     local object=self.weapon:getTarget()
@@ -465,7 +470,7 @@ end
 -- @return DCS#Vec3 Velocity vector with x, y and z components in meters/second.
 function WEAPON:GetVelocityVec3()
   local Vvec3=nil
-  if self.weapon then
+  if self.weapon and self.weapon:isExist() then -- Fix: isExist() check, see GetTarget().
     Vvec3=self.weapon:getVelocity()
   end
   return Vvec3
@@ -483,9 +488,10 @@ function WEAPON:GetSpeed(ConversionFunction)
 
     local v=self:GetVelocityVec3()
 
-    speed=UTILS.VecNorm(v)
+    -- Fix: VecNorm(nil) crashed if the weapon no longer exists. Now returns nil.
+    speed=v and UTILS.VecNorm(v) or nil
 
-    if ConversionFunction then
+    if speed and ConversionFunction then
       speed=ConversionFunction(speed)
     end
 
@@ -500,7 +506,7 @@ end
 function WEAPON:GetVec3()
 
   local vec3=nil
-  if self.weapon then
+  if self.weapon and self.weapon:isExist() then -- Fix: isExist() check, see GetTarget().
     vec3=self.weapon:getPoint()
   end
 
@@ -555,6 +561,7 @@ function WEAPON:GetDCSObject()
 end
 
 --- Get the impact position vector. Note that this might not exist if the weapon has not impacted yet!
+-- It is also `nil` (even in the impact callback) if the weapon vanished before its position could be tracked once.
 -- @param #WEAPON self
 -- @return DCS#Vec3 Impact position vector (if any).
 function WEAPON:GetImpactVec3()
@@ -562,6 +569,7 @@ function WEAPON:GetImpactVec3()
 end
 
 --- Get the impact coordinate. Note that this might not exist if the weapon has not impacted yet!
+-- It is also `nil` (even in the impact callback) if the weapon vanished before its position could be tracked once.
 -- @param #WEAPON self
 -- @return Core.Point#COORDINATE Impact coordinate (if any).
 function WEAPON:GetImpactCoordinate()
@@ -571,9 +579,11 @@ end
 --- Get the heading on which the weapon was released
 -- @param #WEAPON self
 -- @param #bool AccountForMagneticInclination (Optional) If true will account for the magnetic declination of the current map. Default is true
--- @return #number Heading
+-- @return #number Heading or `nil` if unknown (no launcher unit).
 function WEAPON:GetReleaseHeading(AccountForMagneticInclination)
-    AccountForMagneticInclination = AccountForMagneticInclination or true
+    -- Fix: Was "AccountForMagneticInclination or true", which is always true, so false could not be passed. Also crashed if no release heading was known.
+    if AccountForMagneticInclination==nil then AccountForMagneticInclination=true end
+    if self.releaseHeading==nil then return nil end
     if AccountForMagneticInclination then return UTILS.ClampAngle(self.releaseHeading - UTILS.GetMagneticDeclination()) else return UTILS.ClampAngle(self.releaseHeading) end
 end
 
@@ -608,18 +618,20 @@ end
 --- Get the heading of the weapon when it impacted. Note that this might not exist if the weapon has not impacted yet!
 -- @param #WEAPON self
 -- @param #bool AccountForMagneticInclination (Optional) If true will account for the magnetic declination of the current map. Default is true
--- @return #number Heading
+-- @return #number Heading or `nil` if not impacted yet.
 function WEAPON:GetImpactHeading(AccountForMagneticInclination)
-    AccountForMagneticInclination = AccountForMagneticInclination or true
+    -- Fix: Was "AccountForMagneticInclination or true", which is always true. Also crashed before impact (impactHeading nil).
+    if AccountForMagneticInclination==nil then AccountForMagneticInclination=true end
+    if self.impactHeading==nil then return nil end
     if AccountForMagneticInclination then return UTILS.ClampAngle(self.impactHeading - UTILS.GetMagneticDeclination()) else return self.impactHeading end
 end
 
 --- Check if weapon is in the air. Obviously not really useful for torpedos. Well, then again, this is DCS...
 -- @param #WEAPON self
--- @return #boolean If `true`, weapon is in the air and `false` if not. Returns `nil` if weapon object itself is `nil`.
+-- @return #boolean If `true`, weapon is in the air and `false` if not. Returns `nil` if weapon object itself is `nil` or does not exist any more.
 function WEAPON:InAir()
   local inAir=nil
-  if self.weapon then
+  if self.weapon and self.weapon:isExist() then -- Fix: isExist() check, see GetTarget().
     inAir=self.weapon:inAir()
   end
   return inAir
@@ -703,7 +715,8 @@ function WEAPON:Destroy(Delay)
   if Delay and Delay>0 then
     self:ScheduleOnce(Delay, WEAPON.Destroy, self, 0)
   else
-    if self.weapon then
+    -- Fix: destroy() on a weapon that no longer exists raises a Lua error. Now isExist() is checked.
+    if self.weapon and self.weapon:isExist() then
       self:T(self.lid.."Destroying Weapon NOW!")
       self:StopTrack()
       self.weapon:destroy()
@@ -736,6 +749,8 @@ end
 
 
 --- Stop tracking the weapon by removing the scheduler function.
+-- **Note:** When called from inside a track callback (also via @{#WEAPON.Destroy}), the running tracking call still returns its next time, so tracking continues
+-- and the impact callback is called once the weapon is gone (FOX relies on this). To stop immediately from a callback, additionally set `weapon.tracking=false` (as ARTY does).
 -- @param #WEAPON self
 -- @param #number Delay (Optional) Delay in seconds before the tracking is stopped.
 -- @return #WEAPON self
@@ -803,7 +818,8 @@ function WEAPON:_TrackWeapon(time)
 
     -- Callback function.
     if self.trackFunc then
-      self.trackFunc(self, unpack(self.trackArg))
+      -- Fix: unpack() stopped at the first nil argument. Now unpacks up to the stored count.
+      self.trackFunc(self, unpack(self.trackArg or {}, 1, (self.trackArg and self.trackArg.n) or 0))
     end
 
     -- Verbose output.
@@ -861,28 +877,39 @@ function WEAPON:_TrackWeapon(time)
 
     end
 
+    -- Fix: If the weapon was never tracked successfully (gone before the first tick), self.vec3 was nil and the lines below crashed.
+    -- A previous fix used the launch (launcher) position instead, which was then reported as impact point (e.g. a hit right at the
+    -- shooter in RANGE). Now the impact point stays unknown (impactVec3/impactCoord nil) in that case; impact callbacks must handle nil.
+
     -- Safe impact vec3.
     self.impactVec3=ip or self.vec3
 
     -- Safe impact coordinate.
-    self.impactCoord=COORDINATE:NewFromVec3(self.vec3)
+    -- Fix: Was created from self.vec3, i.e. the intercept point estimate was used for impactVec3 but ignored for impactCoord (and thus for mark, smoke, RANGE, ARTY). Now both use the same point.
+    self.impactCoord=self.impactVec3 and COORDINATE:NewFromVec3(self.impactVec3) or nil
 
     -- Safe impact heading, using last_velocity because self:GetVelocityVec3() is no longer possible
-    self.impactHeading =  UTILS.VecHdg(self.last_velocity)
+    -- Fix: VecHdg(nil) crashed without any tracked velocity. Now nil.
+    self.impactHeading = self.last_velocity and UTILS.VecHdg(self.last_velocity) or nil
+
+    if not self.impactCoord then
+      self:T(self.lid..string.format("Weapon %s vanished before its position could be tracked - impact point unknown!", tostring(self.name)))
+    end
 
     -- Mark impact point on F10 map.
-    if self.impactMark then
+    if self.impactMark and self.impactCoord then
       self.impactCoord:MarkToAll(string.format("Impact point of weapon %s\ntype=%s\nlauncher=%s", self.name, self.typeName, self.launcherName))
     end
 
     -- Smoke on impact point.
-    if self.impactSmoke then
+    if self.impactSmoke and self.impactCoord then
       self.impactCoord:Smoke(self.impactSmokeColor)
     end
 
     -- Call callback function.
     if self.impactFunc then
-      self.impactFunc(self, unpack(self.impactArg or {}))
+      -- Fix: unpack() stopped at the first nil argument. Now unpacks up to the stored count.
+      self.impactFunc(self, unpack(self.impactArg or {}, 1, (self.impactArg and self.impactArg.n) or 0))
     end
 
     -- Stop tracking by returning nil below.

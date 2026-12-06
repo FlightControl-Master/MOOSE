@@ -31,7 +31,7 @@
 -- @image OPS_CSAR.jpg
 
 ---
--- Last Update Feb 2026
+-- Last Update December 2026
 
 -------------------------------------------------------------------------
 --- **CSAR** class, extends Core.Base#BASE, Core.Fsm#FSM
@@ -306,7 +306,8 @@ CSAR = {
   UsedVHFFrequencies = {},
   takenOff = {},
   csarUnits = {},  -- table of unit names
-  downedPilots = {},
+  -- Fix: downedPilots was a plain table indexed by a counter (rescued/dead entries stayed in, holes, random pairs() order). Now a FIFO stack, created in New().
+  downedPilots = nil,
   -- = {},
   landedStatus = {},
   addedTo = {},
@@ -510,7 +511,7 @@ CSAR.AircraftType["AV8BNA"] = 0
 
 --- CSAR class version.
 -- @field #string version
-CSAR.version="1.1.39"
+CSAR.version="1.2.40"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -606,8 +607,13 @@ function CSAR:New(Coalition, Template, Alias)
   self.smokeMarkers = {} -- tracks smoke markers for groups
   self.UsedVHFFrequencies = {}
   self.woundedGroups = {} -- contains the new group of units
-  self.downedPilots = {} -- Replacement woundedGroups
+  -- Fix: downedPilots is now a FIFO stack (Utilities.FiFo#FIFO) of #CSAR.DownedPilot entries with the group name as unique ID.
+  -- Order = order of ejection (oldest first), rescued/dead pilots are removed instead of only flagged, lookup by name without a loop.
+  self.downedPilots = FIFO:New() -- Utilities.FiFo#FIFO
   self.downedpilotcounter = 1
+  -- Fix: new. Pending player ejections for csarUsePara (matched on LandingAfterEjection) and Returning event throttle per heli.
+  self.paraEjections = {}
+  self.returningTimestamps = {}
 
   -- settings, counters etc
   self.rescues = 0 -- counter for successful rescue landings at FARP/AFB/MASH
@@ -704,6 +710,10 @@ function CSAR:New(Coalition, Template, Alias)
   self.filepath = nil
   self.saveinterval = 600
 
+  -- Fix: localization was only initialized in onafterStart; SpawnCSARAtZone/SpawnCASEVAC called before the Start event ran crashed on self.gettext == nil.
+  -- onafterStart re-initializes it, so messages added after New() are still picked up.
+  self:_InitLocalization()
+
   ------------------------
   --- Pseudo Functions ---
   ------------------------
@@ -718,6 +728,7 @@ function CSAR:New(Coalition, Template, Alias)
   -- @param #number delay Delay in seconds.
 
   --- Triggers the FSM event "Stop". Stops the CSAR and all its event handlers.
+  -- @function [parent=#CSAR] Stop
   -- @param #CSAR self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the CSAR and all its event handlers.
@@ -744,7 +755,7 @@ function CSAR:New(Coalition, Template, Alias)
   -- @param #number delay Delay in seconds.
 
   --- Triggers the FSM event "Save".
-  -- @function [parent=#CSAR] Load
+  -- @function [parent=#CSAR] Save
   -- @param #CSAR self
 
   --- Triggers the FSM event "Save" after a delay.
@@ -893,12 +904,9 @@ function CSAR:_CreateDownedPilotTrack(Group,Groupname,Side,OriginalUnit,Descript
   DownedPilot.BeaconName = BeaconName
   
   -- Add Pilot
-  local PilotTable = self.downedPilots
-  local counter = self.downedpilotcounter
-  PilotTable[counter] = {}
-  PilotTable[counter] = DownedPilot
-  self:T({Table=PilotTable})
-  self.downedPilots = PilotTable
+  -- Fix: was stored at downedPilots[counter]. Now pushed to the FIFO with the group name as unique ID (an existing entry with the same name is replaced in place).
+  self.downedPilots:Push(DownedPilot, DownedPilot.name)
+  self:T({Table=self.downedPilots:GetDataTable()})
   -- Increase counter
   self.downedpilotcounter = self.downedpilotcounter+1
   return self
@@ -970,11 +978,26 @@ function CSAR:_SpawnPilotInField(country,point,frequency,wetfeet)
   if self.usewetfeet and wetfeet then
     template = self.wetfeettemplate
   end
+  -- Fix: alias used only a random 1..99 suffix; two pilots with the same frequency (always 0 for CASEVAC) got the same group name "alias#001",
+  -- and DCS silently replaced the existing downed pilot group. Pick a suffix whose group name is not in use.
   local alias = string.format("Pilot %.2fkHz-%d", freq, math.random(1,99))
+  local tries = 0
+  while GROUP:FindByName(alias.."#001") and tries < 100 do
+    tries = tries + 1
+    alias = string.format("Pilot %.2fkHz-%d", freq, math.random(100,99999))
+  end
   local coalition = self.coalition
   local pilotcacontrol = self.allowDownedPilotCAcontrol -- Switch AI on/oof - is this really correct for CA?
-  local _spawnedGroup = SPAWN
-    :NewWithAlias(template,alias)
+  local _spawn = SPAWN:NewWithAlias(template,alias)
+  -- Fix: allowDownedPilotCAcontrol was read but never applied; the "Player can drive" checkbox of the ME template decided alone.
+  -- playerCanDrive can only be set in the spawn template, so set it on the SPAWN template copy and flag it as tweaked (keeps alias naming).
+  if _spawn and _spawn.SpawnTemplate and _spawn.SpawnTemplate.units then
+    for _,_templateUnit in pairs(_spawn.SpawnTemplate.units) do
+      _templateUnit.playerCanDrive = (pilotcacontrol == true)
+    end
+    _spawn.TweakedTemplate = true
+  end
+  local _spawnedGroup = _spawn
     :InitCoalition(coalition)
     :InitCountry(country)
     :InitDelayOff()
@@ -1074,7 +1097,10 @@ function CSAR:_AddCsar(_coalition , _country, _point, _typeName, _unitName, _pla
     BeaconName = "Ghost-1-1"..math.random(1,10000)
   end
   
-  if _playerName == nil or _playerName == "" then
+  -- Fix: _playerName was replaced by "AI MIA" before the description was built, so the "AI Pilot of <unit>" branch below was dead
+  -- and AI pilots showed up as "Pilot AI MIA". Remember whether this is an AI pilot (also for entries re-loaded from file).
+  local isAIPilot = (_playerName == nil or _playerName == "" or _playerName == "AI MIA")
+  if isAIPilot then
     _playerName = "AI MIA"
   end
 
@@ -1086,7 +1112,7 @@ function CSAR:_AddCsar(_coalition , _country, _point, _typeName, _unitName, _pla
 
   local _text = _description
   if not forcedesc then
-    if _playerName ~= nil then
+    if not isAIPilot or _unitName == nil then
       if _freq ~= 0 then --shagrat
         _text = "Pilot " .. _playerName
       else
@@ -1135,7 +1161,8 @@ function CSAR:_SpawnCsarAtZone( _zone, _coalition, _description, _randomPoint, _
   end
 
   if _triggerZone == nil then
-    self:E(self.lid.."ERROR: Can\'t find zone called " .. _zone, 10)
+    -- Fix: concatenating a non-string _zone (e.g. a table without ZONE class) raised an error inside the error message; use tostring.
+    self:E(self.lid.."ERROR: Can\'t find zone called " .. tostring(_zone))
     return
   end
 
@@ -1244,7 +1271,9 @@ function CSAR:_EventHandler(EventData)
   local _event = EventData -- Core.Event#EVENTDATA
 
   -- no Player
-  if self.enableForAI == false and _event.IniPlayerName == nil then
+  -- Fix: LandingAfterEjection never carries a player name (initiator is the parachutist), so with enableForAI == false csarUsePara never
+  -- spawned anything. Let it pass; the LandingAfterEjection branch below matches it against stored player ejections instead.
+  if self.enableForAI == false and _event.IniPlayerName == nil and _event.id ~= EVENTS.LandingAfterEjection then
     return self
   end
 
@@ -1277,19 +1306,24 @@ function CSAR:_EventHandler(EventData)
       return self --ignore!
     end
 
-    if _event.IniPlayerName then
-      self.takenOff[_event.IniPlayerName] = nil
-    end
-
-    -- jumped into flying plane?
-    self:T("Taken Off: "..tostring(_event.IniUnit:InAir(true)))
-
-    if _event.IniUnit:InAir(true) then
-      self.takenOff[_event.IniPlayerName] = true
+    -- Fix: takenOff was keyed by player name here but by unit name everywhere else (Takeoff/Land/Ejection); use the unit name.
+    if _event.IniUnitName then
+      self.takenOff[_event.IniUnitName] = nil
     end
 
     local _unit = _event.IniUnit
     local _group = _event.IniGroup
+    -- Fix: guard against missing unit/group wrappers in the event.
+    if not _unit or not _group then
+      return self
+    end
+
+    -- jumped into flying plane?
+    self:T("Taken Off: "..tostring(_unit:InAir(true)))
+
+    if _unit:InAir(true) and _event.IniUnitName then
+      self.takenOff[_event.IniUnitName] = true
+    end
 
     local function IsBronco(Group)
       local grp = Group -- Wrapper.Group#GROUP
@@ -1300,6 +1334,15 @@ function CSAR:_EventHandler(EventData)
     end
 
     if _unit:IsHelicopter() or _group:IsHelicopter() or IsBronco(_group) then
+      -- Fix: addedTo was never reset, so a player (re-)entering a group that already had a menu kept the old one, bound to the old unit name,
+      -- or none at all if DCS dropped it. Remove the old menu and rebuild it for the current unit.
+      local _groupname = _group:GetName()
+      if _groupname and self.addedTo[_groupname] then
+        if type(self.addedTo[_groupname]) == "table" and self.addedTo[_groupname].Remove then
+          self.addedTo[_groupname]:Remove()
+        end
+        self.addedTo[_groupname] = nil
+      end
       self:_AddMedevacMenuItem()
     end
 
@@ -1345,12 +1388,13 @@ function CSAR:_EventHandler(EventData)
     local _unitname = _event.IniUnitName
     local _group = _event.IniGroup
 
-    self:T({_unit.UnitName, _unitname, _group.GroupName})
-
-    if _unit == nil then
-      self:T("Unit NIL!")
+    -- Fix: the trace accessed _unit.UnitName/_group.GroupName before the nil check and crashed on a nil unit/group; check first.
+    if _unit == nil or _group == nil then
+      self:T("Unit or Group NIL!")
       return self -- error!
     end
+
+    self:T({_unit.UnitName, _unitname, _group.GroupName})
 
     --local _coalition = _unit:GetCoalition() -- nil now for some reason
     local _coalition = _group:GetCoalition()
@@ -1388,9 +1432,10 @@ function CSAR:_EventHandler(EventData)
 
     -- Remove downed pilot if already exists to replace with new one.
     if _event.IniPlayerName then
-      local PilotTable = self.downedPilots --#CSAR.DownedPilot
+      -- Fix: downedPilots is a FIFO now, iterate its ordered data table.
+      local PilotTable = self.downedPilots:GetDataTable() --#CSAR.DownedPilot
       local _foundPilot = nil
-      for _,_pilot in pairs(PilotTable) do
+      for _,_pilot in ipairs(PilotTable) do
         if _pilot.player == _event.IniPlayerName and _pilot.alive == true then
           _foundPilot = _pilot
           break
@@ -1416,6 +1461,15 @@ function CSAR:_EventHandler(EventData)
 
     local wetfeet = false
 
+    -- Fix: initcoord stays nil if neither TgtDCSUnit nor IniDCSUnit is available, and GetSurfaceType crashed; fall back to the unit position or give up.
+    if not initcoord then
+      initcoord = _unit:GetCoordinate()
+      if not initcoord then
+        self:E(self.lid.."No position for ejected pilot, cannot spawn CSAR!")
+        return self
+      end
+    end
+
     --local surface = _unit:GetCoordinate():GetSurfaceType()
     local surface = initcoord:GetSurfaceType()
 
@@ -1429,6 +1483,15 @@ function CSAR:_EventHandler(EventData)
        self:_AddCsar(_coalition, _unit:GetCountry(), initcoord , _unit:GetTypeName(),  _unit:GetName(), _event.IniPlayerName, _freq, self.suppressmessages, "none")
       return self
     end
+
+    -- Fix: new. csarUsePara: remember this ejection, LandingAfterEjection carries neither player nor aircraft data and is matched against it.
+    table.insert(self.paraEjections, {
+      player = _event.IniPlayerName,
+      unitname = _unit:GetName(),
+      typename = _unit:GetTypeName(),
+      coord = initcoord,
+      time = timer.getTime(),
+    })
 
   elseif _event.id == EVENTS.Land then
     self:T(self.lid .. " Landing")
@@ -1492,15 +1555,54 @@ function CSAR:_EventHandler(EventData)
     local _coalition = coalition.getCountryCoalition( _country )
     self:T("Country = ".._country.." Coalition = ".._coalition)
     if _coalition == self.coalition then
+      -- Fix: new. Match the landing to a stored ejection to get player name, aircraft name and type (previously always "AI Pilot"/"Aircraft").
+      -- With enableForAI == false only matched player ejections spawn a pilot (AI ejections are filtered out before they get stored).
+      local _ejection = self:_FindParaEjection(_LandingPos)
+      local _playername = _event.IniPlayerName
+      local _typename = nil
+      if _ejection then
+        _playername = _ejection.player or _playername
+        _unitname = _ejection.unitname or _unitname
+        _typename = _ejection.typename
+      end
+      if self.enableForAI == false and _playername == nil then
+        self:T(self.lid.."LandingAfterEjection without matching player ejection, ignored (enableForAI == false)")
+        return self
+      end
       local _freq = self:_GenerateADFFrequency()
-      self:T({coalition=_coalition,country= _country, coord=_LandingPos, name=_unitname, player=_event.IniPlayerName, freq=_freq})
-      self:_AddCsar(_coalition, _country, _LandingPos, nil, _unitname, _event.IniPlayerName, _freq, self.suppressmessages, "none")--shagrat add CSAR at Parachute location.
+      self:T({coalition=_coalition,country= _country, coord=_LandingPos, name=_unitname, player=_playername, freq=_freq})
+      self:_AddCsar(_coalition, _country, _LandingPos, _typename, _unitname, _playername, _freq, self.suppressmessages, "none")--shagrat add CSAR at Parachute location.
     
       Unit.destroy(_event.initiator) -- shagrat remove static Pilot model
     end
   end
 
   return self
+end
+
+--- (Internal) Find and remove the stored ejection (csarUsePara) that best matches a parachute landing position.
+-- Entries older than 30 minutes are dropped; the closest one within 15 km (2D, allows for wind drift) is returned.
+-- @param #CSAR self
+-- @param Core.Point#COORDINATE LandingPos Landing position of the parachutist.
+-- @return #table Ejection entry {player, unitname, typename, coord, time} or nil.
+function CSAR:_FindParaEjection(LandingPos)
+  -- Fix: new. Helper for the LandingAfterEjection matching.
+  local now = timer.getTime()
+  local keep = {}
+  local best, bestdist = nil, 15000
+  for _,_entry in ipairs(self.paraEjections or {}) do
+    if now - _entry.time <= 1800 then
+      local dist = (LandingPos and _entry.coord) and LandingPos:Get2DDistance(_entry.coord) or nil
+      if dist and dist < bestdist then
+        if best then table.insert(keep, best) end
+        best, bestdist = _entry, dist
+      else
+        table.insert(keep, _entry)
+      end
+    end
+  end
+  self.paraEjections = keep
+  return best
 end
 
 --- (Internal)  Initialize the action for a pilot.
@@ -1561,33 +1663,60 @@ end
 -- @return #boolean Outcome.
 -- @return #CSAR.DownedPilot Table if found else nil.
 function CSAR:_CheckNameInDownedPilots(name)
-  local PilotTable = self.downedPilots --#CSAR.DownedPilot
-  local found = false
-  local table = nil
-  for _,_pilot in pairs(PilotTable) do
-    if _pilot.name == name and _pilot.alive == true then
-      found = true
-      table = _pilot
-      break
-    end
+  -- Fix: was a loop over the whole table. Now direct lookup by ID (group name) in the FIFO.
+  local pilot = name and self.downedPilots:ReadByID(name) or nil --#CSAR.DownedPilot
+  if pilot and pilot.alive == true then
+    return true, pilot
   end
-  return found, table
+  return false, nil
 end
 
 --- (Internal) Check if a name is in downed pilot table and remove it.
+-- Also stops the radio beacon of this pilot.
 -- @param #CSAR self
 -- @param #string name Name to search for.
--- @param #boolean force Force removal.
--- @return #boolean Outcome.
+-- @param #boolean force Force removal (not used any more, entries are always removed).
+-- @return #boolean Outcome True if the pilot was found and removed.
 function CSAR:_RemoveNameFromDownedPilots(name,force)
-  local PilotTable = self.downedPilots --#CSAR.DownedPilot
-  local found = false
-  for _index,_pilot in pairs(PilotTable) do
-    if _pilot.name == name then
-      self.downedPilots[_index].alive = false
-    end
+  -- Fix: entries were only flagged alive=false and stayed in the table (until the next status cleanup, and forever if the group stayed alive), and the
+  -- function always returned false. Now the entry is pulled from the FIFO, flagged not alive (for holders of a reference), its beacon stopped, returns true if found.
+  if not name then return false end
+  local pilot = self.downedPilots:PullByID(name) --#CSAR.DownedPilot
+  if pilot then
+    pilot.alive = false
+    self:_StopPilotBeacon(pilot)
+    return true
   end
-  return found
+  return false
+end
+
+--- (Internal) Stop the radio beacon of a downed pilot, if any.
+-- @param #CSAR self
+-- @param #CSAR.DownedPilot Pilot The downed pilot entry.
+-- @return #CSAR self
+function CSAR:_StopPilotBeacon(Pilot)
+  -- Fix: new. The looping beacon transmission was only stopped by the beacon timer while the dead/rescued entry was still in the table,
+  -- and not at all for the last pilot (timer skipped when no active pilots were left). Now stopped when the pilot leaves the list.
+  if Pilot and Pilot.BeaconName and (Pilot.frequency or 0) > 0 then
+    trigger.action.stopRadioTransmission(Pilot.BeaconName)
+  end
+  return self
+end
+
+--- [User] Get a list of all downed pilots currently in the field, in order of ejection (oldest first).
+-- @param #CSAR self
+-- @return #table Table of #CSAR.DownedPilot entries, indexed [1] to [n]. Might be empty.
+function CSAR:GetDownedPilots()
+  -- Fix: new. Public accessor, since downedPilots is a FIFO object now and not a plain table any more.
+  return self.downedPilots:GetDataTable()
+end
+
+--- [User] Get the number of downed pilots currently in the field.
+-- @param #CSAR self
+-- @return #number Number of downed pilots.
+function CSAR:CountDownedPilots()
+  -- Fix: new. Public accessor for the number of downed pilots.
+  return self:_CountActiveDownedPilots()
 end
 
 --- [User] Set callsign options for TTS output. See @{Wrapper.Group#GROUP.GetCustomCallSign}() on how to set customized callsigns.
@@ -1753,6 +1882,10 @@ function CSAR:_PickupUnit(_heliUnit, _pilotName, _woundedGroup, _woundedGroupNam
 
   local found,downedgrouptable = self:_CheckNameInDownedPilots(_woundedGroupName)
   local grouptable = downedgrouptable --#CSAR.DownedPilot
+  -- Fix: crashed on grouptable == nil if the pilot was already picked up/removed in the meantime (e.g. two helis in the same tick).
+  if not found or not grouptable then
+    return self
+  end
   self.inTransitGroups[_heliName][_woundedGroupName] =
     {
       originalUnit = grouptable.originalUnit,
@@ -1827,7 +1960,8 @@ function CSAR:_CheckCloseWoundedGroup(_distance, _heliUnit, _heliName, _woundedG
   local _lookupKeyHeli = _heliUnit:GetName() .. "_" .. _woundedGroupName --lookup key for message state tracking
 
   local _found, _pilotable = self:_CheckNameInDownedPilots(_woundedGroupName) -- #boolean, #CSAR.DownedPilot
-  local _pilotName = _pilotable.desc
+  -- Fix: crashed if the entry was removed meanwhile (_pilotable nil); fall back to the group name.
+  local _pilotName = (_pilotable and _pilotable.desc) or _woundedGroupName
 
 
   local _reset = true
@@ -1854,7 +1988,8 @@ function CSAR:_CheckCloseWoundedGroup(_distance, _heliUnit, _heliName, _woundedG
           self:T(self.lid .. "[Pickup Debug] Check pilot running or arrived ".._lookupKeyHeli)
           if _time == nil then
             self:T(self.lid .. "[Pickup Debug] Pilot running not arrived yet ".._lookupKeyHeli)
-            self.landedStatus[_lookupKeyHeli] = math.floor( (_distance - self.loadDistance) / 3.6 )
+            -- Fix: negative ETA ("ETA -3 more seconds") if the heli landed inside loadDistance; clamp to 0.
+            self.landedStatus[_lookupKeyHeli] = math.max(0, math.floor( (_distance - self.loadDistance) / 3.6 ))
             _time = self.landedStatus[_lookupKeyHeli]
             _woundedGroup:OptionAlarmStateGreen()
             self:_OrderGroupToMoveToPoint(_woundedGroup, _heliUnit:GetCoordinate())
@@ -1951,7 +2086,8 @@ function CSAR:_CheckCloseWoundedGroup(_distance, _heliUnit, _heliName, _woundedG
           else
             self:T(self.lid .. "[Pickup Debug] Helo hovering too high ".._lookupKeyHeli)
             local text = self.gettext:GetEntry("TOOHIGHWINCH",self.locale)        
-            self:_DisplayMessageToSAR(_heliUnit,string.format(text,_pilotName), self.messageTime, true,true)
+            -- Fix: the DE/FR texts contain a second "%d" (seconds) which raised "bad argument #3 to 'format'" with only one argument; pass the 10 seconds (ignored by EN).
+            self:_DisplayMessageToSAR(_heliUnit,string.format(text,_pilotName,10), self.messageTime, true,true)
             self:T(self.lid .. "[Pickup Debug] Hovering too high, try again next loop ".._lookupKeyHeli)
             return false
           end
@@ -2027,7 +2163,12 @@ function CSAR:_ScheduledSARFlight(heliname,groupname, isairport, noreschedule, I
 
   --queue up
   if not noreschedule then
-    self:__Returning(5,heliname,_woundedGroupName, isairport)
+    -- Fix: the Returning event fired on every 5 s check loop and flooded OnAfterReturning handlers; throttle it to once per 10 s per heli.
+    local _now = timer.getTime()
+    if (self.returningTimestamps[heliname] or 0) + 10 <= _now then
+      self.returningTimestamps[heliname] = _now
+      self:__Returning(5,heliname,_woundedGroupName, isairport)
+    end
     self:ScheduleOnce(5,self._ScheduledSARFlight,self,heliname,groupname, isairport, noreschedule, IsHeloBase)
   end
   return self
@@ -2049,8 +2190,9 @@ function CSAR:_RescuePilots(_heliUnit)
   local PilotsSaved = self:_PilotsOnboard(_heliName)
 
   self.inTransitGroups[_heliName] = nil
-  
-  local text = self.gettext:GetEntry("OPENTHEDOOROUT",self.locale)
+
+  -- Fix: used the "OPENTHEDOOROUT" text ("Open the door to let me out!") on a successful rescue; the intended text is "TAKECLINIC" (%s callsign, %d pilots).
+  local text = self.gettext:GetEntry("TAKECLINIC",self.locale)
   local _txt = string.format(text, self:_GetCustomCallSign(_heliName), PilotsSaved)
 
   self:_DisplayMessageToSAR(_heliUnit, _txt, self.messageTime)
@@ -2166,9 +2308,10 @@ function CSAR:_DisplayActiveSAR(_unitName)
   local _heliSide = self.coalition
   local _csarList = {}
 
-  local _DownedPilotTable = self.downedPilots
+  -- Fix: downedPilots is a FIFO now, iterate its ordered data table.
+  local _DownedPilotTable = self.downedPilots:GetDataTable()
   self:T({Table=_DownedPilotTable})
-  for _, _value in pairs(_DownedPilotTable) do
+  for _, _value in ipairs(_DownedPilotTable) do
     local _groupName = _value.name
     self:T(string.format("Display Active Pilot: %s", tostring(_groupName)))
     self:T({Table=_value})
@@ -2230,19 +2373,21 @@ function CSAR:_GetClosestDownedPilot(_heli)
     return nil
   end
 
-  local DownedPilotsTable = self.downedPilots
+  -- Fix: downedPilots is a FIFO now, iterate its ordered data table (oldest first, replaces UTILS.spairs on the counter index).
+  local DownedPilotsTable = self.downedPilots:GetDataTable()
 
-  for _, _groupInfo in UTILS.spairs(DownedPilotsTable) do
-    --for _, _groupInfo in pairs(DownedPilotsTable) do
+  for _, _groupInfo in ipairs(DownedPilotsTable) do
     local _woundedName = _groupInfo.name
     local _tempWounded = _groupInfo.group
 
     -- check group exists and not moving to someone else
-    if _tempWounded then
+    -- Fix: rescued/dead entries (alive == false, group destroyed) stay in the table until the next status cleanup; their distance of -1
+    -- won the "shortest" comparison, so flare/smoke/strobe reported "no pilots in range" although a live pilot was close. Skip them.
+    if _tempWounded and _groupInfo.alive and _tempWounded:IsAlive() then
       local _tempCoord = _tempWounded:GetCoordinate()
       _distance = self:_GetDistance(_heliCoord, _tempCoord)
 
-      if _distance ~= nil and (_shortestDistance == -1 or _distance < _shortestDistance) then
+      if _distance ~= nil and _distance >= 0 and (_shortestDistance == -1 or _distance < _shortestDistance) then
         _shortestDistance = _distance
         _closestGroup = _tempWounded
         _closestGroupInfo = _groupInfo
@@ -2280,7 +2425,13 @@ function CSAR:_SignalFlare(_unitName)
     self:_DisplayMessageToSAR(_heli, _msg, self.messageTime, false, true, true)
 
     local _coord = _closest.pilot:GetCoordinate()
-    _coord:FlareRed(_clockDir)
+    -- Fix: the clock hour (1..12) was passed as flare azimuth (radians), i.e. a random direction. Fire the flare towards the helicopter.
+    local _azimuth = 0
+    local _helicoord = _heli:GetCoordinate()
+    if _coord and _helicoord then
+      _azimuth = math.rad(_coord:HeadingTo(_helicoord) or 0)
+    end
+    _coord:FlareRed(_azimuth)
   else
     local _distance = smokedist
     local dtext = ""
@@ -2464,7 +2615,8 @@ function CSAR:_GetClosestMASH(_heli)
 
   if self.allowFARPRescue then
     local afb,distance = _helicoord:GetClosestAirbase(nil,self.coalition)
-    _shortestDistance = distance
+    -- Fix: with no friendly airbase the distance is nil and the comparisons below raised "attempt to compare nil with number"; keep -1 (= none).
+    _shortestDistance = distance or -1
     MashName = (afb ~= nil) and afb:GetName() or "Unknown"
     Coordinate = (afb ~= nil) and afb:GetCoordinate()
     if afb then
@@ -2485,8 +2637,10 @@ function CSAR:_GetClosestMASH(_heli)
       elseif _mashUnit and _mashUnit:IsInstanceOf("ZONE_BASE") then
         _mashcoord = _mashUnit:GetCoordinate()
       end
-      _distance = self:_GetDistance(_helicoord, _mashcoord)
-      if _distance ~= nil and (_shortestDistance == -1 or _distance < _shortestDistance) then
+      -- Fix: a destroyed MASH unit has no coordinate, _GetDistance returns -1, and -1 "won" as shortest distance. If that happened last,
+      -- the function returned -1, _ScheduledSARFlight gave up without rescheduling and the boarded pilots could never be delivered. Skip such entries.
+      _distance = _mashcoord and self:_GetDistance(_helicoord, _mashcoord) or -1
+      if _distance >= 0 and (_shortestDistance == -1 or _distance < _shortestDistance) then
         _shortestDistance = _distance
         MashName = _mashUnit:GetName() or "Unknown"
         Coordinate = _mashcoord
@@ -2559,7 +2713,6 @@ function CSAR:_AddMedevacMenuItem()
       if _group then
         local groupname = _group:GetName()
         if self.addedTo[groupname] == nil then
-          self.addedTo[groupname] = true
           local menuname = self.gettext:GetEntry("MENUTOP",self.locale)
           menuname = self.topmenuname or menuname
           local Menu1T = self.gettext:GetEntry("MENUACTIVE",self.locale)
@@ -2569,6 +2722,8 @@ function CSAR:_AddMedevacMenuItem()
           local Menu5T = self.gettext:GetEntry("MENUSTROBE",self.locale)
           local Menu6T = self.gettext:GetEntry("MENUMASH",self.locale)
           local _rootPath = MENU_GROUP:New(_group,menuname)
+          -- Fix: store the root menu instead of "true" so it can be removed when a player re-enters the group (see PlayerEnter event).
+          self.addedTo[groupname] = _rootPath
           local _rootMenu1 = MENU_GROUP_COMMAND:New(_group,Menu1T,_rootPath, self._DisplayActiveSAR,self,_unitName)
           local _rootMenu2 = MENU_GROUP_COMMAND:New(_group,Menu2T,_rootPath, self._CheckOnboard,self,_unitName)
           local _rootMenu3 = MENU_GROUP_COMMAND:New(_group,Menu3T,_rootPath, self._SignalFlare,self,_unitName)
@@ -2598,7 +2753,10 @@ function CSAR:_GetDistance(_point1, _point2)
   if _point1 and _point2 then
     local distance1 = _point1:Get2DDistance(_point2)
     local distance2 = _point1:DistanceFromPointVec2(_point2)
-    MESSAGE:New(string.format("_GetDistance: d1 = %dm | d2 = %dm",distance1,distance2)):ToAllIf(self.verbose>1):ToLogIf(self.verbose>1)
+    -- Fix: the debug string was formatted on every call (also crashing with %d on a nil distance); only build it when verbose > 1.
+    if self.verbose > 1 then
+      MESSAGE:New(string.format("_GetDistance: d1 = %sm | d2 = %sm",tostring(distance1),tostring(distance2))):ToAll():ToLog()
+    end
     if distance1 and type(distance1) == "number" then
       return distance1
     elseif distance2 and type(distance2) == "number" then
@@ -2633,10 +2791,21 @@ function CSAR:_GenerateADFFrequency()
   self:T(self.lid .. " _GenerateADFFrequency")
   -- get a free freq for a beacon
   if #self.FreeVHFFrequencies <= 3 then
+    -- Fix: the (up to 3) remaining free frequencies were dropped by the swap; keep them in the recycled pool.
+    for _,_f in ipairs(self.FreeVHFFrequencies) do
+      table.insert(self.UsedVHFFrequencies, _f)
+    end
     self.FreeVHFFrequencies = self.UsedVHFFrequencies
     self.UsedVHFFrequencies = {}
   end
+  -- Fix: guard against an empty pool (math.random(0) raises "interval is empty").
+  if #self.FreeVHFFrequencies == 0 then
+    return nil
+  end
   local _vhf = table.remove(self.FreeVHFFrequencies, math.random(#self.FreeVHFFrequencies))
+  -- Fix: taken frequencies were never added to UsedVHFFrequencies, so the recycle step above swapped in an empty table and the pool ran dry
+  -- after enough ejections (crash on long-running servers). Track them like CTLD does.
+  table.insert(self.UsedVHFFrequencies, _vhf)
   return _vhf
 end
 
@@ -2663,7 +2832,8 @@ function CSAR:_GetClockDirection(_heli, _group)
     hours = (clock/30)*-1
     clock = 12+hours
     clock = UTILS.Round(clock,0)
-    if clock > 12 then clock = clock-12 end
+    -- Fix: only values > 12 were wrapped; heading-angle differences > 360 deg yielded 0 or negative "o'clock" values. Normalise to 1..12.
+    clock = ((clock - 1) % 12) + 1
   end
   return clock
 end
@@ -2713,8 +2883,9 @@ function CSAR:_RefreshRadioBeacons()
   self:T(self.lid .. " _RefreshRadioBeacons")
   if self.CreateRadioBeacons == false then return end
   if self:_CountActiveDownedPilots() > 0 then
-    local PilotTable = self.downedPilots
-    for _,_pilot in pairs (PilotTable) do
+    -- Fix: downedPilots is a FIFO now, iterate its ordered data table.
+    local PilotTable = self.downedPilots:GetDataTable()
+    for _,_pilot in ipairs (PilotTable) do
       self:T({_pilot.name})
       local pilot = _pilot -- #CSAR.DownedPilot
       local group = pilot.group
@@ -2738,8 +2909,9 @@ end
 -- @return #number Number of pilots in the field.
 function CSAR:_CountActiveDownedPilots()
   self:T(self.lid .. " _CountActiveDownedPilots")
+  -- Fix: downedPilots is a FIFO now, iterate its ordered data table. Rescued/dead pilots are removed, the alive check stays as safety net.
   local PilotsInFieldN = 0
-  for _, _unitName in pairs(self.downedPilots) do
+  for _, _unitName in ipairs(self.downedPilots:GetDataTable()) do
     self:T({_unitName.desc})
     if _unitName.alive == true then
       PilotsInFieldN = PilotsInFieldN + 1
@@ -2758,16 +2930,22 @@ function CSAR:_ReachedPilotLimit()
   local count = self:_CountActiveDownedPilots()
   if islimited and (count >= limit) then
     if self.useFIFOLimitReplacement then
-      local oldIndex  = -1
       local oldDownedPilot = nil
-      for _index, _downedpilot in pairs(self.downedPilots) do
-        oldIndex = _index
-        oldDownedPilot = _downedpilot
-        break
+      -- Fix: pairs() order is undefined and the first entry could be a pilot already marked dead, so FIFO replaced a random (or no) pilot
+      -- and the limit stayed reached. downedPilots is a FIFO now: the first alive entry is the oldest pilot.
+      for _, _downedpilot in ipairs(self.downedPilots:GetDataTable()) do
+        if _downedpilot.alive == true then
+          oldDownedPilot = _downedpilot
+          break
+        end
       end
       if oldDownedPilot then
-        oldDownedPilot.group:Destroy(false)
-        oldDownedPilot.alive = false
+        -- Fix: guard against a missing group object.
+        if oldDownedPilot.group then
+          oldDownedPilot.group:Destroy(false)
+        end
+        -- Fix: was only flagged alive=false. Now removed from the FIFO (also stops the beacon).
+        self:_RemoveNameFromDownedPilots(oldDownedPilot.name)
         self:_CheckDownedPilotTable()
         return false
       end
@@ -2880,20 +3058,19 @@ end
 --- (Internal) Function called before Status() event.
 -- @param #CSAR self
 function CSAR:_CheckDownedPilotTable()
-  local pilots = self.downedPilots
-  local npilots = {}
-
-  for _ind,_entry in pairs(pilots) do
+  -- Fix: rebuilt a new plain table every time. Now removes entries with a dead group (or no group) from the FIFO in place, beacon is stopped.
+  -- Iterates a copy of the data table, so pulling entries does not interfere with the loop.
+  for _,_entry in ipairs(self.downedPilots:GetDataTable()) do
     local _group = _entry.group
-    if _group:IsAlive() then
-      npilots[_ind] = _entry
-    else
-      if _entry.alive then
+    -- Fix: guard against entries without a group object (nil index error).
+    if not (_group and _group:IsAlive()) then
+      local wasalive = _entry.alive
+      self:_RemoveNameFromDownedPilots(_entry.name)
+      if wasalive then
         self:__KIA(1,_entry.desc)
       end
     end
   end
-  self.downedPilots = npilots
   return self
 end
 
@@ -2904,6 +3081,8 @@ end
 -- @param #string To To state.
 function CSAR:onbeforeStatus(From, Event, To)
   self:T({From, Event, To})
+  -- Fix: Status is a "*" transition and the queued __Status(-20) kept the loop (menus, beacon timer, checks) running after Stop(). Cancel it.
+  if self:Is("Stopped") then return false end
   -- housekeeping
   self:_AddMedevacMenuItem()
 
@@ -2914,8 +3093,9 @@ function CSAR:onbeforeStatus(From, Event, To)
 
   self:_CheckDownedPilotTable()
   for _,_sar in pairs (self.csarUnits) do
-    local PilotTable = self.downedPilots
-    for _,_entry in pairs (PilotTable) do
+    -- Fix: downedPilots is a FIFO now, iterate its ordered data table.
+    local PilotTable = self.downedPilots:GetDataTable()
+    for _,_entry in ipairs (PilotTable) do
       if _entry.alive then
         local entry = _entry -- #CSAR.DownedPilot
         local name = entry.name
@@ -2982,6 +3162,10 @@ function CSAR:onafterStop(From, Event, To)
   self:UnHandleEvent(EVENTS.PlayerEnterUnit)
   self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
   self:UnHandleEvent(EVENTS.PilotDead)
+  -- Fix: the beacon refresh timer kept running after Stop(); stop it.
+  if self.BeaconTimer and self.BeaconTimer:IsRunning() then
+    self.BeaconTimer:Stop()
+  end
   self:T(self.lid .. "Stopped.")
   return self
 end
@@ -3022,7 +3206,8 @@ function CSAR:onbeforeBoarded(From, Event, To, Heliname, Woundedgroupname)
         if Event == subtype and not task:IsDone() then
           local targetzone = task.Target:GetObject() -- Core.Zone#ZONE should be a zone in this case ....
           if (targetzone and targetzone.ClassName and string.match(targetzone.ClassName,"ZONE") and targetzone:IsVec2InZone(dropvec2))
-            or (string.find(task.CSARPilotName,Woundedgroupname)) then
+            -- Fix: CSARPilotName can be nil (error), and names like "Pilot 123.45kHz-12#001" contain pattern characters ("." and "-"); use a guarded plain find.
+            or (task.CSARPilotName and Woundedgroupname and string.find(task.CSARPilotName,Woundedgroupname,1,true)) then
             if task.Clients:HasUniqueID(playername) then
               -- success
               task:__Success(-1)
@@ -3156,8 +3341,10 @@ function CSAR:onafterSave(From, Event, To, path, filename)
   end
 
   -- Set path or default.
+  -- Fix: an explicitly passed path was always overwritten by self.filepath/lfs.writedir(). Precedence is now: argument, self.filepath, lfs.writedir().
+  path = path or self.filepath
   if lfs then
-    path=self.filepath or lfs.writedir()
+    path = path or lfs.writedir()
   end
 
   -- Set file name.
@@ -3168,26 +3355,30 @@ function CSAR:onafterSave(From, Event, To, path, filename)
     filename=path.."\\"..filename
   end
 
-  local pilots = self.downedPilots
+  -- Fix: downedPilots is a FIFO now, iterate its ordered data table (pilots are saved in order of ejection).
+  local pilots = self.downedPilots:GetDataTable()
 
   --local data = "LoadedData = {\n"
   local data = "playerName,x,y,z,coalition,country,description,typeName,unitName,freq\n"
   local n = 0
-  for _,_grp in pairs(pilots) do
+  for _,_grp in ipairs(pilots) do
     local DownedPilot = _grp -- Wrapper.Group#GROUP
-    if DownedPilot and DownedPilot.alive then
+    -- Fix: an entry flagged alive whose group is already gone (killed between status checks) crashed the save on group:GetVec3() == nil. Skip it.
+    if DownedPilot and DownedPilot.alive and DownedPilot.group and DownedPilot.group:IsAlive() and DownedPilot.group:GetVec3() then
       -- get downed pilot data for saving
       local playerName = DownedPilot.player
-      if playerName == nil or playerName == "" then playerName = "AI MIA" end 
+      if playerName == nil or playerName == "" then playerName = "AI MIA" end
       local group = DownedPilot.group
       local coalition = group:GetCoalition()
       local country = group:GetCountry()
-      local description = DownedPilot.desc
+      -- Fix: commas in the free-text description shifted all following CSV columns on Load; replace them.
+      local description = string.gsub(tostring(DownedPilot.desc), ",", " ")
       local typeName = DownedPilot.typename
-      local freq = DownedPilot.frequency
+      local freq = DownedPilot.frequency or 0
       local location = group:GetVec3()
       local unitName = DownedPilot.originalUnit
-      local txt = string.format("%s,%d,%d,%d,%s,%s,%s,%s,%s,%d\n",playerName,location.x,location.y,location.z,coalition,country,description,typeName,unitName,freq)
+      -- Fix: nil typeName/unitName/freq raised a string.format error in Lua 5.1 and aborted the whole save; use tostring() and a default frequency.
+      local txt = string.format("%s,%d,%d,%d,%s,%s,%s,%s,%s,%d\n",tostring(playerName),location.x,location.y,location.z,tostring(coalition),tostring(country),description,tostring(typeName),tostring(unitName),freq)
 
       self:T(self.lid.."Saving to CSAR File: " .. txt)
 
@@ -3198,7 +3389,8 @@ function CSAR:onafterSave(From, Event, To, path, filename)
   _savefile(filename, data)
 
   -- AutoSave
-  if self.enableLoadSave then
+  -- Fix: autosave kept rescheduling itself after Stop().
+  if self.enableLoadSave and not self:Is("Stopped") then
     local interval = self.saveinterval
     local filename = self.filename
     local filepath = self.filepath
@@ -3335,8 +3527,24 @@ function CSAR:onafterLoad(From, Event, To, path, filename)
     local typeName = dataset[8]
     local unitName = dataset[9]
     local freq = tonumber(dataset[10])
-    
-    self:_AddCsar(coalition, country, point, typeName, unitName, playerName, freq, false, description, nil)    
+    -- Fix: Save now writes "nil" for missing names; map them back so _AddCsar uses its defaults. (freq 0 is kept: it marks CASEVAC entries without beacon.)
+    if typeName == "nil" then typeName = nil end
+    if unitName == "nil" then unitName = nil end
+    -- Fix: loaded frequencies stayed in the free pool and could be handed out a second time; move them to the used list.
+    if freq and freq ~= 0 then
+      for _i,_f in ipairs(self.FreeVHFFrequencies) do
+        if math.abs(_f - freq) < 1 then
+          table.remove(self.FreeVHFFrequencies, _i)
+          table.insert(self.UsedVHFFrequencies, _f)
+          break
+        end
+      end
+    end
+    -- Fix: forcedesc was nil, so the saved description was discarded and rebuilt. Keep it if one was saved.
+    local forcedesc = (description ~= nil and description ~= "" and description ~= "nil")
+    if not forcedesc then description = nil end
+
+    self:_AddCsar(coalition, country, point, typeName, unitName, playerName, freq, false, description, forcedesc)
   end
 
   return self

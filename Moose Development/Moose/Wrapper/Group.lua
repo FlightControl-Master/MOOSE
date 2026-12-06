@@ -288,8 +288,11 @@ end
 --- Find the GROUP wrapper class instance using the DCS Group.
 -- @param #GROUP self
 -- @param DCS#Group DCSGroup The DCS Group.
--- @return #GROUP The GROUP.
+-- @return #GROUP The GROUP or #nil if not found.
 function GROUP:Find( DCSGroup )
+
+  -- Fix: DCSGroup:getName() crashed when called with nil. Now nil is returned.
+  if not DCSGroup then return nil end
 
   local GroupName = DCSGroup:getName() -- Wrapper.Group#GROUP
   local GroupFound = _DATABASE:FindGroup( GroupName )
@@ -592,9 +595,11 @@ function GROUP:GetCountry()
 
   local DCSGroup = self:GetDCSObject()
   if DCSGroup then
-    local GroupCountry = DCSGroup:getUnit(1):getCountry()
-    --self:T3( GroupCountry )
-    return GroupCountry
+    -- Fix: getUnit(1) can be nil (e.g. first unit dead), which crashed on :getCountry(). Now checked.
+    local DCSUnit = DCSGroup:getUnit(1)
+    if DCSUnit then
+      return DCSUnit:getCountry()
+    end
   end
 
   return nil
@@ -747,9 +752,10 @@ function GROUP:GetPlayerUnits()
   if DCSGroup then
     local DCSUnits = DCSGroup:getUnits()
     local Units = {}
-    for Index, UnitData in pairs( DCSUnits ) do
+    -- Fix: UNIT:Find() can return nil if the unit is not (yet) in the database. Now checked before use.
+    for Index, UnitData in pairs( DCSUnits or {} ) do
       local PlayerUnit = UNIT:Find( UnitData )
-      if PlayerUnit:GetPlayerName() then
+      if PlayerUnit and PlayerUnit:GetPlayerName() then
         Units[#Units+1] = PlayerUnit
       end
     end
@@ -781,7 +787,6 @@ end
 function GROUP:GetUnit( UnitNumber, DCSGroup, DCSUnits )
   DCSGroup = DCSGroup or self:GetDCSObject()
   if DCSGroup then
-    local UnitFound = nil
     -- 2.7.1 dead event bug, return the first alive unit instead
     -- Maybe fixed with 2.8?
     local units = DCSUnits or DCSGroup:getUnits() or {}
@@ -928,14 +933,19 @@ function GROUP:GetVelocityVec3()
 
     local VelocityVec3 = { x = 0, y = 0, z = 0 }
 
-    for _, DCSUnit in pairs( GroupUnits ) do
+    for _, DCSUnit in pairs( GroupUnits or {} ) do
         if DCSUnit:isExist() and DCSUnit:isActive() then
           local UnitVelocityVec3 = DCSUnit:getVelocity()
           VelocityVec3.x = VelocityVec3.x + UnitVelocityVec3.x
           VelocityVec3.y = VelocityVec3.y + UnitVelocityVec3.y
           VelocityVec3.z = VelocityVec3.z + UnitVelocityVec3.z
-            GroupCount = GroupCount + 1
+          GroupCount = GroupCount + 1
         end
+    end
+
+    -- Fix: Without any active unit (e.g. late activated group) the division below gave NaN. Now a zero vector is returned.
+    if GroupCount == 0 then
+      return VelocityVec3
     end
 
     VelocityVec3.x = VelocityVec3.x / GroupCount
@@ -969,23 +979,30 @@ function GROUP:GetHeight( FromGround )
   local DCSGroup = self:GetDCSObject()
 
   if DCSGroup then
-    local GroupUnits = DCSGroup:getUnits()
-    local GroupCount = #GroupUnits
+    -- Fix: Previously divided by #GroupUnits (NaN for 0 units) and crashed if getPosition() returned nil.
+    -- Now only units with a valid position are summed up and counted, and nil is returned if there is none.
+    local GroupUnits = DCSGroup:getUnits() or {}
+    local GroupCount = 0
 
     local GroupHeight = 0
 
     for _, DCSUnit in pairs( GroupUnits ) do
       local GroupPosition = DCSUnit:getPosition()
 
-      if FromGround == true then
-        local LandHeight =  land.getHeight( { x = GroupPosition.p.x, y = GroupPosition.p.z } )
-        GroupHeight = GroupHeight + ( GroupPosition.p.y - LandHeight )
-      else
-        GroupHeight = GroupHeight + GroupPosition.p.y
+      if GroupPosition and GroupPosition.p then
+        if FromGround == true then
+          local LandHeight =  land.getHeight( { x = GroupPosition.p.x, y = GroupPosition.p.z } )
+          GroupHeight = GroupHeight + ( GroupPosition.p.y - LandHeight )
+        else
+          GroupHeight = GroupHeight + GroupPosition.p.y
+        end
+        GroupCount = GroupCount + 1
       end
     end
 
-    return GroupHeight / GroupCount
+    if GroupCount > 0 then
+      return GroupHeight / GroupCount
+    end
   end
 
   return nil
@@ -1032,28 +1049,38 @@ end
 
 --- Activates a late activated GROUP.
 -- @param #GROUP self
--- @param #number delay Delay in seconds, before the group is activated.
+-- @param #number delay (Optional) Delay in seconds, before the group is activated.
 -- @return #GROUP self
 function GROUP:Activate(delay)
   --self:F2( { self.GroupName } )
   if delay and delay>0 then
     self:ScheduleOnce(delay, GROUP.Activate, self)
   else
-    trigger.action.activateGroup( self:GetDCSObject() )
+    -- Fix: activateGroup(nil) raised a DCS script error if the group does not exist. Now checked and logged.
+    local DCSGroup = self:GetDCSObject()
+    if DCSGroup then
+      trigger.action.activateGroup( DCSGroup )
+    else
+      self:E(string.format("ERROR: Cannot activate group %s - DCS group does not exist!", tostring(self.GroupName)))
+    end
   end
   return self
 end
 
 --- Deactivates an activated GROUP.
 -- @param #GROUP self
--- @param #number delay Delay in seconds, before the group is activated.
+-- @param #number delay (Optional) Delay in seconds, before the group is deactivated.
 -- @return #GROUP self
 function GROUP:Deactivate(delay)
   --self:F2( { self.GroupName } )
   if delay and delay>0 then
     self:ScheduleOnce(delay, GROUP.Deactivate, self)
   else
-    trigger.action.deactivateGroup( self:GetDCSObject() )
+    -- Fix: deactivateGroup(nil) raised a DCS script error if the group does not exist. Now checked.
+    local DCSGroup = self:GetDCSObject()
+    if DCSGroup then
+      trigger.action.deactivateGroup( DCSGroup )
+    end
   end
   return self
 end
@@ -1305,8 +1332,9 @@ function GROUP:GetCoordinate()
     local DCSUnits = DCSGroup:getUnits() or {}
     for _,_unit in pairs(DCSUnits) do
       if Object.isExist(_unit) then
+        -- Fix: Called the non-existing method _unit:GetPoint() (DCS uses getPoint) and crashed if position was nil.
         local position = _unit:getPosition()
-        local point = position.p ~= nil and position.p or _unit:GetPoint()
+        local point = (position and position.p) or _unit:getPoint()
         if point then
           --self:I(point)
           local coord = COORDINATE:NewFromVec3(point)
@@ -1322,7 +1350,8 @@ function GROUP:GetCoordinate()
   end
     
   BASE:E( { "Cannot GetCoordinate", Group = self, Alive = self:IsAlive() } )
-  
+
+  return nil
 end
 
 
@@ -1348,29 +1377,42 @@ function GROUP:GetRandomVec3(Radius)
   return nil
 end
 
---- Returns the mean heading of every UNIT in the GROUP in degrees
+--- Returns the mean heading of every alive UNIT in the GROUP in degrees.
+-- The mean is calculated as circular mean, i.e. the mean of 350° and 10° is 0° (and not 180°).
 -- @param #GROUP self
 -- @param DCS#Group DCSGroup (Optional) Native group resolved for this wrapper during the current synchronous operation.
 -- @param #table Units (Optional) Current Wrapper.Unit#UNIT objects from this group, not native DCS units.
--- @return #number Mean heading of the GROUP in degrees or #nil The first UNIT is not existing or alive.
+-- @return #number Mean heading of the GROUP in degrees [0,360) rounded down to an integer, or #nil if no unit is alive.
 function GROUP:GetHeading( DCSGroup, Units )
   --self:F2(self.GroupName)
 
-  --self:F2(self.GroupName)
-
+  -- Fix: Previously the arithmetic mean was used, so 350° and 10° gave 180° instead of 0°.
+  -- Also 0 alive units gave NaN and a unit returning a nil heading crashed.
+  -- Now: circular mean, i.e. sum up the unit vectors (sin/cos) of all headings and take atan2 of the sums.
   local GroupSize = self:GetSize(DCSGroup)
-  local HeadingAccumulator = 0
+  local SumSin = 0
+  local SumCos = 0
   local n=0
   local Units = Units or self:GetUnits(DCSGroup)
 
-  if GroupSize then
+  if GroupSize and Units then
     for _,unit in pairs(Units) do
       if unit and unit:IsAlive() then
-        HeadingAccumulator = HeadingAccumulator + unit:GetHeading()
-        n=n+1
+        local heading = unit:GetHeading()
+        if heading then
+          SumSin = SumSin + math.sin(math.rad(heading))
+          SumCos = SumCos + math.cos(math.rad(heading))
+          n=n+1
+        end
       end
     end
-    return math.floor(HeadingAccumulator / n)
+    if n > 0 then
+      local mean = math.deg(math.atan2(SumSin, SumCos))
+      if mean < 0 then
+        mean = mean + 360
+      end
+      return math.floor(mean) % 360
+    end
   end
 
   BASE:E( { "Cannot GetHeading", Group = self, Alive = self:IsAlive() } )
@@ -1382,8 +1424,8 @@ end
 --- Return the fuel state and unit reference for the unit with the least
 -- amount of fuel in the group.
 -- @param #GROUP self
--- @return #number The fuel state of the unit with the least amount of fuel.
--- @return Wrapper.Unit#UNIT reference to #Unit object for further processing.
+-- @return #number The relative fuel state of the unit with the least amount of fuel. 0 if the group does not exist or no unit is alive.
+-- @return Wrapper.Unit#UNIT reference to #Unit object for further processing or #nil.
 function GROUP:GetFuelMin()
   --self:F3(self.ControllableName)
 
@@ -1392,21 +1434,22 @@ function GROUP:GetFuelMin()
     return 0
   end
 
-  local min  = 65535  -- some sufficiently large number to init with
+  -- Fix: Started with min=65535, which was returned if no unit was alive (e.g. AIRBOSS showed fuel*100 = 6553500%).
+  -- A nil fuel value also crashed the comparison. Now min starts as nil, nil fuel values are skipped and 0 is returned if nothing was found.
+  local min  = nil
   local unit = nil
-  local tmp  = nil
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     if UnitData and UnitData:IsAlive() then
-      tmp = UnitData:GetFuel()
-      if tmp < min then
+      local tmp = UnitData:GetFuel()
+      if tmp and (min == nil or tmp < min) then
         min = tmp
         unit = UnitData
       end
     end
   end
 
-  return min, unit
+  return min or 0, unit
 end
 
 --- Returns relative amount of fuel (from 0.0 to 1.0) the group has in its
@@ -1421,15 +1464,20 @@ function GROUP:GetFuelAvg()
   local DCSControllable = self:GetDCSObject()
 
   if DCSControllable then
-    local GroupSize = self:GetSize()
+    -- Fix: Divided by GetSize(), which could be 0 (NaN). Now the units summed up are counted and 0 is returned if there are none.
     local TotalFuel = 0
-    for UnitID, UnitData in pairs( self:GetUnits() ) do
+    local n = 0
+    for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
       local Unit = UnitData -- Wrapper.Unit#UNIT
       local UnitFuel = Unit:GetFuel() or 0
       --self:F( { Fuel = UnitFuel } )
       TotalFuel = TotalFuel + UnitFuel
+      n = n + 1
     end
-    local GroupFuel = TotalFuel / GroupSize
+    if n == 0 then
+      return 0
+    end
+    local GroupFuel = TotalFuel / n
     return GroupFuel
   end
 
@@ -1533,10 +1581,12 @@ function GROUP:IsCompletelyInZone( Zone )
 
   if not self:IsAlive() then return false end
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  -- Fix: Unit:GetVec3() can be nil (unit just died), which crashed Zone:IsVec3InZone(). Units without position are now skipped.
+  -- The same applies to IsPartlyInZone, IsNotInZone, IsAnyInZone and CountInZone below.
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     local Unit = UnitData -- Wrapper.Unit#UNIT
-    if Zone:IsVec3InZone( Unit:GetVec3() ) then
-    else
+    local vec3 = Unit:GetVec3()
+    if vec3 and not Zone:IsVec3InZone( vec3 ) then
       return false
     end
   end
@@ -1556,12 +1606,15 @@ function GROUP:IsPartlyInZone( Zone )
 
   if not self:IsAlive() then return false end
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     local Unit = UnitData -- Wrapper.Unit#UNIT
-    if Zone:IsVec3InZone( Unit:GetVec3() ) then
-      IsOneUnitInZone = true
-    else
-      IsOneUnitOutsideZone = true
+    local vec3 = Unit:GetVec3()
+    if vec3 then
+      if Zone:IsVec3InZone( vec3 ) then
+        IsOneUnitInZone = true
+      else
+        IsOneUnitOutsideZone = true
+      end
     end
   end
 
@@ -1589,9 +1642,10 @@ function GROUP:IsNotInZone( Zone )
 
   if not self:IsAlive() then return true end
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     local Unit = UnitData -- Wrapper.Unit#UNIT
-    if Zone:IsVec3InZone( Unit:GetVec3() ) then
+    local vec3 = Unit:GetVec3()
+    if vec3 and Zone:IsVec3InZone( vec3 ) then
       return false
     end
   end
@@ -1607,9 +1661,10 @@ function GROUP:IsAnyInZone( Zone )
 
   if not self:IsAlive() then return false end
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     local Unit = UnitData -- Wrapper.Unit#UNIT
-    if Zone:IsVec3InZone( Unit:GetVec3() ) then
+    local vec3 = Unit:GetVec3()
+    if vec3 and Zone:IsVec3InZone( vec3 ) then
       return true
     end
   end
@@ -1626,9 +1681,10 @@ function GROUP:CountInZone( Zone )
 
   if not self:IsAlive() then return Count end
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     local Unit = UnitData -- Wrapper.Unit#UNIT
-    if Zone:IsVec3InZone( Unit:GetVec3() ) then
+    local vec3 = Unit:GetVec3()
+    if vec3 and Zone:IsVec3InZone( vec3 ) then
       Count = Count + 1
     end
   end
@@ -1794,7 +1850,7 @@ end
 --- Returns the current maximum velocity of the group.
 -- Each unit within the group gets evaluated, and the maximum velocity (= the unit which is going the fastest) is returned.
 -- @param #GROUP self
--- @return #number Maximum velocity found.
+-- @return #number Maximum velocity found in m/s.
 function GROUP:GetMaxVelocity()
   --self:F2()
 
@@ -1803,11 +1859,12 @@ function GROUP:GetMaxVelocity()
   if DCSGroup then
     local GroupVelocityMax = 0
 
-    for Index, UnitData in pairs( DCSGroup:getUnits() ) do
+    for Index, UnitData in pairs( DCSGroup:getUnits() or {} ) do
 
         if UnitData:isExist() and UnitData:isActive() then
           local UnitVelocityVec3 = UnitData:getVelocity()
-          local UnitVelocity = math.abs( UnitVelocityVec3.x ) + math.abs( UnitVelocityVec3.y ) + math.abs( UnitVelocityVec3.z )
+          -- Fix: Used |x|+|y|+|z| (up to ~70% too high for diagonal movement). Now the euclidean norm is used.
+          local UnitVelocity = UTILS.VecNorm( UnitVelocityVec3 )
 
           if UnitVelocity > GroupVelocityMax then
             GroupVelocityMax = UnitVelocity
@@ -1824,22 +1881,24 @@ end
 --- Returns the current minimum height of the group.
 -- Each unit within the group gets evaluated, and the minimum height (= the unit which is the lowest elevated) is returned.
 -- @param #GROUP self
--- @return #number Minimum height found.
+-- @return #number Minimum height (ASL) found in meters or #nil if the group does not exist or has no units.
 function GROUP:GetMinHeight()
   --self:F2()
 
   local DCSGroup = self:GetDCSObject()
 
   if DCSGroup then
-    local GroupHeightMin = 999999999
+    -- Fix: Compared the whole getPoint() Vec3 table with a number, which always crashed. Now getPoint().y is used.
+    -- Start value is nil (instead of a magic number), so nil is returned if no unit has a position.
+    local GroupHeightMin = nil
 
-    for Index, UnitData in pairs( DCSGroup:getUnits() ) do
+    for Index, UnitData in pairs( DCSGroup:getUnits() or {} ) do
       local UnitData = UnitData -- DCS#Unit
 
-      local UnitHeight = UnitData:getPoint()
+      local UnitPoint = UnitData:getPoint()
 
-      if UnitHeight < GroupHeightMin then
-        GroupHeightMin = UnitHeight
+      if UnitPoint and (GroupHeightMin == nil or UnitPoint.y < GroupHeightMin) then
+        GroupHeightMin = UnitPoint.y
       end
     end
 
@@ -1852,22 +1911,24 @@ end
 --- Returns the current maximum height of the group, i.e. the highest unit height of that group.
 -- Each unit within the group gets evaluated, and the maximum height (= the unit which is the highest elevated) is returned.
 -- @param #GROUP self
--- @return #number Maximum height found.
+-- @return #number Maximum height (ASL) found in meters or #nil if the group does not exist or has no units.
 function GROUP:GetMaxHeight()
   --self:F2()
 
   local DCSGroup = self:GetDCSObject()
 
   if DCSGroup then
-    local GroupHeightMax = -999999999
+    -- Fix: Used getPoint().p.y, but getPoint() returns a Vec3 without .p, so it always crashed. Now getPoint().y is used.
+    -- Start value is nil (instead of a magic number), so nil is returned if no unit has a position.
+    local GroupHeightMax = nil
 
-    for Index, UnitData in pairs( DCSGroup:getUnits() ) do
+    for Index, UnitData in pairs( DCSGroup:getUnits() or {} ) do
       local UnitData = UnitData -- DCS#Unit
 
-      local UnitHeight = UnitData:getPoint().p.y -- Height -- found by @Heavydrinker
+      local UnitPoint = UnitData:getPoint()
 
-      if UnitHeight > GroupHeightMax then
-        GroupHeightMax = UnitHeight
+      if UnitPoint and (GroupHeightMax == nil or UnitPoint.y > GroupHeightMax) then
+        GroupHeightMax = UnitPoint.y
       end
     end
 
@@ -1934,7 +1995,7 @@ end
 
 --- Set the heading for the units in degrees within the respawned group.
 -- @param #GROUP self
--- @param #number Heading The heading in meters.
+-- @param #number Heading The heading in degrees.
 -- @return #GROUP self
 function GROUP:InitHeading( Heading )
   self.InitRespawnHeading = Heading
@@ -1953,8 +2014,9 @@ end
 
 
 --- Set the respawn @{Core.Zone} for the respawned group.
+-- **Note:** This setting is kept for all subsequent respawns of this GROUP object (also set by @{#GROUP.Teleport}).
 -- @param #GROUP self
--- @param Core.Zone#ZONE Zone The zone in meters.
+-- @param Core.Zone#ZONE Zone The zone (or a @{Core.Point#COORDINATE}) where the group is respawned.
 -- @return #GROUP self
 function GROUP:InitZone( Zone )
   self.InitRespawnZone = Zone
@@ -1964,7 +2026,7 @@ end
 
 --- Randomize the positions of the units of the respawned group within the @{Core.Zone}.
 -- When a Respawn happens, the units of the group will be placed at random positions within the Zone (selected).
--- NOTE: InitRandomizePositionZone will not ensure, that every unit is placed within the zone!
+-- Each unit gets its own random position, the template formation is not kept.
 -- @param #GROUP self
 -- @param #boolean PositionZone true will randomize the positions within the Zone.
 -- @return #GROUP self
@@ -1981,9 +2043,11 @@ end
 --- Randomize the positions of the units of the respawned group in a circle band.
 -- When a Respawn happens, the units of the group will be positioned at random places within the Outer and Inner radius.
 -- Thus, a band is created around the respawn location where the units will be placed at random positions.
+-- Each unit gets its own random position within the band, the template formation is not kept.
+-- **Note:** This is only applied if a respawn zone is set via @{#GROUP.InitZone} (and no @{#GROUP.InitCoordinate}).
 -- @param #GROUP self
--- @param #boolean OuterRadius Outer band in meters from the center.
--- @param #boolean InnerRadius Inner band in meters from the center.
+-- @param #number OuterRadius Outer band in meters from the center.
+-- @param #number InnerRadius Inner band in meters from the center.
 -- @return #GROUP self
 function GROUP:InitRandomizePositionRadius( OuterRadius, InnerRadius )
 
@@ -2073,12 +2137,24 @@ end
 --
 -- @param Wrapper.Group#GROUP self
 -- @param #table Template (optional) The template of the Group retrieved with GROUP:GetTemplate(). If the template is not provided, the template will be retrieved of the group itself.
--- @param #boolean Reset Reset positions if TRUE.
+-- @param #boolean Reset (Optional) Controls the unit positions if the group is alive:
+--
+--   * `true`: Units are placed at their current positions and headings (or translated to the respawn zone/coordinate, keeping the template formation).
+--     Destroyed units are restored at their template formation position relative to the new group position.
+--   * `false`: The template formation is translated to the respawn zone/coordinate or, if none is set, to the current group position.
+--   * `nil`: Units are placed at their current positions and headings.
+--
 -- @return Wrapper.Group#GROUP self
 function GROUP:Respawn( Template, Reset )
 
   -- Given template or get old.
   Template = Template or self:GetTemplate()
+
+  -- Fix: Without template (e.g. group not in database) the code below crashed. Now an error is logged.
+  if not Template then
+    self:E(string.format("ERROR: Cannot respawn group %s - no template found!", tostring(self.GroupName)))
+    return self
+  end
 
   -- Get correct heading.
   local function _Heading(course)
@@ -2111,8 +2187,18 @@ function GROUP:Respawn( Template, Reset )
     -- Respawn zone.
     local Zone = self.InitRespawnZone -- Core.Zone#ZONE
 
-    -- Zone position or current group position.
-    local Vec3 = Zone and Zone:GetVec3() or self:GetVec3()
+    -- Respawn coordinate, zone position or current group position.
+    -- Fix: InitCoordinate was previously only applied per unit (all units stacked on one point with Reset=true),
+    -- while group position and route used the zone/current position. Now InitCoord is the new group centre.
+    local Vec3 =(self.InitCoord and self.InitCoord:GetVec3()) or (Zone and Zone:GetVec3()) or self:GetVec3()
+
+    -- Randomized position in a circle band around the respawn position.
+    -- Fix: Previously the fields InitRespawnRandomizePosition*s*Outer/Inner (typo) were read, which are never set,
+    -- so the radii were nil and InitRandomizePositionRadius() never worked. Also the band was centred at the old
+    -- template origin (with a Vec2 passed as Vec3 for Reset=true). Now the band is centred at the respawn position.
+    local function _RandomInBand()
+      return COORDINATE:NewFromVec3(Vec3):GetRandomVec3InRadius(self.InitRespawnRandomizePositionOuter, self.InitRespawnRandomizePositionInner)
+    end
 
     -- From point of the template.
     local From = { x = Template.x, y = Template.y }
@@ -2129,108 +2215,102 @@ function GROUP:Respawn( Template, Reset )
     -- Debug number of units.
     --self:F( #Template.units )
 
+    -- Fix: new helper. Final position of a template unit at the new group position. Previously the formation offset was added *after*
+    -- the random choice, so units ended up outside the zone/band (40 m outer radius -> 130 m from the centre). Now a randomized position
+    -- (zone or band, only with InitZone and without InitCoord as before) is the final unit position; otherwise the template formation
+    -- is translated to the new group centre. Altitude: respawn position height with zone/coordinate, else the template altitude.
+    local function _UnitVec3(TemplateUnitData)
+      if Zone and not self.InitCoord then
+        if self.InitRespawnRandomizePositionZone then
+          return Zone:GetRandomVec3()
+        elseif self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
+          return _RandomInBand()
+        end
+      end
+      local alt = (Zone or self.InitCoord) and Vec3.y or TemplateUnitData.alt
+      return { x = ( TemplateUnitData.x - From.x ) + Vec3.x, y = alt, z = ( TemplateUnitData.y - From.y ) + Vec3.z }
+    end
+
     -- Reset position etc?
     if Reset == true then
 
-      -- Loop over units in group.
-      for UnitID, UnitData in pairs( self:GetUnits() ) do
-        local GroupUnit = UnitData -- Wrapper.Unit#UNIT
-        --self:F(GroupUnit:GetName())
-
-        if GroupUnit:IsAlive() then
-          --self:I("FF Alive")
-
-          -- Get unit position vector.
-          local GroupUnitVec3 = GroupUnit:GetVec3()
-
-          -- Check if respawn zone is set.
-          if Zone then
-            if self.InitRespawnRandomizePositionZone then
-              GroupUnitVec3 = Zone:GetRandomVec3()
-            else
-              if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-                GroupUnitVec3 = COORDINATE:NewFromVec3(From):GetRandomVec3InRadius(self.InitRespawnRandomizePositionsOuter, self.InitRespawnRandomizePositionsInner)
-              else
-                GroupUnitVec3 = Zone:GetVec3()
-              end
-            end
-          end
-
-          -- Coordinate where the group should be respawned.
-          if self.InitCoord then
-            GroupUnitVec3=self.InitCoord:GetVec3()
-          end
-
-          -- Altitude
-          Template.units[UnitID].alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
-
-          -- Unit position. Why not simply take the current positon?
-          if Zone then
-            Template.units[UnitID].x = ( Template.units[UnitID].x - From.x ) + GroupUnitVec3.x -- Keep the original x position of the template and translate to the new position.
-            Template.units[UnitID].y = ( Template.units[UnitID].y - From.y ) + GroupUnitVec3.z -- Keep the original z position of the template and translate to the new position.
-          else
-            Template.units[UnitID].x=GroupUnitVec3.x
-            Template.units[UnitID].y=GroupUnitVec3.z
-          end
-
-          -- Set heading.
-          Template.units[UnitID].heading = _Heading(self.InitRespawnHeading and self.InitRespawnHeading or GroupUnit:GetHeading())
-          Template.units[UnitID].psi     = -Template.units[UnitID].heading
-          
-          -- Debug.
-          --self:F( { UnitID, Template.units[UnitID], Template.units[UnitID] } )
+      -- Fix: Previously looped over GetUnits() and wrote to Template.units[UnitID]. GetUnits() only contains alive units,
+      -- so after a unit died, the index was shifted and positions/headings were written to the wrong template slot.
+      -- Now the alive units are mapped by name and the template units are matched by their name.
+      local AliveUnits = {}
+      for _, _unit in pairs( self:GetUnits() or {} ) do
+        local unit = _unit -- Wrapper.Unit#UNIT
+        if unit and unit:IsAlive() then
+          AliveUnits[unit:GetName()] = unit
         end
       end
-      
-      Template = TransFormRoute(Template,OldPos,NewPos)
-
-    elseif Reset==false then  -- Reset=false or nil
 
       -- Loop over template units.
       for UnitID, TemplateUnitData in pairs( Template.units ) do
 
-        --self:F( "Reset"  )
+        local GroupUnit = AliveUnits[TemplateUnitData.name] -- Wrapper.Unit#UNIT
 
-        -- Position from template.
-        local GroupUnitVec3 = { x = TemplateUnitData.x, y = TemplateUnitData.alt, z = TemplateUnitData.y }
+        -- Fix: destroyed units (not alive, but still in the template) kept their old template position and reappeared at the
+        -- old place when the group was relocated. Now every template unit is placed relative to the new group position.
+        -- Alive units without zone/coordinate keep their current position as before.
+        local GroupUnitVec3 = nil
+        if GroupUnit and not (Zone or self.InitCoord) then
+          GroupUnitVec3 = GroupUnit:GetVec3()
+        end
+        GroupUnitVec3 = GroupUnitVec3 or _UnitVec3(TemplateUnitData)
 
-        -- Respawn zone position.
-        if Zone then
-          if self.InitRespawnRandomizePositionZone then
-            GroupUnitVec3 = Zone:GetRandomVec3()
-          else
-            if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-              GroupUnitVec3 = COORDINATE:NewFromVec2( From ):GetRandomPointVec3InRadius( self.InitRespawnRandomizePositionsOuter, self.InitRespawnRandomizePositionsInner )
-            else
-              GroupUnitVec3 = Zone:GetVec3()
-            end
+        if GroupUnitVec3 then
+
+          -- Altitude
+          TemplateUnitData.alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
+
+          -- Unit position. Fix: InitCoord is now treated like a zone (before, all units were placed on the same point).
+          TemplateUnitData.x = GroupUnitVec3.x
+          TemplateUnitData.y = GroupUnitVec3.z
+
+          -- Set heading. Fix: GetHeading() can return nil, which crashed _Heading(). Now the template heading is kept in that case.
+          local heading = self.InitRespawnHeading or (GroupUnit and GroupUnit:GetHeading())
+          if heading then
+            TemplateUnitData.heading = _Heading(heading)
+            TemplateUnitData.psi     = -TemplateUnitData.heading
           end
-        end
 
-        -- Coordinate where the group should be respawned.
-        if self.InitCoord then
-          GroupUnitVec3=self.InitCoord:GetVec3()
         end
+      end
+
+      Template = TransFormRoute(Template,OldPos,NewPos)
+
+    elseif Reset==false then
+
+      -- Loop over template units.
+      for UnitID, TemplateUnitData in pairs( Template.units ) do
+
+        -- Fix: Previously the default was the template unit position itself. Combined with the translation
+        -- ((x - From.x) + x) this gave 2*x - From.x, i.e. wrong positions for Respawn(nil, false) without zone.
+        -- Now the template formation is translated to the new group position, or the randomized position is used directly (see _UnitVec3).
+        local GroupUnitVec3 = _UnitVec3(TemplateUnitData)
 
         -- Set altitude.
-        Template.units[UnitID].alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
+        TemplateUnitData.alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
 
         -- Unit position.
-        Template.units[UnitID].x = ( Template.units[UnitID].x - From.x ) + GroupUnitVec3.x -- Keep the original x position of the template and translate to the new position.
-        Template.units[UnitID].y = ( Template.units[UnitID].y - From.y ) + GroupUnitVec3.z -- Keep the original z position of the template and translate to the new position.
+        TemplateUnitData.x = GroupUnitVec3.x
+        TemplateUnitData.y = GroupUnitVec3.z
 
-        -- Heading
-        Template.units[UnitID].heading = self.InitRespawnHeading and self.InitRespawnHeading or TemplateUnitData.heading
-        
-        -- Debug.
-        --self:F( { UnitID, Template.units[UnitID], Template.units[UnitID] } )
+        -- Heading. Template heading is in radians, InitHeading in degrees.
+        -- Fix: InitHeading (degrees) was written directly into the template (radians). Now converted via _Heading().
+        if self.InitRespawnHeading then
+          TemplateUnitData.heading = _Heading(self.InitRespawnHeading)
+          TemplateUnitData.psi     = -TemplateUnitData.heading
+        end
+
       end
-      
+
       Template = TransFormRoute(Template,OldPos,NewPos)
-      
+
     else
 
-      local units=self:GetUnits()
+      local units=self:GetUnits() or {}
 
       -- Loop over template units.
       for UnitID, Unit in pairs(Template.units) do
@@ -2239,13 +2319,18 @@ function GROUP:Respawn( Template, Reset )
           local unit=_unit --Wrapper.Unit#UNIT
 
           if unit:GetName()==Unit.name then
+            -- Fix: coord/heading can be nil (unit just died), which crashed. Now the template values are kept in that case.
             local coord=unit:GetCoordinate()
             local heading=unit:GetHeading()
-            Unit.x=coord.x
-            Unit.y=coord.z
-            Unit.alt=coord.y
-            Unit.heading=math.rad(heading)
-            Unit.psi=-Unit.heading
+            if coord then
+              Unit.x=coord.x
+              Unit.y=coord.z
+              Unit.alt=coord.y
+            end
+            if heading then
+              Unit.heading=math.rad(heading)
+              Unit.psi=-Unit.heading
+            end
           end
         end
 
@@ -2262,8 +2347,9 @@ function GROUP:Respawn( Template, Reset )
     end
   end
 
-  -- Set radio frequency and modulation.
-  if self.InitRespawnRadio then
+  -- Set radio frequency and modulation. Note that InitRespawnRadio can be false (comms off).
+  -- Fix: Was "if self.InitRespawnRadio then", so InitRadioCommsOnOff(false) was never applied.
+  if self.InitRespawnRadio ~= nil then
     Template.communication=self.InitRespawnRadio
   end
   if self.InitRespawnFreq then
@@ -2415,8 +2501,9 @@ function GROUP:RespawnAtCurrentAirbase(SpawnTemplate, Takeoff, Uncontrolled) -- 
       -- Set uncontrolled state.
       SpawnTemplate.uncontrolled=Uncontrolled
 
-      -- Set radio frequency and modulation.
-      if self.InitRespawnRadio then
+      -- Set radio frequency and modulation. Note that InitRespawnRadio can be false (comms off).
+      -- Fix: Was "if self.InitRespawnRadio then", so InitRadioCommsOnOff(false) was never applied.
+      if self.InitRespawnRadio ~= nil then
         SpawnTemplate.communication=self.InitRespawnRadio
       end
       if self.InitRespawnFreq then
@@ -2447,11 +2534,17 @@ end
 
 --- Return the mission template of the group.
 -- @param #GROUP self
--- @return #table The MissionTemplate
+-- @return #table The MissionTemplate or #nil if no template exists.
 function GROUP:GetTaskMission()
   --self:F2( self.GroupName )
 
-  return UTILS.DeepCopy( _DATABASE.Templates.Groups[self.GroupName].Template )
+  -- Fix: Indexed _DATABASE.Templates.Groups[name].Template without check, which crashed for unknown groups.
+  local entry = _DATABASE.Templates.Groups[self.GroupName]
+  if entry and entry.Template then
+    return UTILS.DeepCopy( entry.Template )
+  end
+
+  return nil
 end
 
 --- Return the mission route of the group.
@@ -2489,7 +2582,8 @@ function GROUP:CopyRoute( Begin, End, Randomize, Radius )
 
   local Template = _DATABASE.Templates.Groups[GroupName] and _DATABASE.Templates.Groups[GroupName].Template or nil
 
-  if Template then
+  -- Fix: Template.route.points was used without check (crash for templates without route).
+  if Template and Template.route and Template.route.points then
     if not Begin then
       Begin = 0
     end
@@ -2517,13 +2611,13 @@ function GROUP:CopyRoute( Begin, End, Randomize, Radius )
   return nil
 end
 
---- Calculate the maxium A2G threat level of the Group.
+--- Calculate the maxium threat level of the Group. Same as @{#GROUP.GetThreatLevel}.
 -- @param #GROUP self
 -- @return #number Number between 0 and 10.
 function GROUP:CalculateThreatLevelA2G()
 
   local MaxThreatLevelA2G = 0
-  for UnitName, UnitData in pairs( self:GetUnits() ) do
+  for UnitName, UnitData in pairs( self:GetUnits() or {} ) do
     local ThreatUnit = UnitData -- Wrapper.Unit#UNIT
     local ThreatLevelA2G = ThreatUnit:GetThreatLevel()
     if ThreatLevelA2G > MaxThreatLevelA2G then
@@ -2541,7 +2635,7 @@ end
 function GROUP:GetThreatLevel()
 
   local threatlevelMax = 0
-  for UnitName, UnitData in pairs(self:GetUnits()) do
+  for UnitName, UnitData in pairs(self:GetUnits() or {}) do
     local ThreatUnit = UnitData -- Wrapper.Unit#UNIT
 
     local threatlevel = ThreatUnit:GetThreatLevel()
@@ -2628,10 +2722,12 @@ function GROUP:IsAirborne(AllUnits)
 
         end
 
-        -- No unit is in air.
-        return false
-
       end
+
+      -- No unit is in air.
+      -- Fix: This "return false" was inside the loop, so only the first unit was checked.
+      -- Now it is only reached after all units have been checked.
+      return false
     end
   end
 
@@ -2825,7 +2921,14 @@ do -- Route methods
         -- Get group template.
         local Template=self:GetTemplate()
 
+        -- Fix: Template (and Template.route) were used without check, which crashed for groups without template.
+        if not Template then
+          self:E(string.format("ERROR: RouteRTB - no template for group %s!", tostring(self.GroupName)))
+          return self
+        end
+
         -- Set route points.
+        Template.route = Template.route or {}
         Template.route.points=Points
 
         -- Respawn the group.
@@ -2846,9 +2949,15 @@ do -- Route methods
 
 end
 
+--- Set a function that is called after the group was respawned by @{Core.Spawn#SPAWN.ReSpawn}.
+-- **Note:** It is not called by @{#GROUP.Respawn}.
+-- @param #GROUP self
+-- @param #function ReSpawnFunction The function, called as `ReSpawnFunction(Group)`.
+-- @return #GROUP self
 function GROUP:OnReSpawn( ReSpawnFunction )
 
   self.ReSpawnFunction = ReSpawnFunction
+  return self
 end
 
 do -- Event Handling
@@ -3022,13 +3131,16 @@ end
 
 --- Get skill from Group. Effectively gets the skill from Unit 1 as the group holds no skill value.
 -- @param #GROUP self
--- @return #string Skill String of skill name.
+-- @return #string Skill String of skill name. "Random" if it cannot be determined.
 function GROUP:GetSkill()
   --self:F2( self.GroupName )
+  -- Fix: Crashed if the group had no unit or the unit template was missing in the database.
+  -- Now UNIT:GetSkill() is used, which handles a missing template and returns "Random".
   local unit = self:GetUnit(1)
-  local name = unit:GetName()
-  local skill = _DATABASE.Templates.Units[name].Template.skill or "Random"
-  return skill
+  if unit then
+    return unit:GetSkill()
+  end
+  return "Random"
 end
 
 
@@ -3111,18 +3223,21 @@ function GROUP:GetCustomCallSign(ShortCallsign,Keepnumber,CallsignTranslations,C
     --self:I("CallSign = " .. callsignroot)
     local groupname = self:GetName()
     local callnumber = string.match(shortcallsign, "(%d+)$" ) or "91" -- 91
-    local callnumbermajor = string.char(string.byte(callnumber,1)) -- 9
-    local callnumberminor = string.char(string.byte(callnumber,2)) -- 1
+    -- Fix: string.char(string.byte(callnumber,2)) crashed for single digit numbers (byte returns nil). Now string.sub is used.
+    local callnumbermajor = string.sub(callnumber,1,1) -- 9
+    local callnumberminor = string.sub(callnumber,2,2) -- 1 (empty if single digit)
+    if callnumberminor == "" then callnumberminor = "1" end
     local personalized = false
-    --local playername = IsPlayer == true and self:GetPlayerName() or shortcallsign
     local playername = shortcallsign
-    
-    if IsPlayer then playername = self:GetPlayerName() end
-    
+
+    -- Note that a player slot might currently not be occupied.
+    -- Fix: GetPlayerName() is nil for an empty slot, which crashed the string concatenation below. Now falls back to the callsign.
+    if IsPlayer then playername = self:GetPlayerName() or shortcallsign end
+
     self:T2("GetCustomCallSign outcome = "..playername)
     if CustomFunction and IsPlayer then
-      local arguments = arg or {}
-      local callsign = CustomFunction(groupname,playername,unpack(arguments))
+      -- Fix: Used the implicit Lua 5.0 "arg" table. Now the varargs are passed on directly (also keeps nil arguments).
+      local callsign = CustomFunction(groupname,playername,...)
       return callsign
     end
     
@@ -3139,7 +3254,7 @@ function GROUP:GetCustomCallSign(ShortCallsign,Keepnumber,CallsignTranslations,C
       personalized = true
     elseif IsPlayer and string.find(playername,"|") then
       -- personalized flight name in group naming
-      shortcallsign = string.match(playername,"|%s*([%a]+)") or string.match(self:GetPlayerName(),"|%s*([%d]+)") or "Ghost" -- Ghostrider
+      shortcallsign = string.match(playername,"|%s*([%a]+)") or string.match(playername,"|%s*([%d]+)") or "Ghost" -- Ghostrider
       personalized = true
     end
 
@@ -3211,7 +3326,7 @@ function GROUP:GetGroupSTN()
   report:Add("Link16 S/TN Report")
   report:Add("Group: "..gname)
   report:Add("==================")
-  for _,_unit in pairs(units) do
+  for _,_unit in pairs(units or {}) do
    local unit = _unit -- Wrapper.Unit#UNIT
    if unit and unit:IsAlive() then
      local STN, VCL, VCN, Lead = unit:GetSTN()
@@ -3272,12 +3387,16 @@ end
 --- Uses UTILS.ValidateAndRepositionGroundUnits.
 -- @param #GROUP self
 -- @param #boolean Enabled Enable/disable the feature.
+-- @return #GROUP self
 function GROUP:SetValidateAndRepositionGroundUnits(Enabled)
     self.ValidateAndRepositionGroundUnits = Enabled
+    return self
 end
 
 
 --- Get the bounding box of the group combining UNIT:GetBoundingBox() units.
+-- **Note:** The unit bounding boxes are given in the local coordinate system of each unit (relative to the unit's origin).
+-- Hence, the result is the envelope of all unit boxes (i.e. the size of the largest unit in each direction) and **not** the extent of the group formation on the map.
 -- @param #GROUP self
 -- @return DCS#Box3 The bounding box of the GROUP.
 -- @return #nil The GROUP does not have any alive units.
@@ -3291,11 +3410,14 @@ function GROUP:GetBoundingBox()
         return nil
     end
 
+    local found = false
+
     for _, unit in pairs(Units) do
         if unit and unit:IsAlive() then
             local ubox = unit:GetBoundingBox()
 
             if ubox then
+                found = true
                 if ubox.min.x < bbox.min.x then
                     bbox.min.x = ubox.min.x
                 end
@@ -3317,6 +3439,11 @@ function GROUP:GetBoundingBox()
                 end
             end
         end
+    end
+
+    -- Fix: If no unit delivered a box, a box with +/-math.huge was returned. Now nil is returned as documented.
+    if not found then
+        return nil
     end
 
     return bbox

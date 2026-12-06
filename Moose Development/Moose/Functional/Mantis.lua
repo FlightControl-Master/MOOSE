@@ -214,7 +214,7 @@
 --        
 -- ### 2.1.2 Change the number of long-, mid- and short-range, point defense systems going live on a detected target:   
 -- 
---        -- parameters are numbers. Defaults are 1,2,2,6,6 respectively
+--        -- parameters are numbers. Defaults are 2,2,1,6,6 respectively
 --        mybluemantis:SetMaxActiveSAMs(Short,Mid,Long,Classic,Point)
 -- 
 -- ### 2.1.3 SHORAD/Point defense will automatically be added from SAM sites of type "point" or if the range is less than 5km or if the type is AAA. 
@@ -225,8 +225,8 @@
 --        -- also see engagerange below.   
 --            self.radiusscale[MANTIS.SamType.LONG] = 1.1   
 --            self.radiusscale[MANTIS.SamType.MEDIUM] = 1.2   
---            self.radiusscale[MANTIS.SamType.SHORT] = 1.3 
---            self.radiusscale[MANTIS.SamType.POINT] = 1.4 
+--            self.radiusscale[MANTIS.SamType.SHORT] = 1.75
+--            self.radiusscale[MANTIS.SamType.POINT] = 3
 --        
 -- ### 2.1.5 Friendlies check in firing range
 -- 
@@ -238,7 +238,25 @@
 --        -- Option to make the (driveable) SHORAD units drive around and shuffle positions
 --        -- We use a SET_ZONE for that, number of zones to consider defaults to three, Random is true for random coordinates and Formation is e.g. "Vee".
 --        mybluemantis:AddScootZones(ZoneSet, Number, Random, Formation)
--- 
+--
+--        -- Mobile SAM sites (MEDIUM and SHORT by default) go dark and relocate after their shot, once their missiles had time to guide.
+--        -- Parameters: delay after the last shot (90s), radius (1500m), hold time while moving (300s), speed (30 km/h), SAM types.
+--        mybluemantis:SetSAMShootAndScoot(true, 90, 1500, 300, 30)
+--
+-- ### 2.1.7 Realistic IADS behaviour
+--
+--        -- Site selection: when more sites could engage than SetMaxActiveSAMs allows, the sites with the best firing position
+--        -- (nearest threat relative to their engagement radius) go active, not arbitrary ones.
+--
+--        -- Layered ARM defense (default on, 5km): ARM-capable escorts (SA-15, Pantsir, Tor, NASAMS, ...) near an attacked site add their
+--        -- ARMCapacity and are woken for the ARM's flight time. A protected site stays up, an unprotected one goes dark.
+--        mybluemantis:SetARMLayeredDefense(true, 5000)
+--
+--        -- Decoy emitters: a radar group that radiates while SAM sites around it are active or suppressed, and keeps radiating
+--        -- (300s by default) after ARMs were launched at them, drawing the follow-up shots. Do not give decoys a SAM prefix.
+--        mybluemantis:AddDecoyGroup("Red Decoy P-19", 10000)
+--        mybluemantis:SetDecoyHold(300)
+--
 -- # 3. Default settings [both modes unless stated otherwise]
 --
 -- By default, the following settings are active:
@@ -465,7 +483,7 @@ MANTIS.radiusscale[MANTIS.SamType.POINT] = 3
 --- SAM data
 -- @type MANTIS.SamData
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -522,7 +540,7 @@ MANTIS.SamData = {
 --- SAM data HDS
 -- @type MANTIS.SamDataHDS
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -538,15 +556,16 @@ MANTIS.SamDataHDS = {
   ["SA-12 HDS"] = { Range=100, Blindspot=6, Height=30, Type="Long" , Radar="S-300V 9A82 l", ARMCapacity=12},
   ["SA-23 HDS"] = { Range=200, Blindspot=1, Height=50, Type="Long", Radar="S-300VM 9A82ME", ARMCapacity=14 },
   ["HQ-2 HDS"] = { Range=50, Blindspot=6, Height=35, Type="Medium", Radar="HQ_2_Guideline_LN" },
-  ["SAMPT Block 1 HDS"] = { Range=120, Blindspot=1, Height=20, Type="long", Radar="SAMPT_MLT_Blk1" }, -- Block 1 Launcher
-  ["SAMPT Block 1INT HDS"] = { Range=150, Blindspot=1, Height=25, Type="long", Radar="SAMPT_MLT_Blk1NT" }, -- Block 1-INT Launcher
-  ["SAMPT Block 2 HDS"] = { Range=200, Blindspot=10, Height=70, Type="long", Radar="SAMPT_MLT_Blk2" }, -- Block 2 Launcher
+  -- Fix: Type was "long" (lower case); radiusscale["long"] is nil, so classifying a SAMPT group raised an arithmetic error. Now "Long" like MANTIS.SamType.LONG.
+  ["SAMPT Block 1 HDS"] = { Range=120, Blindspot=1, Height=20, Type="Long", Radar="SAMPT_MLT_Blk1" }, -- Block 1 Launcher
+  ["SAMPT Block 1INT HDS"] = { Range=150, Blindspot=1, Height=25, Type="Long", Radar="SAMPT_MLT_Blk1NT" }, -- Block 1-INT Launcher
+  ["SAMPT Block 2 HDS"] = { Range=200, Blindspot=10, Height=70, Type="Long", Radar="SAMPT_MLT_Blk2" }, -- Block 2 Launcher
 }
 
 --- SAM data SMA
 -- @type MANTIS.SamDataSMA
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -570,7 +589,7 @@ MANTIS.SamDataSMA = {
 --- SAM data CH
 -- @type MANTIS.SamDataCH
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -1189,6 +1208,20 @@ do
     self.FilterZones = Zones
     self.LastThreatEval = {}
     self.InboundARMs = {}
+    self.ARMLayered = true -- layered ARM defense, see SetARMLayeredDefense
+    self.ARMLayerRadius = 5000 -- meters
+    self._armDefenseUntil = {} -- [group name] = mission time until which an ARM escort stays active
+    self.SAMScoot = false -- shoot and scoot for mobile SAM sites, see SetSAMShootAndScoot
+    self.SAMScootDelay = 90 -- seconds after the last own shot before the site moves
+    self.SAMScootRadius = 1500 -- meters
+    self.SAMScootSpeed = 30 -- km/h
+    self.SAMScootHold = 300 -- seconds the site stays dark and unmanaged while moving
+    self.SAMScootTypes = { [MANTIS.SamType.MEDIUM] = true, [MANTIS.SamType.SHORT] = true }
+    self._scootPending = {} -- [group name] = mission time of the planned move
+    self._scootUntil = {} -- [group name] = mission time until which the site is relocating
+    self._decoys = {} -- [group name] = {radius=, alwayson=}, see AddDecoyGroup
+    self._decoyUntil = {} -- [group name] = mission time until which a decoy keeps radiating
+    self.DecoyHold = 300 -- seconds a decoy keeps radiating after its protected site went dark or was attacked by ARMs
     
     self.SkateZones = nil
     self.SkateNumber =  3
@@ -1222,12 +1255,13 @@ do
     end
     
     self.ewr_templates = {}
-    if type(samprefix) ~= "table" then
-      self.SAM_Templates_Prefix = {samprefix}
+    -- Fix: wrapped the raw argument ({samprefix}/{ewrprefix}), so a nil prefix became an empty table and the "Red SAM"/"Red EWR" defaults were lost. Now wraps the already defaulted value.
+    if type(self.SAM_Templates_Prefix) ~= "table" then
+      self.SAM_Templates_Prefix = {self.SAM_Templates_Prefix}
     end
-    
-    if type(ewrprefix) ~= "table" then
-      self.EWR_Templates_Prefix = {ewrprefix}
+
+    if type(self.EWR_Templates_Prefix) ~= "table" then
+      self.EWR_Templates_Prefix = {self.EWR_Templates_Prefix}
     end
     
     for _,_group in pairs (self.SAM_Templates_Prefix) do
@@ -1305,6 +1339,8 @@ do
   self:AddTransition("*",             "SeadSuppressionPlanned",  "*")           -- SEAD has planned a suppression.
   self:AddTransition("*",             "SAMUnitHit",              "*")           -- A SAM unit was hit
   self:AddTransition("*",             "SAMUnitLost",             "*")           -- A SAM Unit was lost
+  self:AddTransition("*",             "SAMShootAndScoot",        "*")           -- A SAM site relocates after its shot
+  self:AddTransition("*",             "DecoyActivated",          "*")           -- A decoy emitter started radiating
   self:AddTransition("*",             "Stop",                    "Stopped")     -- Stop FSM.
 
   ------------------------
@@ -1321,6 +1357,7 @@ do
   -- @param #number delay Delay in seconds.
 
   --- Triggers the FSM event "Stop". Stops the MANTIS and all its event handlers.
+  -- @function [parent=#MANTIS] Stop
   -- @param #MANTIS self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the MANTIS and all its event handlers.
@@ -1416,7 +1453,7 @@ do
   -- @param #string Name Name of the suppressed group
   
   --- On After "SAMUnitHit" event. A SAM Unit was hit.
-  -- @function [parent=#MANTIS] OnAfterSeadSuppressionEnd
+  -- @function [parent=#MANTIS] OnAfterSAMUnitHit
   -- @param #MANTIS self
   -- @param #string From The From State
   -- @param #string Event The Event
@@ -1424,14 +1461,32 @@ do
   -- @param Wrapper.Group#GROUP Group The GROUP of the hit UNIT object
   -- @param #string Name Name of the suppressed group
   
-  --- On After "SAMUnitLoast" event. A SAM Unit was lost.
-  -- @function [parent=#MANTIS] OnAfterSeadSuppressionEnd
+  --- On After "SAMUnitLost" event. A SAM Unit was lost.
+  -- @function [parent=#MANTIS] OnAfterSAMUnitLost
   -- @param #MANTIS self
   -- @param #string From The From State
   -- @param #string Event The Event
   -- @param #string To The To State
   -- @param Wrapper.Group#GROUP Group The GROUP of the lost UNIT object
   -- @param #string Name Name of the suppressed group
+
+  --- On After "SAMShootAndScoot" event. A SAM site went dark and relocates after its shot, see #MANTIS.SetSAMShootAndScoot.
+  -- @function [parent=#MANTIS] OnAfterSAMShootAndScoot
+  -- @param #MANTIS self
+  -- @param #string From The From State
+  -- @param #string Event The Event
+  -- @param #string To The To State
+  -- @param Wrapper.Group#GROUP Group The relocating GROUP object
+  -- @param #string Name Name of the relocating group
+
+  --- On After "DecoyActivated" event. A decoy emitter started radiating, see #MANTIS.AddDecoyGroup.
+  -- @function [parent=#MANTIS] OnAfterDecoyActivated
+  -- @param #MANTIS self
+  -- @param #string From The From State
+  -- @param #string Event The Event
+  -- @param #string To The To State
+  -- @param Wrapper.Group#GROUP Group The decoy GROUP object
+  -- @param #string Name Name of the decoy group
   
   return self
  end
@@ -1842,7 +1897,10 @@ do
     end
     self.engagerange = range
     self:_RefreshSAMTable()
-    self.mysead.EngagementRange = range
+    -- Fix: self.mysead was indexed unconditionally and raised an error before Start (SEAD is created in SetSAMStartState). Now only set when SEAD exists.
+    if self.mysead then
+      self.mysead.EngagementRange = range
+    end
     return self
   end
 
@@ -2004,6 +2062,8 @@ do
           return false
         end
       end
+      -- Fix: an HQ group that could not be found fell through to "return self", which is truthy, so a missing HQ counted as alive in _CalcAdvState. Now false.
+      return false
     end
     return self
   end
@@ -2040,15 +2100,31 @@ do
     return self
   end
   
-  --- [Internal] Check if any EWR or AWACS is still alive
+  --- [Internal] Check if any EWR or AWACS is still alive.
+  -- Only groups matching the EWR prefixes (or NAVYGROUPs added with Role "EWR") count; the detection set
+  -- also contains the SAM groups, which are dark while GREEN and therefore no EWR replacement.
   -- @param #MANTIS self
   -- @return #boolean outcome
     function MANTIS:_CheckAnyEWRAlive()
       self:T(self.lid .. "_CheckAnyEWRAlive")
-    
+
+      -- Fix: every alive group of EWR_Group counted, but that set also holds the SAM prefixes, so this was true as long as any SAM lived and the
+      -- "switch on a random SR/TR if no EWR is left" fallback in onbeforeStatus never fired. Now only EWR-prefix groups and EWR-role NAVYGROUPs count.
       for _, group in pairs(self.EWR_Group:GetSet()) do
         if group and group:IsAlive() then
-          return true
+          local name = group:GetName()
+          local isewr = self._navyRoles and self._navyRoles[name] == "EWR" or false
+          if not isewr then
+            for _,prefix in pairs(self.EWR_Templates_Prefix or {}) do
+              if string.find(name,prefix,1,true) then
+                isewr = true
+                break
+              end
+            end
+          end
+          if isewr then
+            return true
+          end
         end
       end
       if self.AWACS_Prefix then
@@ -2238,10 +2314,12 @@ do
   -- @param #table contactSnapshot Contact facts captured once for the current check.
   -- @param #number closeRadius (Optional) Radius requiring a qualifying close threat.
   -- @param #table zoneResults (Optional) Coordinate-zone results shared only within the current check.
+  -- @param #boolean nearest (Optional) Scan all contacts and also return the distance of the nearest qualifying one.
   -- @return #boolean True if in any zone, else false
   -- @return #number Distance Target distance in meters or zero when no object is in zone
   -- @return #boolean CloseThreat True if a qualifying target is within closeRadius; nil when no close check is requested or no target qualifies.
-  function MANTIS:_CheckObjectInZone(dectset, samcoordinate, radius, height, dlink, contactSnapshot, closeRadius, zoneResults)
+  -- @return #number NearestDistance (Only with nearest) Distance of the nearest qualifying target in meters.
+  function MANTIS:_CheckObjectInZone(dectset, samcoordinate, radius, height, dlink, contactSnapshot, closeRadius, zoneResults, nearest)
     self:T(self.lid.."_CheckObjectInZone")
     -- check if non of the coordinate is in the given defense zone
     local rad = radius or self.checkradius
@@ -2255,6 +2333,7 @@ do
       self.friendlyset = SET_GROUP:New():FilterCoalitions(self.Coalition):FilterCategories({"plane","helicopter"}):FilterFunction(function(grp) if grp and grp:InAir() then return true else return false end end):FilterStart()
     end
     local detectedDistance = nil
+    local nearestDistance = nil
     local nofriendlies
     for _,_coord in pairs (set) do
       local coord = _coord  -- get current coord to check
@@ -2322,17 +2401,28 @@ do
       end
       -- end output to cross-check
       if targetdistance <= rad and zonecheck == true and nofriendlies == true then
-        if not closeRadius then
-          return true, targetdistance
-        end
-        -- Keep the original distance for SHORAD; a later contact may qualify for the close-threat allowance.
-        detectedDistance = detectedDistance or targetdistance
-        if targetdistance <= closeRadius then
-          return true, detectedDistance, true
+        if nearest then
+          -- Fix: early return on the first qualifying contact; with Nearest the whole set is scanned so _CheckLoop can rank SAMs by their closest threat.
+          detectedDistance = detectedDistance or targetdistance
+          if not nearestDistance or targetdistance < nearestDistance then nearestDistance = targetdistance end
+        else
+          if not closeRadius then
+            return true, targetdistance
+          end
+          -- Keep the original distance for SHORAD; a later contact may qualify for the close-threat allowance.
+          detectedDistance = detectedDistance or targetdistance
+          if targetdistance <= closeRadius then
+            return true, detectedDistance, true
+          end
         end
       end
     end
     if detectedDistance then
+      if nearest then
+        local close = nil
+        if closeRadius then close = nearestDistance <= closeRadius end
+        return true, detectedDistance, close, nearestDistance
+      end
       return true, detectedDistance, false
     end
     return false, 0
@@ -2506,7 +2596,8 @@ do
         radiusscale = self.radiusscale[type]
         range = _entry.Range * 1000 * radiusscale -- max firing range used as switch-on
         height = _entry.Height * 1000 -- max firing height
-        blind = _entry.Blindspot * 100 -- blind spot range
+        -- Fix: Blindspot (km) was multiplied by 100, the group-name and naval paths used the raw value; _CheckLoop compares it with distances in meters. Now km -> m everywhere.
+        blind = _entry.Blindspot * 1000 -- blind spot range in meters
         ARMCapacity = _entry.ARMCapacity
         self:T(string.format("Match: %s - %s",string.lower(_entry.Radar),type))
         -- Stash the jammer curve by DESIGNATION (table key), so groups named
@@ -2579,7 +2670,7 @@ do
           local radiusscale = self.radiusscale[type] or 1
           range = entry.Range * 1000 * radiusscale
           height = entry.Height * 1000
-          blind = entry.Blindspot
+          blind = entry.Blindspot * 1000 -- Fix: raw km value was used as meters; now converted to meters
           ARMCapacity = entry.ARMCapacity or 0
           self._samJammerParams[grpname] = self.JammerSAMParamsNaval[entry.Radar]
           self:T(string.format("Naval match: %s -> %s (range %sm)", typename, tostring(type), tostring(range)))
@@ -2615,7 +2706,7 @@ do
             local radiusscale = self.radiusscale[type] or 1
             local range = entry.Range * 1000 * radiusscale
             local height = entry.Height * 1000
-            local blind = entry.Blindspot
+            local blind = entry.Blindspot * 1000 -- Fix: raw km value was used as meters; now converted to meters
             local coord = _unit:GetCoordinate()
             local record = {unitname, coord, range, height, blind, type, nil, grpname}
             table.insert( SAM_Tbl, record )
@@ -2826,20 +2917,29 @@ do
       CHMod = true
     end
     --if self.automode then
+      -- Fix: the first key found by pairs() won, so "SA-2" could match "SA-20A"/"SA-20B" groups and "SA-10" could match "SA-10B" groups,
+      -- depending on table order. Now the longest matching key wins, and a key ending in a digit must not be followed by another digit.
+      local bestidx, bestentry = nil, nil
       for idx,entry in pairs(self.SamData) do
         self:T2("ID = " .. idx)
-        if string.find(grpname,idx,1,true) then
-          local _entry = entry -- #MANTIS.SamData
+        local s, e = string.find(grpname,idx,1,true)
+        if s and (not bestidx or #idx > #bestidx) then
+          local nextchar = string.sub(grpname,e+1,e+1)
+          if not (string.match(idx,"%d$") and string.match(nextchar,"%d")) then
+            bestidx, bestentry = idx, entry
+          end
+        end
+      end
+      if bestentry then
+          local _entry = bestentry -- #MANTIS.SamData
           type = _entry.Type
           radiusscale = self.radiusscale[type]
           range = _entry.Range * 1000 * radiusscale -- max firing range
           height = _entry.Height * 1000 -- max firing height        
-          blind = _entry.Blindspot 
+          blind = _entry.Blindspot * 1000 -- Fix: raw km value was used as meters; now converted to meters
           ARMCapacity = _entry.ARMCapacity or 0
           self:T("Matching Groupname = " .. grpname .. " Range= " .. range)
           found = true
-          break
-        end
       end
     --end
     --- Secondary - AAA or Point Defense
@@ -2893,11 +2993,12 @@ do
         end
       else
         -- Raw DCS spawns may have no registered MOOSE template.
-        for _,unit in pairs(Units or group:GetUnits()) do
+        for _,unit in pairs(Units or group:GetUnits() or {}) do
           local name = unit:GetName()
           local DCSUnit = unit:GetDCSObject() -- DCS#Unit
           if ammo.units then ammo.units[name] = DCSUnit end
-          if DCSUnit:getDesc().attributes["SAM TR"] then ammo.trUnits[name] = true end
+          -- Fix: DCSUnit:getDesc() was called without a check and raised an error for a unit that no longer exists. Now skipped.
+          if DCSUnit and DCSUnit:getDesc().attributes["SAM TR"] then ammo.trUnits[name] = true end
         end
       end
     end
@@ -2993,7 +3094,8 @@ do
      --cycle through groups and set alarm state etc
      for _i,_group in pairs (SAM_Grps) do
       local isground = _group:IsGround()
-      if (isground or _group:IsShip()) and _group:IsAlive() then
+      -- Fix: new. Decoy emitters (AddDecoyGroup) are switched by _UpdateDecoys, never managed as SAM.
+      if (isground or _group:IsShip()) and _group:IsAlive() and not self._decoys[_group:GetName()] then
         local group = _group -- Wrapper.Group#GROUP
         -- DONE: add emissions on/off
         if (not isground) and self.NavalPerUnit then
@@ -3098,7 +3200,8 @@ do
         local DCSGroup = group:GetDCSObject() -- DCS#Group
         local category = DCSGroup and DCSGroup:getCategory()
         local isground = category == Group.Category.GROUND
-        if DCSGroup and (isground or category == Group.Category.SHIP) and group:IsAlive(DCSGroup) then
+        -- Fix: new. Decoy emitters (AddDecoyGroup) are switched by _UpdateDecoys, never managed as SAM.
+        if DCSGroup and (isground or category == Group.Category.SHIP) and group:IsAlive(DCSGroup) and not self._decoys[group:GetName()] then
           local DCSUnits = DCSGroup:getUnits() or {}
           local grpname = group:GetName()
           local grpcoord = group:GetCoord(DCSGroup,DCSUnits)
@@ -3137,8 +3240,12 @@ do
               end
             else
               self.ShoradGroupSet:Add(grpname,group)
+              -- Fix: self.Shorad was indexed without a check and raised an error when the table was refreshed before Start (e.g. AddNavyGroup,
+              -- SetNewSAMRangeWhileRunning). Ground POINT groups were also dropped from SEAD here, while SetSAMStartState adds them when autoshorad is off.
               if self.autoshorad then
-                self.Shorad.Groupset = self.ShoradGroupSet
+                if self.Shorad then self.Shorad.Groupset = self.ShoradGroupSet end
+              else
+                table.insert( SEAD_Grps, grpname )
               end
             end
           end
@@ -3167,10 +3274,11 @@ do
     local Shorad = Shorad or nil
     local ShoradTime = Shoradtime or 600
     local ShoradLink = true
-    if Shorad:IsInstanceOf("SHORAD") then
+    -- Fix: stored the raw Shoradtime argument, so omitting it set self.ShoradTime to nil and the hit handler failed on "timer.getTime()-lasthit > self.ShoradTime"; a nil Shorad raised an error. Now uses the 600s default and checks Shorad.
+    if Shorad and Shorad.IsInstanceOf and Shorad:IsInstanceOf("SHORAD") then
       self.ShoradLink = ShoradLink
       self.Shorad = Shorad --#SHORAD
-      self.ShoradTime = Shoradtime -- #number
+      self.ShoradTime = ShoradTime -- #number
     end
     return self
   end
@@ -3208,6 +3316,294 @@ do
 -- MANTIS main functions
 -----------------------------------------------------------------------
 
+--- Configure layered ARM defense. Default: ENABLED, 5km.
+-- When SEAD reports an ARM inbound against a SAM site, the ARMCapacity of alive, armed, not suppressed, not jammed ground SAM groups
+-- within the radius (point defense like SA-15, Pantsir, Tor, NASAMS) is added to the site's own capacity, and these escorts are woken
+-- for the ARM's flight time. A protected site therefore stays up until more ARMs are inbound than the whole layer can engage,
+-- while an unprotected site goes dark as before.
+-- @param #MANTIS self
+-- @param #boolean onoff Enable (true) or disable (false).
+-- @param #number radius (Optional) Escort radius in meters around the attacked site, defaults to 5000.
+-- @return #MANTIS self
+function MANTIS:SetARMLayeredDefense(onoff, radius)
+  self.ARMLayered = onoff and true or false
+  if radius then self.ARMLayerRadius = radius end
+  return self
+end
+
+--- [Internal] Find ARM-capable escorts of a SAM site.
+-- @param #MANTIS self
+-- @param #string targetName Name of the attacked SAM group.
+-- @param Wrapper.Group#GROUP targetGroup The attacked SAM group.
+-- @return #number capacity Summed ARMCapacity of the escorts.
+-- @return #table protectors Names of the escort groups.
+function MANTIS:_GetARMProtectors(targetName, targetGroup)
+  local capacity, protectors = 0, {}
+  local tcoord = targetGroup and targetGroup:IsAlive() and targetGroup:GetCoordinate()
+  if not tcoord then return capacity, protectors end
+  local radius = self.ARMLayerRadius or 5000
+  for _,rec in pairs(self.SAM_Table or {}) do
+    local name = rec[1]
+    local cap = rec[7]
+    -- ground groups only: per-unit naval records (rec[8]) and legacy naval groups have their own missile defense
+    if name ~= targetName and cap and cap > 0 and not rec[8] and not (self._navalSAMs and self._navalSAMs[name]) then
+      local jammed = self._jammerEnabled and self._jammedSAMs and self._jammedSAMs[name]
+      if not (self.SuppressedGroups[name] or jammed or self:_IsScooting(name)) and rec[2] and rec[2]:Get2DDistance(tcoord) <= radius then
+        local grp = GROUP:FindByName(name)
+        if grp and grp:IsAlive() then
+          local ammo = grp:GetProperty("MANTIS_AMMO") -- #table
+          if not (ammo and (ammo.trLost or ammo.empty)) then
+            capacity = capacity + cap
+            protectors[#protectors+1] = name
+          end
+        end
+      end
+    end
+  end
+  return capacity, protectors
+end
+
+--- [Internal] Wake ARM escorts and hold them active until the ARMs are gone.
+-- SHORAD-managed escorts are woken through SHORAD, all others are switched RED and held by _CheckLoop.
+-- @param #MANTIS self
+-- @param #string targetName Name of the attacked SAM group.
+-- @param #table protectors Names of the escort groups.
+-- @param #number untiltime Mission time until which the escorts stay active.
+-- @return #MANTIS self
+function MANTIS:_WakeARMProtectors(targetName, protectors, untiltime)
+  self._armDefenseUntil = self._armDefenseUntil or {}
+  local shoradwake = false
+  for _,name in ipairs(protectors) do
+    local shoradmanaged = self.ShoradLink and self.Shorad and self.Shorad.Groupset and self.Shorad.Groupset.Set and self.Shorad.Groupset.Set[name]
+    if shoradmanaged then
+      shoradwake = true
+    else
+      if (self._armDefenseUntil[name] or 0) < untiltime then self._armDefenseUntil[name] = untiltime end
+      local grp = GROUP:FindByName(name)
+      if grp and grp:IsAlive() and self.SamStateTracker[name] ~= "RED" then
+        self:_SwitchSAMGroup(grp, true)
+        self.SamStateTracker[name] = "RED"
+        self:__RedState(1,grp)
+      end
+    end
+  end
+  if shoradwake then
+    local ontime = math.max(self.ShoradTime or 600, untiltime - timer.getTime())
+    self.Shorad:WakeUpShorad(targetName, self.ARMLayerRadius or 5000, ontime, nil, true)
+    self:__ShoradActivated(1, targetName, self.ARMLayerRadius or 5000, ontime)
+  end
+  return self
+end
+
+--- [Internal] Is an ARM escort hold keeping this group active? Expired holds are dropped.
+-- @param #MANTIS self
+-- @param #string name Group name.
+-- @return #boolean active
+function MANTIS:_ARMDefenseActive(name)
+  local untiltime = self._armDefenseUntil and self._armDefenseUntil[name]
+  if not untiltime then return false end
+  if untiltime > timer.getTime() then return true end
+  self._armDefenseUntil[name] = nil
+  return false
+end
+
+--- Configure shoot and scoot for mobile SAM sites. Default: DISABLED.
+-- After a site fires a missile it keeps guiding for SAMScootDelay seconds (every new shot restarts this timer), then goes dark and
+-- drives to a random point within the radius. While moving (hold time) MANTIS does not switch it on. This mirrors the SA-6/SA-11
+-- tactics of firing and relocating before the SEAD package can fix the position. Only ground groups of the given types move;
+-- systems that cannot drive in DCS simply stay where they are (but are still held dark for the hold time).
+-- @param #MANTIS self
+-- @param #boolean onoff Enable (true) or disable (false).
+-- @param #number delay (Optional) Seconds after the last own shot before the site moves, defaults to 90. Keep it above the missile flight time of semi-active systems.
+-- @param #number radius (Optional) Relocation radius in meters, defaults to 1500.
+-- @param #number hold (Optional) Seconds the site stays dark and unmanaged while moving, defaults to 300.
+-- @param #number speed (Optional) Speed in km/h, defaults to 30.
+-- @param #table types (Optional) Table of #MANTIS.SamType values that scoot, defaults to `{MANTIS.SamType.MEDIUM, MANTIS.SamType.SHORT}`.
+-- @return #MANTIS self
+function MANTIS:SetSAMShootAndScoot(onoff, delay, radius, hold, speed, types)
+  self.SAMScoot = onoff and true or false
+  if delay then self.SAMScootDelay = delay end
+  if radius then self.SAMScootRadius = radius end
+  if hold then self.SAMScootHold = hold end
+  if speed then self.SAMScootSpeed = speed end
+  if type(types) == "table" then
+    self.SAMScootTypes = {}
+    for _,samtype in pairs(types) do self.SAMScootTypes[samtype] = true end
+  end
+  return self
+end
+
+--- [Internal] Is a SAM site currently relocating after its shot? Expired entries are dropped.
+-- @param #MANTIS self
+-- @param #string name Group name.
+-- @return #boolean scooting
+function MANTIS:_IsScooting(name)
+  local untiltime = self._scootUntil and self._scootUntil[name]
+  if not untiltime then return false end
+  if untiltime > timer.getTime() then return true end
+  self._scootUntil[name] = nil
+  return false
+end
+
+--- [Internal] Shot event: plan the relocation of a mobile SAM site that fired a missile.
+-- @param #MANTIS self
+-- @param Core.Event#EVENTDATA EventData
+-- @return #MANTIS self
+function MANTIS:_SAMScootShot(EventData)
+  if not self.SAMScoot then return self end
+  local grpname = EventData.IniGroupName
+  if not grpname or EventData.IniCoalition ~= self.coalition then return self end
+  if self._navalSAMs and self._navalSAMs[grpname] then return self end
+  local grp = EventData.IniGroup -- Wrapper.Group#GROUP
+  if not (grp and grp:IsGround()) then return self end
+  local weapon = EventData.Weapon
+  local desc = weapon and weapon:getDesc()
+  if not (desc and desc.category == Weapon.Category.MISSILE) then return self end
+  local samtype = nil
+  for _,rec in pairs(self.SAM_Table or {}) do
+    if rec[1] == grpname then
+      samtype = rec[6]
+      break
+    end
+  end
+  if not (samtype and self.SAMScootTypes[samtype]) then return self end
+  self._scootPending[grpname] = timer.getTime() + self.SAMScootDelay
+  -- every shot schedules a check; earlier checks see the postponed time and do nothing
+  self:ScheduleOnce(self.SAMScootDelay + 1, MANTIS._SAMScootMove, self, grpname)
+  return self
+end
+
+--- [Internal] Move a SAM site after its shot: emissions off, relocate, hold it unmanaged while moving.
+-- @param #MANTIS self
+-- @param #string name Group name.
+-- @return #MANTIS self
+function MANTIS:_SAMScootMove(name)
+  local due = self._scootPending[name]
+  if not due or due > timer.getTime() + 0.5 then return self end -- a later shot postponed the move
+  self._scootPending[name] = nil
+  if self:Is("Stopped") then return self end
+  local grp = GROUP:FindByName(name)
+  if not (grp and grp:IsAlive()) then return self end
+  if self.SuppressedGroups[name] then return self end -- SEAD suppression already darkens and moves it
+  self._scootUntil[name] = timer.getTime() + self.SAMScootHold
+  self:_SwitchSAMGroup(grp, false)
+  if self.SamStateTracker[name] ~= "GREEN" then
+    self.SamStateTracker[name] = "GREEN"
+    self:__GreenState(1,grp)
+  end
+  grp:RelocateGroundRandomInRadius(self.SAMScootSpeed, self.SAMScootRadius, false, false, nil, true)
+  self:__SAMShootAndScoot(1, grp, name)
+  self:T(self.lid..string.format("Shoot and scoot: %s relocating for %ds",name,self.SAMScootHold))
+  return self
+end
+
+--- [Internal] Shot event dispatcher: MOOSE keeps one handler per event and object.
+-- @param #MANTIS self
+-- @param Core.Event#EVENTDATA EventData
+-- @return #MANTIS self
+function MANTIS:_OnShot(EventData)
+  self:_SAMScootShot(EventData)
+  return self:_NavalMissileShot(EventData)
+end
+
+--- Add a decoy emitter. A decoy is a ground group with a radar (e.g. an old P-19 or a spare search radar) that is NOT managed as SAM.
+-- It stays dark while nothing happens and radiates while any SAM site within the radius is active or SEAD-suppressed,
+-- and for DecoyHold seconds after ARMs were launched at such a site or it was suppressed. So when the real site goes dark,
+-- the decoy keeps radiating and draws the follow-up ARMs. Use AlwaysOn for a permanent emitter.
+-- A decoy group is removed from the SAM set if it matches the SAM prefixes.
+-- @param #MANTIS self
+-- @param Wrapper.Group#GROUP Group The decoy GROUP object or its name.
+-- @param #number Radius (Optional) Radius in meters around the decoy in which it supports SAM sites, defaults to 10000.
+-- @param #boolean AlwaysOn (Optional) If true, the decoy radiates permanently.
+-- @return #MANTIS self
+function MANTIS:AddDecoyGroup(Group, Radius, AlwaysOn)
+  local grp = Group
+  if type(Group) == "string" then grp = GROUP:FindByName(Group) end
+  if not (grp and grp.GetName) then
+    self:E(self.lid.."AddDecoyGroup: group "..tostring(Group).." not found!")
+    return self
+  end
+  local name = grp:GetName()
+  self._decoys[name] = { radius = Radius or 10000, alwayson = AlwaysOn and true or false }
+  if self.SAM_Group.Set[name] then
+    self.SAM_Group:Remove(name, true)
+  end
+  return self
+end
+
+--- Set how long a decoy keeps radiating after its protected site went dark or was attacked by ARMs. Default 300 seconds.
+-- @param #MANTIS self
+-- @param #number seconds Hold time in seconds.
+-- @return #MANTIS self
+function MANTIS:SetDecoyHold(seconds)
+  self.DecoyHold = math.max(0, seconds or 300)
+  return self
+end
+
+--- [Internal] A SAM site was attacked by ARMs or suppressed: keep the decoys around it radiating.
+-- @param #MANTIS self
+-- @param #string samname Name of the SAM group.
+-- @return #MANTIS self
+function MANTIS:_DecoyAlert(samname)
+  if not next(self._decoys) then return self end
+  local sgrp = GROUP:FindByName(samname)
+  local scoord = sgrp and sgrp:IsAlive() and sgrp:GetCoordinate()
+  if not scoord then return self end
+  local untiltime = timer.getTime() + (self.DecoyHold or 300)
+  local any = false
+  for name,decoy in pairs(self._decoys) do
+    local grp = GROUP:FindByName(name)
+    local c = grp and grp:IsAlive() and grp:GetCoordinate()
+    if c and c:Get2DDistance(scoord) <= decoy.radius then
+      if (self._decoyUntil[name] or 0) < untiltime then self._decoyUntil[name] = untiltime end
+      any = true
+    end
+  end
+  if any then self:_UpdateDecoys() end
+  return self
+end
+
+--- [Internal] Switch the decoys on or off according to the SAM states around them.
+-- @param #MANTIS self
+-- @return #MANTIS self
+function MANTIS:_UpdateDecoys()
+  if not next(self._decoys) then return self end
+  local now = timer.getTime()
+  for name,decoy in pairs(self._decoys) do
+    local grp = GROUP:FindByName(name)
+    if grp and grp:IsAlive() then
+      local on = decoy.alwayson
+      if not on and (self._decoyUntil[name] or 0) > now then on = true end
+      if not on then
+        local dcoord = grp:GetCoordinate()
+        if dcoord then
+          for _,rec in pairs(self.SAM_Table or {}) do
+            local sname = rec[1]
+            if (self.SamStateTracker[sname] == "RED" or self.SuppressedGroups[sname]) and rec[2] and rec[2]:Get2DDistance(dcoord) <= decoy.radius then
+              on = true
+              break
+            end
+          end
+        end
+      end
+      local state = on and "RED" or "GREEN"
+      if decoy.state ~= state then
+        decoy.state = state
+        -- decoys switch by emission (alarm state RED keeps the radar ready), independent of UseEmOnOff
+        if on then
+          grp:OptionAlarmStateRed()
+          grp:EnableEmission(true)
+          self:__DecoyActivated(1, grp, name)
+        else
+          grp:EnableEmission(false)
+        end
+        self:T(self.lid..string.format("Decoy %s -> %s",name,state))
+      end
+    end
+  end
+  return self
+end
+
 --- [Internal] Check if a system can and should defend for HARMs itself
 -- @param #MANTIS self
 -- @param Wrapper.Group#GROUP targetGroup
@@ -3243,7 +3639,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   ----------------------------------------------------------------
   -- LOOK UP ARM CAPACITY FOR THIS SAM
   ----------------------------------------------------------------
-  local armcap = targetGroup:GetProperty("ARMCapacity")
+  -- Fix: targetGroup was indexed before the nil check of the decision gate below. Now guarded.
+  local armcap = targetGroup and targetGroup:GetProperty("ARMCapacity")
   
   if not armcap then
     for _, sam in pairs(self.SAM_Table or {}) do
@@ -3267,17 +3664,47 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   local now = timer.getTime()
   local last = self.LastThreatEval[targetName] or 0
   
+  -- Fix: InboundARMs[targetName] was a counter that was only reset at SeadSuppressionEnd, so denied ARMs (shot down, missed) added up over
+  -- the whole mission and single ARMs hours apart eventually reached ARMCapacity. Now it holds one expiry time per ARM (now + tti + 30s,
+  -- 300s without tti); only ARMs that can still be in the air count as inbound.
+  local arms = self.InboundARMs[targetName] or {}
+  self.InboundARMs[targetName] = arms
+  for i = #arms, 1, -1 do
+    if arms[i] <= now then table.remove(arms, i) end
+  end
+
   if (now - last) >= THREAT_WINDOW then
-    self.InboundARMs[targetName] = (self.InboundARMs[targetName] or 0) + 1
+    local flighttime = (type(tti) == "number" and tti > 0) and (tti + 30) or 300
+    table.insert(arms, now + flighttime)
     self.LastThreatEval[targetName] = now
-    self:T(string.format("MANTIS:SeadAllowSuppression NEW threat accepted | Δt=%.3f",now - last))
+    self:_DecoyAlert(targetName) -- Fix: new. ARMs inbound: decoys around the site light up for the follow-up shots.
+    self:T(string.format("MANTIS:SeadAllowSuppression NEW threat accepted | Δt=%.3f | counted for %ds",now - last, flighttime))
   else
     self:T(string.format("MANTIS:SeadAllowSuppression duplicate evaluation ignored | Δt=%.3f",now - last))
   end
 
-  local inbound = self.InboundARMs[targetName] or 0
+  local inbound = #arms
 
   self:T(string.format("MANTIS:SeadAllowSuppression THREAT COUNT | target=%s | inboundThreats=%d",tostring(targetName),inbound))
+
+  ----------------------------------------------------------------
+  -- LAYERED ARM DEFENSE
+  ----------------------------------------------------------------
+  -- Fix: only the target's own ARMCapacity counted. Now ARM-capable neighbors within ARMLayerRadius (e.g. SA-15/Pantsir next to an SA-10)
+  -- add their capacity and are woken for the ARM's flight time, so a protected site stays up and lets its escorts engage the ARMs.
+  if self.ARMLayered then
+    local layercap, protectors = self:_GetARMProtectors(targetName, targetGroup)
+    if layercap > 0 then
+      local untiltime = now
+      for _,t in ipairs(arms) do
+        if t > untiltime then untiltime = t end
+      end
+      self:_WakeARMProtectors(targetName, protectors, untiltime)
+      self:T(string.format("MANTIS:SeadAllowSuppression LAYERED | target=%s | own cap=%s | escort cap=%d | escorts=%d",
+        tostring(targetName), tostring(armcap or 0), layercap, #protectors))
+      armcap = (armcap or 0) + layercap
+    end
+  end
 
   ----------------------------------------------------------------
   -- DECISION GATE
@@ -3329,6 +3756,10 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
     local instatusgreen = 0
     local activeshorads = 0
     local SEADactive = 0
+    -- Fix: SAMs were switched on in pairs() order until the limit was reached, so an arbitrary site went active, e.g. one at the edge of its
+    -- envelope while the site right under the target stayed dark. Now pass 1 evaluates every site, pass 2 switches them ordered by
+    -- nearest threat distance / engagement radius, so the limit picks the sites with the best firing position.
+    local candidates = {}
     for _,_data in pairs (samset) do
       local samcoordinate = _data[2]
       local name = _data[1]
@@ -3356,9 +3787,10 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
         samalive = DCSGroup and samgroup:IsAlive(DCSGroup) or false
       end
       local ammo = samalive and samgroup:GetProperty("MANTIS_AMMO") -- #table
-      local IsInZone, Distance, CloseThreat = false, 0, false
+      local IsInZone, Distance, CloseThreat, Nearest = false, 0, false, nil
       if samalive and not (ammo and (ammo.trLost or ammo.canSleep and ammo.empty)) then
-        IsInZone, Distance, CloseThreat = self:_CheckObjectInZone(detset, samcoordinate, radius, height, dlink, contactSnapshot, not shortsam and limit > 0 and switchedon >= limit and radius * 0.5 or nil, zoneResults)
+        -- Fix: the close-threat radius was only requested once the limit was reached (order dependent); now always for limited non-short SAMs, evaluated in pass 2.
+        IsInZone, Distance, CloseThreat, Nearest = self:_CheckObjectInZone(detset, samcoordinate, radius, height, dlink, contactSnapshot, not shortsam and limit > 0 and radius * 0.5 or nil, zoneResults, true)
       end
       -- Naval surface wake-up: quiet ships activate when enemy surface combatants
       -- close within the trigger radius. Jamming has precedence and holds them down.
@@ -3383,12 +3815,39 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
         Distance = radius -- keep distance-based proximity behaviors inert
         CloseThreat = true -- an inbound weapon is not subject to the active-SAM limit
       end
-      local suppressed = self.SuppressedGroups[name] or (navalparent and self.SuppressedGroups[navalparent]) or false
+      -- Fix: new. An ARM escort woken by layered ARM defense (see SetARMLayeredDefense) stays active while the ARMs fly, even without an aircraft in its envelope.
+      if samalive and (not IsInZone) and (not navalparent)
+        and not (self._jammerEnabled and self._jammedSAMs and self._jammedSAMs[name])
+        and self:_ARMDefenseActive(name) then
+        IsInZone = true
+        Distance = math.huge -- no aircraft close: keep smoke and SHORAD link inert
+        CloseThreat = true -- an inbound weapon is not subject to the active-SAM limit
+      end
+      -- Fix: a site relocating after its shot (shoot and scoot, see SetSAMShootAndScoot) is now left alone like a SEAD-suppressed one.
+      local suppressed = self.SuppressedGroups[name] or (navalparent and self.SuppressedGroups[navalparent]) or self:_IsScooting(name) or false
       local activeshorad = false
       if self.Shorad and self.Shorad.ActiveGroups and self.Shorad.ActiveGroups[name] then
        activeshorad = true
       end
       if samgroup and samgroup:GetProperty("SHORAD_ACTIVE") == true and activeshorad == false then activeshorad = true end
+      local rank = math.huge
+      if IsInZone then
+        rank = (Nearest or Distance or 0) / math.max(radius or 1, 1)
+      end
+      candidates[#candidates+1] = {
+        name = name, navalparent = navalparent, samgroup = samgroup, samalive = samalive, DCSGroup = DCSGroup,
+        IsInZone = IsInZone, Distance = Distance, CloseThreat = CloseThreat, shortsam = shortsam,
+        suppressed = suppressed, activeshorad = activeshorad, triggered = triggered, blind = blind, rank = rank,
+      }
+    end -- pass 1
+    table.sort(candidates, function(a, b)
+      if a.rank ~= b.rank then return a.rank < b.rank end
+      return a.name < b.name
+    end)
+    for _,c in ipairs(candidates) do
+      local name, navalparent, samgroup, samalive, DCSGroup = c.name, c.navalparent, c.samgroup, c.samalive, c.DCSGroup
+      local IsInZone, Distance, CloseThreat, shortsam = c.IsInZone, c.Distance, c.CloseThreat, c.shortsam
+      local suppressed, activeshorad, triggered, blind = c.suppressed, c.activeshorad, c.triggered, c.blind
       -- Close long-range threats may exceed the active limit.
       local canSwitch = switchedon < limit or CloseThreat
       if IsInZone and (shortsam or canSwitch) and (not suppressed) and (not activeshorad) then --check any target in zone and not currently managed by SEAD
@@ -3451,8 +3910,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
             if self.verbose then self:I(self.lid..text) end
           end
         end --end alive
-      end --end check     
-    end --for loop
+      end --end check
+    end --for loop (pass 2)
     --[[
     if self.debug or self.verbose or self.logsamstatus then
       for _,_status in pairs(self.SamStateTracker) do
@@ -3696,7 +4155,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
     self:HandleEvent(EVENTS.Hit,self._EventHandler)
     self:HandleEvent(EVENTS.UnitLost,self._EventHandler)
     -- Naval missile defense: watch enemy missile launches and wake ships by time-to-impact
-    self:HandleEvent(EVENTS.Shot,self._NavalMissileShot)
+    -- Fix: Shot went to _NavalMissileShot only; _OnShot also feeds shoot and scoot (MOOSE keeps one handler per event and object).
+    self:HandleEvent(EVENTS.Shot,self._OnShot)
     self._navalMissileSched = SCHEDULER:New(self,self._NavalMissileTick,{},2,self.NavalMissileStep or 1)
 
     self:__Status(-math.random(1,10))
@@ -3711,6 +4171,11 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   -- @return #MANTIS self
   function MANTIS:onbeforeStatus(From, Event, To)
     self:T({From, Event, To})
+    -- Fix: the Status loop kept running after Stop. It switched SAMs, and _CheckDLinkState even started a new DETECTION because the stopped INTEL_DLINK was no longer running.
+    -- Now returning false here cancels the Status event, so onafterStatus does not schedule the next one.
+    if self:Is("Stopped") then
+      return false
+    end
     -- update SAM Table evey 3 runs
     if self.checkcounter%3 == 0 then
       self:_RefreshSAMTable()
@@ -3751,6 +4216,9 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
       end
     end
     
+    -- Fix: new. Decoy emitters follow the SAM states of this cycle (see AddDecoyGroup).
+    self:_UpdateDecoys()
+
     -- relocate HQ and EWR
     if self.autorelocate then
       local relointerval = self.relointerval
@@ -3897,6 +4365,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   function MANTIS:onafterSeadSuppressionStart(From, Event, To, Group, Name, Attacker)
     self:T({From, Event, To, Name})
     self.SuppressedGroups[Name] = true
+    self:_DecoyAlert(Name) -- Fix: new. Decoys around the suppressed site keep radiating while it is dark.
     if self.ShoradLink then
       local Shorad = self.Shorad
       local radius = self.checkradius
@@ -3917,7 +4386,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   function MANTIS:onafterSeadSuppressionEnd(From, Event, To, Group, Name)
     self:T({From, Event, To, Name})
     self.SuppressedGroups[Name] = false
-    self.InboundARMs[Name] = 0
+    self.InboundARMs[Name] = nil -- Fix: was reset to 0; InboundARMs now holds a list of ARM expiry times per target, nil clears it
     local ammo = Group:GetProperty("MANTIS_AMMO") -- #table
     if ammo and (ammo.trLost or ammo.canSleep and ammo.empty) and Group:IsAlive() then
       if self.UseEmOnOff then Group:EnableEmission(false) else Group:OptionAlarmStateGreen() end
@@ -4619,7 +5088,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
 
   --- [Internal] Override: onbeforeStatus with jammer update.
   function MANTIS:onbeforeStatus(From, Event, To)
-    if self._jammerEnabled then
+    -- Fix: jammer state was updated even after Stop. Now skipped when stopped; the original handler then cancels the Status loop.
+    if self._jammerEnabled and not self:Is("Stopped") then
       self:_UpdateJammers()
       self:_ComputeJammedSAMs()
     end
@@ -4640,21 +5110,8 @@ end
 -- spawn-time option reset does not fight MANTIS.
 -- ===================================================================================================
 do
-  -- Guard MOOSE's ground relocation against ships. SEAD suppression (and any other
-  -- caller) invokes RelocateGroundRandomInRadius on suppressed SAM groups without a
-  -- category check; on a ship this clobbers the sailing route with a ground-formation
-  -- hop (and with onland=true can target a LAND point near a coast). Radar-off
-  -- evasion still applies to ships; only the ground move becomes a no-op.
-  if CONTROLLABLE and CONTROLLABLE.RelocateGroundRandomInRadius and not CONTROLLABLE._MANTISNavalRelocateGuard then
-    CONTROLLABLE._MANTISNavalRelocateGuard = true
-    local _origRelocate = CONTROLLABLE.RelocateGroundRandomInRadius
-    function CONTROLLABLE:RelocateGroundRandomInRadius( speed, radius, onroad, shortcut, formation, onland )
-      if self.IsShip and self:IsShip() then
-        return self
-      end
-      return _origRelocate( self, speed, radius, onroad, shortcut, formation, onland )
-    end
-  end
+  -- Fix: this block replaced CONTROLLABLE:RelocateGroundRandomInRadius globally with a wrapper that skipped ships. Removed:
+  -- CONTROLLABLE:RelocateGroundRandomInRadius itself now returns early for ships, so SEAD/MANTIS relocation of ship groups stays a no-op.
 
   --- [Internal] Check if any enemy surface combatant is within radius of a coordinate.
   -- Builds a live enemy-ship SET_GROUP lazily on first use.
@@ -4705,9 +5162,10 @@ do
 
   --- Enable/disable PER-UNIT classification and switching for naval groups. Default: ENABLED.
   -- Mixed-hull ship groups (e.g. a carrier escorted by destroyers) get one SAM entry PER
-  -- SHIP -- each hull with its own type, range, state and jamming curve, switched via
-  -- UNIT:EnableEmission while the group stays alarm RED (weapons hot). Disable to revert
-  -- to legacy group-level naval handling (first matched hull defines the whole group).
+  -- SHIP -- each hull with its own type, range, state and jamming curve. DCS reliably honors
+  -- only the GROUP alarm state on ships, so the per-unit states are combined into one group
+  -- alarm state per cycle (RED if any unjammed unit wants RED, see _ApplyNavalAlarmState).
+  -- Disable to revert to legacy group-level naval handling (first matched hull defines the whole group).
   -- @param #MANTIS self
   -- @param #boolean onoff Enable (true) or disable (false).
   -- @return #MANTIS self
@@ -5193,7 +5651,8 @@ do
       self.SAM_Group:AddGroup(grp)
       -- If MANTIS is already up, classify the new ship immediately; otherwise
       -- SetSAMStartState will pick it up at Start.
-      if self.SAM_Table then
+      -- Fix: checked self.SAM_Table, which New() always sets to {}, so the table was also refreshed before Start. Now only when MANTIS is not stopped.
+      if not self:Is("Stopped") then
         self:_RefreshSAMTable()
       end
     elseif role == "EWR" then
