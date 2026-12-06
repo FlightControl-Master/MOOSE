@@ -4,8 +4,8 @@
 -- 
 -- ### Author: **FlightControl**
 -- 
--- ### Contributions: 
--- 
+-- ### Contributions:
+--
 -- ===
 -- 
 -- @module Wrapper.Identifiable
@@ -37,7 +37,7 @@ IDENTIFIABLE = {
 local _CategoryName = { 
   [Unit.Category.AIRPLANE]      = "Airplane",
   [Unit.Category.HELICOPTER]    = "Helicopter",
-  [Unit.Category.GROUND_UNIT]   = "Ground Identifiable",
+  [Unit.Category.GROUND_UNIT]   = "Ground Unit", -- Fix: Was "Ground Identifiable" (search/replace leftover). Now consistent with UNIT:GetCategoryName().
   [Unit.Category.SHIP]          = "Ship",
   [Unit.Category.STRUCTURE]     = "Structure",
   }
@@ -53,11 +53,12 @@ function IDENTIFIABLE:New( IdentifiableName )
   return self
 end
 
---- Returns if the Identifiable is alive.  
--- If the Identifiable is not alive, nil is returned.  
--- If the Identifiable is alive, true is returned.  
+--- Returns if the Identifiable is alive, i.e. the DCS object exists.
+-- If the DCS object cannot be found, `false` is returned.
+-- Otherwise the result of the DCS function `isExist()` is returned.
+-- **Note:** UNIT and GROUP override this and return `nil` if the object does not exist.
 -- @param #IDENTIFIABLE self
--- @return #boolean true if Identifiable is alive or `#nil` if the Identifiable is not existing or is not alive.  
+-- @return #boolean `true` if Identifiable is alive, `false` if it does not exist.
 function IDENTIFIABLE:IsAlive()
   self:F3( self.IdentifiableName )
 
@@ -138,13 +139,16 @@ end
 
 
 --- Returns the DCS Identifiable category name as defined within the DCS Identifiable Descriptor.
+-- The name is derived from the `Unit.Category` of the descriptor: "Airplane", "Helicopter", "Ground Unit", "Ship" or "Structure".
 -- @param #IDENTIFIABLE self
--- @return #string The DCS Identifiable Category Name
+-- @return #string The DCS Identifiable Category Name or #nil if it cannot be determined.
 function IDENTIFIABLE:GetCategoryName()
   local DCSIdentifiable = self:GetDCSObject()
-  
+
   if DCSIdentifiable then
-    local IdentifiableCategoryName = _CategoryName[ self:GetDesc().category ]
+    -- Fix: self:GetDesc().category crashed if GetDesc() returned nil. Now checked.
+    local Desc = self:GetDesc()
+    local IdentifiableCategoryName = Desc and _CategoryName[ Desc.category ] or nil
     return IdentifiableCategoryName
   end
   
@@ -234,15 +238,20 @@ end
 
 --- Returns country name of the Identifiable.
 -- @param #IDENTIFIABLE self
--- @return #string Name of the country.  
+-- @return #string Name of the country (key of `country.id`) or #nil if the DCS Identifiable is not existing.
 function IDENTIFIABLE:GetCountryName()
-  self:F2( self.IdentifiableName ) 
+  self:F2( self.IdentifiableName )
   local countryid=self:GetCountry()
+  -- Fix: Without country (object not existing) the whole country.id table was searched for nil. Now nil is returned directly.
+  if countryid==nil then
+    return nil
+  end
   for name,id in pairs(country.id) do
     if countryid==id then
       return name
     end
   end
+  return nil
 end
 
 --- Returns Identifiable descriptor. Descriptor type depends on Identifiable category.

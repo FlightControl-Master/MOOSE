@@ -311,7 +311,7 @@ function MARKER:ReadOnly()
   return self
 end
 
---- Marker is read and write. Text cannot be changed and marker cannot be removed. The will not update the marker in the game, Call MARKER:Refresh to update state.
+--- Marker is read and write. Text can be changed and marker can be removed by players. This will not update the marker in the game, Call MARKER:Refresh to update state.
 -- @param #MARKER self
 -- @return #MARKER self
 function MARKER:ReadWrite()
@@ -350,7 +350,8 @@ function MARKER:ToAll( Delay )
     self.groupid = nil
 
     -- First remove an existing mark.
-    if self.shown then
+    -- Fix: Was "if self.shown", which is only set by the asynchronous MarkAdded event. A quick refresh/update could leave the old mark on the map. Now removed whenever a mark ID exists (see Remove()).
+    if self.mid then
       self:Remove()
     end
 
@@ -384,7 +385,8 @@ function MARKER:ToCoalition( Coalition, Delay )
     self.groupid = nil
 
     -- First remove an existing mark.
-    if self.shown then
+    -- Fix: Was "if self.shown" (set asynchronously by the event). Now removed whenever a mark ID exists.
+    if self.mid then
       self:Remove()
     end
 
@@ -407,7 +409,7 @@ function MARKER:ToBlue( Delay )
   return self
 end
 
---- Place marker visible for the blue coalition only.
+--- Place marker visible for the red coalition only.
 -- @param #MARKER self
 -- @param #number Delay (Optional) Delay in seconds, before the marker is created.
 -- @return #MARKER self
@@ -451,7 +453,8 @@ function MARKER:ToGroup( Group, Delay )
         self.toall = nil
 
         -- First remove an existing mark.
-        if self.shown then
+        -- Fix: Was "if self.shown" (set asynchronously by the event). Now removed whenever a mark ID exists.
+        if self.mid then
           self:Remove()
         end
 
@@ -558,7 +561,9 @@ function MARKER:Remove( Delay )
     self:ScheduleOnce( Delay, MARKER.Remove, self )
   else
 
-    if self.shown then
+    -- Fix: Only removed if self.shown was already set by the MarkAdded event, so Remove() directly after ToAll() etc. did nothing. Now the mark is removed whenever an ID exists.
+    -- Removing an already removed mark ID is harmless in DCS.
+    if self.mid then
 
       -- Call DCS function.
       trigger.action.removeMark( self.mid )
@@ -602,7 +607,7 @@ end
 
 --- Check if marker is currently invisible on the F10 map.
 -- @param #MARKER self
--- @return
+-- @return #boolean True if the marker is currently not visible.
 function MARKER:IsInvisible()
   return self:Is( "Invisible" )
 end
@@ -641,9 +646,7 @@ function MARKER:OnEventMarkRemoved( EventData )
 
   if EventData and EventData.MarkID then
 
-    local MarkID = EventData.MarkID
-
-    local MarkID=EventData.MarkID
+    local MarkID = EventData.MarkID -- Fix: A second, identical "local MarkID" line was removed.
 
     self:T3(self.lid..string.format("Captured event MarkRemoved for Mark ID=%s", tostring(MarkID)))
 
@@ -670,13 +673,8 @@ function MARKER:OnEventMarkChange( EventData )
 
     self:T3( self.lid .. string.format( "Captured event MarkChange for Mark ID=%s", tostring( MarkID ) ) )
 
+    -- Fix: The ID check and trace were duplicated in a nested block (merge leftover, closed by a stray "end" after the function). Functionally the same, now a single block.
     if MarkID == self.mid then
-
-    local MarkID=EventData.MarkID
-
-    self:T3(self.lid..string.format("Captured event MarkChange for Mark ID=%s", tostring(MarkID)))
-
-    if MarkID==self.mid then
 
       self.text=tostring(EventData.MarkText)
 
@@ -687,7 +685,7 @@ function MARKER:OnEventMarkChange( EventData )
   end
 
 end
-end
+
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- FSM Event Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------

@@ -2072,13 +2072,17 @@ end
 
 
 --- Get the true airbase center as seen in the ME. The position returned by the dcs object is is wrong and often at the start of the runway.
--- @return DCS#Vec2 The center of the true center of the airbase if it contains runways, otherwise the default DCS object position.
+-- **Note:** Only GetVec2() is overridden. GetVec3() and GetCoordinate() still return the DCS object position.
+-- @param #AIRBASE self
+-- @return DCS#Vec2 The center of the true center of the airbase if it contains runways, otherwise the default DCS object position or `nil`.
 function AIRBASE:GetVec2()
     local runways = self:GetRunways()
     if runways and #runways > 0 then
         return runways[1].center:GetVec2()
     end
-    return self:GetCoordinate():GetVec2()
+    -- Fix: GetCoordinate() is nil if the DCS object does not exist (e.g. a sunk carrier), which crashed here. Now nil is returned.
+    local coord = self:GetCoordinate()
+    return coord and coord:GetVec2() or nil
 end
 
 --- Get the category of this airbase. This is only a debug function because DCS 2.9 incorrectly returns heliports as airdromes.
@@ -2308,8 +2312,9 @@ function AIRBASE.GetAllAirbaseNames(coalition, category)
 end
 
 --- Get ID of the airbase.
+-- **Note:** The ID is cached at registration, before the category is known. Therefore ships and helipads currently get a **positive** ID, also with `unique=true`.
 -- @param #AIRBASE self
--- @param #boolean unique (Optional) If true, ships will get a negative sign as the unit ID might be the same as an airbase ID. Default off!
+-- @param #boolean unique (Optional) If true, ships should get a negative sign as the unit ID might be the same as an airbase ID (see note). Default off!
 -- @return #number The airbase ID.
 function AIRBASE:GetID(unique)
 
@@ -2578,7 +2583,8 @@ end
 function AIRBASE:GetParkingSpotsCoordinates(termtype)
 
   -- Get all parking spots data.
-  local parkingdata=self:GetParkingData(false)
+  -- Fix: ipairs(nil) crashed if the DCS object does not exist (getParking() not available). Now an empty table is used, like in the other parking functions.
+  local parkingdata=self:GetParkingData(false) or {}
 
   -- Put coordinates of free spots into table.
   local spots={}
@@ -2606,7 +2612,8 @@ end
 function AIRBASE:GetParkingSpotsVec2s(termtype)
 
   -- Get all parking spots data.
-  local parkingdata=self:GetParkingData(false)
+  -- Fix: ipairs(nil) crashed if the DCS object does not exist. Now an empty table is used.
+  local parkingdata=self:GetParkingData(false) or {}
 
   -- Put coordinates of free spots into table.
   local spots={}
@@ -2792,11 +2799,16 @@ function AIRBASE:GetFreeParkingSpotsTable(termtype, allowTOAC)
 
         local spot=self:_GetParkingSpotByID(_spot.Term_Index)
 
-        spot.Free=true -- updated
-        spot.TOAC=_spot.TO_AC    -- updated
-        spot.AirbaseName=self.AirbaseName
+        -- Fix: spot is nil if DCS reports a terminal that was not known at registration, which crashed here. Now skipped with an error message, as in GetParkingSpotsTable().
+        if spot then
+          spot.Free=true -- updated
+          spot.TOAC=_spot.TO_AC    -- updated
+          spot.AirbaseName=self.AirbaseName
 
-        table.insert(freespots, spot)
+          table.insert(freespots, spot)
+        else
+          self:E(string.format("ERROR: Parking spot %s is nil!", tostring(_spot.Term_Index)))
+        end
 
       end
     end
@@ -2892,12 +2904,43 @@ function AIRBASE:FindFreeParkingSpotForAircraft(group, terminaltype, scanradius,
     verysafe=false
   end
 
+  -- Get the aircraft size, i.e. it's longest side of x,z.
+  -- Fix: This block was further below. It is needed here so that _overlap() can use the aircraft size as fallback.
+  local aircraft = nil -- fix local problem below
+  -- SU27 dimensions as default
+  local _aircraftsize = 23
+  local ax = 23 -- l
+  local ay = 7 -- h
+  local az = 17 -- w
+  if group and group.ClassName == "GROUP" then
+    aircraft=group:GetUnit(1)
+    if aircraft then
+      _aircraftsize, ax,ay,az=aircraft:GetObjectSize()
+    end
+  end
+
+  --- Get bounding radius of a wrapper object or, if not available, from the DCS descriptor box.
+  local function _radius(object, dcsobject)
+    local r=object and object:GetBoundingRadius() or nil
+    if r==nil and dcsobject and dcsobject.getDesc then
+      local desc=dcsobject:getDesc()
+      if desc and desc.box then
+        r=math.max(desc.box.max.x-desc.box.min.x, desc.box.max.z-desc.box.min.z)/2
+      end
+    end
+    return r
+  end
+
   -- Function calculating the overlap of two (square) objects.
-  local function _overlap(object1, object2, dist)
-    local pos1=object1 --Wrapper.Positionable#POSITIONABLE
-    local pos2=object2 --Wrapper.Positionable#POSITIONABLE
-    local r1=pos1:GetBoundingRadius()
-    local r2=pos2:GetBoundingRadius()
+  -- Fix: Crashed with "attempt to index nil" if the group had no alive unit #1 (aircraft == nil), or if a scanned static was not in the MOOSE database (STATIC:Find() == nil).
+  -- Now the aircraft falls back to the default/template size and the obstacle to its DCS descriptor box.
+  local function _overlap(object1, object2, dist, dcsobject2)
+    local r1=_radius(object1) or math.max(ax, az)/2
+    local r2=_radius(object2, dcsobject2)
+    if r2==nil and object2==object1 then
+      -- Check against already assigned spots of the same aircraft type.
+      r2=r1
+    end
     if r1 and r2 then
       local safedist=(r1+r2)*1.1
       local safe = (dist > safedist)
@@ -2918,23 +2961,9 @@ function AIRBASE:FindFreeParkingSpotForAircraft(group, terminaltype, scanradius,
   -- 3. The routine return a free spot, if there a static objects placed on the spot.
   parkingdata=parkingdata or self:GetParkingSpotsTable(terminaltype)
 
-  -- Get the aircraft size, i.e. it's longest side of x,z.
-  local aircraft = nil -- fix local problem below
-  -- SU27 dimensions as default
-  local _aircraftsize = 23
-  local ax = 23 -- l
-  local ay = 7 -- h
-  local az = 17 -- w
-  if group and group.ClassName == "GROUP" then
-    aircraft=group:GetUnit(1)
-    if aircraft then
-      _aircraftsize, ax,ay,az=aircraft:GetObjectSize()
-    end
-  end
-
-
   -- Number of spots we are looking for. Note that, e.g. grouping can require a number different from the group size!
-  local _nspots=nspots or group:GetSize()
+  -- Fix: group:GetSize() crashed without group (the size check above already allows group == nil). Now defaults to 1.
+  local _nspots=nspots or (group and group:GetSize()) or 1
 
   -- Debug info.
   self:T(string.format("%s: Looking for %d parking spot(s) for aircraft of size %.1f m (x=%.1f,y=%.1f,z=%.1f) at terminal type %s.", airport, _nspots, _aircraftsize, ax, ay, az, tostring(terminaltype)))
@@ -2998,9 +3027,9 @@ function AIRBASE:FindFreeParkingSpotForAircraft(group, terminaltype, scanradius,
           local _vec3=static:getPoint()
           local _coord=COORDINATE:NewFromVec3(_vec3)
           local _dist=_coord:Get2DDistance(_spot)
-          local _safe=_overlap(aircraft,_static,_dist)
+          local _safe=_overlap(aircraft,_static,_dist,static)
 
-          if markobstacles then
+          if markobstacles and _static then
             local l,x,y,z=_static:GetObjectSize()
             _coord:MarkToAll(string.format("Static %s\nx=%.1f y=%.1f z=%.1f\nl=%.1f d=%.1f\nspot %d safe=%s", static:getName(),x,y,z,l,_dist, _termid, tostring(_safe)))
           end
@@ -3016,10 +3045,10 @@ function AIRBASE:FindFreeParkingSpotForAircraft(group, terminaltype, scanradius,
           local _vec3=scenery:getPoint()
           local _coord=COORDINATE:NewFromVec3(_vec3)
           local _dist=_coord:Get2DDistance(_spot)
-          local _safe=_overlap(aircraft,_scenery,_dist)
+          local _safe=_overlap(aircraft,_scenery,_dist,scenery)
 
           if markobstacles then
-            local l,x,y,z=scenery:GetObjectSize(scenery)
+            local l,x,y,z=_scenery:GetObjectSize() -- Fix: Was called on the DCS object (no such method). Now on the SCENERY wrapper.
             _coord:MarkToAll(string.format("Scenery %s\nx=%.1f y=%.1f z=%.1f\nl=%.1f d=%.1f\nspot %d safe=%s", scenery:getTypeName(),x,y,z,l,_dist, _termid, tostring(_safe)))
           end
 
@@ -3168,13 +3197,14 @@ function AIRBASE:GetRunwayByName(Name)
   end
 
   if Name then
-    for _,_runway in pairs(self.runways) do
+    -- Fix: pairs(self.runways) crashed for airbases without runway table, and Name:upper() crashed for numbers (e.g. 31). Now GetRunways() and tostring() are used.
+    for _,_runway in pairs(self:GetRunways()) do
       local runway=_runway --#AIRBASE.Runway
 
       -- Name including L or R, e.g. "31L".
       local name=self:GetRunwayName(runway)
       self:T("Check Runway Name: "..name)
-      if name==Name:upper() then
+      if name==tostring(Name):upper() then
         return runway
       end
     end
@@ -3237,7 +3267,10 @@ function AIRBASE:_InitRunways(IncludeInverse)
     -- For example at Nellis, DCS reports two runways, i.e. 03 and 21, BUT the "course" of both is -0.700 rad = 40 deg!
     -- As a workaround, I check the difference between the "magnetic" heading derived from the name and the true heading.
     -- If this is too large then very likely the "inverse" heading is the one we are looking for.
-    if math.abs(runway.heading-runway.magheading)>60 then
+    -- Fix: The plain difference did not wrap around north, e.g. runway 36 with true heading 6 deg gave |6-360|=354 and was wrongly flipped to 186 deg.
+    -- Now the smallest angle between both headings (0..180) is used.
+    local hdgdiff=math.abs((runway.heading-runway.magheading+180)%360-180)
+    if hdgdiff>60 then
       self:T(string.format("WARNING: Runway %s: heading=%.1f magheading=%.1f", runway.name, runway.heading, runway.magheading))
       runway.heading=runway.heading-180
     end
@@ -3303,9 +3336,10 @@ function AIRBASE:_InitRunways(IncludeInverse)
         if IncludeInverse then
 
           -- Create "inverse".
+          -- Fix: Was "idx<18", so the inverse of runway 18 was named "00" instead of "36". Now 1..18 map to 19..36 and 19..36 to 1..18.
           local idx=tonumber(runway.name)
           local name2=tostring(idx-18)
-          if idx<18 then
+          if idx<=18 then
             name2=tostring(idx+18)
           end
 
@@ -3534,6 +3568,8 @@ function AIRBASE:GetRunwayData(magvar, mark)
     local runway={} --#AIRBASE.Runway
     runway.heading=hdg
     runway.idx=idx
+    -- Fix: name was never set, so the parallel runway check below compared nil==nil, matched every pair and set isLeft arbitrarily. Now name=idx.
+    runway.name=idx
     runway.magheading=idx
     runway.length=c1:Get2DDistance(c2)
     runway.position=c1
@@ -3610,6 +3646,7 @@ end
 -- @param #AIRBASE self
 -- @param #string Name Name of the runway, e.g. "31" or "02L" or "90R". If not given, the runway is determined from the wind direction.
 -- @param #boolean PreferLeft (Optional) If `true`, perfer the left runway. If `false`, prefer the right runway. If `nil` (default), do not care about left or right.
+-- If no parallel runways exist, the preference is ignored.
 function AIRBASE:SetActiveRunway(Name, PreferLeft)
 
   self:SetActiveRunwayTakeoff(Name, PreferLeft)
@@ -3741,6 +3778,12 @@ function AIRBASE:GetRunwayIntoWind(PreferLeft)
       end
 
     end
+
+    -- Fix: With PreferLeft set at an airbase without parallel runways (isLeft==nil everywhere) no runway matched and runway #1 was returned regardless of the wind.
+    -- Now the wind check is repeated without left/right preference in that case.
+    if dotmin==nil and PreferLeft~=nil then
+      return self:GetRunwayIntoWind(nil)
+    end
   else
     self:E("WARNING: Norm of wind is zero! Cannot determine runway based on wind direction")
   end
@@ -3782,7 +3825,7 @@ end
 -- @param #AIRBASE self
 -- @param Wrapper.Group#GROUP group Group to be checked.
 -- @param #number radius (Optional) Radius around the spawn point to be checked. Default is 50 m.
--- @param #boolean despawn If true, the group is destroyed.
+-- @param #boolean despawn (Optional) If true, the group is destroyed (with a crash/dead event).
 -- @return #boolean True if group is within radius around spawn points on runway.
 function AIRBASE:CheckOnRunWay(group, radius, despawn)
 
@@ -3838,11 +3881,13 @@ function AIRBASE:CheckOnRunWay(group, radius, despawn)
 
         end
       else
-        self:T(string.format("%s, checking if unit %s of group %s is on runway. Unit is NOT alive.",self:GetName(), unit:GetName(), group:GetName()))
+        -- Fix: unit:GetName() crashed for a nil unit, which is exactly the case this branch handles. Now guarded.
+        self:T(string.format("%s, checking if unit %s of group %s is on runway. Unit is NOT alive.",self:GetName(), unit and unit:GetName() or "nil", group:GetName()))
       end
     end
   else
-    self:T(string.format("%s, checking if group %s is on runway. Group is NOT alive.",self:GetName(), group:GetName()))
+    -- Fix: group:GetName() crashed for a nil group. Now guarded.
+    self:T(string.format("%s, checking if group %s is on runway. Group is NOT alive.",self:GetName(), group and group:GetName() or "nil"))
   end
 
   return false

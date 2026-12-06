@@ -889,7 +889,7 @@ function DYNAMICCARGO:_HeloHovering(Unit,ropelength)
         end
         return hovering, Height
     end
-    return false
+    return false, 0 -- Fix: Returned no height, so the testing trace "%d" with nil crashed. Now 0.
 end
 
 --- [Internal] _Get Possible Player Helo Nearby
@@ -904,6 +904,13 @@ function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
   local success = false
   local Helo = nil
   local Playername = nil
+  -- Fix: When unloading, every alive helo was checked, so any landed helo anywhere on the map (farther away than its own width)
+  -- flagged the cargo as UNLOADED and became the new Owner. Now, if the known carrier is still alive, only that helo is checked.
+  -- Without a known/alive carrier the old behaviour (check all helos) applies.
+  local carrierName = nil
+  if loading ~= true and self._carrierUnitName and self:_FindClientByUnitName(self._carrierUnitName) then
+    carrierName = self._carrierUnitName
+  end
   for _,_helo in pairs (set or {}) do
     local helo = _helo -- Wrapper.Client#CLIENT
     local name = helo:GetPlayerName() or _DATABASE:_FindPlayerNameByUnitName(helo:GetName()) or "None"
@@ -911,7 +918,7 @@ function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
     local hpos = helo:GetCoordinate()
     -- TODO Check unloading via sling load?
     local typename = helo:GetTypeName()
-    if not self:_IsC130Type(typename) then
+    if not self:_IsC130Type(typename) and (carrierName == nil or helo:GetName() == carrierName) then
       local dimensions = DYNAMICCARGO.AircraftDimensions[typename]
       if hpos and typename and dimensions then
         local hovering, height = self:_HeloHovering(helo,dimensions.ropelength)
@@ -937,7 +944,8 @@ function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
           Playername = name
         end
         -- loading
-        if loading == true and ((delta2D < dimensions.length and delta2D < dimensions.width and helolanded) or (delta3D == dimensions.ropelength and helo:InAir())) then -- Loaded via ground or sling                  
+        -- Fix: Sling check was "delta3D == ropelength", an exact float comparison that is practically never true, so sling loading was never detected. Now "<=".
+        if loading == true and ((delta2D < dimensions.length and delta2D < dimensions.width and helolanded) or (delta3D <= dimensions.ropelength and helo:InAir())) then -- Loaded via ground or sling
           success = true
           Helo = helo
           Playername = name
@@ -955,6 +963,11 @@ function DYNAMICCARGO:_UpdatePosition()
   self:T(self.lid.." _UpdatePositionAndState")
   if self:IsAlive() then
     local pos = self:GetCoordinate()
+    -- Fix: LastPosition is nil if the object had no position at Register() time, so VecDist3D() below crashed. Now initialised on the first tick.
+    if not self.LastPosition then
+      self.LastPosition = pos
+      self._spawnVec3 = self._spawnVec3 or (pos and pos:GetVec3())
+    end
     if self.testing then
       self:T(string.format("Cargo position: x=%d, y=%d, z=%d",pos.x,pos.y,pos.z))
       self:T(string.format("Last position: x=%d, y=%d, z=%d",self.LastPosition.x,self.LastPosition.y,self.LastPosition.z))
