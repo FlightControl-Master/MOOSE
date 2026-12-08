@@ -102,7 +102,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   -- Create ID.
   local CallID = self.CallID .. "#" .. (MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID() or "") or ""
 
-  self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
+  if self:IsTrace( 2 ) then
+    self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
+  end
 
   -- Initialize PersistentSchedulers
   self.PersistentSchedulers = self.PersistentSchedulers or {}
@@ -115,7 +117,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
     self.ObjectSchedulers[CallID] = Scheduler
     self.KeepAlive = self.KeepAlive or {}
     self.KeepAlive[Scheduler] = true
-    self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
+    if self:IsTrace( 3 ) then
+      self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
+    end
   else
     --env.info("FF Persistent Scheduler")
     self.PersistentSchedulers[CallID] = Scheduler
@@ -182,8 +186,6 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
 
     if Scheduler and Schedule then
 
-      local MasterObject = tostring( Schedule.MasterObject )
-
       -- self:T3( { Schedule = Schedule } )
 
       local SchedulerObject = Schedule.MasterObject -- The master object given to SCHEDULER:Schedule() for this schedule, or nil.
@@ -223,8 +225,10 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       local CurrentTime = timer.getTime()
       local StartTime = Schedule.StartTime
 
-      -- Debug info.
-      self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = MasterObject, CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
+      -- Debug info. Each scheduled call passes here, so the table is only built for an active trace.
+      if self:IsTrace( 3 ) then
+        self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = tostring( Schedule.MasterObject ), CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
+      end
 
       -- The function may have stopped, removed or restarted its own schedule. Then this timer run must not plan it again.
       if Schedules[CallID] ~= Schedule or Schedule.ScheduleID ~= ScheduleID then

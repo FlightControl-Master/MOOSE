@@ -1043,7 +1043,7 @@ function ATIS:New(AirbaseName, Frequency, Modulation)
   self.airbase=AIRBASE:FindByName(AirbaseName)
 
   if self.airbase==nil then
-    self:E("ERROR: Airbase %s for ATIS could not be found!", tostring(AirbaseName))
+    self:E(string.format("ERROR: Airbase %s for ATIS could not be found!", tostring(AirbaseName)))
     return nil
   end
 

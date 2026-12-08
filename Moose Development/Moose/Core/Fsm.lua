@@ -929,14 +929,18 @@ do -- FSM
 
       else
 
-        local ClassName = self:GetClassName()
+        -- Each transition passes here, so the text is only built for an active trace.
+        if self:IsTrace() then
 
-        if ClassName == "FSM" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To )
-        end
+          local ClassName = self:GetClassName()
 
-        if ClassName == "FSM_CONTROLLABLE" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable.ControllableName ) .. " *** " )
+          if ClassName == "FSM" then
+            self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To )
+          end
+
+          if ClassName == "FSM_CONTROLLABLE" then
+            self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable.ControllableName ) .. " *** " )
+          end
         end
       end
 
@@ -1400,8 +1404,10 @@ do -- FSM_CONTROLLABLE
     end
 
     if self[handler] then
-      -- The trace text is built on every call, so it must not require a controllable.
-      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
+      -- The trace text must not require a controllable. Each handler call passes here, so it is only built for an active trace.
+      if self:IsTrace() then
+        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
+      end
       local Result, Value = xpcall( function()
         return self[handler]( self, self.Controllable, unpack( params, 1, params.n or #params ) )
       end, ErrorHandler )
@@ -1471,7 +1477,9 @@ do -- FSM_SET
   function FSM_SET:_call_handler( step, trigger, params, EventName )
     local handler = step .. trigger
     if self[handler] then
-      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
+      if self:IsTrace() then
+        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
+      end
       return self[handler]( self, self.FSMSet, unpack( params, 1, params.n or #params ) )
     end
   end

@@ -206,12 +206,14 @@ function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments
   self:F2( { Start, Repeat, RandomizeFactor, Stop } )
   self:T3( { SchedulerArguments } )
 
-  -- Debug info.
-  local ObjectName = "-"
-  if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
-    ObjectName = MasterObject.ClassName .. MasterObject.ClassID
+  -- Debug info. Each delayed FSM event passes here, so the text is only built for an active trace.
+  if self:IsTrace( 3 ) then
+    local ObjectName = "-"
+    if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
+      ObjectName = MasterObject.ClassName .. MasterObject.ClassID
+    end
+    self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
   end
-  self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
 
   -- Add schedule. The master object is stored with this schedule only, so the scheduler does not keep it after the schedule has ended.
   local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( self,
@@ -236,7 +238,9 @@ end
 -- @param #string ScheduleID (Optional) ScheduleID of the schedule to restart. If nil, all registered schedules of this SCHEDULER are restarted.
 function SCHEDULER:Start( ScheduleID )
   self:F3( { ScheduleID } )
-  self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
+  if self:IsTrace() then
+    self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
+  end
   _SCHEDULEDISPATCHER:Start( self, ScheduleID )
 end
 
@@ -247,7 +251,9 @@ end
 -- @param #boolean Remove (Optional) If true, the schedule is also released, like with @{#SCHEDULER.Remove}(). With ScheduleID nil, all schedules are released, like with @{#SCHEDULER.Clear}(). Default false.
 function SCHEDULER:Stop( ScheduleID, Remove )
   self:F3( { ScheduleID, Remove } )
-  self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  if self:IsTrace() then
+    self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  end
   if Remove then
     if ScheduleID then
       _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
@@ -264,7 +270,9 @@ end
 -- @param #string ScheduleID (Optional) ID of a schedule registered with this SCHEDULER. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULER:Remove( ScheduleID )
   self:F3( { ScheduleID } )
-  self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
+  if self:IsTrace() then
+    self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
+  end
   _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
 end
 

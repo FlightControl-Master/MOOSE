@@ -1243,11 +1243,12 @@ local function _TraceSelect( self, Level, StackLevel )
     return false
   end
 
-  -- An indirectly called method, for example an FSM handler called as a tail call, has no name. Compare the function reference as well.
-  local DebugInfo = BASE.Debug.getinfo( StackLevel + 1, "nf" )
-  if DebugInfo then
+  -- Compare the function reference, not the name. An indirectly called method, for example an FSM handler
+  -- called as a tail call, has no name, and the reference alone is the cheapest stack query.
+  local DebugInfo = BASE.Debug.getinfo( StackLevel + 1, "f" )
+  if DebugInfo and DebugInfo.func then
     for Method in pairs( ClassMethods.Method ) do
-      if DebugInfo.name == Method or ( DebugInfo.func ~= nil and self[Method] == DebugInfo.func ) then
+      if self[Method] == DebugInfo.func then
         return true
       end
     end
@@ -1351,7 +1352,8 @@ function BASE:TraceClass( Class )
 end
 
 --- Set tracing for a specific method of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
--- The filter also selects methods without a name in the call, for example FSM handlers, by their function reference.
+-- The filter compares the running function with the method of the object, `self[Method]`, so it also selects methods
+-- called without a name, for example FSM handlers.
 -- Trace calls in local functions within the method are not selected.
 -- @param #BASE self
 -- @param #string Class Class name.
