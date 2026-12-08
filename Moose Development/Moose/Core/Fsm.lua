@@ -712,6 +712,11 @@ do -- FSM
       -- New current state.
       self.current = To
 
+      -- An accepted Stop releases the pending events before the after and enter handlers run, so these handlers can schedule new events.
+      if EventName == "Stop" and self._ClearSchedulesOnStop then
+        self:_ClearSchedules()
+      end
+
       local execute = true
 
       local subtable = self:_gosub( From, EventName )
@@ -862,6 +867,13 @@ do -- FSM
     end  
   end  
 
+  --- Remove all pending delayed events and their locks.
+  -- @param #FSM self
+  function FSM:_ClearSchedules()
+    self.CallScheduler:Clear()
+    self._EventSchedules = {}
+  end
+
   --- Go sub.
   -- @param #FSM self
   -- @param #string ParentFrom Parent from state.
@@ -1009,6 +1021,9 @@ do -- FSM_CONTROLLABLE
 
     self:AddTransition( "*", "Stop", "Stopped" )
 
+    -- An accepted Stop releases the pending delayed events, also when OnAfterStop is overridden.
+    self._ClearSchedulesOnStop = true
+
     --- OnBefore Transition Handler for Event Stop.
     -- @function [parent=#FSM_CONTROLLABLE] OnBeforeStop
     -- @param #FSM_CONTROLLABLE self
@@ -1056,6 +1071,8 @@ do -- FSM_CONTROLLABLE
   end
 
   --- OnAfter Transition Handler for Event Stop.
+  -- The pending delayed events are already released when the Stop transition is accepted, before this handler runs.
+  -- The method is kept so that overriding handlers can still call it.
   -- @function [parent=#FSM_CONTROLLABLE] OnAfterStop
   -- @param #FSM_CONTROLLABLE self
   -- @param Wrapper.Controllable#CONTROLLABLE Controllable The Controllable Object managed by the FSM.
@@ -1063,9 +1080,6 @@ do -- FSM_CONTROLLABLE
   -- @param #string Event The Event string.
   -- @param #string To The To State string.
   function FSM_CONTROLLABLE:OnAfterStop( Controllable, From, Event, To )
-
-    -- Clear all pending schedules
-    self.CallScheduler:Clear()
   end
 
   --- Sets the CONTROLLABLE object that the FSM_CONTROLLABLE governs.
