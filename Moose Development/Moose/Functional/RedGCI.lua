@@ -206,7 +206,7 @@ REDGCI = {}
 REDGCI.ClassName = "REDGCI"
 
 --- Version
-REDGCI.version = "2.0.3"
+REDGCI.version = "2.0.4"
 
 --- Waypoint lookahead: WP is clamped to this factor × speed × tick_interval (minimum 15 km)
 -- @field #number WP_DISTANCE_FACTOR
@@ -1753,13 +1753,9 @@ function REDGCI:onafterStatus(From, Event, To)
     end
 
     -- ── 2. Closure rate ───────────────────────────────────────
-    local dx   = t.x - f.x
-    local dz   = t.z - f.z
-    local dist = math.sqrt(dx*dx + dz*dz)
-    local closure = 0
-    if dist > 1 then
-        closure = -((t.vx - f.vx) * dx/dist + (t.vz - f.vz) * dz/dist)
-    end
+    -- Fix: use REDGCI_KERNEL.closureRate (same formula, works in DCS coordinates as it only uses x/z).
+    -- Was a local copy of the kernel calculation.
+    local closure = REDGCI_KERNEL.closureRate(f, t)
 
     -- ── 2b. Escape check (not in MERGE/ABORT) ────────────────
     -- Without this, a fleeing (still alive) target was chased forever and a 2v2/dispatcher
