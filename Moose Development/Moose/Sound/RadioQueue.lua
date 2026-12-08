@@ -130,6 +130,12 @@ function RADIOQUEUE:Start(delay, dt)
   -- Debug message.
   self:I(self.lid..string.format("Starting RADIOQUEUE %s on Frequency %.2f MHz [modulation=%d] in %.1f seconds (dt=%.3f sec)", self.alias, self.frequency/1000000, self.modulation, self.delay, self.dt))
 
+  -- Release a running queue check, so that it is not called twice.
+  if self.RQid then
+    self.scheduler:Stop(self.RQid, true)
+    self.RQid=nil
+  end
+
   -- Start Scheduler.
   if self.schedonce then
     self:_CheckRadioQueueDelayed(self.delay)
@@ -145,7 +151,8 @@ end
 -- @return #RADIOQUEUE self The RADIOQUEUE object.
 function RADIOQUEUE:Stop()
   self:I(self.lid.."Stopping RADIOQUEUE.")
-  self.scheduler:Stop(self.RQid)
+  self.scheduler:Stop(self.RQid, true)
+  self.RQid=nil
   self.queue={}
   return self
 end

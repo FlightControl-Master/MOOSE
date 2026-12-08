@@ -15666,11 +15666,11 @@ function AIRBOSS:_CheckRadioQueue( radioqueue, name )
 
     if name == "LSO" then
       self:T( self.lid .. string.format( "Stopping LSO radio queue." ) )
-      self.radiotimer:Stop( self.RQLid )
+      self.radiotimer:Stop( self.RQLid, true )
       self.RQLid = nil
     elseif name == "MARSHAL" then
       self:T( self.lid .. string.format( "Stopping Marshal radio queue." ) )
-      self.radiotimer:Stop( self.RQMid )
+      self.radiotimer:Stop( self.RQMid, true )
       self.RQMid = nil
     end
 

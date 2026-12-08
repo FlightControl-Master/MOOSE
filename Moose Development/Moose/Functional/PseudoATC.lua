@@ -876,7 +876,7 @@ function PSEUDOATC:AltitudeTimerStop(GID, UID)
   
   -- Stop timer.
   if self.group[GID].player[UID].altimerid then
-    self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid)
+    self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid, true)
   end
   
   self.group[GID].player[UID].altimer=nil

@@ -1122,20 +1122,12 @@ do -- Scheduling
   -- With Remove, the schedule is also released. Use this when the schedule is no longer needed.
   -- @param #BASE self
   -- @param #string SchedulerID (Optional) Schedule ID returned by @{#BASE.ScheduleOnce}() or @{#BASE.ScheduleRepeat}(). If nil, all schedules of the object are stopped.
-  -- @param #boolean Remove (Optional) If true, the schedule is also released. With SchedulerID nil, all schedules of the object are released. Default false.
+  -- @param #boolean Remove (Optional) If true, the schedule is also released. With SchedulerID nil, all schedules of the object are released. Default false. See @{Core.Scheduler#SCHEDULER.Stop}().
   function BASE:ScheduleStop( SchedulerID, Remove )
     self:F3( { "ScheduleStop:", SchedulerID, Remove } )
 
     if self.Scheduler then
-      if Remove then
-        if SchedulerID then
-          self.Scheduler:Remove( SchedulerID )
-        else
-          self.Scheduler:Clear()
-        end
-      else
-        _SCHEDULEDISPATCHER:Stop( self.Scheduler, SchedulerID )
-      end
+      self.Scheduler:Stop( SchedulerID, Remove )
     end
   end
 

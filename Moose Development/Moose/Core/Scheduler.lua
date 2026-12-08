@@ -92,12 +92,12 @@
 --   * a repeating schedule has passed its Stop time,
 --   * it is removed with @{#SCHEDULER.Remove}() or @{#SCHEDULER.Clear}().
 --
--- Stopped schedules are not released. Remove them with @{#SCHEDULER.Remove}() or @{#SCHEDULER.Clear}() when they are no longer needed.
+-- Stopped schedules are not released. Use `Stop( ScheduleID, true )`, @{#SCHEDULER.Remove}() or @{#SCHEDULER.Clear}() when they are no longer needed.
 --
 -- ## Stop and restart
 --
 --  * @{#SCHEDULER.Stop}(): Stops all schedules of the SCHEDULER, or only the schedule with the given ScheduleID.
---    A stopped schedule stays registered and can be restarted.
+--    A stopped schedule stays registered and can be restarted. With the second parameter true, the schedules are also released, like with Remove() or Clear().
 --  * @{#SCHEDULER.Start}(): Restarts all stopped schedules of the SCHEDULER, or only the schedule with the given ScheduleID.
 --    A restarted schedule waits its Start delay again, and its Stop time counts from the restart. A schedule that is already planned is not planned twice.
 --  * @{#SCHEDULER.Remove}(): Stops and releases the schedule with the given ScheduleID.
@@ -235,13 +235,23 @@ function SCHEDULER:Start( ScheduleID )
   _SCHEDULEDISPATCHER:Start( self, ScheduleID )
 end
 
---- Stops schedules. A stopped schedule stays registered and can be restarted with @{#SCHEDULER.Start}().
+--- Stops schedules. Without Remove, a stopped schedule stays registered and keeps its function, arguments and master object in memory.
+-- It can be restarted with @{#SCHEDULER.Start}(). With Remove, the schedules are also released and cannot be restarted.
 -- @param #SCHEDULER self
 -- @param #string ScheduleID (Optional) ScheduleID of the schedule to stop. If nil, all schedules of this SCHEDULER are stopped.
-function SCHEDULER:Stop( ScheduleID )
-  self:F3( { ScheduleID } )
-  self:T( string.format( "Stopping scheduler ID=%s", tostring( ScheduleID ) ) )
-  _SCHEDULEDISPATCHER:Stop( self, ScheduleID )
+-- @param #boolean Remove (Optional) If true, the schedule is also released, like with @{#SCHEDULER.Remove}(). With ScheduleID nil, all schedules are released, like with @{#SCHEDULER.Clear}(). Default false.
+function SCHEDULER:Stop( ScheduleID, Remove )
+  self:F3( { ScheduleID, Remove } )
+  self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  if Remove then
+    if ScheduleID then
+      _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
+    else
+      _SCHEDULEDISPATCHER:Clear( self )
+    end
+  else
+    _SCHEDULEDISPATCHER:Stop( self, ScheduleID )
+  end
 end
 
 --- Stops and releases a schedule. It cannot be restarted afterwards.
