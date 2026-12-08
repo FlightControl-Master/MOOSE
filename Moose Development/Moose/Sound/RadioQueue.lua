@@ -33,7 +33,7 @@
 -- @field #number delay Time delay before starting the radio queue. 
 -- @field #number Tlast Time (abs) when the last transmission finished.
 -- @field Core.Point#COORDINATE sendercoord Coordinate from where transmissions are broadcasted.
--- @field #number sendername Name of the sending unit or static.
+-- @field #string sendername Name of the sending unit or static.
 -- @field #boolean senderinit Set frequency was initialized.
 -- @field #number power Power of radio station in Watts. Default 100 W.
 -- @field #table numbers Table of number transmission parameters.
@@ -196,7 +196,7 @@ end
 -- @param #string filename The name of the sound file.
 -- @param #number duration The duration of the sound file in seconds.
 -- @param #string path (Optional) The directory within the miz file where the sound is located. Default "l10n/DEFAULT/".
--- @param #string subtitle Subtitle of the transmission.
+-- @param #string subtitle (Optional) Subtitle of the transmission.
 -- @param #number subduration (Optional) Duration [sec] of the subtitle being displayed. Default 5 sec.
 -- @return #RADIOQUEUE self The RADIOQUEUE object.
 function RADIOQUEUE:SetDigit(digit, filename, duration, path, subtitle, subduration)
@@ -205,8 +205,9 @@ function RADIOQUEUE:SetDigit(digit, filename, duration, path, subtitle, subdurat
   transmission.filename=filename
   transmission.duration=duration
   transmission.path=path or "l10n/DEFAULT/"
-  transmission.subtitle=nil
-  transmission.subduration=nil
+  -- Fix: use the documented subtitle parameters (were always set to nil).
+  transmission.subtitle=subtitle
+  transmission.subduration=subtitle and (subduration or 5) or nil
   
   -- Convert digit to string in case it is given as a number.
   if type(digit)=="number" then
@@ -245,7 +246,7 @@ end
 -- @param #RADIOQUEUE self
 -- @param #string filename Name of the sound file. Usually an ogg or wav file type.
 -- @param #number duration Duration in seconds the file lasts.
--- @param #number path (Optional) Directory path inside the miz file where the sound file is located. Default "l10n/DEFAULT/".
+-- @param #string path (Optional) Directory path inside the miz file where the sound file is located. Default "l10n/DEFAULT/".
 -- @param #number tstart (Optional) Start time (abs) seconds. Default now.
 -- @param #number interval (Optional) Interval in seconds after the last transmission finished. Defaults to 0.
 -- @param #string subtitle Subtitle of the transmission.
@@ -301,7 +302,10 @@ end
 function RADIOQUEUE:AddSoundFile(soundfile, tstart, interval)
   --env.info(string.format("FF add soundfile: name=%s%s", soundfile:GetPath(), soundfile:GetFileName()))
   local transmission=self:NewTransmission(soundfile:GetFileName(), soundfile.duration, soundfile:GetPath(), tstart, interval, soundfile.subtitle, soundfile.subduration)
-  transmission.soundfile=soundfile
+  -- Fix: nil guard. NewTransmission returns nil on invalid input (logged there), indexing it raised an error.
+  if transmission then
+    transmission.soundfile=soundfile
+  end
   return self
 end
 
@@ -314,7 +318,10 @@ end
 function RADIOQUEUE:AddSoundText(soundtext, tstart, interval)
 
   local transmission=self:NewTransmission("SoundText.ogg", soundtext.duration, nil, tstart, interval, soundtext.subtitle, soundtext.subduration)
-  transmission.soundtext=soundtext
+  -- Fix: nil guard, see AddSoundFile.
+  if transmission then
+    transmission.soundtext=soundtext
+  end
   return self
 end
 
@@ -331,25 +338,35 @@ function RADIOQUEUE:Number2Transmission(number, delay, interval)
   -- Split string into characters.
   local numbers=UTILS.GetCharacters(number)
 
-  local wait=0    
+  local wait=0
+  local first=true
   for i=1,#numbers do
   
     -- Current number
     local n=numbers[i]
-        
-    -- Radio call.
-    local transmission=UTILS.DeepCopy(self.numbers[n]) --#RADIOQUEUE.Transmission
-    
-    transmission.Tplay=timer.getAbsTime()+(delay or 0)
-    
-    if interval and i==1 then
-      transmission.interval=interval
+
+    -- Fix: skip characters without a digit sound file (e.g. "-" or "."). Was an error on indexing nil.
+    if self.numbers[n] then
+
+      -- Radio call.
+      local transmission=UTILS.DeepCopy(self.numbers[n]) --#RADIOQUEUE.Transmission
+
+      transmission.Tplay=timer.getAbsTime()+(delay or 0)
+
+      -- Interval only for the first digit actually queued.
+      if interval and first then
+        transmission.interval=interval
+      end
+      first=false
+
+      self:AddTransmission(transmission)
+
+      -- Add up duration of the number.
+      wait=wait+(transmission.duration or 0)
+
+    else
+      self:E(self.lid..string.format("WARNING: No sound file for character \"%s\" of number \"%s\" (see SetDigit) - skipped!", tostring(n), tostring(number)))
     end
-    
-    self:AddTransmission(transmission)
-    
-    -- Add up duration of the number.
-    wait=wait+transmission.duration
   end
   
   -- Return the total duration of the call.
@@ -455,7 +472,7 @@ function RADIOQUEUE:Broadcast(transmission)
       -- Debug message.
       if self.Debugmode then
         local text=string.format("file=%s, freq=%.2f MHz, duration=%.2f sec, subtitle=%s", filename, self.frequency/1000000, transmission.duration, transmission.subtitle or "")
-        MESSAGE:New(string.format(text, filename, transmission.duration, transmission.subtitle or ""), 5, "RADIOQUEUE "..self.alias):ToAll():ToLog()
+        MESSAGE:New(text, 5, "RADIOQUEUE "..self.alias):ToAll():ToLog() -- Fix: text is already formatted (a "%" in it raised an error)
       end
     else
       self:E("ERROR: Could not get vec3 to determine transmission origin! Did you specify a sender and is it still alive?")

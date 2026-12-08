@@ -1,4 +1,4 @@
----
+--- **Shapes** - LINE class, a line made of two or more Vec2 points.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -9,8 +9,9 @@
 --- LINE class.
 -- @type LINE
 -- @field #string ClassName Name of the class.
--- @field #number Points points of the line
--- @field #number Coords coordinates of the line
+-- @field #table Points Vec2 points of the line
+-- @field #table Coords COORDINATEs of the line
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --
 -- ===
@@ -29,8 +30,9 @@ LINE = {
 function LINE:FindOnMap(line_name)
     local self = BASE:Inherit(self, SHAPE_BASE:FindOnMap(line_name))
 
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    -- Fix: nil-safe layer access (missions without drawings raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == line_name then
                 if object["primitiveType"] == "Line" then
                     for _, point in UTILS.spairs(object["points"]) do
@@ -45,7 +47,8 @@ function LINE:FindOnMap(line_name)
         end
     end
 
-    self:I(#self.Points)
+    -- Fix: trace instead of info level (logged the point count of every line found).
+    self:T(#self.Points)
     if #self.Points == 0 then
         return nil
     end
@@ -55,21 +58,22 @@ function LINE:FindOnMap(line_name)
     return self
 end
 
---- Finds a line by its name in the database.
+--- Finds a line by its name. The line must be drawn in the Mission Editor.
 -- @param #string shape_name Name of the line to find
 -- @return #LINE The found line, or nil if not found
 function LINE:Find(shape_name)
-    return _DATABASE:FindShape(shape_name)
+    -- Fix: _DATABASE:FindShape does not exist (shapes are not registered in the database), so this always raised an error. Now uses FindOnMap.
+    return LINE:FindOnMap(shape_name)
 end
 
---- Creates a new line from two points.
--- @param #table vec2 The first point of the line
--- @param #number radius The second point of the line
+--- Creates a new line from two or more Vec2 points.
+-- @param #table ... Vec2 points of the line, e.g. LINE:New(vec2a, vec2b)
 -- @return #LINE The new line
 function LINE:New(...)
     local self = BASE:Inherit(self, SHAPE_BASE:New())
     self.Points = {...}
-    self:I(self.Points)
+    -- Fix: trace instead of info level (logged all points of every new line).
+    self:T(self.Points)
     for _, point in UTILS.spairs(self.Points) do
         table.insert(self.Coords, COORDINATE:NewFromVec2(point))
     end
@@ -147,22 +151,11 @@ function LINE:GetLength()
     return total_length
 end
 
---- Returns a random point on the line.
+-- Fix: removed the first GetRandomPoint(points) definition. It was dead code, overwritten by GetRandomPoint(start_point, end_point) further below.
+
+--- Gets the heading of the line from the first to the second point.
 -- @param #table points (optional) The points of the line or 2 other points if you're just using the LINE class without an object of it
--- @return #table The random point
-function LINE:GetRandomPoint(points)
-    points = points or self.Points
-    local rand = math.random() -- 0->1
-
-    local random_x = points[1].x + rand * (points[2].x - points[1].x)
-    local random_y = points[1].y + rand * (points[2].y - points[1].y)
-
-    return { x= random_x, y= random_y }
-end
-
---- Gets the heading of the line.
--- @param #table points (optional) The points of the line or 2 other points if you're just using the LINE class without an object of it
--- @return #number The heading of the line
+-- @return #number The heading of the line in degrees (0-360, 0=north, clockwise)
 function LINE:GetHeading(points)
     points = points or self.Points
 
@@ -177,12 +170,13 @@ function LINE:GetHeading(points)
 end
 
 
---- Return each part of the line as a new line
--- @return #table The points
+--- Return each segment of the line as a new LINE.
+-- @return #table List of LINE objects, one per segment
 function LINE:GetIndividualParts()
     local parts = {}
     if #self.Points == 2 then
-        parts = {self}
+        -- Fix: return here. Before, the loop below added a second copy of the same segment, so a 2 point line returned 2 parts.
+        return {self}
     end
 
     for i=1, #self.Points -1 do
@@ -194,11 +188,11 @@ function LINE:GetIndividualParts()
     return parts
 end
 
---- Gets a number of points in between the start and end points of the line.
--- @param #number amount The number of points to get
+--- Gets a number of evenly spaced points in between the start and end points of the line.
+-- @param #number amount The number of points in between. The result includes start and end point, i.e. it has amount+2 points.
 -- @param #table start_point (Optional) The start point of the line, defaults to the object's start point
 -- @param #table end_point (Optional) The end point of the line, defaults to the object's end point
--- @return #table The points
+-- @return #table The Vec2 points
 function LINE:GetPointsInbetween(amount, start_point, end_point)
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
@@ -219,11 +213,11 @@ function LINE:GetPointsInbetween(amount, start_point, end_point)
     return points
 end
 
---- Gets a number of points in between the start and end points of the line.
--- @param #number amount The number of points to get
+--- Gets a number of evenly spaced coordinates in between the start and end points of the line.
+-- @param #number amount The number of points in between. The result includes start and end point, i.e. it has amount+2 coordinates.
 -- @param #table start_point (Optional) The start point of the line, defaults to the object's start point
 -- @param #table end_point (Optional) The end point of the line, defaults to the object's end point
--- @return #table The points
+-- @return #table The COORDINATEs
 function LINE:GetCoordinatesInBetween(amount, start_point, end_point)
     local coords = {}
     for _, pt in pairs(self:GetPointsInbetween(amount, start_point, end_point)) do
@@ -233,6 +227,10 @@ function LINE:GetCoordinatesInBetween(amount, start_point, end_point)
 end
 
 
+--- Returns a random point on the line between two points.
+-- @param #table start_point (Optional) The start point, defaults to the object's start point
+-- @param #table end_point (Optional) The end point, defaults to the object's end point
+-- @return #table The random Vec2 point
 function LINE:GetRandomPoint(start_point, end_point)
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
@@ -247,6 +245,10 @@ function LINE:GetRandomPoint(start_point, end_point)
 end
 
 
+--- Returns a random coordinate on the line between two points.
+-- @param #table start_point (Optional) The start point, defaults to the object's start point
+-- @param #table end_point (Optional) The end point, defaults to the object's end point
+-- @return Core.Point#COORDINATE The random coordinate
 function LINE:GetRandomCoordinate(start_point, end_point)
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
@@ -255,44 +257,51 @@ function LINE:GetRandomCoordinate(start_point, end_point)
 end
 
 
---- Gets a number of points on a sine wave between the start and end points of the line.
--- @param #number amount The number of points to get
+--- Gets a number of points on a sine wave along the line from the start to the end point.
+-- The wave swings perpendicular to the line around it. The first point is at the start, the last point at the end of the line.
+-- @param #number amount (Optional) The number of points to get, default 20
 -- @param #table start_point (Optional) The start point of the line, defaults to the object's start point
 -- @param #table end_point (Optional) The end point of the line, defaults to the object's end point
--- @param #number frequency (Optional) The frequency of the sine wave, default 1
--- @param #number phase (Optional) The phase of the sine wave, default 0
--- @param #number amplitude (Optional) The amplitude of the sine wave, default 100
--- @return #table The points
+-- @param #number frequency (Optional) Number of full sine cycles over the length of the line, default 1
+-- @param #number phase (Optional) The phase of the sine wave in radians, default 0
+-- @param #number amplitude (Optional) The amplitude of the sine wave in meters, default 100
+-- @return #table The Vec2 points
 function LINE:GetPointsBetweenAsSineWave(amount, start_point, end_point, frequency, phase, amplitude)
     amount = amount or 20
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
-    frequency = frequency or 1   -- number of cycles per unit of x
-    phase = phase or 0           -- offset in radians
-    amplitude = amplitude or 100 -- maximum height of the wave
+    frequency = frequency or 1
+    phase = phase or 0
+    amplitude = amplitude or 100
 
     local points = {}
 
-    -- Returns the y-coordinate of the sine wave at x
-    local function sine_wave(x)
-        return amplitude * math.sin(2 * math.pi * frequency * (x - start_point.x) + phase)
+    -- Fix: rewritten. Before, the wave value was used as absolute map y (points ended near y=0 instead of along the line),
+    -- the step was fixed to 1/20 of the x distance regardless of amount, the wave only followed the x axis, and frequency
+    -- was "cycles per meter" (sampled at the step size, which gave arbitrary values). Now the points follow the line from
+    -- start to end and are offset perpendicular to it; frequency is the number of cycles over the whole line.
+    local dx = end_point.x - start_point.x
+    local dy = end_point.y - start_point.y
+    local length = math.sqrt(dx * dx + dy * dy)
+    if length == 0 or amount < 1 then
+        return points
     end
+    -- Unit normal of the line.
+    local nx, ny = -dy / length, dx / length
 
-    -- Plot x-amount of points on the sine wave between point_01 and point_02
-    local x = start_point.x
-    local step = (end_point.x - start_point.x) / 20
-    for _=1, amount do
-        local y = sine_wave(x)
-        x = x + step
-        table.add(points, {x=x, y=y})
+    for i = 1, amount do
+        local t = (amount > 1) and (i - 1) / (amount - 1) or 0
+        local offset = amplitude * math.sin(2 * math.pi * frequency * t + phase)
+        table.add(points, { x = start_point.x + dx * t + nx * offset, y = start_point.y + dy * t + ny * offset })
     end
     return points
 end
 
---- Calculates the bounding box of the line. The bounding box is the smallest rectangle that contains the line.
--- @return #table The bounding box of the line
+--- Calculates the bounding box of the line. The bounding box is the smallest axis-aligned rectangle that contains the line.
+-- @return #table The 4 corner Vec2 points of the bounding box
 function LINE:GetBoundingBox()
-    local min_x, min_y, max_x, max_y = self.Points[1].x, self.Points[1].y, self.Points[2].x, self.Points[2].y
+    -- Fix: max values start at point 1 (were initialised with point 2, so max_x/max_y were wrong if point 2 was smaller than point 1).
+    local min_x, min_y, max_x, max_y = self.Points[1].x, self.Points[1].y, self.Points[1].x, self.Points[1].y
 
     for i = 2, #self.Points do
         local x, y = self.Points[i].x, self.Points[i].y
@@ -310,13 +319,13 @@ function LINE:GetBoundingBox()
             max_y = y
         end
     end
+    -- Fix: first corner y=min_y (was y=min_x).
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        {x=min_x, y=min_y}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
     }
 end
 
---- Draws the line on the map.
--- @param #table points The points of the line
+--- Draws the line on the map (all coalitions).
 function LINE:Draw()
     for i=1, #self.Coords -1 do
         local c1 = self.Coords[i]
