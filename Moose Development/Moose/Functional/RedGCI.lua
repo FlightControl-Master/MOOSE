@@ -206,7 +206,7 @@ REDGCI = {}
 REDGCI.ClassName = "REDGCI"
 
 --- Version
-REDGCI.version = "2.0.4"
+REDGCI.version = "2.0.5"
 
 --- Waypoint lookahead: WP is clamped to this factor × speed × tick_interval (minimum 15 km)
 -- @field #number WP_DISTANCE_FACTOR
@@ -1595,6 +1595,10 @@ function REDGCI:_FsmTransition(current, range, aspect, has_radar, has_visual, th
         return "VISUAL"
  
     elseif current == "NOTCH" then
+        -- Fix: inside commit range go on to COMMIT. NOTCH could only return to VECTOR when the aspect left the
+        -- beam band. On a collision course against a crossing target the aspect stays constant, so the GCI stayed
+        -- in NOTCH (radar off, no weapons free, silent) all the way in.
+        if range <= C.RANGE_COMMIT                              then return "COMMIT" end
         if aspect < C.ASPECT_NOTCH_MIN or
            aspect > C.ASPECT_NOTCH_MAX                         then return "VECTOR" end
         return "NOTCH"
@@ -1860,6 +1864,16 @@ function REDGCI:onafterStatus(From, Event, To)
 
     -- ── 7. Merge phase (Lua kernel) ───────────────────────────
     if state == "MERGE" then
+        -- Fix: leave the merge when the fight has opened beyond commit range. MERGE was terminal and the escape
+        -- check is skipped in MERGE, so a target running away after the merge was chased forever. Now the next
+        -- tick starts a fresh intercept from VECTOR (with vector calls and escape check).
+        if range > REDGCI_KERNEL.C.RANGE_COMMIT then
+            self:T(self.lid .. string.format("Merge opened to %.0f m — back to VECTOR.", range))
+            self._prev_state = nil
+            self:__Status(-self.TickInterval)
+            return
+        end
+
         local rel_brg = self:_RelBearing(f, t)
 
         -- Fresh merge: start in ENTRY with tick 0 (ticks are incremented below)
@@ -1908,7 +1922,15 @@ function REDGCI:onafterStatus(From, Event, To)
  
         self:_Log(string.format("[MERGE] range=%.0fm → %s",
             range, tx_merge.silence and "SILENCE" or tx_merge.token_str))
- 
+
+        -- Fix: pass limit reached ("separate, climb and reset" was the call) → end the intercept.
+        -- Before, the GCI stayed in SEPARATION and repeated the call, the fighter was never released.
+        if self._merge_phase == "SEPARATION" and self._merge_pass_count >= 3 then
+            self:T(self.lid .. "Merge pass limit reached — ending intercept.")
+            self:_EndIntercept(f)
+            return
+        end
+
         self._prev_state = state
  
         if not self._prev_radar or not self._prev_wf then
@@ -1943,7 +1965,9 @@ function REDGCI:onafterStatus(From, Event, To)
         fuel_fraction  = f.fuel,
     }
     local prev_ctx = {
-        state        = self._prev_state or "VECTOR",
+        -- Fix: nil on the first tick (and after Reset). Was defaulted to "VECTOR", so the kernel took the first tick
+        -- for "still in VECTOR" and the entry call with time to intercept (VECTOR_WITH_TTI) was never made.
+        state        = self._prev_state,
         last_heading = self._last_vector_hdg,
         last_alt     = self._last_vector_alt,
         weapons_free = self._prev_wf,

@@ -13,7 +13,7 @@
 -- ===
 -- @module Functional.RedGCIKernel
 -- @image Func_RedGCI.png
--- @version 1.0.3
+-- @version 1.0.4
 
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -67,7 +67,7 @@
 --
 -- @field #REDGCI_KERNEL
 REDGCI_KERNEL = {}
-REDGCI_KERNEL.version = "1.0.3"
+REDGCI_KERNEL.version = "1.0.4"
 
 -- ─────────────────────────────────────────────────────────────
 --  Constants (from gci_types.h)
@@ -682,13 +682,16 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
         priority     = 50,
     }
 
-    local hdg_i    = math.floor((sol.heading_deg   or 0) + 0.5)
+    -- Fix: headings in 001..360 as used on the radio (North = 360). Rounding gave 000 for headings below 0.5°.
+    local hdg_i    = (math.floor((sol.heading_deg or 0) + 0.5) - 1) % 360 + 1
     local alt_i    = math.floor((sol.target_alt    or 0) / 100.0 + 0.5) * 100
     local rng_km   = math.floor((ctx.range         or 0) / 1000.0 + 0.5)
     local aspect_i = math.floor((ctx.aspect_angle  or 0) + 0.5)
     local delay    = tx.delay_sec
     local state      = ctx.state          or "VECTOR"
-    local prev_state = prev.state         or "VECTOR"
+    -- Fix: no previous state (first tick, after Reset) counts as a state change, so the entry call is made.
+    -- Was defaulted to "VECTOR", which suppressed the first VECTOR_WITH_TTI call.
+    local prev_state = prev.state         or "NONE"
     local ticks      = ctx.ticks_in_state or 0
 
     local function emit(fmt, ...)
@@ -852,14 +855,14 @@ end
 -- |------------|---------------------------------------------------------------------------|
 -- | ENTRY      | MERGE_ENTRY once (tick 0), priority 100                                   |
 -- | OVERSHOOT  | MERGE_OVERSHOOT every 3rd tick                                            |
--- | SEPARATION | MERGE_REATTACK while fewer than 3 passes, then MERGE_SEPARATION (disengage) |
+-- | SEPARATION | MERGE_REATTACK on entry and every 3rd tick while fewer than 3 passes, then MERGE_SEPARATION (disengage, REDGCI ends the intercept) |
 -- | REATTACK   | MERGE_REATTACK on entry and every 3rd tick                                |
 -- | LOST       | MERGE_LOST on entry and at tick 4                                         |
 -- | SPLASH     | MERGE_SPLASH, priority 100                                                |
 --
 -- Reaction time DELAY_MERGE_MIN..DELAY_MERGE_MAX (2-4 s). Token values: brg = relative bearing to the target
 -- (deg), dir_rl = "right"/"left" (target right or left of the nose), alt_rel = "low"/"high"/"" (target more than
--- 400 m below/above), rng in km. REDGCI fills the direction words from its own geometry (_DeriveDirLR/_DeriveDirRL).
+-- 400 m above/below the fighter), rng in km. REDGCI fills the direction words from its own geometry (_DeriveDirLR/_DeriveDirRL).
 -- @param #table ctx Merge context (see mergeTransition), phase already updated.
 -- @param #table prev Previous merge context: { phase }.
 -- @return #table { token_str, delay_sec, weapons_free, silence, priority }
@@ -884,8 +887,10 @@ function REDGCI_KERNEL.buildMergeTransmission(ctx, prev)
     local dir_rl  = ((ctx.bearing_to_target or 0) < 180.0) and "right" or "left"
     local alt_d   = ctx.altitude_delta or 0
     local alt_rel = ""
-    if     alt_d >  400.0 then alt_rel = "low"
-    elseif alt_d < -400.0 then alt_rel = "high"
+    -- Fix: altitude_delta = target - fighter, so > 400 m means the target is high. The labels were swapped.
+    -- (alt_rel is in the token but not used by the current message templates.)
+    if     alt_d >  400.0 then alt_rel = "high"
+    elseif alt_d < -400.0 then alt_rel = "low"
     end
 
     local function emit(fmt, ...)
@@ -911,7 +916,13 @@ function REDGCI_KERNEL.buildMergeTransmission(ctx, prev)
 
     elseif phase == "SEPARATION" then
         if (ctx.pass_count or 0) < 3 then
-            emit("MERGE_REATTACK|brg=%d|rng=%d|delay=%.1f", brg, rng_km, delay)
+            -- Fix: on entry and every 3rd tick. Was every tick; with the range in the text the repeat
+            -- throttle in REDGCI did not catch it, so "reattack" came every 10 s while the fight opened.
+            if ticks % 3 == 0 then
+                emit("MERGE_REATTACK|brg=%d|rng=%d|delay=%.1f", brg, rng_km, delay)
+            else
+                tx.silence = true
+            end
         else
             -- Pass limit reached: disengage ("separate, climb and reset").
             -- brg is a relative bearing, so it must not be sent as a course.
