@@ -444,7 +444,7 @@ function PSEUDOATC:PlayerLeft(unit)
     
     -- Stop scheduler for menu updates
     if self.group[GID].player[UID].schedulerid then
-      self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid)
+      self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid, true)
     end
     
     -- Stop scheduler for reporting alt if it runs.
@@ -876,7 +876,7 @@ function PSEUDOATC:AltitudeTimerStop(GID, UID)
   
   -- Stop timer.
   if self.group[GID].player[UID].altimerid then
-    self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid)
+    self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid, true)
   end
   
   self.group[GID].player[UID].altimer=nil
