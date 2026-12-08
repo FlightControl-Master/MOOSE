@@ -929,14 +929,18 @@ do -- FSM
 
       else
 
-        local ClassName = self:GetClassName()
+        -- Each transition passes here, so the text is only built for an active trace.
+        if self:IsTrace( 1 ) then
 
-        if ClassName == "FSM" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To )
-        end
+          local ClassName = self:GetClassName()
 
-        if ClassName == "FSM_CONTROLLABLE" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable.ControllableName ) .. " *** " )
+          if ClassName == "FSM" then
+            self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To )
+          end
+
+          if ClassName == "FSM_CONTROLLABLE" then
+            self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable.ControllableName ) .. " *** " )
+          end
         end
       end
 
@@ -1072,17 +1076,23 @@ do -- FSM
             -- Set call ID.
             self._EventSchedules[EventName] = CallID
 
-            -- Debug output.
-            self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+            -- Debug output. Delayed events are frequent, so the text is only formatted for an active trace.
+            if self:IsTrace( 2 ) then
+              self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+            end
           else
-            self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.", EventName, DelaySeconds))
+            if self:IsTrace( 2 ) then
+              self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.", EventName, DelaySeconds))
+            end
             -- reschedule
           end
         else
 
           CallID = self.CallScheduler:Schedule( self, self._delayed_handler, { EventName, Args }, DelaySeconds or 1, nil, nil, nil, 4, true )
           
-          self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+          if self:IsTrace( 2 ) then
+            self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+          end
         end
       else
         error( "FSM: An asynchronous event trigger requires a DelaySeconds parameter!!! This can be positive or negative! Sorry, but will not process this." )
@@ -1394,8 +1404,10 @@ do -- FSM_CONTROLLABLE
     end
 
     if self[handler] then
-      -- The trace text is built on every call, so it must not require a controllable.
-      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
+      -- The trace text must not require a controllable. Each handler call passes here, so it is only built for an active trace.
+      if self:IsTrace( 1 ) then
+        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
+      end
       local Result, Value = xpcall( function()
         return self[handler]( self, self.Controllable, unpack( params, 1, params.n or #params ) )
       end, ErrorHandler )
@@ -1465,7 +1477,9 @@ do -- FSM_SET
   function FSM_SET:_call_handler( step, trigger, params, EventName )
     local handler = step .. trigger
     if self[handler] then
-      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
+      if self:IsTrace( 1 ) then
+        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
+      end
       return self[handler]( self, self.FSMSet, unpack( params, 1, params.n or #params ) )
     end
   end

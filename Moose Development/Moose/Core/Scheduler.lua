@@ -41,7 +41,8 @@
 -- @type SCHEDULER
 -- @field #table Schedules Not used. The schedules are registered in the @{Core.ScheduleDispatcher#SCHEDULEDISPATCHER}.
 -- @field #table MasterObject Not used. Each schedule keeps its own master object given to @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}(), so the SCHEDULER does not keep it after the schedule has ended.
--- @field #boolean ShowTrace If true, each call of a scheduled function is traced. See @{#SCHEDULER.ShowTrace}().
+-- @field #boolean ShowTraceOn Enables additional level 1 messages for scheduled calls, subject to the BASE trace settings.
+-- Set with @{#SCHEDULER.ShowTrace}() and @{#SCHEDULER.NoTrace}(). Defaults to false.
 -- @extends Core.Base#BASE
 
 --- Calls functions after a delay, once or repeatedly, with an optional randomized interval and an optional time limit.
@@ -157,7 +158,7 @@ SCHEDULER = {
   ClassName = "SCHEDULER",
   Schedules = {},
   MasterObject = nil,
-  ShowTrace = nil,
+  ShowTraceOn = false,
 }
 
 --- Creates a SCHEDULER and, if a function is given, plans its first schedule.
@@ -180,7 +181,8 @@ function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Sta
   local ScheduleID = nil
 
   -- The master object is stored with the schedule only, so the scheduler does not keep it after the schedule has ended.
-  self.ShowTrace = false
+  -- The switch has its own name, so it does not hide the method SCHEDULER:ShowTrace().
+  self.ShowTraceOn = false
 
   if SchedulerFunction then
     ScheduleID = self:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, 3 )
@@ -199,19 +201,21 @@ end
 -- @param #number Repeat (Optional) Interval in seconds between the calls. Default 0, which calls the function once.
 -- @param #number RandomizeFactor (Optional) Randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2. Default 0.
 -- @param #number Stop (Optional) Time limit in seconds, counted from the start of the schedule. The limit is checked after each call. Default 0, which means no limit.
--- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown by @{#SCHEDULER.ShowTrace}(). Default 3, the caller of this method.
+-- @param #number TraceLevel (Optional) Stack depth used to record the planning location for @{#SCHEDULER.ShowTrace}(). Defaults to 3, the caller of this method.
 -- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
 -- @return #string The ScheduleID of the planned schedule.
 function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, TraceLevel, Fsm )
   self:F2( { Start, Repeat, RandomizeFactor, Stop } )
   self:T3( { SchedulerArguments } )
 
-  -- Debug info.
-  local ObjectName = "-"
-  if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
-    ObjectName = MasterObject.ClassName .. MasterObject.ClassID
+  -- Debug info. Each delayed FSM event passes here, so the text is only built for an active trace.
+  if self:IsTrace( 3 ) then
+    local ObjectName = "-"
+    if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
+      ObjectName = MasterObject.ClassName .. MasterObject.ClassID
+    end
+    self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
   end
-  self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
 
   -- Add schedule. The master object is stored with this schedule only, so the scheduler does not keep it after the schedule has ended.
   local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( self,
@@ -232,11 +236,14 @@ end
 --- Restarts stopped schedules.
 -- A restarted schedule waits its Start delay again, and its Stop time counts from the restart. A schedule that is already planned is not planned twice.
 -- Released schedules cannot be restarted.
+-- The schedule retains its original planning location for @{#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULER self
--- @param #string ScheduleID (Optional) ScheduleID of the schedule to restart. If nil, all registered schedules of this SCHEDULER are restarted.
+-- @param #string ScheduleID (Optional) ID of a stopped schedule to restart. Omit it to restart all stopped schedules of this SCHEDULER.
 function SCHEDULER:Start( ScheduleID )
   self:F3( { ScheduleID } )
-  self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
+  if self:IsTrace( 1 ) then
+    self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
+  end
   _SCHEDULEDISPATCHER:Start( self, ScheduleID )
 end
 
@@ -247,7 +254,9 @@ end
 -- @param #boolean Remove (Optional) If true, the schedule is also released, like with @{#SCHEDULER.Remove}(). With ScheduleID nil, all schedules are released, like with @{#SCHEDULER.Clear}(). Default false.
 function SCHEDULER:Stop( ScheduleID, Remove )
   self:F3( { ScheduleID, Remove } )
-  self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  if self:IsTrace( 1 ) then
+    self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  end
   if Remove then
     if ScheduleID then
       _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
@@ -264,7 +273,9 @@ end
 -- @param #string ScheduleID (Optional) ID of a schedule registered with this SCHEDULER. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULER:Remove( ScheduleID )
   self:F3( { ScheduleID } )
-  self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
+  if self:IsTrace( 1 ) then
+    self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
+  end
   _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
 end
 
@@ -285,14 +296,23 @@ function SCHEDULER:Clear()
   _SCHEDULEDISPATCHER:Clear( self )
 end
 
---- Traces each call of a scheduled function of this SCHEDULER with the source location where the schedule was planned.
--- The trace is written with the trace level T, so tracing must be enabled for the class of the master object or for SCHEDULEDISPATCHER.
+--- Enable an additional level 1 trace entry for each subsequent scheduled call.
+-- For a MOOSE master object, select its class. For schedules without a master object, select `SCHEDULEDISPATCHER`.
+-- The normal BASE trace switch and filters apply.
+-- The dispatcher records the planning location when the Lua debug library is available, even if tracing is off at that point.
+-- The same location is shown after a stopped schedule is restarted.
 -- @param #SCHEDULER self
+-- @usage
+--   BASE:TraceOn()
+--   BASE:TraceClass( "SCHEDULEDISPATCHER" )
+--   local Scheduler = SCHEDULER:New()
+--   local ScheduleID = Scheduler:Schedule( nil, function() end, {}, 5, 10 )
+--   Scheduler:ShowTrace()
 function SCHEDULER:ShowTrace()
   _SCHEDULEDISPATCHER:ShowTrace( self )
 end
 
---- Stops tracing the calls of the scheduled functions of this SCHEDULER.
+--- Disable the additional per-call trace entries enabled by @{#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULER self
 function SCHEDULER:NoTrace()
   _SCHEDULEDISPATCHER:NoTrace( self )
