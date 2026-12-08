@@ -582,6 +582,14 @@ do -- ZONE_CAPTURE_COALITION
     
     -- Start Status scheduler.
     self.ScheduleStatusZone = self:ScheduleRepeat( self.StartInterval, self.RepeatInterval, 0.1, nil, self.StatusZone, self )
+
+    -- Restart the smoke updates that were running before Stop(). Otherwise they start with the next Guard event.
+    if self.SmokeRestart then
+      self.SmokeRestart = nil
+      if self.SmokeZone and not self.SmokeScheduler then
+        self.SmokeScheduler = self:ScheduleRepeat( self.StartInterval, self.RepeatInterval, 0.1, nil, self.StatusSmoke, self )
+      end
+    end
     
     -- We check if a unit within the zone is hit. If it is, then we must move the zone to attack state.
     self:HandleEvent(EVENTS.Hit, self.OnEventHit)
@@ -638,6 +646,8 @@ do -- ZONE_CAPTURE_COALITION
     if self.SmokeScheduler then
       self:ScheduleStop(self.SmokeScheduler, true)
       self.SmokeScheduler = nil
+      -- Start() restarts the smoke updates.
+      self.SmokeRestart = true
     end
     
     self:UnHandleEvent(EVENTS.Hit)

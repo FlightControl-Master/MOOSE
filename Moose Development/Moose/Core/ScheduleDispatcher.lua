@@ -391,12 +391,17 @@ function SCHEDULEDISPATCHER:NoTrace( Scheduler )
 end
 
 --- Stops and releases a schedule. If it was the last schedule of the scheduler, the dispatcher no longer keeps the scheduler alive.
+-- Does nothing if the schedule is not registered for this scheduler, for example a CallID of another scheduler.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 -- @param #string CallID Call ID.
 function SCHEDULEDISPATCHER:_Reclaim( Scheduler, CallID )
-  self:Stop( Scheduler, CallID )                          -- remove DCS timer, nil ScheduleID
   local Schedules = self.Schedule and self.Schedule[Scheduler]
+  if not ( Schedules and Schedules[CallID] ) then
+    -- The CallID could belong to another scheduler. Its entries in ObjectSchedulers and PersistentSchedulers must stay.
+    return
+  end
+  self:Stop( Scheduler, CallID )                          -- remove DCS timer, nil ScheduleID
   if Schedules then
     Schedules[CallID] = nil
     if next( Schedules ) == nil then

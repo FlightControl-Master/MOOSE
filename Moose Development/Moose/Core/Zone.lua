@@ -3808,6 +3808,7 @@ do -- ZONE_ELASTIC
 
   --- Start the updating scheduler.
   -- @param #ZONE_ELASTIC self
+  -- If the updating is already running, its schedule is replaced.
   -- @param #number Tstart Time in seconds before the updating starts.
   -- @param #number dT (Optional) Time interval in seconds between updates. Default 60 sec.
   -- @param #number Tstop (Optional) Time in seconds after which the updating stops. Default `nil`.
@@ -3815,7 +3816,12 @@ do -- ZONE_ELASTIC
   -- @return #ZONE_ELASTIC self
   function ZONE_ELASTIC:StartUpdate(Tstart, dT, Tstop, Draw)
 
-    self.updateID=self:ScheduleRepeat(Tstart, dT, 0, Tstop, ZONE_ELASTIC.Update, self, 0, Draw)
+    -- Release a running update schedule, so that it is not called twice.
+    if self.updateID then
+      self:ScheduleStop(self.updateID, true)
+    end
+
+    self.updateID=self:ScheduleRepeat(Tstart, dT or 60, 0, Tstop, ZONE_ELASTIC.Update, self, 0, Draw)
 
     return self
   end
