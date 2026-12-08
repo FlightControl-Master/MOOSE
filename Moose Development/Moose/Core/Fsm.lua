@@ -346,6 +346,8 @@ do -- FSM
   --    * When the Sub-FSM enters an end state with a return event, it calls its own OnEnter handlers before its OnAfter handlers.
   --      Then the **state of the main FSM is set to the end state name** of the Sub-FSM, and the return event of the main FSM is triggered.
   --      The transition rule for the return event must therefore accept the end state of the Sub-FSM as From state, for example with "*".
+  --    * The Sub-FSM returns only while the main FSM is still in the From state that started it.
+  --      If the main FSM has changed its state in the meantime, for example by a Stop event, the Sub-FSM finishes without changing the main FSM.
   --    * @{#FSM.SetProcess}() replaces the Sub-FSM that is started by the next Event.
   --
   -- ===
@@ -742,6 +744,7 @@ do -- FSM
         self:T( "*** FSM ***    Sub *** " .. sub.StartEvent )
 
         sub.fsm.fsmparent = self
+        sub.fsm.fsmparentfrom = From
         sub.fsm.ReturnEvents = sub.ReturnEvents
         sub.fsm[sub.StartEvent]( sub.fsm )
 
@@ -910,15 +913,18 @@ do -- FSM
 
     if FSMParent and self.endstates[Current] then
       -- self:T( { state = Current, endstates = self.endstates, endstate = self.endstates[Current] } )
-      FSMParent.current = Current
-      local ParentFrom = FSMParent.current
-      -- self:T( { ParentFrom, self.ReturnEvents } )
       local Event = self.ReturnEvents[Current]
       -- self:T( { Event } )
+
+      -- Return only while the parent is still in the state that started this sub-process, e.g. not after the parent was stopped.
+      if Event and FSMParent.current ~= self.fsmparentfrom then
+        self:T( "*** FSM ***    No return *** parent left state " .. tostring( self.fsmparentfrom ) .. " and is in state " .. tostring( FSMParent.current ) )
+        return nil
+      end
+
       if Event then
+        FSMParent.current = Current
         return FSMParent, Event
-      else
-        -- self:T( { "Could not find parent event name for state ", ParentFrom } )
       end
     end
 
