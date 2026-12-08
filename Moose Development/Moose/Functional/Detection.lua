@@ -1567,7 +1567,8 @@ do -- DETECTION_BASE
           local FoundUnitGroupName = FoundDCSUnit:getGroup():getName()
           local EnemyUnitName = DetectedUnit:GetName()
 
-          local FoundUnitInReportSetGroup = ReportSetGroup:FindGroup( FoundUnitGroupName ) ~= nil
+          -- Fix: nil-safe. DETECTION_ZONES has no recce group set, ReportSetGroup:FindGroup raised an error for every unit found by the search.
+          local FoundUnitInReportSetGroup = ( ReportSetGroup ~= nil and ReportSetGroup:FindGroup( FoundUnitGroupName ) ~= nil ) or false
           -- self:T( { "Friendlies search:", FoundUnitName, FoundUnitCoalition, EnemyUnitName, EnemyCoalition, FoundUnitInReportSetGroup } )
 
           if FoundUnitInReportSetGroup == true then
