@@ -139,8 +139,9 @@
 -- Use the method @{#SCORING.RemoveZoneScore}() to remove a @{Core.Zone} for additional scoring.
 -- There are interesting variations that can be achieved with this functionality. For example, if the @{Core.Zone} is a @{Core.Zone#ZONE_UNIT},
 -- then the zone is a moving zone, and anything destroyed within that @{Core.Zone} will generate points.
--- The other implementation could be to designate a scenery target (a building) in the mission editor surrounded by a @{Core.Zone},
--- just large enough around that building.
+--
+-- **Note:** Scenery objects (buildings etc.) are not scored. Scenery scoring is disabled, @{#SCORING.AddScoreScenery}(), @{#SCORING.AddScoreSetScenery}()
+-- and @{#SCORING.EnableSceneryHitsinZones}() only log a warning.
 --
 -- # Add extra Goal scores upon an event or a condition:
 --
@@ -153,7 +154,7 @@
 --
 -- When a player commits too much damage to friendlies, his penalty score will reach a certain level.
 -- Use the method @{#SCORING.SetFratricide}() to define the level when a player gets kicked.
--- By default, the fratricide level is the default penalty multiplier * 2 for the penalty score.
+-- By default, the fratricide level is the default penalty multiplier * 3 for the penalty score.
 --
 -- # Penalty score when a player changes the coalition.
 --
@@ -163,12 +164,12 @@
 --
 -- # Define output CSV files.
 --
--- The CSV file is given the name of the string given in the @{#SCORING.New}{} constructor, followed by the .csv extension.
--- The file is incrementally saved in the **<User>\\Saved Games\\DCS\\Logs** folder, and has a time stamp indicating each mission run.
+-- The CSV file is given the name of the string given in the @{#SCORING.New}() constructor, followed by a time stamp indicating each mission run and the .csv extension.
+-- The file is incrementally saved in the folder given as SavePath, e.g. the **<User>\\Saved Games\\DCS\\Logs** folder. Without a SavePath, no CSV file is written.
 -- See the following example:
 --
---     local ScoringFirstMission = SCORING:New( "FirstMission" )
---     local ScoringSecondMission = SCORING:New( "SecondMission" )
+--     local ScoringFirstMission = SCORING:New( "FirstMission", lfs.writedir() .. [[Logs\]] )
+--     local ScoringSecondMission = SCORING:New( "SecondMission", lfs.writedir() .. [[Logs\]] )
 --
 -- The above documents that 2 Scoring objects are created, ScoringFirstMission and ScoringSecondMission. 
 --
@@ -210,9 +211,9 @@
 --
 -- Use the following methods to configure when to send messages. By default, all messages are sent.
 --
---   * @{#SCORING.SetMessagesHit}(): Configure to send messages after a target has been hit.
+--   * @{#SCORING.SetMessagesHit}(): Configure to send messages after a target has been hit (default off).
 --   * @{#SCORING.SetMessagesDestroy}(): Configure to send messages after a target has been destroyed.
---   * @{#SCORING.SetMessagesAddon}(): Configure to send messages for additional score, after a target has been destroyed.
+--   * @{#SCORING.SetMessagesScore}(): Configure to send messages for additional score, after a target has been destroyed.
 --   * @{#SCORING.SetMessagesZone}(): Configure to send messages for additional score, after a target has been destroyed within a given zone.
 --
 -- ## Configure the audience of the messages.
@@ -230,13 +231,15 @@ SCORING = {
   ClassID = 0,
   Players = {},
   AutoSave = true,
-  version = "1.18.5",
+  version = "1.18.6",
   ScoringScenery = nil, -- Core.Set#SET_SCENERY
   SceneryHitsInZone = false,
   LoadSave = false,
 }
 
 local _SCORINGCoalition = {
+  -- Fix: neutral coalition was missing, the coalition change message concatenated nil and raised an error for neutral units.
+  [0] = "Neutral",
   [1] = "Red",
   [2] = "Blue",
 }
@@ -252,7 +255,7 @@ local _SCORINGCategory = {
 --- Creates a new SCORING object to administer the scoring achieved by players.
 -- @param #SCORING self
 -- @param #string GameName The name of the game. This name is also logged in the CSV score file.
--- @param #string SavePath (Optional) Path where to save the CSV files, defaults to your **<User>\\Saved Games\\DCS\\Logs** folder. See next two options.
+-- @param #string SavePath (Optional) Path where to save the CSV files. **The detailed CSV log is only written if a path is given.** The summary file of LoadSave defaults to your **<User>\\Saved Games\\DCS\\Logs** folder. See next two options.
 -- @param #boolean AutoSave (Optional) If passed as `false`, then swith autosave off. This stores a detailed table which will never be loaded again by SCORING (for e.g. Discord purposes).
 -- @param #boolean LoadSave (Optional) If passed as `true` save summary scores per player, and load at restart of the mission.
 -- @return #SCORING self
@@ -357,33 +360,41 @@ function SCORING:_LoadPlayerSummaryScore()
     filename = filename..".csv"
     if UTILS.CheckFileExists(path,filename) then
       local ok, data = UTILS.LoadFromFile(path,filename)
+      -- Fix: data is nil if loading failed, table.remove(nil) raised an error.
+      if not ok or type(data) ~= "table" then
+        self:E("SCORING: Could not load player summary scores from "..tostring(filename))
+        return self
+      end
       -- Playername;;Score;;Penalty
       table.remove(data,1)
       for _,_data in pairs(data) do
         local line = UTILS.Split(_data,";;")
-        local playername = tostring(line[1])
+        local playername = line[1]
         local score = tonumber(line[2])
         local penalty = tonumber(line[3])
-        self:I(string.format("Player %s Score %d Penalty %d",playername,score,penalty))
-        local PlayerData = self.Players[playername]
-        if not PlayerData then
-          PlayerData = {}
-          PlayerData.Hit = {}
-          PlayerData.Destroy = {}
-          PlayerData.Goals = {}
-          PlayerData.Goals[self.GameName] = {Score = score, Penalty = penalty}
-          PlayerData.Mission = {}
-          PlayerData.HitPlayers = {}
-          PlayerData.Score = score
-          PlayerData.Penalty = penalty
-          PlayerData.PenaltyCoalition = 0
-          PlayerData.PenaltyWarning = 0 
-          self.Players[playername] = PlayerData
-        else
-          PlayerData.Score = score
-          PlayerData.Penalty =penalty
-          self.Players[playername] = PlayerData
-          PlayerData.Goals[self.GameName] = {Score = score, Penalty = penalty}
+        -- Fix: empty or broken lines gave nil score/penalty and string.format("%d", nil) raised an error. Such lines are skipped now.
+        if playername and playername ~= "" and score and penalty then
+          self:I(string.format("Player %s Score %d Penalty %d",playername,score,penalty))
+          local PlayerData = self.Players[playername]
+          if not PlayerData then
+            PlayerData = {}
+            PlayerData.Hit = {}
+            PlayerData.Destroy = {}
+            PlayerData.Goals = {}
+            PlayerData.Goals[self.GameName] = {Score = score, Penalty = penalty}
+            PlayerData.Mission = {}
+            PlayerData.HitPlayers = {}
+            PlayerData.Score = score
+            PlayerData.Penalty = penalty
+            PlayerData.PenaltyCoalition = 0
+            PlayerData.PenaltyWarning = 0
+            self.Players[playername] = PlayerData
+          else
+            PlayerData.Score = score
+            PlayerData.Penalty =penalty
+            self.Players[playername] = PlayerData
+            PlayerData.Goals[self.GameName] = {Score = score, Penalty = penalty}
+          end
         end
       end
     end
@@ -394,7 +405,7 @@ end
 
 --- Set a prefix string that will be displayed at each scoring message sent.
 -- @param #SCORING self
--- @param #string DisplayMessagePrefix (Optional) (Default="Scoring: ") The scoring prefix string.
+-- @param #string DisplayMessagePrefix (Optional) (Default="") The scoring prefix string, e.g. "Scoring: ".
 -- @return #SCORING
 function SCORING:SetDisplayMessagePrefix( DisplayMessagePrefix )
   self.DisplayMessagePrefix = DisplayMessagePrefix or ""
@@ -406,6 +417,7 @@ end
 -- The scale magnifies the scores given to the players.
 -- @param #SCORING self
 -- @param #number Scale The scale of the score given.
+-- @return #SCORING self
 function SCORING:SetScaleDestroyScore( Scale )
   self.ScaleDestroyScore = Scale
   return self
@@ -485,27 +497,16 @@ function SCORING:AddScoreStatic( ScoreStatic, Score )
   return self
 end
 
---- Add a @{Wrapper.Scenery} for additional scoring when the @{Wrapper.Scenery} is destroyed.
+--- **DISABLED** - Scenery scoring is switched off, this function does nothing except logging a warning.
+-- Scenery handling caused DCS to activate many unknown scenery objects and led to problems.
 -- @param #SCORING self
--- @param Wrapper.Scenery#SCENERY ScoreScenery The @{Wrapper.Scenery} for which the Score needs to be given.
--- @param #number Score The Score value.
+-- @param Wrapper.Scenery#SCENERY ScoreScenery The @{Wrapper.Scenery} (not used).
+-- @param #number Score The Score value (not used).
 -- @return #SCORING
 function SCORING:AddScoreScenery( ScoreScenery, Score )
-
-  if ScoreScenery == nil then
-    self:E("SCORING.ScoreScenery: Parameter ScoreScenery is nil!")
-    return self
-  end
-  
-  if not self.ScoringScenery then
-    self.ScoringScenery = SET_SCENERY:New() -- Core.Set#SET_SCENERY
-  end
-  
-  local StaticName = ScoreScenery:GetName()
-  self:T("Scenery name = ".. StaticName)
-
-  self.ScoringScenery:AddScenery(ScoreScenery)
-
+  -- Fix: scenery scoring disabled. Before, the scenery was added to self.ScoringScenery and hits on it were scored. Scenery handling led to many
+  -- unknown scenery objects being activated by DCS and caused problems, so scenery is no longer scored.
+  self:E("SCORING: Scenery scoring is disabled, AddScoreScenery() is ignored.")
   return self
 end
 
@@ -517,25 +518,23 @@ function SCORING:RemoveSceneryScore( ScoreScenery )
 
   local StaticName = ScoreScenery:GetName()
 
+  -- Fix: scenery is stored in self.ScoringScenery (see AddScoreScenery), not in self.ScoringObjects. Removing from ScoringObjects had no effect.
   self.ScoringObjects[StaticName] = nil
+  if self.ScoringScenery then
+    self.ScoringScenery:Remove( StaticName, true )
+  end
 
   return self
 end
 
---- Specify a special additional score for a @{Core.Set#SET_SCENERY}.
+--- **DISABLED** - Scenery scoring is switched off, this function does nothing except logging a warning. See @{#SCORING.AddScoreScenery}().
 -- @param #SCORING self
--- @param Core.Set#SET_SCENERY Set The @{Core.Set#SET_SCENERY} for which each @{Wrapper.Scenery} in the SET a Score is given.
--- @param #number Score The Score value.
+-- @param Core.Set#SET_SCENERY Set The @{Core.Set#SET_SCENERY} (not used).
+-- @param #number Score The Score value (not used).
 -- @return #SCORING
 function SCORING:AddScoreSetScenery(Set, Score)
-  local set = Set.Set
-  
-  for _,_static in pairs (set) do
-    if _static ~= nil then
-      self:AddScoreScenery(_static,Score)
-    end
-  end
- 
+  -- Fix: scenery scoring disabled (see AddScoreScenery). Before, every scenery object of the set was added.
+  self:E("SCORING: Scenery scoring is disabled, AddScoreSetScenery() is ignored.")
   return self
 end
 
@@ -638,11 +637,13 @@ function SCORING:AddZoneScore( ScoreZone, Score )
   return self
 end
 
---- Allow Scenery hits in Zones to count (no specific(!) scenery targets). NOTE - Allowing this can spam your scoring display!
+--- **DISABLED** - Scenery scoring is switched off, this function does nothing except logging a warning. See @{#SCORING.AddScoreScenery}().
 -- @param #SCORING self
 -- @return #SCORING self
 function SCORING:EnableSceneryHitsinZones()
-  self.SceneryHitsInZone = true
+  -- Fix: scenery scoring disabled (see AddScoreScenery). Before, destroyed scenery in scoring zones was scored.
+  self:E("SCORING: Scenery scoring is disabled, EnableSceneryHitsinZones() is ignored.")
+  self.SceneryHitsInZone = false
   return self
 end
 
@@ -805,7 +806,7 @@ end
 
 --- When a player commits too much damage to friendlies, his penalty score will reach a certain level.
 -- Use this method to define the level when a player gets kicked.
--- By default, the fratricide level is the default penalty multiplier * 2 for the penalty score.
+-- By default, the fratricide level is the default penalty multiplier * 3 for the penalty score.
 -- @param #SCORING self
 -- @param #number Fratricide The amount of maximum penalty that may be inflicted by a friendly player before he gets kicked. 
 -- @return #SCORING
@@ -847,6 +848,7 @@ end
 
 --- Sets the scoring menu.
 -- @param #SCORING self
+-- @param Wrapper.Group#GROUP ScoringGroup The player group that gets the F10 scoring menu.
 -- @return #SCORING
 function SCORING:SetScoringMenu( ScoringGroup )
   local Menu = MENU_GROUP:New( ScoringGroup, 'Scoring and Statistics' )
@@ -897,13 +899,17 @@ function SCORING:_AddPlayerFromUnit( UnitData )
     else
       -- TODO: switch for coalition changes, make penalty alterable
       if self.Players[PlayerName].UnitCoalition ~= UnitCoalition and self.penaltyoncoalitionchange then
-        self.Players[PlayerName].Penalty = self.Players[PlayerName].Penalty + self.CoalitionChangePenalty or 50
+        -- Fix: "Penalty + self.CoalitionChangePenalty or 50" added first, so the default 50 never applied and nil raised an error. Now the default is used if not set.
+        local CoalitionChangePenalty = self.CoalitionChangePenalty or 50
+        self.Players[PlayerName].Penalty = self.Players[PlayerName].Penalty + CoalitionChangePenalty
         self.Players[PlayerName].PenaltyCoalition = self.Players[PlayerName].PenaltyCoalition + 1
-        MESSAGE:NewType( self.DisplayMessagePrefix .. "Player '" .. PlayerName .. "' changed coalition from " .. _SCORINGCoalition[self.Players[PlayerName].UnitCoalition] .. " to " .. _SCORINGCoalition[UnitCoalition] ..
-          "(changed " .. self.Players[PlayerName].PenaltyCoalition .. " times the coalition). ".. self.CoalitionChangePenalty .." penalty points added.",
+        -- Fix: new. Sum of the coalition change penalty points. The report used the total penalty (incl. hit and destroy penalties), which counted these twice.
+        self.Players[PlayerName].PenaltyCoalitionPoints = (self.Players[PlayerName].PenaltyCoalitionPoints or 0) + CoalitionChangePenalty
+        MESSAGE:NewType( self.DisplayMessagePrefix .. "Player '" .. PlayerName .. "' changed coalition from " .. tostring(_SCORINGCoalition[self.Players[PlayerName].UnitCoalition]) .. " to " .. tostring(_SCORINGCoalition[UnitCoalition]) ..
+          "(changed " .. self.Players[PlayerName].PenaltyCoalition .. " times the coalition). ".. CoalitionChangePenalty .." penalty points added.",
           MESSAGE.Type.Information
         ):ToAll()
-        self:ScoreCSV( PlayerName, "", "COALITION_PENALTY",  1, -1*self.CoalitionChangePenalty, self.Players[PlayerName].UnitName, _SCORINGCoalition[self.Players[PlayerName].UnitCoalition], _SCORINGCategory[self.Players[PlayerName].UnitCategory], self.Players[PlayerName].UnitType,
+        self:ScoreCSV( PlayerName, "", "COALITION_PENALTY",  1, -1*CoalitionChangePenalty, self.Players[PlayerName].UnitName, _SCORINGCoalition[self.Players[PlayerName].UnitCoalition], _SCORINGCategory[self.Players[PlayerName].UnitCategory], self.Players[PlayerName].UnitType,
           UnitName, _SCORINGCoalition[UnitCoalition], _SCORINGCategory[UnitCategory], UnitData:GetTypeName() )
       end
     end
@@ -997,7 +1003,14 @@ function SCORING:AddGoalScore( PlayerUnit, GoalTag, Text, Score )
 
   -- PlayerName can be nil, if the Unit with the player crashed or due to another reason.
   if PlayerName then
+    -- Fix: register the player if unknown. Before, self.Players[PlayerName] was nil for a player not yet registered and indexing raised an error.
+    if not self.Players[PlayerName] then
+      self:_AddPlayerFromUnit( PlayerUnit )
+    end
     local PlayerData = self.Players[PlayerName]
+    if not PlayerData then
+      return
+    end
 
     PlayerData.Goals[GoalTag] = PlayerData.Goals[GoalTag] or { Score = 0 }
     PlayerData.Goals[GoalTag].Score = PlayerData.Goals[GoalTag].Score + Score
@@ -1027,7 +1040,14 @@ function SCORING:_AddMissionTaskScore( Mission, PlayerUnit, Text, Score )
 
   -- PlayerName can be nil, if the Unit with the player crashed or due to another reason.
   if PlayerName then
+    -- Fix: register the player if unknown (see AddGoalScore), indexing nil player data raised an error.
+    if not self.Players[PlayerName] then
+      self:_AddPlayerFromUnit( PlayerUnit )
+    end
     local PlayerData = self.Players[PlayerName]
+    if not PlayerData then
+      return
+    end
 
     if not PlayerData.Mission[MissionName] then
       PlayerData.Mission[MissionName] = {}
@@ -1065,6 +1085,11 @@ function SCORING:_AddMissionGoalScore( Mission, PlayerName, Text, Score )
   -- PlayerName can be nil, if the Unit with the player crashed or due to another reason.
   if PlayerName then
     local PlayerData = self.Players[PlayerName]
+    -- Fix: nil guard, an unknown player name raised an error.
+    if not PlayerData then
+      self:E( "SCORING: _AddMissionGoalScore - unknown player " .. tostring( PlayerName ) )
+      return
+    end
 
     if not PlayerData.Mission[MissionName] then
       PlayerData.Mission[MissionName] = {}
@@ -1139,7 +1164,10 @@ function SCORING:OnEventBirth( Event )
       Event.IniUnit.BirthTime = timer.getTime()
       if PlayerName then
         self:_AddPlayerFromUnit( Event.IniUnit )
-        self.Players[PlayerName].PlayerKills = 0
+        -- Fix: nil-safe, _AddPlayerFromUnit does not register a unit that is not alive.
+        if self.Players[PlayerName] then
+          self.Players[PlayerName].PlayerKills = 0
+        end
         self:SetScoringMenu( Event.IniGroup )
       end
     end
@@ -1164,6 +1192,12 @@ end
 -- @param Core.Event#EVENTDATA Event
 function SCORING:_EventOnHit( Event )
   --self:F( { Event } )
+
+  -- Fix: scenery scoring disabled (see AddScoreScenery). Hits on scenery objects are ignored now. The scenery branches below are unreachable
+  -- but kept for a possible later re-activation.
+  if Event.TgtObjectCategory == Object.Category.SCENERY then
+    return
+  end
 
   local InitUnit = nil
   local InitUNIT = nil
@@ -1246,7 +1280,8 @@ function SCORING:_EventOnHit( Event )
     end
     
     TargetUnitCoalition = _SCORINGCoalition[TargetCoalition]
-    TargetUnitCategory = _SCORINGCategory[TargetCategory]
+    -- Fix: fallback "Unknown" for categories not in _SCORINGCategory (e.g. some statics/cargo), the hit messages concatenated nil and raised an error.
+    TargetUnitCategory = _SCORINGCategory[TargetCategory] or "Unknown"
     TargetUnitType = TargetType
 
     --self:T( { TargetUnitName=TargetUnitName, TargetGroupName=TargetGroupName, TargetPlayerName=TargetPlayerName, TargetCoalition=TargetCoalition, TargetCategory=TargetCategory, TargetType=TargetType, TargetUnitCoalition=TargetUnitCoalition, TargetUnitCategory=TargetUnitCategory, TargetUnitType=TargetUnitType } )
@@ -1290,8 +1325,9 @@ function SCORING:_EventOnHit( Event )
             PlayerHit.ThreatType = "Unknown"
           end
         else
-          PlayerHit.ThreatLevel = PlayerHit.UNIT.ThreatLevel
-          PlayerHit.ThreatType = PlayerHit.UNIT.ThreatType
+          -- Fix: nil-safe like the static/scenery branch below. PlayerHit.UNIT is nil if the target has no MOOSE object, indexing raised an error.
+          PlayerHit.ThreatLevel = PlayerHit.UNIT and PlayerHit.UNIT.ThreatLevel or 1
+          PlayerHit.ThreatType = PlayerHit.UNIT and PlayerHit.UNIT.ThreatType or "Unknown"
         end
         
         -- Only grant hit scores if there was more than one second between the last hit.        
@@ -1378,7 +1414,8 @@ function SCORING:_EventOnHit( Event )
       self:T( "Hitting Scenery or Static" )
 
       -- What is he hitting?
-      if Event.TgtObjectCategory then
+      -- Fix: also require a target category and name, Player.Hit[nil] raised "table index is nil" if the target data was not set by EVENT.
+      if Event.TgtObjectCategory and TargetCategory ~= nil and TargetUnitName then
 
         -- A scenery or static got hit, score it.
         -- Player contains the score data from self.Players[WeaponPlayerName]
@@ -1421,7 +1458,8 @@ function SCORING:_EventOnHit( Event )
           local TgtName = Event.TgtDCSUnit and Event.TgtDCSUnit.getName and Event.TgtDCSUnit:getName() or "Unknown"
           
           --if InitCoalition then -- A coalition object was hit, probably a static.
-            if TargetIsScenery == true and self.ScoringScenery:IsInSet(TargetSceneryObject) then
+            -- Fix: self.ScoringScenery is nil until AddScoreScenery() was called. A player hitting a registered scenery object then raised an error.
+            if TargetIsScenery == true and self.ScoringScenery and self.ScoringScenery:IsInSet(TargetSceneryObject) then
               Player.Score = Player.Score + self.ScoreIncrementOnHit
               PlayerHit.Score = PlayerHit.Score + self.ScoreIncrementOnHit
               PlayerHit.ScoreHit = PlayerHit.ScoreHit + 1
@@ -1445,7 +1483,8 @@ function SCORING:_EventOnHit( Event )
               self:ScoreCSV( playername, TargetPlayerName, "HIT_SCORE", 1, 1, Event.WeaponName, Event.WeaponCoalition, Event.WeaponCategory, Event.WeaponTypeName, TargetUnitName, TargetUnitCoalition, TargetUnitCategory, TargetUnitType )
             
             else
-              self:E("Hit unregistered scenery or static object - NO target! ("..TgtName..")")
+              -- Fix: log level E -> T. This is a normal case (hit on a scenery/static that is not a scoring target) and flooded the log with errors.
+              self:T("Hit unregistered scenery or static object - NO target! ("..TgtName..")")
             end
           --end
         end
@@ -1486,6 +1525,11 @@ function SCORING:_EventOnHit( Event )
 function SCORING:_EventOnDeadOrCrash( Event )
   self:F( { Event } )
 
+  -- Fix: scenery scoring disabled (see AddScoreScenery). Dead scenery objects are ignored now (before, every dead scenery object looped over all players).
+  if Event.IniObjectCategory == Object.Category.SCENERY then
+    return
+  end
+
   local TargetUnit = nil
   local TargetGroup = nil
   local TargetUnitName = ""
@@ -1513,7 +1557,8 @@ function SCORING:_EventOnDeadOrCrash( Event )
     TargetType = Event.IniTypeName
 
     TargetUnitCoalition = _SCORINGCoalition[TargetCoalition]
-    TargetUnitCategory = _SCORINGCategory[TargetCategory]
+    -- Fix: fallback "Unknown" (see _EventOnHit), the destroy messages concatenated nil and raised an error.
+    TargetUnitCategory = _SCORINGCategory[TargetCategory] or "Unknown"
     TargetUnitType = TargetType
 
     self:T( { TargetUnitName, TargetGroupName, TargetPlayerName, TargetCoalition, TargetCategory, TargetType } )
@@ -1820,9 +1865,12 @@ function SCORING:ReportDetailedPlayerCoalitionChanges( PlayerName )
     local InitUnitName = PlayerData.UnitName
 
     local ScoreMessageCoalitionChangePenalties = ""
-    if PlayerData.PenaltyCoalition ~= 0 then
-      ScoreMessageCoalitionChangePenalties = ScoreMessageCoalitionChangePenalties .. string.format( " -%d (%d changed)", PlayerData.Penalty, PlayerData.PenaltyCoalition )
-      PlayerPenalty = PlayerPenalty + PlayerData.Penalty
+    -- Fix: used PlayerData.Penalty, which is the total penalty including hit and destroy penalties. Those are already counted in the hit/destroy reports,
+    -- so they were counted twice as soon as the player changed coalition once. Now only the coalition change penalty points are used.
+    if PlayerData.PenaltyCoalition and PlayerData.PenaltyCoalition ~= 0 then
+      local CoalitionPenalty = PlayerData.PenaltyCoalitionPoints or PlayerData.PenaltyCoalition * ( self.CoalitionChangePenalty or 0 )
+      ScoreMessageCoalitionChangePenalties = ScoreMessageCoalitionChangePenalties .. string.format( " -%d (%d changed)", CoalitionPenalty, PlayerData.PenaltyCoalition )
+      PlayerPenalty = PlayerPenalty + CoalitionPenalty
     end
     if ScoreMessageCoalitionChangePenalties ~= "" then
       ScoreMessage = ScoreMessage .. "Coalition Penalties: " .. ScoreMessageCoalitionChangePenalties
@@ -1858,6 +1906,8 @@ function SCORING:ReportDetailedPlayerGoals( PlayerName )
     for GoalName, GoalData in pairs( PlayerData.Goals ) do
       ScoreGoal = ScoreGoal + GoalData.Score
       ScoreMessageGoal = ScoreMessageGoal .. "'" .. GoalName .. "':" .. GoalData.Score .. "; "
+      -- Fix: the penalty loaded from the summary file (LoadSave) is stored as goal penalty but was never counted, so penalties were lost after each mission restart.
+      PlayerPenalty = PlayerPenalty + ( GoalData.Penalty or 0 )
     end
     PlayerScore = PlayerScore + ScoreGoal
 
@@ -2109,7 +2159,8 @@ function SCORING:OpenCSV( ScoringCSV )
 
       self.CSVFile, self.err = io.open( fdir, "w+" )
       if not self.CSVFile then
-        error( "Error: Cannot open CSV file in " .. lfs.writedir() )
+        -- Fix: the error named lfs.writedir() even if a custom SavePath was used. Now shows the actual file path and the io error.
+        error( "Error: Cannot open CSV file " .. fdir .. " (" .. tostring( self.err ) .. ")" )
       end
 
       self.CSVFile:write( '"GameName","RunTime","Time","PlayerName","TargetPlayerName","ScoreType","PlayerUnitCoalition","PlayerUnitCategory","PlayerUnitType","PlayerUnitName","TargetUnitCoalition","TargetUnitCategory","TargetUnitType","TargetUnitName","Times","Score"\n' )
@@ -2143,7 +2194,8 @@ end
 function SCORING:ScoreCSV( PlayerName, TargetPlayerName, ScoreType, ScoreTimes, ScoreAmount, PlayerUnitName, PlayerUnitCoalition, PlayerUnitCategory, PlayerUnitType, TargetUnitName, TargetUnitCoalition, TargetUnitCategory, TargetUnitType )
   -- write statistic information to file
   local ScoreTime = self:SecondsToClock( timer.getTime() )
-  PlayerName = PlayerName:gsub( '"', '_' )
+  -- Fix: nil-safe, PlayerName:gsub raised an error for a nil player name.
+  PlayerName = tostring( PlayerName or "" ):gsub( '"', '_' )
 
   TargetPlayerName = TargetPlayerName or ""
   TargetPlayerName = TargetPlayerName:gsub( '"', '_' )
@@ -2227,9 +2279,12 @@ end
 -- @param #SCORING self
 -- @return #SCORING self
 function SCORING:CloseCSV()
-  if lfs and io and os and self.AutoSave then
+  -- Fix: nil guard, CloseCSV() raised an error if no CSV file was opened (e.g. no SavePath given). File handle is reset after closing.
+  if lfs and io and os and self.AutoSave and self.CSVFile then
     self.CSVFile:close()
+    self.CSVFile = nil
   end
+  return self
 end
 
 --- Registers a score for a player.
