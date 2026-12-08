@@ -195,11 +195,6 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       local SchedulerObject = Schedule.MasterObject -- The master object given to SCHEDULER:Schedule() for this schedule, or nil.
       local ShowTrace       = Scheduler.ShowTraceOn
 
-      -- ShowTrace() writes through the master object. A plain Lua table without T() uses the dispatcher instead, so the call does not fail.
-      local TraceObject = self
-      if type( SchedulerObject ) == "table" and type( SchedulerObject.T ) == "function" then
-        TraceObject = SchedulerObject
-      end
 
       local ScheduleFunction  = Schedule.Function
       local ScheduleArguments = Schedule.Arguments or {}
@@ -216,6 +211,12 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       if SchedulerObject then
         local function Timer()
           if ShowTrace then
+            -- ShowTrace() writes through the master object. A plain Lua table without T() uses the dispatcher instead.
+            -- The master object is only read here, inside the protected call and with ShowTrace() active.
+            local TraceObject = self
+            if type( SchedulerObject ) == "table" and type( SchedulerObject.T ) == "function" then
+              TraceObject = SchedulerObject
+            end
             TraceObject:T( Prefix .. Name .. ":" .. Line .. " (" .. Source .. ")" )
           end
           -- The master object is passed as first parameter. A few :Schedule() calls in MOOSE expect this currently. But in principle it should be removed.
