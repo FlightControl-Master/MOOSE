@@ -189,7 +189,19 @@ do -- FSM
   --    * To handle **Event** transition moments, create methods starting with OnBefore or OnAfter concatenated with the Event name.
   --
   -- The handlers are called in this order: OnBefore*Event*, OnLeave*From*, then the state changes, then OnAfter*Event* and OnEnter*To*.
-  -- Methods with the same names in lower case (onbefore, onleave, onafter, onenter) are called as well, each one before its upper case variant.
+  --
+  -- #### Lower case and upper case handlers
+  --
+  -- Each handler exists in two variants, which are both called. The lower case variant is called first:
+  --
+  --    * **onbefore**, **onleave**, **onafter**, **onenter**: Used by the MOOSE classes to implement their own logic, e.g. ARTY:onafterStop().
+  --    * **OnBefore**, **OnLeave**, **OnAfter**, **OnEnter**: Intended for the mission designer, to add behavior to a MOOSE class without replacing its logic.
+  --
+  -- A mission script that defines a lower case handler of a MOOSE class replaces the logic of that class for the transition.
+  -- So mission scripts should use the upper case handlers, unless they deliberately want to change the behavior of the class.
+  -- For an FSM of your own, both variants work the same way.
+  --
+  -- After each transition, the method **onstatechange**( From, Event, To, ... ) is called if it is defined.
   --
   -- **The OnLeave and OnBefore transition methods may return false, which will cancel the transition!**
   -- A cancelled synchronous event returns false.
@@ -212,8 +224,11 @@ do -- FSM
   -- The FSM creates two **Event Trigger methods** for each Event.
   -- Events can be triggered in two modes, **synchronous** and **asynchronous**:
   --
-  --    * The method **FSM:Event()** triggers an Event that will be processed **synchronously** or **immediately**.
-  --    * The method **FSM:__Event( __seconds__ )** triggers an Event that will be processed **asynchronously** over time, waiting __x seconds__.
+  --    * The method **FSM:Event( ... )** triggers an Event that will be processed **synchronously**, i.e. **immediately**.
+  --    * The method **FSM:__Event( Delay, ... )** triggers an Event that will be processed **asynchronously** after __Delay__ seconds.
+  --      The two leading underscores mark the delayed variant of the Event Trigger. The first parameter is always the delay.
+  --
+  -- For example, AddTransition( "Green", "Switch", "Red" ) creates the methods **Switch()** and **__Switch( Delay )**.
   --
   -- The distinction between these 2 Event Trigger methods is important to understand. An asynchronous call schedules the Event Trigger to be executed at a later time,
   -- and processing just continues. Synchronous Event Trigger methods are useful to change the state of the FSM immediately, but may have a larger processing impact.
@@ -247,7 +262,17 @@ do -- FSM
   --
   -- Event arguments are passed to the handlers as given, including nil values in the middle or at the end.
   --
-  -- A negative delay, like **FSM:__Event( -5 )**, schedules the event only if the same event is not already waiting from an earlier negative delay.
+  -- #### Positive and negative delays
+  --
+  -- The sign of the delay decides what happens if the same event is already scheduled:
+  --
+  --    * **Positive delay**, e.g. **FSM:__Event( 5 )**: The event is scheduled after 5 seconds. Each call schedules its own event, so calling it twice processes the event twice.
+  --    * **Negative delay**, e.g. **FSM:__Event( -5 )**: The event is scheduled after 5 seconds, but only if the same event is not already waiting from an earlier call with a negative delay.
+  --      Otherwise the call is ignored. This keeps exactly one pending event, which is useful for a status loop that may be triggered from several places.
+  --      The lock ends when the scheduled event is processed, also if its transition is not possible at that time.
+  --      Synchronous calls and calls with a positive delay of the same event neither set nor respect this lock.
+  --
+  -- A delay is required. **FSM:__Event()** without a delay raises an error.
   --
   -- Delayed events stay scheduled when the FSM changes its state. For the FSM base class, this also applies to a **Stop** event:
   -- pending events still run afterwards, and their transition rules decide whether they have an effect.
@@ -676,7 +701,7 @@ do -- FSM
 
       -- Error handler.
       local ErrorHandler = function( errmsg )
-        env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
+        env.info( "Error in FSM handler " .. handler .. ": " .. tostring( errmsg ) )
         if BASE.Debug ~= nil then
           env.info( BASE.Debug.traceback() )
         end
@@ -1213,7 +1238,7 @@ do -- FSM_CONTROLLABLE
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
+      env.info( "Error in FSM handler " .. handler .. ": " .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
