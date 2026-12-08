@@ -409,14 +409,19 @@ do -- FSM
 
   --- Set the default @{#FSM_PROCESS} template with key ProcessName providing the ProcessClass and the process object when it is assigned to a @{Wrapper.Controllable} by the task.
   -- @param #FSM self
-  -- @param #table From Can contain a string indicating the From state or a table of strings containing multiple From states.
+  -- @param #string From The From state. Must be a single state name. A table of states or "*" is not supported.
   -- @param #string Event The Event name.
   -- @param Core.Fsm#FSM_PROCESS Process An sub-process FSM.
   -- @param #table ReturnEvents A table indicating for which returned events of the SubFSM which Event must be triggered in the FSM.
   -- @return Core.Fsm#FSM_PROCESS The SubFSM.
   function FSM:AddProcess( From, Event, Process, ReturnEvents )
     --self:T3( { From, Event } )
-  
+
+    -- Sub-processes are looked up by the exact From state, so a table of states or "*" would never start them.
+    if type( From ) ~= "string" or From == "*" then
+      error( "FSM:AddProcess() requires a single From state name, got " .. tostring( From ) .. " for event " .. tostring( Event ) )
+    end
+
     local Sub = {}
     Sub.From = From
     Sub.Event = Event
