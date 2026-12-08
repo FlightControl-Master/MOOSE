@@ -1253,15 +1253,24 @@ local function _TraceSelect( self, Level, StackLevel )
     return false
   end
 
-  -- Compare the name first. It also selects an explicit call of a parent implementation, such as PARENT.Method( self ).
-  -- An indirectly called method, for example an FSM handler called as a tail call, has no name. Then compare the function reference.
   local DebugInfo = BASE.Debug.getinfo( StackLevel + 1, "nf" )
-  if DebugInfo then
-    if DebugInfo.name and ClassMethods.Method[DebugInfo.name] then
-      return true
-    end
+  if not DebugInfo then
+    return false
+  end
+
+  -- A call by method or field name, such as obj:Method() or PARENT.Method( self ), is decided by the name.
+  -- This also selects an explicit call of a parent implementation and keeps two names of the same function apart.
+  local Name = DebugInfo.name
+  local NameWhat = DebugInfo.namewhat
+  if Name and Name ~= "?" and ( NameWhat == "method" or NameWhat == "field" or NameWhat == "global" ) then
+    return ClassMethods.Method[Name] == true
+  end
+
+  -- An indirect call has no usable name, for example an FSM handler called as a tail call or via self[handler]().
+  -- Then compare the function reference.
+  if DebugInfo.func ~= nil then
     for Method in pairs( ClassMethods.Method ) do
-      if DebugInfo.func ~= nil and self[Method] == DebugInfo.func then
+      if self[Method] == DebugInfo.func then
         return true
       end
     end
@@ -1388,6 +1397,26 @@ function BASE:TraceClassMethod( Class, Method )
   self:I( "Tracing method " .. tostring( Method ) .. " of class " .. tostring( Class ) )
 end
 
+--- (Internal) Cut a text after at most the given number of bytes, at the start of a UTF-8 character.
+-- A character whose byte sequence would be cut is left out completely.
+-- @param #string Text The text.
+-- @param #number Length Maximum length in bytes.
+-- @return #string The text, cut if it is longer.
+local function _TraceCut( Text, Length )
+  if #Text <= Length then
+    return Text
+  end
+  -- Bytes 0x80 to 0xBF continue a UTF-8 character. Cut before the character they belong to.
+  while Length > 0 do
+    local Byte = string.byte( Text, Length + 1 )
+    if Byte < 0x80 or Byte > 0xBF then
+      break
+    end
+    Length = Length - 1
+  end
+  return string.sub( Text, 1, Length )
+end
+
 --- (Internal) Compare two table keys for the trace output. Numbers come first, then strings, then other types.
 -- @param a First key.
 -- @param b Second key.
@@ -1430,7 +1459,7 @@ local function _TraceAppend( Value, Depth, Output )
     if not Output.Full then
       local Remaining = _TraceMaxLength - Output.Length
       if #Text >= Remaining then
-        Text = string.sub( Text, 1, Remaining )
+        Text = _TraceCut( Text, Remaining )
         Output.Full = true
       end
       Output.Parts[#Output.Parts + 1] = Text
@@ -1442,12 +1471,12 @@ local function _TraceAppend( Value, Depth, Output )
 
   if ValueType == "string" then
     -- Only the part that can still be written is escaped.
-    Add( '"' .. _TraceEscape( string.sub( Value, 1, _TraceMaxLength ) ) .. '"' )
+    Add( '"' .. _TraceEscape( _TraceCut( Value, _TraceMaxLength ) ) .. '"' )
 
   elseif ValueType ~= "table" then
     Add( tostring( Value ) )
 
-  elseif rawget( Value, "ClassName" ) and type( Value.ClassID ) == "number" then
+  elseif rawget( Value, "ClassName" ) and type( Value.ClassID ) == "number" and type( Value.GetClassNameAndID ) == "function" then
     -- MOOSE objects can be large and refer to each other. Show only class name, ID and the name of the object, if it has one.
     local Text = "<" .. tostring( Value.ClassName ) .. "#" .. Value.ClassID
     for _, Field in ipairs( _TraceObjectNameFields ) do
@@ -1511,7 +1540,7 @@ function BASE:_Serialize( Arguments )
     return ""
   elseif type( Arguments ) == "string" then
     if #Arguments > _TraceMaxLength then
-      return string.sub( Arguments, 1, _TraceMaxLength ) .. " ..."
+      return _TraceCut( Arguments, _TraceMaxLength ) .. " ..."
     end
     return Arguments
   end

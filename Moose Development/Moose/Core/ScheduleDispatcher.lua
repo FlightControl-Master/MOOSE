@@ -65,6 +65,7 @@ SCHEDULEDISPATCHER = {
 -- @field #number StartTime Mission time in seconds when the schedule was last started.
 -- @field #number ScheduleID DCS timer ID while the schedule is planned, nil while it is stopped.
 -- @field #function CallHandler Function passed to the DCS timer.scheduleFunction().
+-- @field #table Info Planning location of the schedule from debug.getinfo(), shown by SCHEDULER:ShowTrace().
 
 --- Create a new schedule dispatcher object.
 -- @param #SCHEDULEDISPATCHER self
@@ -152,6 +153,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       Info.name = name_fsm
     end
   end
+
+  -- Keep the planning location with the schedule, so a restart after Stop() can still show it.
+  self.Schedule[Scheduler][CallID].Info = Info
 
   self:T3( self.Schedule[Scheduler][CallID] )
 
@@ -279,7 +283,7 @@ end
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 -- @param #string CallID (Optional) Call ID. If nil, all schedules of the scheduler are started.
--- @param #table Info (Optional) Trace information from debug.getinfo().
+-- @param #table Info (Optional) Trace information from debug.getinfo(). Defaults to the planning location stored with the schedule.
 function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
   self:F2( { Start = CallID, Scheduler = Scheduler } )
 
@@ -299,7 +303,7 @@ function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
       Schedule.StartTime = Tnow -- Set the StartTime field to indicate when the scheduler started.
 
       -- Start DCS schedule function https://wiki.hoggitworld.com/view/DCS_func_scheduleFunction
-      Schedule.ScheduleID = timer.scheduleFunction( Schedule.CallHandler, { CallID = CallID, Info = Info }, Tnow + Schedule.Start )
+      Schedule.ScheduleID = timer.scheduleFunction( Schedule.CallHandler, { CallID = CallID, Info = Info or Schedule.Info }, Tnow + Schedule.Start )
 
       if self:IsTrace( 1 ) then
         self:T( string.format( "Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
