@@ -623,7 +623,9 @@ function REDGCI2v2:_SetDebugMenuTactics()
         end)
 end
 
---- [Internal]Compute perpendicular vector (90° left of heading dx,dz), normalised.
+--- [Internal] Compute the unit vector perpendicular to (dx, dz): (-dz, dx) / length.
+-- Note: in DCS coordinates (x = North, z = East) this is 90° to the **right** of the direction (North → East),
+-- despite the name. Only used by _PushFormationVector (which is currently not called).
 -- @param #REDGCI2v2 self
 -- @return #number px, #number pz
 function REDGCI2v2._perp_left(dx, dz)
