@@ -1,4 +1,4 @@
----
+--- **Shapes** - POLYGON class, a closed shape made of Vec2 points.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -9,11 +9,15 @@
 --- POLYGON class.
 -- @type POLYGON
 -- @field #string ClassName Name of the class.
--- @field #table Points List of 3D points defining the shape, this will be assigned automatically if you're passing in a drawing from the Mission Editor
+-- @field #table Points List of Vec2 points defining the shape, this will be assigned automatically if you're passing in a drawing from the Mission Editor
 -- @field #table Coords List of COORDINATE defining the path, this will be assigned automatically if you're passing in a drawing from the Mission Editor
--- @field #table MarkIDs List any MARKIDs this class use, this will be assigned automatically if you're passing in a drawing from the Mission Editor
 -- @field #table Triangles List of TRIANGLEs that make up the shape of the POLYGON after being triangulated
--- @extends Core.Base#BASE
+-- @field #number SurfaceArea Surface area of the polygon in square meters (sum of the triangle areas)
+-- @field #table TriangleMarkIDs Mark IDs of the drawn triangles
+-- @field #table OutlineMarkIDs Mark IDs of the drawn outline
+-- @field #number Angle Angle of an arrow drawing (only for arrows found on the map)
+-- @field #number Heading Heading of an arrow drawing (only for arrows found on the map)
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --- *Polygons are fashionable at the moment* -- Trip Hawkins
 --
@@ -58,8 +62,9 @@ POLYGON = {
 function POLYGON:FindOnMap(shape_name)
     local self = BASE:Inherit(self, SHAPE_BASE:FindOnMap(shape_name))
 
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    -- Fix: nil-safe layer access (missions without drawings raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == shape_name then
                 if (object["primitiveType"] == "Line" and object["closed"] == true) or (object["polygonMode"] == "free") then
                     for _, point in UTILS.spairs(object["points"]) do
@@ -117,16 +122,21 @@ end
 function POLYGON:FromZone(zone_name)
     for _, zone in pairs(env.mission.triggers.zones) do
         if zone["name"] == zone_name then
-            return POLYGON:New(unpack(zone["verticies"] or {}))
+            -- Fix: return nil for zones without vertices (circular zones). Before, an empty polygon was returned.
+            if zone["verticies"] == nil or #zone["verticies"] < 3 then
+                return nil
+            end
+            return POLYGON:New(unpack(zone["verticies"]))
         end
     end
 end
 
---- Finds a polygon by its name in the database.
+--- Finds a polygon by its name. The polygon must be drawn in the Mission Editor.
 -- @param #string shape_name Name of the polygon to find
 -- @return #POLYGON The found polygon, or nil if not found
 function POLYGON:Find(shape_name)
-    return _DATABASE:FindShape(shape_name)
+    -- Fix: _DATABASE:FindShape does not exist (shapes are not registered in the database), so this always raised an error. Now uses FindOnMap.
+    return POLYGON:FindOnMap(shape_name)
 end
 
 --- Creates a new polygon from a list of points. Each point is a table with 'x' and 'y' fields.
@@ -139,6 +149,10 @@ function POLYGON:New(...)
     self.Coords = {}
     for _, point in UTILS.spairs(self.Points) do
         table.insert(self.Coords, COORDINATE:NewFromVec2(point))
+    end
+    -- Fix: set the center like FindOnMap does. Before, CenterVec2 stayed nil, so GetCenterVec2/GetCenterCoordinate/Offset failed.
+    if #self.Points > 0 then
+        self.CenterVec2 = self:GetCentroid()
     end
     self.Triangles = self:Triangulate()
     self.SurfaceArea = self:__CalculateSurfaceArea()
@@ -217,8 +231,8 @@ function POLYGON:GetSurfaceArea()
     return self.SurfaceArea
 end
 
---- Calculates the bounding box of the polygon. The bounding box is the smallest rectangle that contains the polygon.
--- @return #table The bounding box of the polygon
+--- Calculates the bounding box of the polygon. The bounding box is the smallest axis-aligned rectangle that contains the polygon.
+-- @return #table The 4 corner Vec2 points of the bounding box
 function POLYGON:GetBoundingBox()
     local min_x, min_y, max_x, max_y = self.Points[1].x, self.Points[1].y, self.Points[1].x, self.Points[1].y
 
@@ -238,12 +252,14 @@ function POLYGON:GetBoundingBox()
             max_y = y
         end
     end
+    -- Fix: first corner y=min_y (was y=min_x).
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        {x=min_x, y=min_y}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
     }
 end
 
---- Triangulates the polygon. The polygon is divided into triangles.
+--- Triangulates the polygon (ear clipping). The polygon is divided into triangles.
+-- Note: for self-intersecting polygons or polygons with collinear points no ear may be found; the triangulation then stops early and covers only part of the polygon.
 -- @param #table points (optional) Points of the polygon or other points if you're just using the POLYGON class without an object of it
 -- @return #table The triangles of the polygon
 function POLYGON:Triangulate(points)
@@ -328,20 +344,34 @@ function POLYGON:Triangulate(points)
     return triangles
 end
 
+--- Calculates the covariance matrix of the polygon points.
+-- @return #number covXX
+-- @return #number covYY
+-- @return #number covXY
 function POLYGON:CovarianceMatrix()
-    local cx, cy = self:GetCentroid()
+    -- Fix: GetCentroid returns a table (was assigned to cx, cy, so cx was a table and cy nil), and the field is self.Points
+    -- (was self.points, which does not exist). Both raised errors, so this function and Direction never worked.
+    local centroid = self:GetCentroid()
+    local cx, cy = centroid.x, centroid.y
     local covXX, covYY, covXY = 0, 0, 0
-    for _, p in ipairs(self.points) do
+    local n = #self.Points
+    for _, p in ipairs(self.Points) do
         covXX = covXX + (p.x - cx)^2
         covYY = covYY + (p.y - cy)^2
         covXY = covXY + (p.x - cx) * (p.y - cy)
     end
-    covXX = covXX / (#self.points - 1)
-    covYY = covYY / (#self.points - 1)
-    covXY = covXY / (#self.points - 1)
+    -- Fix: guard for less than 2 points (division by zero).
+    if n > 1 then
+        covXX = covXX / (n - 1)
+        covYY = covYY / (n - 1)
+        covXY = covXY / (n - 1)
+    end
     return covXX, covYY, covXY
 end
 
+--- Calculates the main direction of the polygon points (direction of the largest eigenvector of the covariance matrix).
+-- @return #number x component of the unit direction vector
+-- @return #number y component of the unit direction vector
 function POLYGON:Direction()
     local covXX, covYY, covXY = self:CovarianceMatrix()
     -- Simplified calculation for the largest eigenvector's direction
@@ -353,31 +383,39 @@ end
 -- @return #table The random Vec2
 function POLYGON:GetRandomVec2()
 
-    local weights = {}
-    for _, triangle in pairs(self.Triangles) do
-        weights[triangle] = triangle.SurfaceArea / self.SurfaceArea
+    -- Fix: no triangles (e.g. less than 3 points) returns nil instead of failing.
+    local n = #self.Triangles
+    if n == 0 then
+        return nil
     end
 
-    local random_weight = math.random()
-    local accumulated_weight = 0
-    for triangle, weight in pairs(weights) do
-        accumulated_weight = accumulated_weight + weight
-        if accumulated_weight >= random_weight then
+    -- Fix: pick by accumulated area in triangle order. Before, the summed weights (area/total area) could stay slightly
+    -- below the random value due to rounding, then nil was returned; with a total area of 0 all weights were NaN.
+    local random_area = math.random() * self.SurfaceArea
+    local accumulated_area = 0
+    for _, triangle in ipairs(self.Triangles) do
+        accumulated_area = accumulated_area + triangle.SurfaceArea
+        if accumulated_area >= random_area then
             return triangle:GetRandomVec2()
         end
     end
+    return self.Triangles[n]:GetRandomVec2()
 end
 
 --- Returns a random non-weighted Vec2 within the polygon. The Vec2 is chosen from one of the triangles that make up the polygon.
--- @return #table The random non-weighted Vec2
+-- @return #table The random non-weighted Vec2, or nil if the polygon has no triangles
 function POLYGON:GetRandomNonWeightedVec2()
+    -- Fix: no triangles returns nil (math.random(1, 0) raised an error).
+    if #self.Triangles == 0 then
+        return nil
+    end
     return self.Triangles[math.random(1, #self.Triangles)]:GetRandomVec2()
 end
 
 --- Checks if a point is contained within the polygon. The point is a table with 'x' and 'y' fields.
 -- @param #table point The point to check
--- @param #table points (optional) Points of the polygon or other points if you're just using the POLYGON class without an object of it
--- @return #bool True if the point is contained, false otherwise
+-- @param #table polygon_points (optional) Points of the polygon or other points if you're just using the POLYGON class without an object of it
+-- @return #boolean True if the point is contained, false otherwise
 function POLYGON:ContainsPoint(point, polygon_points)
     local x = point.x
     local y = point.y
@@ -397,8 +435,8 @@ function POLYGON:ContainsPoint(point, polygon_points)
     return counter % 2 == 1
 end
 
---- Draws the polygon on the map. The polygon can be drawn with or without inner triangles. This is just for debugging
--- @param #bool include_inner_triangles Whether to include inner triangles in the drawing
+--- Draws the polygon on the map (all coalitions). The polygon can be drawn with or without inner triangles. This is just for debugging
+-- @param #boolean include_inner_triangles Whether to include inner triangles in the drawing
 function POLYGON:Draw(include_inner_triangles)
     include_inner_triangles = include_inner_triangles or false
     for i=1, #self.Coords do

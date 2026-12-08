@@ -1,4 +1,4 @@
---- **Core** - Makes the radio talk.
+--- **Sound** - Makes the radio talk.
 --
 -- ===
 --
@@ -213,9 +213,14 @@ function RADIOSPEECH:New(frequency, modulation)
   return self
 end
 
-function RADIOSPEECH:SetLanguage( Langauge )
-
-  self.Language = Langauge
+--- Set the default language used by @{#RADIOSPEECH.Speak} when no language is given.
+-- @param #RADIOSPEECH self
+-- @param #string Language Language key of the vocabulary, "EN" or "RU". Default "EN".
+-- @return #RADIOSPEECH self
+function RADIOSPEECH:SetLanguage( Language )
+  -- Fix: returns self; Speak() now uses this language (it always defaulted to "EN").
+  self.Language = Language or "EN"
+  return self
 end
 
 
@@ -228,10 +233,10 @@ end
 -- @return #RADIOSPEECH self The RADIOSPEECH object.
 function RADIOSPEECH:AddSentenceToSpeech( RemainingSentence, Speech, Sentence, Data )
 
-  self:I( { RemainingSentence, Speech, Sentence, Data } )
+  self:T( { RemainingSentence, Speech, Sentence, Data } )
 
   local Token, RemainingSentence = RemainingSentence:match( "^ *([^ ]+)(.*)" )
-  self:I( { Token = Token, RemainingSentence = RemainingSentence } )
+  self:T( { Token = Token, RemainingSentence = RemainingSentence } )
 
   -- Is there a Token?
   if Token then
@@ -265,19 +270,21 @@ end
 -- @param #RADIOSPEECH self
 -- @return #RADIOSPEECH self The RADIOSPEECH object.
 function RADIOSPEECH:BuildTree()
+  -- Fix: all log calls in this class are trace level (self:T) now. They were self:I, so every RADIOSPEECH logged its
+  -- whole vocabulary tree at creation and every word of every Speak() call.
 
   self.Speech = {}
 
   for Language, Sentences in pairs( self.Vocabulary ) do
-    self:I( { Language = Language, Sentences = Sentences })
+    self:T( { Language = Language, Sentences = Sentences })
     self.Speech[Language] = {}
     for Sentence, Data in pairs( Sentences ) do
-      self:I( { Sentence = Sentence, Data = Data } )
+      self:T( { Sentence = Sentence, Data = Data } )
       self:AddSentenceToSpeech( Sentence, self.Speech[Language], Sentence, Data )
     end
   end
 
-  self:I( { Speech = self.Speech } )
+  self:T( { Speech = self.Speech } )
 
   return self
 end
@@ -294,7 +301,7 @@ function RADIOSPEECH:SpeakWords( Sentence, Speech, Language )
   -- and then check if the character can be converted to a number or not.
   local Word, RemainderSentence = Sentence:match( "^[., ]*([^ .,]+)(.*)" )
 
-  self:I( { Word = Word, Speech = Speech[Word], RemainderSentence = RemainderSentence } )
+  self:T( { Word = Word, Speech = Speech[Word], RemainderSentence = RemainderSentence } )
 
 
   if Word then
@@ -305,7 +312,7 @@ function RADIOSPEECH:SpeakWords( Sentence, Speech, Language )
       if Speech[Word] then
         -- The end of the sentence has been reached. Now Speech.Next should be nil, otherwise there is an error.
         if Speech[Word].Next == nil then
-          self:I( { Sentence = Speech[Word].Sentence, Data = Speech[Word].Data } )
+          self:T( { Sentence = Speech[Word].Sentence, Data = Speech[Word].Data } )
           self:NewTransmission( Speech[Word].Data[1] .. ".wav", Speech[Word].Data[2], Language .. "/" )
         else
           if RemainderSentence and RemainderSentence ~= "" then
@@ -334,7 +341,7 @@ function RADIOSPEECH:SpeakDigits( Sentence, Speech, Langauge )
   -- and then check if the character can be converted to a number or not.
   local Digits, RemainderSentence = Sentence:match( "^[., ]*([^ .,]+)(.*)" )
 
-  self:I( { Digits = Digits, Speech = Speech[Digits], RemainderSentence = RemainderSentence } )
+  self:T( { Digits = Digits, Speech = Speech[Digits], RemainderSentence = RemainderSentence } )
 
   if Digits then
     if Digits ~= "" and tonumber( Digits ) ~= nil then
@@ -354,7 +361,7 @@ function RADIOSPEECH:SpeakDigits( Sentence, Speech, Langauge )
         end
         Sentence = tostring( Multiple )
         if Speech[Sentence] then
-          self:I( { Speech = Speech[Sentence].Sentence, Data = Speech[Sentence].Data } )
+          self:T( { Speech = Speech[Sentence].Sentence, Data = Speech[Sentence].Data } )
           self:NewTransmission( Speech[Sentence].Data[1] .. ".wav", Speech[Sentence].Data[2], Langauge .. "/" )
         end
         Number = Number - Multiple
@@ -376,16 +383,16 @@ end
 -- @param #string Sentence The sentence to be spoken.
 function RADIOSPEECH:Speak( Sentence, Language )
 
-  self:I( { Sentence, Language } )
+  self:T( { Sentence, Language } )
 
-  local Language = Language or "EN"
+  local Language = Language or self.Language or "EN" -- Fix: SetLanguage() had no effect, the default was always "EN"
 
-  self:I( { Language = Language } )
+  self:T( { Language = Language } )
 
   -- If there is no node for Speech, then we start at the first nodes of the language.
   local Speech = self.Speech[Language]
 
-  self:I( { Speech = Speech, Language = Language } )
+  self:T( { Speech = Speech, Language = Language } )
 
   self:NewTransmission( "_In.wav", 0.52, Language .. "/" )
 
@@ -393,15 +400,15 @@ function RADIOSPEECH:Speak( Sentence, Language )
 
     Sentence = self:SpeakWords( Sentence, Speech, Language )
 
-    self:I( { Sentence = Sentence } )
+    self:T( { Sentence = Sentence } )
 
     Sentence = self:SpeakDigits( Sentence, Speech, Language )
 
-    self:I( { Sentence = Sentence } )
+    self:T( { Sentence = Sentence } )
 
 --    Sentence = self:SpeakSymbols( Sentence, Speech )
 --
---    self:I( { Sentence = Sentence } )
+--    self:T( { Sentence = Sentence } )
 
   until not Sentence or Sentence == ""
 

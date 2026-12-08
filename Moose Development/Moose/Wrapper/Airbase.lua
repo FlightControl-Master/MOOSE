@@ -3753,36 +3753,43 @@ function AIRBASE:GetRunwayIntoWind(PreferLeft)
     Vwind.y=0
     Vwind.z=Vwind.z/norm
 
+    -- Fix: PreferLeft was applied as a filter before the wind check, so all single runways (isLeft==nil) were skipped and e.g. 33L was
+    -- chosen although runway 36 had more headwind (and with no parallel runways at all, runway #1 was returned regardless of the wind).
+    -- Now the best runway direction is determined by wind first; the left/right preference is applied among the runways parallel to it.
+
     -- Loop over runways.
     local dotmin=nil
-    for i                                                                                                                                                                                                             ,_runway in pairs(runways) do
-      local runway=_runway --#AIRBASE.Runway                                                                    
+    for i,_runway in pairs(runways) do
+      local runway=_runway --#AIRBASE.Runway
 
-      if PreferLeft==nil or PreferLeft==runway.isLeft then
+      -- Angle in rad.
+      local alpha=math.rad(runway.heading)
 
-        -- Angle in rad.
-        local alpha=math.rad(runway.heading)
+      -- Runway vector.
+      local Vrunway={x=math.cos(alpha), y=0, z=math.sin(alpha)}
 
-        -- Runway vector.
-        local Vrunway={x=math.cos(alpha), y=0, z=math.sin(alpha)}
+      -- Dot product: parallel component of the two vectors.
+      local dot=UTILS.VecDot(Vwind, Vrunway)
 
-        -- Dot product: parallel component of the two vectors.
-        local dot=UTILS.VecDot(Vwind, Vrunway)
-
-        -- New min?
-        if dotmin==nil or dot<dotmin then
-          dotmin=dot
-          iact=i
-        end
-
+      -- New min?
+      if dotmin==nil or dot<dotmin then
+        dotmin=dot
+        iact=i
       end
 
     end
 
-    -- Fix: With PreferLeft set at an airbase without parallel runways (isLeft==nil everywhere) no runway matched and runway #1 was returned regardless of the wind.
-    -- Now the wind check is repeated without left/right preference in that case.
-    if dotmin==nil and PreferLeft~=nil then
-      return self:GetRunwayIntoWind(nil)
+    -- Left/right preference within the parallel runways (heading difference <= 10 deg) of the best direction.
+    local best=runways[iact]
+    if PreferLeft~=nil and best and best.isLeft~=PreferLeft then
+      for i,_runway in pairs(runways) do
+        local runway=_runway --#AIRBASE.Runway
+        local dhdg=math.abs(((runway.heading - best.heading) + 180) % 360 - 180)
+        if dhdg<=10 and runway.isLeft==PreferLeft then
+          iact=i
+          break
+        end
+      end
     end
   else
     self:E("WARNING: Norm of wind is zero! Cannot determine runway based on wind direction")

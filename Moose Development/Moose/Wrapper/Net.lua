@@ -293,12 +293,17 @@ function NET:BlockPlayer(Client,PlayerName,Seconds,Message)
     self:F(self.lid.."Block: No Client or PlayerName given or nothing found!")
     return self
   end
-  local ucid = self:GetPlayerUCID(Client,name)
+  -- Fix: The UCID was resolved from the Client slot first. If PlayerName and the current slot holder differed, the name of one and the UCID
+  -- of the other player were blocked. Now the UCID is always resolved from the name that gets blocked.
+  local ucid = self:GetPlayerUCID(nil,name)
   local addon = Seconds or self.BlockTime
   self.BlockedPilots[name] = timer.getTime()+addon
   -- Fix: The UCID is nil if the player is not connected (or in single player), which crashed with "table index is nil". Now only stored if known.
   if ucid then
     self.BlockedUCIDs[ucid] = timer.getTime()+addon
+    -- Fix: new. Remember the UCID per name, so UnblockPlayer() can lift the UCID block even if the player is no longer connected.
+    self.BlockedPilotUCIDs = self.BlockedPilotUCIDs or {}
+    self.BlockedPilotUCIDs[name] = ucid
   end
   local message = Message or self.BlockMessage
   -- Fix: The else branch concatenated the nil name and would have crashed. Removed, name is always set here.
@@ -430,13 +435,21 @@ function NET:UnblockPlayer(Client,PlayerName,Message)
     self:F(self.lid.."Unblock: No PlayerName given or not found!")
     return self
   end
-  local ucid = self:GetPlayerUCID(Client,name)
+  -- Fix: The UCID was resolved from the Client slot first, so with a different slot holder the wrong UCID was unblocked.
+  -- Now it is resolved from the unblocked name, falling back to the UCID stored by BlockPlayer() (player disconnected).
+  self.BlockedPilotUCIDs = self.BlockedPilotUCIDs or {}
+  local ucid = self:GetPlayerUCID(nil,name) or self.BlockedPilotUCIDs[name]
   self.BlockedPilots[name] = nil
   -- Fix: A nil UCID (player not connected) crashed with "table index is nil". Now only cleared if known.
-  -- Note: if the player is disconnected, the UCID cannot be resolved and its block runs until it expires.
   if ucid then
     self.BlockedUCIDs[ucid] = nil
   end
+  local storeducid = self.BlockedPilotUCIDs[name]
+  if storeducid and storeducid ~= ucid then
+    -- Fix: the player reconnected with another UCID; lift the stored one as well.
+    self.BlockedUCIDs[storeducid] = nil
+  end
+  self.BlockedPilotUCIDs[name] = nil
   local message = Message or self.UnblockMessage
   -- Fix: The else branch concatenated the nil name and would have crashed. Removed, name is always set here.
   self:SendChatToPlayer(message,name)

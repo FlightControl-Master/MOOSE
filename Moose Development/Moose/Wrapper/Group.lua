@@ -2026,7 +2026,7 @@ end
 
 --- Randomize the positions of the units of the respawned group within the @{Core.Zone}.
 -- When a Respawn happens, the units of the group will be placed at random positions within the Zone (selected).
--- NOTE: InitRandomizePositionZone will not ensure, that every unit is placed within the zone!
+-- Each unit gets its own random position, the template formation is not kept.
 -- @param #GROUP self
 -- @param #boolean PositionZone true will randomize the positions within the Zone.
 -- @return #GROUP self
@@ -2043,7 +2043,8 @@ end
 --- Randomize the positions of the units of the respawned group in a circle band.
 -- When a Respawn happens, the units of the group will be positioned at random places within the Outer and Inner radius.
 -- Thus, a band is created around the respawn location where the units will be placed at random positions.
--- **Note:** This is only applied if a respawn zone is set via @{#GROUP.InitZone}.
+-- Each unit gets its own random position within the band, the template formation is not kept.
+-- **Note:** This is only applied if a respawn zone is set via @{#GROUP.InitZone} (and no @{#GROUP.InitCoordinate}).
 -- @param #GROUP self
 -- @param #number OuterRadius Outer band in meters from the center.
 -- @param #number InnerRadius Inner band in meters from the center.
@@ -2139,6 +2140,7 @@ end
 -- @param #boolean Reset (Optional) Controls the unit positions if the group is alive:
 --
 --   * `true`: Units are placed at their current positions and headings (or translated to the respawn zone/coordinate, keeping the template formation).
+--     Destroyed units are restored at their template formation position relative to the new group position.
 --   * `false`: The template formation is translated to the respawn zone/coordinate or, if none is set, to the current group position.
 --   * `nil`: Units are placed at their current positions and headings.
 --
@@ -2213,6 +2215,22 @@ function GROUP:Respawn( Template, Reset )
     -- Debug number of units.
     --self:F( #Template.units )
 
+    -- Fix: new helper. Final position of a template unit at the new group position. Previously the formation offset was added *after*
+    -- the random choice, so units ended up outside the zone/band (40 m outer radius -> 130 m from the centre). Now a randomized position
+    -- (zone or band, only with InitZone and without InitCoord as before) is the final unit position; otherwise the template formation
+    -- is translated to the new group centre. Altitude: respawn position height with zone/coordinate, else the template altitude.
+    local function _UnitVec3(TemplateUnitData)
+      if Zone and not self.InitCoord then
+        if self.InitRespawnRandomizePositionZone then
+          return Zone:GetRandomVec3()
+        elseif self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
+          return _RandomInBand()
+        end
+      end
+      local alt = (Zone or self.InitCoord) and Vec3.y or TemplateUnitData.alt
+      return { x = ( TemplateUnitData.x - From.x ) + Vec3.x, y = alt, z = ( TemplateUnitData.y - From.y ) + Vec3.z }
+    end
+
     -- Reset position etc?
     if Reset == true then
 
@@ -2232,52 +2250,31 @@ function GROUP:Respawn( Template, Reset )
 
         local GroupUnit = AliveUnits[TemplateUnitData.name] -- Wrapper.Unit#UNIT
 
-        if GroupUnit then
+        -- Fix: destroyed units (not alive, but still in the template) kept their old template position and reappeared at the
+        -- old place when the group was relocated. Now every template unit is placed relative to the new group position.
+        -- Alive units without zone/coordinate keep their current position as before.
+        local GroupUnitVec3 = nil
+        if GroupUnit and not (Zone or self.InitCoord) then
+          GroupUnitVec3 = GroupUnit:GetVec3()
+        end
+        GroupUnitVec3 = GroupUnitVec3 or _UnitVec3(TemplateUnitData)
 
-          -- Get unit position vector.
-          local GroupUnitVec3 = GroupUnit:GetVec3()
+        if GroupUnitVec3 then
 
-          -- Check if respawn zone is set.
-          if Zone then
-            if self.InitRespawnRandomizePositionZone then
-              GroupUnitVec3 = Zone:GetRandomVec3()
-            else
-              if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-                GroupUnitVec3 = _RandomInBand()
-              else
-                GroupUnitVec3 = Zone:GetVec3()
-              end
-            end
+          -- Altitude
+          TemplateUnitData.alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
+
+          -- Unit position. Fix: InitCoord is now treated like a zone (before, all units were placed on the same point).
+          TemplateUnitData.x = GroupUnitVec3.x
+          TemplateUnitData.y = GroupUnitVec3.z
+
+          -- Set heading. Fix: GetHeading() can return nil, which crashed _Heading(). Now the template heading is kept in that case.
+          local heading = self.InitRespawnHeading or (GroupUnit and GroupUnit:GetHeading())
+          if heading then
+            TemplateUnitData.heading = _Heading(heading)
+            TemplateUnitData.psi     = -TemplateUnitData.heading
           end
 
-          -- Coordinate where the group should be respawned.
-          if self.InitCoord then
-            GroupUnitVec3=self.InitCoord:GetVec3()
-          end
-
-          if GroupUnitVec3 then
-
-            -- Altitude
-            TemplateUnitData.alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
-
-            -- Unit position. With zone or coordinate, the template formation is translated to the new position.
-            -- Fix: InitCoord is now treated like a zone (before, all units were placed on the same point).
-            if Zone or self.InitCoord then
-              TemplateUnitData.x = ( TemplateUnitData.x - From.x ) + GroupUnitVec3.x -- Keep the original x position of the template and translate to the new position.
-              TemplateUnitData.y = ( TemplateUnitData.y - From.y ) + GroupUnitVec3.z -- Keep the original z position of the template and translate to the new position.
-            else
-              TemplateUnitData.x=GroupUnitVec3.x
-              TemplateUnitData.y=GroupUnitVec3.z
-            end
-
-            -- Set heading. Fix: GetHeading() can return nil, which crashed _Heading(). Now the template heading is kept in that case.
-            local heading = self.InitRespawnHeading or GroupUnit:GetHeading()
-            if heading then
-              TemplateUnitData.heading = _Heading(heading)
-              TemplateUnitData.psi     = -TemplateUnitData.heading
-            end
-
-          end
         end
       end
 
@@ -2288,36 +2285,17 @@ function GROUP:Respawn( Template, Reset )
       -- Loop over template units.
       for UnitID, TemplateUnitData in pairs( Template.units ) do
 
-        -- Default: New group position (keeps the template altitude).
-        -- Fix: Previously the default was the template unit position itself. Combined with the translation below
+        -- Fix: Previously the default was the template unit position itself. Combined with the translation
         -- ((x - From.x) + x) this gave 2*x - From.x, i.e. wrong positions for Respawn(nil, false) without zone.
-        -- Now the template formation is translated to the new group position.
-        local GroupUnitVec3 = { x = Vec3.x, y = TemplateUnitData.alt, z = Vec3.z }
-
-        -- Respawn zone position.
-        if Zone then
-          if self.InitRespawnRandomizePositionZone then
-            GroupUnitVec3 = Zone:GetRandomVec3()
-          else
-            if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-              GroupUnitVec3 = _RandomInBand()
-            else
-              GroupUnitVec3 = Zone:GetVec3()
-            end
-          end
-        end
-
-        -- Coordinate where the group should be respawned.
-        if self.InitCoord then
-          GroupUnitVec3=self.InitCoord:GetVec3()
-        end
+        -- Now the template formation is translated to the new group position, or the randomized position is used directly (see _UnitVec3).
+        local GroupUnitVec3 = _UnitVec3(TemplateUnitData)
 
         -- Set altitude.
         TemplateUnitData.alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
 
         -- Unit position.
-        TemplateUnitData.x = ( TemplateUnitData.x - From.x ) + GroupUnitVec3.x -- Keep the original x position of the template and translate to the new position.
-        TemplateUnitData.y = ( TemplateUnitData.y - From.y ) + GroupUnitVec3.z -- Keep the original z position of the template and translate to the new position.
+        TemplateUnitData.x = GroupUnitVec3.x
+        TemplateUnitData.y = GroupUnitVec3.z
 
         -- Heading. Template heading is in radians, InitHeading in degrees.
         -- Fix: InitHeading (degrees) was written directly into the template (radians). Now converted via _Heading().

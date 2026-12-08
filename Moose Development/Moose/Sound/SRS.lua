@@ -284,7 +284,7 @@ MSRS = {
 
 --- MSRS class version.
 -- @field #string version
-MSRS.version="0.3.7"
+MSRS.version="0.3.8"
 
 --- Voices
 -- @type MSRS.Voices
@@ -721,7 +721,7 @@ MSRS.Voices = {
 -- @type MSRS.Backend
 -- @field #string SRSEXE Use `DCS-SR-ExternalAudio.exe`.
 -- @field #string GRPC Use DCS-gRPC.
--- @field #string GRPC Use Hound-TTS.
+-- @field #string HOUND Use Hound-TTS.
 MSRS.Backend = {
   SRSEXE = "srsexe",
   GRPC   = "grpc",
@@ -1167,7 +1167,11 @@ function MSRS:SetVoiceProvider(Voice, Provider)
   self:F( {Voice=Voice, Provider=Provider} )
   self.poptions=self.poptions or {}
 
-  self.poptions[Provider or self:GetProvider()].voice=Voice
+  -- Fix: create the provider options if there are none yet. Without a config file or SetProviderOptions*() call,
+  -- SetVoiceWindows/Google/Piper/... raised an error (indexing nil).
+  local provider = Provider or self:GetProvider()
+  self.poptions[provider] = self.poptions[provider] or MSRS._CreateProviderOptions(provider)
+  self.poptions[provider].voice=Voice
 
   return self
 end
@@ -1585,7 +1589,9 @@ function MSRS:PlaySoundText(SoundText, Delay)
     if self.backend==MSRS.Backend.GRPC then
       self:_DCSgRPCtts(SoundText.text, nil, SoundText.gender, SoundText.culture, SoundText.voice, SoundText.volume, SoundText.label, SoundText.coordinate)
     elseif self.backend == MSRS.Backend.HOUND then
-      self:_HoundTextToSpeech(SoundText.text,nil,nil,SoundText.volume,SoundText.label,self.coalition,SoundText.coordinate,SoundText.Speed,SoundText.gender,SoundText.culture,SoundText.voice,nil,SoundText.speaker)
+      -- Fix: SoundText.speed (was SoundText.Speed, which does not exist, so the SOUNDTEXT speed was ignored).
+      local UseGoogle = (self.provider == MSRS.Provider.GOOGLE) and true or nil
+      self:_HoundTextToSpeech(SoundText.text,nil,nil,SoundText.volume,SoundText.label,self.coalition,SoundText.coordinate,SoundText.speed,SoundText.gender,SoundText.culture,SoundText.voice,UseGoogle,SoundText.speaker)
     else
 
       -- Get command.
@@ -1625,7 +1631,10 @@ function MSRS:PlayText(Text, Delay, Coordinate, Speed, Speaker)
     self:T(self.lid.."Transmitting")
     self:_DCSgRPCtts(Text, nil, nil , nil, nil, nil, nil, Coordinate)
   elseif self.backend==MSRS.Backend.HOUND then
-    self:_HoundTextToSpeech(Text,nil,nil,nil,nil,nil,Coordinate,Speed,nil,speaker)
+    -- Fix: speaker in the Speaker slot (13th parameter). It was passed as 10th parameter = Culture, so the Piper
+    -- speaker was sent as culture and the speaker itself got lost.
+    local UseGoogle = (self.provider == MSRS.Provider.GOOGLE) and true or nil
+    self:_HoundTextToSpeech(Text,nil,nil,nil,nil,nil,Coordinate,Speed,nil,nil,nil,UseGoogle,speaker)
   else
     self:PlayTextExt(Text, Delay, nil, nil, nil, nil, nil, nil, nil, Coordinate, Speed, speaker)
   end
@@ -1663,7 +1672,8 @@ function MSRS:PlayTextExt(Text, Delay, Frequencies, Modulations, Gender, Culture
     if self.backend==MSRS.Backend.SRSEXE then
 
       -- Get command line.
-      local command=self:_GetCommand(UTILS.EnsureTable(Frequencies, false), UTILS.EnsureTable(Modulations, false), nil, Gender, Voice, Culture, Volume, nil, nil, Label, Coordinate)
+      -- Fix: pass Speed to _GetCommand (was nil, so the per-call speed was ignored for the exe backend).
+      local command=self:_GetCommand(UTILS.EnsureTable(Frequencies, false), UTILS.EnsureTable(Modulations, false), nil, Gender, Voice, Culture, Volume, Speed, nil, Label, Coordinate)
 
       -- Append text.
       command=command..string.format(" --text=\"%s\"", tostring(Text))
@@ -1771,7 +1781,7 @@ end
 -- @param #string voice Voice.
 -- @param #string culture Culture.
 -- @param #number volume Volume.
--- @param #number speed Speed.
+-- @param #number speed Speed (speech rate), integer -10 to 10, 1 is normal. Passed as `-s` to the exe.
 -- @param #number port Port.
 -- @param #string label (Optional) Label, defaults to "ROBOT" (displayed sender name in the radio overlay of SRS) - No spaces allowed!
 -- @param Core.Point#COORDINATE coordinate Coordinate.
@@ -1823,6 +1833,14 @@ function MSRS:_GetCommand(freqs, modus, coal, gender, voice, culture, volume, sp
     end
   end
 
+  -- Fix: new. Pass the speech rate to the exe (-s, integer -10..10, 1=normal). Before, the speed was read but never used.
+  -- Only added if not the default 1, so default commands stay unchanged. Rounded since the exe expects an integer.
+  if speed and speed~=1 then
+    local s=math.floor(speed+0.5)
+    command=command..string.format(" -s %d", s)
+    pwsh=pwsh..string.format(" -s %d", s)
+  end
+
   -- Set coordinate.
   if coordinate then
     local lat,lon,alt=self:_GetLatLongAlt(coordinate)
@@ -1833,8 +1851,13 @@ function MSRS:_GetCommand(freqs, modus, coal, gender, voice, culture, volume, sp
   -- Set provider options
   if self.provider==MSRS.Provider.GOOGLE then
     local pops=self:GetProviderOptions()
-    command=command..string.format(' --ssml -G "%s"', pops.credentials)
-    pwsh=pwsh..string.format(' --ssml -G "%s"', pops.credentials)
+    -- Fix: nil guard. Without a credentials file (e.g. only an API key set) string.format raised an error.
+    if pops.credentials then
+      command=command..string.format(' --ssml -G "%s"', pops.credentials)
+      pwsh=pwsh..string.format(' --ssml -G "%s"', pops.credentials)
+    else
+      self:E("ERROR: MSRS Google provider without credentials file! Use SetProviderOptionsGoogle(CredentialsFile) or the config file.")
+    end
   elseif self.provider==MSRS.Provider.WINDOWS then
     -- Nothing to do.
   else
@@ -1877,6 +1900,11 @@ function MSRS:_ExecCommand(command)
   end
   
   local script=io.open(filename, "w+")
+  -- Fix: nil guard. If the temp file cannot be created (no TMP, no write access), script:write raised an error.
+  if not script then
+    self:E("ERROR: MSRS could not create the temporary file "..tostring(filename))
+    return 0
+  end
   script:write(batContent)
   script:close()
 
@@ -1891,6 +1919,12 @@ function MSRS:_ExecCommand(command)
 
     -- VBS script
     local script = io.open(filenvbs, "w+")
+    -- Fix: nil guard, see above.
+    if not script then
+      self:E("ERROR: MSRS could not create the temporary file "..tostring(filenvbs))
+      os.remove(filename)
+      return 0
+    end
     script:write(string.format('Dim WinScriptHost\n'))
     script:write(string.format('Set WinScriptHost = CreateObject("WScript.Shell")\n'))
     script:write(string.format('WinScriptHost.Run Chr(34) & "%s" & Chr(34), 0\n', filename))
@@ -2016,9 +2050,11 @@ function MSRS:_DCSgRPCtts(Text, Frequencies, Gender, Culture, Voice, Volume, Lab
   options.srsClientName = Label or self.Label
 
   -- Set position.
-  if self.coordinate then
+  -- Fix: use the Coordinate parameter if given (was ignored, always self.coordinate).
+  local coordinate = Coordinate or self.coordinate
+  if coordinate then
     options.position = {}
-    options.position.lat, options.position.lon, options.position.alt = self:_GetLatLongAlt(self.coordinate)
+    options.position.lat, options.position.lon, options.position.alt = self:_GetLatLongAlt(coordinate)
   end
 
   -- Coalition (gRPC expects lower case)
@@ -2028,32 +2064,38 @@ function MSRS:_DCSgRPCtts(Text, Frequencies, Gender, Culture, Voice, Volume, Lab
   local provider = self.provider or MSRS.Provider.WINDOWS
 
   -- Provider options: voice, credentials
+  -- Fix: shallow copy. GetProviderOptions returns the stored table, so setting the voice below changed the
+  -- provider voice of this MSRS instance permanently (e.g. a per-transmission voice from MSRSQUEUE).
   options.provider = {}
-  options.provider[provider] = self:GetProviderOptions(provider)
+  options.provider[provider] = {}
+  for key, value in pairs(self:GetProviderOptions(provider)) do
+    options.provider[provider][key] = value
+  end
 
   -- Voice
   Voice=Voice or self:GetVoice(self.provider) or self.voice
-  
+
   if Voice then
     -- We use a specific voice
     options.provider[provider].voice = Voice
   else
-  
-    -- DCS-gRPC doesn't directly support language/gender, but can use SSML
 
-    local preTag, genderProp, langProp, postTag = '', '', '', ''
+    -- DCS-gRPC doesn't directly support language/gender, but can use SSML
+    -- Fix: use the Gender/Culture parameters if given (were ignored, always self.gender/self.culture).
+    local Gender = Gender or self.gender
+    local Culture = Culture or self.culture
 
     local gender=""
-    if self.gender then
-      gender=string.format(' gender=\"%s\"', self.gender)
+    if Gender then
+      gender=string.format(' gender=\"%s\"', Gender)
     end
     local language=""
-    if self.culture then
-      language=string.format(' language=\"%s\"', self.culture)
+    if Culture then
+      language=string.format(' language=\"%s\"', Culture)
     end
 
-    if self.gender or self.culture then
-      ssml=string.format("<voice%s%s>%s</voice>", gender, language, Text)
+    if Gender or Culture then
+      ssml=string.format("<voice%s%s>%s</voice>", gender, language, ssml) -- Fix: ssml (Text may be nil)
     end
   end
   
@@ -2208,17 +2250,19 @@ end
 --  @param #number Coalition The coalition to use.
 function MSRS:_HoundTestTone(Frequencies, Modulations, Coalition)
  self:T(self.lid.."_HoundTestTone")
- 
- Frequencies = UTILS.EnsureTable(Frequencies)
- Modulations = UTILS.EnsureTable(Modulations)
- 
+
+ -- Fix: fall back to the instance frequencies/modulations. EnsureTable(nil) returns {}, so the "or self.frequencies"
+ -- below never applied and nil parameters gave an empty frequency list.
+ Frequencies = UTILS.EnsureTable(Frequencies or self.frequencies)
+ Modulations = UTILS.EnsureTable(Modulations or self.modulations)
+
  local ffs = {}
-  for _,_f in pairs(Frequencies or self.frequencies) do
+  for _,_f in pairs(Frequencies) do
     table.insert(ffs,string.format("%.3f",_f))
   end
-  
+
  local freqs = table.concat(ffs, ",")
- local modus = table.concat(Modulations or self.modulations, ",")
+ local modus = table.concat(Modulations, ",")
  -- Replace modulation
  modus=modus:gsub("0", "AM")
  modus=modus:gsub("1", "FM")
@@ -2285,17 +2329,18 @@ end
 -- @return #number ID The Jammer ID to switch the jamming off again with `MSRS.RadioJammerOff()`
 function MSRS:RadioJammerOn(Frequencies, Modulations, Coalition, Noisetype, Volume, Seconds, Label, Vec3, Encrypt, EncKey)
  self:T(self.lid.."RadioJammerOn")
-  
- Frequencies = UTILS.EnsureTable(Frequencies)
- Modulations = UTILS.EnsureTable(Modulations)
- 
+
+ -- Fix: fall back to the instance frequencies/modulations, see _HoundTestTone.
+ Frequencies = UTILS.EnsureTable(Frequencies or self.frequencies)
+ Modulations = UTILS.EnsureTable(Modulations or self.modulations)
+
  local ffs = {}
-  for _,_f in pairs(Frequencies or self.frequencies) do
+  for _,_f in pairs(Frequencies) do
     table.insert(ffs,string.format("%.3f",_f))
   end
-  
+
  local freqs = table.concat(ffs, ",")
- local modus = table.concat(Modulations or self.modulations, ",")
+ local modus = table.concat(Modulations, ",")
  -- Replace modulation
  modus=modus:gsub("0", "AM")
  modus=modus:gsub("1", "FM")
@@ -2406,7 +2451,7 @@ end
 --  4) Use the config in your code like so, variable names are basically the same as in the config file, but all lower case, examples:
 --
 --         -- Needed once only
---         MESSAGE.SetMSRS(MSRS.path,MSRS.port,nil,127,rado.modulation.FM,nil,nil,nil,nil,nil,"TALK")
+--         MESSAGE.SetMSRS(MSRS.path,MSRS.port,nil,127,radio.modulation.FM,nil,nil,nil,nil,nil,"TALK")
 --
 --         -- later on in your code
 --
@@ -2431,7 +2476,7 @@ function MSRS:LoadConfigFile(Path,Filename)
 
   if filexsists and not MSRS.ConfigLoaded then
 
-    env.info("FF reading config file")
+    env.info("MSRS - reading config file "..pathandfile)
 
     -- Load global MSRS_Config
     assert(loadfile(path..file))()
@@ -2487,9 +2532,14 @@ end
 -- @param #number length can also be passed as #string
 -- @param #number speed (Optional) Defaults to 1.0
 -- @param #boolean isGoogle We're using Google TTS
-function MSRS.getSpeechTime(length,speed,isGoogle)
+-- @param #string Backend (Optional) Backend of the MSRS instance, e.g. `msrs:GetBackend()`. Default is the class default `MSRS.backend`.
+-- @return #number Estimated speech time in seconds.
+function MSRS.getSpeechTime(length,speed,isGoogle,Backend)
 
-  if MSRS.backend == MSRS.Backend.HOUND then
+  -- Fix: optional Backend parameter (an instance can use HOUND while the class default is SRSEXE, see MSRSQUEUE),
+  -- and a HoundTTS guard (raised an error if the backend is set but Hound-TTS is not loaded).
+  local backend = Backend or MSRS.backend
+  if backend == MSRS.Backend.HOUND and HoundTTS then
     local speechtime = HoundTTS.getSpeechTime(length, speed, isGoogle)
     return speechtime
   else
@@ -2512,13 +2562,14 @@ function MSRS.getSpeechTime(length,speed,isGoogle)
     end
   
     local wpm = math.ceil( 100 * speedFactor )
-    local cps = math.floor( (wpm * 5) / 60 )
-  
+    -- Fix: at least 1 character per second. A low (Google) speed gave cps=0 and a division by zero.
+    local cps = math.max( math.floor( (wpm * 5) / 60 ), 1 )
+
     if type( length ) == "string" then
       length = string.len( length )
     end
-  
-    return length/cps --math.ceil(length/cps)
+
+    return (length or 0)/cps --math.ceil(length/cps)
   
   end
 end
@@ -2573,8 +2624,8 @@ MSRSQUEUE = {
 -- @field #string label Label to be used
 -- @field Core.Point#COORDINATE coordinate Coordinate for this transmission
 -- @field #number speed Speed of speech 1=100%
--- @field #string speaker PIPER subvoice "speaker" 
--- @field #number speed Speed to be used
+-- @field #string speaker PIPER subvoice "speaker"
+-- @field #number priority Priority [1..100], higher is taken up earlier from the queue. Default 50.
 
 --- Create a new MSRSQUEUE object for a given radio frequency/modulation.
 -- @param #MSRSQUEUE self
@@ -2681,12 +2732,18 @@ function MSRSQUEUE:NewTransmission(text, duration, msrs, tstart, interval, subgr
     self:E(self.lid.."ERROR: Text specified is NOT a string.")
     return nil
   end
+  -- Fix: sanity check. Without an MSRS object the defaults below (msrs.frequencies, ...) raised an error.
+  if not msrs then
+    self:E(self.lid.."ERROR: No MSRS object specified.")
+    return nil
+  end
 
 
   -- Create a new transmission object.
   local transmission={} --#MSRSQUEUE.Transmission
   transmission.text=text
-  transmission.duration=duration or MSRS.getSpeechTime(text)
+  -- Fix: speech time estimate for the backend of this MSRS instance (was the class default backend).
+  transmission.duration=duration or MSRS.getSpeechTime(text, nil, nil, msrs.backend)
   transmission.msrs=msrs
   transmission.Tplay=tstart or timer.getAbsTime()
   transmission.subtitle=subtitle
@@ -2709,7 +2766,7 @@ function MSRSQUEUE:NewTransmission(text, duration, msrs, tstart, interval, subgr
   if speaker then
     transmission.speaker = speaker
   elseif msrs.Speaker then
-   transmission.speaker = msrs.speaker
+   transmission.speaker = msrs.Speaker -- Fix: field is msrs.Speaker (read msrs.speaker = nil; PlayTextExt fell back to self.Speaker)
   end
   transmission.priority = priority or 50
   -- Add transmission to queue.

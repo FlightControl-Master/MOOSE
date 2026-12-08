@@ -2061,6 +2061,12 @@ function RANGE._OnImpact(weapon, self, playerData, attackHdg, attackAlt, attackV
   -- Coordinate of impact point.
   local impactcoord = weapon:GetImpactCoordinate()
 
+  -- Fix: WEAPON now returns nil if the weapon vanished before it could be tracked (previously the launch position was reported). No scoring then.
+  if not impactcoord then
+    self:T(self.lid.."Impact point of weapon unknown, bomb result ignored.")
+    return
+  end
+
   -- Check if impact happened in range zone.+
   local insidezone = self.rangezone:IsCoordinateInZone( impactcoord )
 

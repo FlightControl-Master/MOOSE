@@ -1161,7 +1161,7 @@ function CTLD:New(Coalition, Prefixes, Alias)
   -- @param #number delay Delay in seconds.
   
   --- Triggers the FSM event "Save".
-  -- @function [parent=#CTLD] Load
+  -- @function [parent=#CTLD] Save
   -- @param #CTLD self
 
   --- Triggers the FSM event "Save" after a delay.
@@ -1586,8 +1586,10 @@ function CTLD:SetSRS(Frequency,Modulation,PathToSRS,Gender,Culture,Port,Voice,Vo
   self.BCModulation = self.Modulation
   -- set up SRS 
   self.SRS=MSRS:New(self.PathToSRS,self.Frequency,self.Modulation,Backend)
-  self.SRS:SetCoalition(self.Coalition)
-  self.Label = self.MenuName or self.Name
+  -- Fix: was self.Coalition (always nil, CTLD stores the side in self.coalition), so SRS had no coalition set.
+  self.SRS:SetCoalition(self.coalition)
+  -- Fix: MenuName/Name do not exist on CTLD, so the label was nil; use the instance alias instead.
+  self.Label = self.alias or "CTLD"
   self.SRS:SetLabel(self.Label)
   self.SRS:SetGender(self.Gender)
   self.SRS:SetCulture(self.Culture)
@@ -3334,7 +3336,8 @@ end
       end
       if Cargotype == nil then
         local msg = self:_GetEntryForGroup("CANT_ONBOARD", Group)
-        msg = string.format(msg,groupType)
+        -- Fix: groupType is nil for group names without "-" (e.g. ME-placed groups), and string.format("%s", nil) raises an error in Lua 5.1; fall back to the group name.
+        msg = string.format(msg,groupType or nearestGroup:GetName())
         self:_SendMessage(msg, 10, false, Group)
         --self:_SendMessage("Can't onboard " .. groupType, 10, false, Group)
       else
@@ -3459,15 +3462,29 @@ function CTLD:_LoadTroopsQuantity(Group, Unit, Cargo, quantity)
 
   local prevSuppress = self.suppressmessages
   self.suppressmessages = true
+  local unitname = Unit:GetName()
+  local loadedCount = 0
   for i = 1, n do
-    timer.scheduleFunction(function() self:_LoadTroops(Group, Unit, Cargo) end, {}, timer.getTime() + 0.2 * i)
+    timer.scheduleFunction(function()
+      -- Fix: count successful loads by comparing the troop counter before/after each call; previously the summary always claimed n sets.
+      local before = self.Loaded_Cargo[unitname] and self.Loaded_Cargo[unitname].Troopsloaded or 0
+      self:_LoadTroops(Group, Unit, Cargo)
+      local after = self.Loaded_Cargo[unitname] and self.Loaded_Cargo[unitname].Troopsloaded or 0
+      if after > before then loadedCount = loadedCount + 1 end
+    end, {}, timer.getTime() + 0.2 * i)
   end
   timer.scheduleFunction(function()
     self.suppressmessages = prevSuppress
     local dname = Cargo:GetName()
-    local msg = self:_GetEntryForGroup("LOADED_FULL", Group)
-    msg = string.format(msg,n, dname)
-    self:_SendMessage(msg, 10, false, Group)
+    -- Fix: report the actual number of loaded sets; if nothing could be loaded say so instead of "Loaded n".
+    if loadedCount > 0 then
+      local msg = self:_GetEntryForGroup("LOADED_FULL", Group)
+      msg = string.format(msg,loadedCount, dname)
+      self:_SendMessage(msg, 10, false, Group)
+    else
+      local msg = self:_GetEntryForGroup("CRAMMED", Group)
+      self:_SendMessage(msg, 10, false, Group)
+    end
     --self:_SendMessage(string.format("Loaded %d %s.", n, dname), 10, false, Group)
   end, {}, timer.getTime() + 0.2 * n + 0.05)
   return self
@@ -3783,7 +3800,8 @@ function CTLD:_C130GetUnits(Group, Unit, Name)
           end
           local matched = false
           for _,tName in pairs(templ) do
-            if string.match(gr:GetName(),tName) then
+            -- Fix: was string.match (Lua pattern), so template names with "-" or "." matched wrongly or not at all; use a plain find.
+            if string.find(gr:GetName(),tName,1,true) then
               nearbyCount = nearbyCount + 1
               matched = true
               break
@@ -3937,12 +3955,14 @@ function CTLD:_GetCrates(Group, Unit, Cargo, number, drop, pack, quiet, suppress
     local msg = self:_GetEntryForGroup("NOT_CLOSE_ENOUGH_LOGISTICS", Group)
     self:_SendMessage(msg, 10, false, Group)
     --self:_SendMessage("You are not close enough to a logistics zone!", 10, false, Group)
-    if not self.debug then return self end
+    -- Fix: returned self (truthy) here while all other failure exits return false, so _GetAndLoad treated "not in zone" as success.
+    if not self.debug then return false end
   end
-  
+
   -- Check cargo location if available
   local location = Cargo:GetLocation()
-  if location then
+  -- Fix: the pickup location restriction applied to drop and pack as well; packing a restricted cargo type away from its pickup zone destroyed the vehicle and created no crates. Only check it for "get".
+  if location and not drop and not pack then
     local unitcoord = Unit:GetCoord() or Group:GetCoord()
     if unitcoord then
       if not location:IsCoordinateInZone(unitcoord) then
@@ -4428,7 +4448,8 @@ function CTLD:_C130RemoveUnitsNearby(_group,_unit)
             templ = {templ}
           end
           for _, tName in pairs(templ) do
-            if string.match(gr:GetName(),tName) then
+            -- Fix: was string.match (Lua pattern), so template names with "-" or "." matched wrongly or not at all; use a plain find.
+            if string.find(gr:GetName(),tName,1,true) then
               local cname = cfg.Name or "Unit"
               table.insert(removedTable, { groupName = gr:GetName(), name = cname, template = tName, coordinate = gr:GetCoordinate() })
               gr:Destroy(false)
@@ -4621,10 +4642,10 @@ end
 -- @param #CTLD self
 -- @param Wrapper.Group#GROUP Group
 -- @param Wrapper.Unit#UNIT Unit
--- @return #CTLD self
 -- @param #boolean canhoverload Optional hover eligibility from the current synchronous call.
 -- @param #CTLD.UnitTypeCapabilities capabilities Optional resolved aircraft capabilities.
 -- @param #string unitname Optional resolved unit name.
+-- @return #CTLD self
 function CTLD:_LoadCratesNearby(Group, Unit, canhoverload, capabilities, unitname)
   self:T(self.lid .. " _LoadCratesNearby")
     -- load crates into heli
@@ -4689,7 +4710,8 @@ function CTLD:_LoadCratesNearby(Group, Unit, canhoverload, capabilities, unitnam
       self:_SendMessage(msg, 10, false, Group)
       --self:_SendMessage("Sorry, no loadable crates nearby or max cargo weight reached!", 10, false, Group)
       return self
-    elseif numberonboard == cratelimit then
+    -- Fix: was "==", which let an over-full unit (e.g. after a capability change) continue; use ">=".
+    elseif numberonboard >= cratelimit then
       local msg = self:_GetEntryForGroup("FULLY_LOADED", Group)
       self:_SendMessage(msg, 10, false, Group)
       --self:_SendMessage("Sorry, we are fully loaded!", 10, false, Group)
@@ -5803,10 +5825,13 @@ function CTLD:_PackSingleGroupToCrates(Group, Unit, TargetGroup, EmitPackedEvent
     end
   end
 
-  TargetGroup:Destroy()
   self.Spawned_Cargo = self.Spawned_Cargo or {}
   local spawnedCountBefore = #self.Spawned_Cargo
   local ok = self:_GetCrates(Group, Unit, cargoEntry, nil, false, true)
+  -- Fix: the target group was destroyed before _GetCrates; if crate creation failed (e.g. CanGetCrates override) the vehicle was lost. Destroy it only after the crates exist.
+  if ok then
+    TargetGroup:Destroy()
+  end
   if not ok then
     if not SkipMenuRefresh then
       self:_RefreshLoadCratesMenu(Group, Unit)
@@ -6653,9 +6678,10 @@ function CTLD:_RefreshTroopQuantityMenus(Group, Unit, CargoObj)
 end
 
 --- (Internal) Function to refresh quantity submenus for Troops and Crates.
--- @param Wrapper.Group#GROUP Group
--- @param Wrapper.Unit#UNIT Unit
+-- If Group and Unit are given, only that group's menus are rebuilt; without arguments all CTLD units whose stock dropped below the menu quantity are refreshed.
 -- @param #CTLD self
+-- @param Wrapper.Group#GROUP _group (Optional) The player group.
+-- @param Wrapper.Unit#UNIT _unit (Optional) The player unit.
 -- @return #CTLD self
 function CTLD:_RefreshQuantityMenusForGroup(_group, _unit)
   if _group and _unit then
@@ -8080,7 +8106,8 @@ function CTLD:_UnloadSingleTroopByID(Group, Unit, chunkID, qty)
     for _, cargo in ipairs(cargoList) do
       local cT = cargo:GetType()
       if cT == CTLD_CARGO.Enum.TROOPS or cT == CTLD_CARGO.Enum.ENGINEERS then
-        troopsLoaded = troopsLoaded + 1
+        -- Fix: counted groups (+1) but Troopsloaded holds soldiers everywhere else; after a partial drop the unit could be overloaded. Add the group size.
+        troopsLoaded = troopsLoaded + (cargo:GetCratesNeeded() or 1)
       else
         cratesLoaded = cratesLoaded + 1
       end
@@ -8956,7 +8983,9 @@ function CTLD:_AddRadioBeacon(Name, Sound, Mhz, Modulation, IsShip, IsDropped)
   else
     Zone = ZONE:FindByName(Name)
     if not Zone then
-      Zone = AIRBASE:FindByName(Name):GetZone()
+      -- Fix: AIRBASE:FindByName could return nil and crash; the existing "Zone does not exist" error branch below now handles it.
+      local airbase = AIRBASE:FindByName(Name)
+      Zone = airbase and airbase:GetZone() or nil
     end
   end
   local Sound = Sound or "beacon.ogg"
@@ -9099,11 +9128,16 @@ function CTLD:IsUnitInZone(Unit,Zonetype)
       if Zonetype == CTLD.CargoZoneType.SHIP then
         self:T("Checking Type Ship: "..zonename)
         local ZoneUNIT = UNIT:FindByName(zonename)
-        if not ZoneUNIT then return false end
-        zonecoord = ZoneUNIT:GetCoord()
-        zoneradius = czone.shiplength
-        zonewidth = czone.shipwidth
-        zone = ZONE_UNIT:New( ZoneUNIT:GetName(), ZoneUNIT, zoneradius/2)
+        -- Fix: a missing/dead ship returned false for the whole check (and no distance), hiding all other ship zones; now that ship is just skipped.
+        if ZoneUNIT and ZoneUNIT:IsAlive() then
+          zonecoord = ZoneUNIT:GetCoord()
+          zoneradius = czone.shiplength
+          zonewidth = czone.shipwidth
+          zone = ZONE_UNIT:New( ZoneUNIT:GetName(), ZoneUNIT, zoneradius/2)
+        else
+          zone = nil
+          zonecoord = nil
+        end
       elseif zone then
         self:T("Checking Zone: "..zonename)
         zonecoord = zone:GetCoordinate()
@@ -9115,17 +9149,23 @@ function CTLD:IsUnitInZone(Unit,Zonetype)
         zonecoord = zone:GetCoordinate()
         zoneradius = 2000
         zonewidth = zoneradius
+      else
+        -- Fix: neither zone nor airbase found; zonecoord kept the previous zone's coordinate (stale distance) and zone:IsVec2InZone crashed on nil.
+        zonecoord = nil
       end
-      local distance = self:_GetDistance(zonecoord,unitcoord)
-      self:T("Distance Zone: "..distance)
-      self:T("Zone Active: "..tostring(active))
-      if (Zonetype == CTLD.CargoZoneType.MOVE or zone:IsVec2InZone(unitVec2)) and active == true and distance < maxdist then
-        outcome = true
-        maxdist = distance
-        zoneret = zone
-        zonenameret = zonename
-        zonewret = zonewidth
-        colorret = color
+      -- Fix: skip entries without a resolvable zone/coordinate instead of erroring.
+      if zone and zonecoord then
+        local distance = self:_GetDistance(zonecoord,unitcoord)
+        self:T("Distance Zone: "..distance)
+        self:T("Zone Active: "..tostring(active))
+        if (Zonetype == CTLD.CargoZoneType.MOVE or zone:IsVec2InZone(unitVec2)) and active == true and distance < maxdist then
+          outcome = true
+          maxdist = distance
+          zoneret = zone
+          zonenameret = zonename
+          zonewret = zonewidth
+          colorret = color
+        end
       end
     end
   end
@@ -9184,14 +9224,18 @@ function CTLD:SmokeZoneNearBy(Unit, Flare)
       else
         zone = ZONE:FindByName(zonename)
         if not zone then
-          zone = AIRBASE:FindByName(zonename):GetZone()
+          -- Fix: AIRBASE:FindByName could return nil and crash here; guard it.
+          local airbase = AIRBASE:FindByName(zonename)
+          zone = airbase and airbase:GetZone() or nil
           airbasezone = true
         end
       end
-      local zonecoord = zone:GetCoordinate()
+      -- Fix: dead ship or unknown zone crashed on zone:GetCoordinate(); skip it.
+      local zonecoord = zone and zone:GetCoordinate() or nil
       -- Avoid smoke/flares on runways
-      if (i==1 or 1==3) and airbasezone==true and zone:IsInstanceOf("ZONE_BASE") then
-        zonecoord = zone:GetRandomCoordinate(inner,outer,{land.SurfaceType.LAND})
+      -- Fix: typo "1==3" (always false) meant drop zones on airbases were never moved off the runway; also inner/outer were undefined globals (nil), pass the defaults explicitly.
+      if zonecoord and (i==1 or i==3) and airbasezone==true and zone:IsInstanceOf("ZONE_BASE") then
+        zonecoord = zone:GetRandomCoordinate(nil,nil,{land.SurfaceType.LAND})
       end
     if zonecoord then
       local active = CZone.active
@@ -9464,7 +9508,10 @@ end
     if self.hoverautoloading then
       for _,_pilot in pairs (self.CtldUnits) do
         local Unit = UNIT:FindByName(_pilot)
-        self:AutoHoverLoad(Unit)
+        -- Fix: CtldUnits can hold CA clients or units that just died; AutoHoverLoad(nil) crashed in Unit:GetName().
+        if Unit and Unit:IsAlive() then
+          self:AutoHoverLoad(Unit)
+        end
       end
     end
     return self
@@ -10470,6 +10517,8 @@ end
   -- @return #CTLD self
   function CTLD:onbeforeStatus(From, Event, To)
     self:T({From, Event, To})
+    -- Fix: Status is allowed from "*", so the 30s loop kept refreshing menus, beacons and engineers after Stop(); cancel it once stopped.
+    if self:Is("Stopped") then return false end
     self:CleanDroppedTroops()
     self:_RefreshF10Menus()
     self:CheckDroppedBeacons()
@@ -10557,8 +10606,14 @@ end
     self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
     self:UnHandleEvent(EVENTS.PlayerEnterUnit)
     self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
-    self:UnHandleEvent(EVENTS.UnitLost)  
-    self:UnHandleEvent(EVENTS.Shot) 
+    self:UnHandleEvent(EVENTS.UnitLost)
+    -- Fix: Shot was never handled, while the dynamic cargo, Land and Takeoff handlers from onafterStart stayed active after Stop; unhandle exactly what Start handles.
+    self:UnHandleEvent(EVENTS.NewDynamicCargo)
+    self:UnHandleEvent(EVENTS.DynamicCargoLoaded)
+    self:UnHandleEvent(EVENTS.DynamicCargoUnloaded)
+    self:UnHandleEvent(EVENTS.DynamicCargoRemoved)
+    self:UnHandleEvent(EVENTS.Land)
+    self:UnHandleEvent(EVENTS.Takeoff)
     return self
   end
   
@@ -10878,10 +10933,12 @@ end
     end
   
     -- Set path or default.
+    -- Fix: with lfs the passed path argument was overwritten by self.filepath; now same order as onafterLoad: argument, then self.filepath, then writedir.
+    path = path or self.filepath
     if lfs then
-      path=self.filepath or lfs.writedir()
+      path=path or lfs.writedir()
     end
-    
+
     -- Set file name.
     filename=filename or self.filename
   
@@ -10920,7 +10977,8 @@ end
         end
         for _,_name in pairs (template) do
           _name = string.gsub(_name,"-"," ")
-          if string.find(name,_name) and _cargo:GetType() ~= CTLD_CARGO.Enum.REPAIR then
+          -- Fix: plain find, template names may contain Lua pattern characters (e.g. "." "(" "%").
+          if string.find(name,_name,1,true) and _cargo:GetType() ~= CTLD_CARGO.Enum.REPAIR then
             match = true
             cargo = thiscargo
           end
@@ -10945,8 +11003,9 @@ end
           template = string.gsub(name,"#(%d+)$","")
         end
         
-        local template = string.gsub(name,"-(%d+)$","")
-        
+        -- Fix: re-declared template from the raw name, discarding the "#nnn" strip above; continue from the stripped value.
+        template = string.gsub(template,"-(%d+)$","")
+
         local match, cargo = FindCargoType(template,cgotable)
         if not match then
           match, cargo = FindCargoType(template,cgovehic)
@@ -11012,9 +11071,10 @@ end
     end
     
     _savefile(filename, data)
-     
+
     -- AutoSave
-    if self.enableLoadSave then
+    -- Fix: the autosave chain kept rescheduling itself after Stop(); end it once stopped.
+    if self.enableLoadSave and not self:Is("Stopped") then
       local interval = self.saveinterval
       local filename = self.filename
       local filepath = self.filepath
@@ -11120,7 +11180,8 @@ end
   
     -- Info message.
     local text=string.format("Loading CTLD state from file %s", filename)
-    MESSAGE:New(text,10):ToAllIf(self.Debug)
+    -- Fix: was self.Debug (nil); the debug flag is self.debug.
+    MESSAGE:New(text,10):ToAllIf(self.debug)
     self:I(self.lid..text)
     
     local file=assert(io.open(filename, "rb"))
@@ -11182,7 +11243,8 @@ end
           local injecttroops = CTLD_CARGO:New(nil,cargoname,cargotemplates,cargotype,true,true,size,nil,true,mass)      
           self:InjectTroops(dropzone,injecttroops,self.surfacetypes,self.useprecisecoordloads,structure,timestamp)
         end
-       elseif self.loadSavedCrates and (type(groupname) == "string" and groupname == "STATIC") or cargotype == CTLD_CARGO.Enum.REPAIR then
+       -- Fix: operator precedence made this "(loadSavedCrates and STATIC) or REPAIR", so repair crates were restored even with loadSavedCrates off.
+       elseif self.loadSavedCrates and ((type(groupname) == "string" and groupname == "STATIC") or cargotype == CTLD_CARGO.Enum.REPAIR) then
         local dropzone = ZONE_RADIUS:New("DropZone",vec2,20)
         local injectstatic = nil
         if cargotype == CTLD_CARGO.Enum.VEHICLE or cargotype == CTLD_CARGO.Enum.FOB then

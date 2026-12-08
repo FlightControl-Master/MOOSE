@@ -60,9 +60,10 @@ do -- Sound Base
   -- 
   -- * (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min
   -- 
-  -- @param #string Text The text string to analyze.
-  -- @param #number Speed (Optional) Speed factor. Default 1.
+  -- @param #number length Length of the text (number of characters). Can also be the text #string itself.
+  -- @param #number speed (Optional) Speed factor. Default 1.
   -- @param #boolean isGoogle If true, google text-to-speech is used.
+  -- @return #number Estimated speech time in seconds.
   function SOUNDBASE:GetSpeechTime(length,speed,isGoogle)
   
     local maxRateRatio = 3 
@@ -86,13 +87,14 @@ do -- Sound Base
     local wpm = math.ceil(100 * speedFactor)
     
     -- Characters per second.
-    local cps = math.floor((wpm * 5)/60)
-  
+    -- Fix: at least 1. A low (Google) speed gave cps=0 and a division by zero (infinite speech time).
+    local cps = math.max(math.floor((wpm * 5)/60), 1)
+
     if type(length) == "string" then
         length = string.len(length)
     end
-  
-    return math.ceil(length/cps)
+
+    return math.ceil((length or 0)/cps)
   end  
   
 end
@@ -104,7 +106,7 @@ do -- Sound File
   -- @field #string ClassName Name of the class
   -- @field #string filename Name of the flag.
   -- @field #string path Directory path, where the sound file is located. This includes the final slash "/".
-  -- @field #string duration Duration of the sound file in seconds.
+  -- @field #number duration Duration of the sound file in seconds.
   -- @field #string subtitle Subtitle of the transmission.
   -- @field #number subduration Duration in seconds how long the subtitle is displayed.
   -- @field #boolean useSRS If true, sound file is played via SRS. Sound file needs to be on local disk not inside the miz file!
@@ -192,9 +194,13 @@ do -- Sound File
   function SOUNDFILE:SetPath(Path)
     self:F( {Path} )
 
+    -- Fix: remember if the path is a default, so SetPlayWithSRS() can switch it between miz and temp dir.
+    self.pathIsDefault = (Path == nil)
+
     -- Init path.
     if not Path then
-      if self.useSRS then -- use path to mission temp dir
+      -- Fix: lfs guard. Without a desanitized lfs, lfs.tempdir() raised an error.
+      if self.useSRS and lfs then -- use path to mission temp dir
         self.path = lfs.tempdir() .. "Mission\\l10n\\DEFAULT"
       else -- use internal path in miz file
         self.path="l10n/DEFAULT/"
@@ -246,7 +252,7 @@ do -- Sound File
 
   --- Set duration how long it takes to play the sound file.
   -- @param #SOUNDFILE self
-  -- @param #string Duration (Optional) Duration in seconds. Default 3 seconds.
+  -- @param #number Duration (Optional) Duration in seconds, can also be a #string. Default 3 seconds.
   -- @return #SOUNDFILE self
   function SOUNDFILE:SetDuration(Duration)
     if Duration and type(Duration)=="string" then
@@ -274,15 +280,19 @@ do -- Sound File
   end
   
   --- Set whether sound files should be played via SRS.
+  -- If no explicit path was set, the path is switched to the default for the new mode (mission temp directory for SRS, "l10n/DEFAULT/" in the miz for DCS).
   -- @param #SOUNDFILE self
   -- @param #boolean Switch If true or nil, use SRS. If false, use DCS transmission.
   -- @return #SOUNDFILE self
   function SOUNDFILE:SetPlayWithSRS(Switch)
     self:F( {Switch} )
-    if Switch==true or Switch==nil then
-      self.useSRS=true
-    else
-      self.useSRS=false
+    local useSRS = (Switch==true or Switch==nil)
+    local changed = (useSRS ~= self.useSRS)
+    self.useSRS=useSRS
+    -- Fix: switch a default path to the matching default. SetPlayWithSRS() after New() (the documented way) left the
+    -- miz path "l10n/DEFAULT/", which SRS cannot read from.
+    if changed and self.pathIsDefault then
+      self:SetPath(nil)
     end
     self:T("self.useSRS=".. tostring(self.useSRS))
     return self
@@ -319,7 +329,7 @@ do -- Text-To-Speech
   -- 
   -- ## Gender
   -- 
-  -- You can choose a gender ("male" or "femal") with the @{#SOUNDTEXT.SetGender}(*Gender*) function.
+  -- You can choose a gender ("male" or "female") with the @{#SOUNDTEXT.SetGender}(*Gender*) function.
   -- Note that the gender voice needs to be installed on your windows machine for the used culture (see below).
   -- 
   -- ## Culture
@@ -344,7 +354,7 @@ do -- Text-To-Speech
   -- * Name: Microsoft Irina Desktop, Culture: ru-RU,  Gender: Female, Age: Adult, Desc: Microsoft Irina Desktop - Russian
   -- * Name: Microsoft Huihui Desktop, Culture: zh-CN,  Gender: Female, Age: Adult, Desc: Microsoft Huihui Desktop - Chinese (Simplified)
   -- 
-  -- Note that this must be installed on your windos machine. Also note that this overrides any culture and gender settings.
+  -- Note that this must be installed on your windows machine. Also note that this overrides any culture and gender settings.
   -- 
   -- @field #SOUNDTEXT
   SOUNDTEXT={
@@ -362,7 +372,8 @@ do -- Text-To-Speech
     local self=BASE:Inherit(self, BASE:New()) -- #SOUNDTEXT
 
     self:SetText(Text)
-    self:SetDuration(Duration or MSRS.getSpeechTime(Text))
+    -- Fix: estimate from self.text (with the "Hello World!" default). Was the raw Text, nil gave an arithmetic error.
+    self:SetDuration(Duration or MSRS.getSpeechTime(self.text))
     --self:SetGender()
     --self:SetCulture()
     self:SetSpeed()
@@ -439,7 +450,7 @@ do -- Text-To-Speech
     return self
   end
   
-      --- Set to use a specific speaker (PIPER sub-voice).
+  --- Set to use a specific speaker (PIPER sub-voice).
   -- @param #SOUNDTEXT self
   -- @param #string Speaker
   -- @return #SOUNDTEXT self
