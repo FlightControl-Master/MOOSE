@@ -55,7 +55,7 @@
 -- @field #REDGCIDISPATCHER 
 REDGCIDISPATCHER = {
   ClassName = "REDGCIDISPATCHER",
-  version   = "2.0.4",
+  version   = "2.0.5",
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -437,6 +437,19 @@ end
 function REDGCIDISPATCHER:SetGCIStartDelay(Seconds)
     -- Fix: new.
     self.GCIStartDelay = Seconds or 15
+    return self
+end
+
+--- Set the tactic selection weights for the pairs (passed on to each REDGCI2v2, see @{Functional.RedGCI2v2#REDGCI2v2.SetTacticWeights}).
+-- Weights are relative; a tactic left out is never picked, so `{ PINCER = 1 }` always flies PINCER.
+-- The weights are read at dispatch time, so they can be changed while the mission runs (e.g. from an F10 menu);
+-- running engagements keep their tactic. Solo engagements (one fighter) have no tactic.
+-- @param #REDGCIDISPATCHER self
+-- @param #table Weights { PINCER=N, HIGH_LOW=N, STAGGER=N, TRAIL=N, GIRAFFE=N }, nil = REDGCI2v2 defaults.
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetTacticWeights(Weights)
+    -- Fix: new. The dispatcher had no way to set the tactics of its pairs, REDGCI2v2 always used the class defaults.
+    self.TacticWeights = Weights
     return self
 end
 
@@ -1063,6 +1076,8 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         gci2v2:SetCallsigns(cs1, cs2)
         gci2v2:SetAIMode(true, self.HomeBaseName)
         gci2v2:SetMissileFiringFlag(self._missilerangeflag)
+        -- Fix: new. Tactic weights from SetTacticWeights (nil = REDGCI2v2 class defaults).
+        if self.TacticWeights then gci2v2:SetTacticWeights(self.TacticWeights) end
         if self.PilotOneCallsign then
             gci2v2:SetPilotOneSRS(self.PilotOneCallsign, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
         end
