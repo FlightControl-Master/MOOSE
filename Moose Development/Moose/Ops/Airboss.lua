@@ -166,6 +166,7 @@
 -- @field Core.Zone#ZONE_UNIT zoneCCA Carrier controlled area (CCA), i.e. a zone of 50 NM radius around the carrier.
 -- @field Core.Zone#ZONE_UNIT zoneCCZ Carrier controlled zone (CCZ), i.e. a zone of 5 NM radius around the carrier.
 -- @field #table players Table of players.
+-- @field #table debriefIDs Schedule IDs of pending debriefs (ID -> true). Kept independent of the player data, so that Stop() can release them.
 -- @field #table menuadded Table of units where the F10 radio menu was added.
 -- @field #AIRBOSS.Checkpoint BreakEntry Break entry checkpoint.
 -- @field #AIRBOSS.Checkpoint BreakEarly Early break checkpoint.
@@ -4544,7 +4545,16 @@ function AIRBOSS:onafterStop( From, Event, To )
     self.RQMarshal[i] = nil
   end
 
-  -- Release pending debriefs.
+  -- Drop waiting SRS transmissions. Its queue check ends when the queue is empty.
+  if self.SRSQ then
+    self.SRSQ:Clear()
+  end
+
+  -- Release pending debriefs, also of players that left or were reset in the meantime.
+  for debriefID in pairs( self.debriefIDs or {} ) do
+    self:ScheduleStop( debriefID, true )
+  end
+  self.debriefIDs = {}
   for _, _playerData in pairs( self.players ) do
     local playerData = _playerData -- #AIRBOSS.PlayerData
     if playerData.debriefschedulerID then
@@ -8462,6 +8472,16 @@ function AIRBOSS:_CheckPlayerStatus()
             -- Debriefing in 5 seconds.
             -- SCHEDULER:New(nil, self._Debrief, {self, playerData}, 5)
             playerData.debriefschedulerID = self:ScheduleOnce( 5, self._Debrief, self, playerData )
+
+            -- Remember the debrief independent of the player data, which can be removed or reset before the debrief.
+            -- IDs of debriefs that have run or were released are dropped here, so the table stays small.
+            self.debriefIDs = self.debriefIDs or {}
+            for debriefID in pairs( self.debriefIDs ) do
+              if not self.Scheduler:HasSchedule( debriefID ) then
+                self.debriefIDs[debriefID] = nil
+              end
+            end
+            self.debriefIDs[playerData.debriefschedulerID] = true
 
             -- Undefined status.
             playerData.step = AIRBOSS.PatternStep.UNDEFINED
