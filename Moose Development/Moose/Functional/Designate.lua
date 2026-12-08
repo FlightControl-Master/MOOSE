@@ -521,6 +521,8 @@ do -- DESIGNATE
   function DESIGNATE:SetFlashStatusMenu( FlashMenu ) --R2.1
 
     self.FlashStatusMenu = {}
+    -- Fix: new. Default for groups that were not alive when this was called (e.g. players joining later). Before, those never got the flash.
+    self.FlashStatusMenuDefault = FlashMenu and true or false
 
     self.AttackSet:ForEachGroupAlive(
     
@@ -550,6 +552,9 @@ do -- DESIGNATE
   function DESIGNATE:SetFlashDetectionMessages( FlashDetectionMessage )
 
     self.FlashDetectionMessage = {}
+    -- Fix: new. Default for groups that were not alive when this was called. Before, players joining after the DESIGNATE was created
+    -- never got detection messages, although the default is on.
+    self.FlashDetectionMessageDefault = FlashDetectionMessage and true or false
 
     self.AttackSet:ForEachGroupAlive(
     
@@ -562,6 +567,32 @@ do -- DESIGNATE
     return self
   end
 
+
+  --- [Internal] Returns if the status report is flashed for an attack group (per group setting, otherwise the default).
+  -- @param #DESIGNATE self
+  -- @param Wrapper.Group#GROUP AttackGroup The attack group.
+  -- @return #boolean
+  function DESIGNATE:_IsFlashStatus( AttackGroup )
+    -- Fix: new. See SetFlashStatusMenu.
+    local Flash = self.FlashStatusMenu[AttackGroup]
+    if Flash == nil then
+      Flash = self.FlashStatusMenuDefault
+    end
+    return Flash == true
+  end
+
+  --- [Internal] Returns if detection messages are flashed for an attack group (per group setting, otherwise the default).
+  -- @param #DESIGNATE self
+  -- @param Wrapper.Group#GROUP AttackGroup The attack group.
+  -- @return #boolean
+  function DESIGNATE:_IsFlashDetection( AttackGroup )
+    -- Fix: new. See SetFlashDetectionMessages.
+    local Flash = self.FlashDetectionMessage[AttackGroup]
+    if Flash == nil then
+      Flash = self.FlashDetectionMessageDefault
+    end
+    return Flash == true
+  end
 
   --- Set the maximum amount of designations (target groups). This will put a limit on the amount of designations in scope.
   -- Using the menu system, the player can "forget" a designation, so that gradually a new designation can be put in scope when detected.
@@ -845,17 +876,20 @@ do -- DESIGNATE
       end
     end
     
-    if DetectedItemCount < 5 then
+    -- Fix: limit was hard coded to 5, SetMaximumDesignations() had no effect. Now uses self.MaximumDesignations (default 5).
+    if DetectedItemCount < ( self.MaximumDesignations or 5 ) then
       for DesignateIndex, DetectedItem in pairs( DetectedItems ) do
         local IsDetected = self.Detection:IsDetectedItemDetected( DetectedItem )
         if IsDetected == true then
           self:F( { DistanceRecce = DetectedItem.DistanceRecce } )
-          if DetectedItem.DistanceRecce <= self.MaximumDistanceDesignations then
+          -- Fix: nil-safe. DistanceRecce is not set by every detection type (e.g. DETECTION_ZONES), the comparison with nil raised an error. Unknown distance is accepted.
+          if DetectedItem.DistanceRecce == nil or DetectedItem.DistanceRecce <= self.MaximumDistanceDesignations then
             if self.Designating[DesignateIndex] == nil then
               -- ok, we added one item to the designate scope.
               self.AttackSet:ForEachGroupAlive(
                 function( AttackGroup )
-                  if self.FlashDetectionMessage[AttackGroup] == true then
+                  -- Fix: use per group setting or default (see SetFlashDetectionMessages).
+                  if self:_IsFlashDetection( AttackGroup ) then
                     local DetectionText = self.Detection:DetectedItemReportSummary( DetectedItem, AttackGroup ):Text( ", " )
                     --self.CC:GetPositionable():MessageToGroup( "Targets detected at \n" .. DetectionText, 10, AttackGroup, self.DesignateName )
                     MESSAGE:New( "Targets detected at \n" .. DetectionText,10,self.DesignateName):ToGroup(AttackGroup)
@@ -909,7 +943,8 @@ do -- DESIGNATE
       -- @param Wrapper.Group#GROUP GroupReport
       function( AttackGroup )
       
-        if self.FlashStatusMenu[AttackGroup] or ( MenuAttackGroup and ( AttackGroup:GetName() == MenuAttackGroup:GetName() ) ) then
+        -- Fix: use per group setting or default (see SetFlashStatusMenu).
+        if self:_IsFlashStatus( AttackGroup ) or ( MenuAttackGroup and ( AttackGroup:GetName() == MenuAttackGroup:GetName() ) ) then
 
           local DetectedReport = REPORT:New( "Targets ready for Designation:" )
           local DetectedItems = self.Detection:GetDetectedItemsByIndex()
@@ -941,17 +976,23 @@ do -- DESIGNATE
       
           self.RecceSet:ForEachGroupAlive(
             function( RecceGroup )
-              local RecceUnits = RecceGroup:GetUnits()
+              local RecceUnits = RecceGroup:GetUnits() or {}
               for UnitID, RecceData in pairs( RecceUnits ) do
                 local Recce = RecceData -- Wrapper.Unit#UNIT
                 if Recce:IsLasing() then
-                  DesignationReport:Add( " - " .. Recce:GetMessageText( "Marking " .. Recce:GetSpot().Target:GetTypeName() .. " with laser " .. Recce:GetSpot().LaserCode .. "." ) )
+                  -- Fix: nil-safe spot target. A spot lasing a coordinate (or a target that just died) has no Target, :GetTypeName() raised an error.
+                  local Spot = Recce:GetSpot() -- Core.Spot#SPOT
+                  local TargetTypeName = Spot and Spot.Target and Spot.Target:GetTypeName() or "target"
+                  local LaserCode = Spot and Spot.LaserCode or Recce:GetLaserCode()
+                  DesignationReport:Add( " - " .. Recce:GetMessageText( "Marking " .. TargetTypeName .. " with laser " .. tostring( LaserCode ) .. "." ) )
                 end
               end
             end
           )
-      
-          CC:MessageTypeToGroup( DesignationReport:Text(), MESSAGE.Type.Information, AttackGroup, self.DesignateName )
+
+          -- Fix: CC is not defined (the command center was removed, see the commented code above), so every status report raised an error.
+          -- Now sent as MESSAGE like the detected report.
+          MESSAGE:New( DesignationReport:Text(), 15, self.DesignateName ):ToGroup( AttackGroup )
         end
       end
     )
@@ -990,7 +1031,8 @@ do -- DESIGNATE
     local StatusMenu = MENU_GROUP_DELAYED:New( AttackGroup, "Status", MenuDesignate ):SetTime( MenuTime ):SetTag( self.DesignateName )
     MENU_GROUP_COMMAND_DELAYED:New( AttackGroup, "Report Status", StatusMenu, self.MenuStatus, self, AttackGroup ):SetTime( MenuTime ):SetTag( self.DesignateName )
     
-    if self.FlashStatusMenu[AttackGroup] then
+    -- Fix: use per group setting or default (see SetFlashStatusMenu).
+    if self:_IsFlashStatus( AttackGroup ) then
       MENU_GROUP_COMMAND_DELAYED:New( AttackGroup, "Flash Status Report Off", StatusMenu, self.MenuFlashStatus, self, AttackGroup, false ):SetTime( MenuTime ):SetTag( self.DesignateName )
     else
        MENU_GROUP_COMMAND_DELAYED:New( AttackGroup, "Flash Status Report On", StatusMenu, self.MenuFlashStatus, self, AttackGroup, true ):SetTime( MenuTime ):SetTag( self.DesignateName )
@@ -1121,6 +1163,11 @@ do -- DESIGNATE
 
     self:F("Designate through Smoke")
 
+    -- Fix: nil guard. The item can be out of scope since the menu was built (menus are refreshed with delay), string.find(nil) raised an error.
+    if self.Designating[Index] == nil then
+      return
+    end
+
     if string.find( self.Designating[Index], "S" ) == nil then
       self.Designating[Index] = self.Designating[Index] .. "S"
     end
@@ -1133,6 +1180,11 @@ do -- DESIGNATE
   function DESIGNATE:MenuIlluminate( Index )
 
     self:F("Designate through Illumination")
+
+    -- Fix: nil guard (see MenuSmoke).
+    if self.Designating[Index] == nil then
+      return
+    end
 
     if string.find( self.Designating[Index], "I", 1, true ) == nil then
       self.Designating[Index] = self.Designating[Index] .. "I"
@@ -1170,15 +1222,23 @@ do -- DESIGNATE
 
     self:F("Lasing off")
 
-    self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
-    self:__LaseOff( 1, Index ) 
+    -- Fix: nil guard (see MenuSmoke). The lase is still switched off.
+    if self.Designating[Index] then
+      self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
+    end
+    self:__LaseOff( 1, Index )
     self:SetDesignateMenu()
   end
 
   --- 
   -- @param #DESIGNATE self
   function DESIGNATE:onafterLaseOn( From, Event, To, Index, Duration, LaserCode )
-  
+
+    -- Fix: nil guard (see MenuSmoke), string.find(nil) raised an error.
+    if self.Designating[Index] == nil then
+      return
+    end
+
     if string.find( self.Designating[Index], "L", 1, true ) == nil then
       self.Designating[Index] = self.Designating[Index] .. "L"
       self.LaseStart = timer.getTime()
@@ -1270,24 +1330,31 @@ do -- DESIGNATE
                         local LaserCode = self.LaserCodes[LaserCodeIndex]
                         --self:F( { LaserCode = LaserCode, LaserCodeUsed = self.LaserCodesUsed[LaserCode] } )
     
-                        if LaserCodeRequested and LaserCodeRequested ~= LaserCode then
+                        -- Fix: the requested code was only consumed if it differed from the random code. If both were equal, LaserCodeRequested stayed set,
+                        -- was passed to the next __Lasing call and every following Lasing run switched off one active lase. Now it is always consumed.
+                        if LaserCodeRequested then
                           LaserCode = LaserCodeRequested
                           LaserCodeRequested = nil
                         end
-    
+
                         if not self.LaserCodesUsed[LaserCode] then
-    
-                          self.LaserCodesUsed[LaserCode] = LaserCodeIndex
+
                           local Spot = RecceUnit:LaseUnit( TargetUnit, LaserCode, Duration )
                           local AttackSet = self.AttackSet
                           local DesignateName = self.DesignateName
                           local typename = TargetUnit:GetTypeName()
-    
+
+                          -- Fix: nil guard. LaseUnit returns nil if the running spot could not be switched off, defining Spot:OnAfterDestroyed raised an error then.
+                          if Spot then
+
+                          self.LaserCodesUsed[LaserCode] = LaserCodeIndex
+
                           function Spot:OnAfterDestroyed( From, Event, To )
-                            self.Recce:MessageToSetGroup( "Target " ..typename .. " destroyed. " .. TargetSetUnit:CountAlive() .. " targets left.", 
-                                                          5, AttackSet, self.DesignateName )
+                            -- Fix: self.DesignateName is a field of DESIGNATE, not of the SPOT (self here), so the message had no sender name. Uses the local copy now.
+                            self.Recce:MessageToSetGroup( "Target " ..typename .. " destroyed. " .. TargetSetUnit:CountAlive() .. " targets left.",
+                                                          5, AttackSet, DesignateName )
                           end
-    
+
                           self.Recces[TargetUnit] = RecceUnit
                           -- OK. We have assigned for the Recce a TargetUnit. We can exit the function.
                           MarkingCount = MarkingCount + 1
@@ -1300,6 +1367,7 @@ do -- DESIGNATE
                           end
                           --ReportLaserCodes:Add(RecceUnit.LaserCode)
                           return
+                          end -- if Spot
                         end
                       else
                         --RecceUnit:MessageToSetGroup( "Can't mark " .. TargetUnit:GetTypeName(), 5, self.AttackSet )
@@ -1388,7 +1456,10 @@ do -- DESIGNATE
     self.Recces = {}
     self.LaserCodesUsed = {}
 
-    self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
+    -- Fix: nil guard, the item can be out of scope already (string.gsub(nil) raised an error).
+    if self.Designating[Index] then
+      self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
+    end
     self:SetDesignateMenu()
   end
 
@@ -1400,8 +1471,9 @@ do -- DESIGNATE
   
     local DetectedItem = self.Detection:GetDetectedItemByIndex( Index )
     local TargetSetUnit = self.Detection:GetDetectedItemSet( DetectedItem )
-    local TargetSetUnitCount = TargetSetUnit:Count()
-  
+    -- Fix: nil guard. The item can be gone between menu selection and the event, TargetSetUnit:Count() raised an error then.
+    if TargetSetUnit == nil then return end
+
     local MarkedCount = 0
   
     TargetSetUnit:ForEachUnitPerThreatLevel( 10, 0,
@@ -1415,7 +1487,8 @@ do -- DESIGNATE
           self:F( "Smoking ..." )
 
           local RecceGroup = self.RecceSet:FindNearestGroupFromPointVec2(SmokeUnit:GetPointVec2())
-          local RecceUnit = RecceGroup:GetUnit( 1 ) -- Wrapper.Unit#UNIT
+          -- Fix: nil-safe. FindNearestGroupFromPointVec2 returns nil if no recce group is alive, RecceGroup:GetUnit raised an error then.
+          local RecceUnit = RecceGroup and RecceGroup:GetUnit( 1 ) -- Wrapper.Unit#UNIT
 
           if RecceUnit then
 
@@ -1445,11 +1518,14 @@ do -- DESIGNATE
   
     local DetectedItem = self.Detection:GetDetectedItemByIndex( Index )
     local TargetSetUnit = self.Detection:GetDetectedItemSet( DetectedItem )
+    -- Fix: nil guard. The item can be gone between menu selection and the event, TargetSetUnit:GetFirst() raised an error then.
+    if TargetSetUnit == nil then return end
     local TargetUnit = TargetSetUnit:GetFirst()
-  
+
     if TargetUnit then
       local RecceGroup = self.RecceSet:FindNearestGroupFromPointVec2(TargetUnit:GetPointVec2())
-      local RecceUnit = RecceGroup:GetUnit( 1 )
+      -- Fix: nil-safe. FindNearestGroupFromPointVec2 returns nil if no recce group is alive, RecceGroup:GetUnit raised an error then.
+      local RecceUnit = RecceGroup and RecceGroup:GetUnit( 1 )
       if RecceUnit then
         RecceUnit:MessageToSetGroup( "Illuminating " .. TargetUnit:GetTypeName() .. ".", 5, self.AttackSet, self.DesignateName )
         if TargetUnit:IsAlive() then
@@ -1481,8 +1557,11 @@ do -- DESIGNATE
   -- @return #DESIGNATE
   function DESIGNATE:onafterDoneIlluminating( From, Event, To, Index )
 
-    self.Designating[Index] = string.gsub( self.Designating[Index], "I", "" )
-    self:SetDesignateMenu()
+    -- Fix: nil guard like onafterDoneSmoking, the item can be out of scope after 60-90 s.
+    if self.Designating[Index] ~= nil then
+      self.Designating[Index] = string.gsub( self.Designating[Index], "I", "" )
+      self:SetDesignateMenu()
+    end
   end
 
 end
