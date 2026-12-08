@@ -346,6 +346,7 @@ do -- FSM
   --    * When the Sub-FSM enters an end state with a return event, it calls its own OnEnter handlers before its OnAfter handlers.
   --      Then the **state of the main FSM is set to the end state name** of the Sub-FSM, and the return event of the main FSM is triggered.
   --      The transition rule for the return event must therefore accept the end state of the Sub-FSM as From state, for example with "*".
+  --    * @{#FSM.SetProcess}() replaces the Sub-FSM that is started by the next Event.
   --
   -- ===
   --
@@ -601,12 +602,11 @@ do -- FSM
     -- Make the reference table weak.
     -- setmetatable( subs[sub.From][sub.Event], { __mode = "k" } )
 
-    subs[sub.From][sub.Event][sub] = {}
-    subs[sub.From][sub.Event][sub].fsm = sub.fsm
-    subs[sub.From][sub.Event][sub].StartEvent = sub.StartEvent
-    subs[sub.From][sub.Event][sub].ReturnEvents = sub.ReturnEvents or {} -- these events need to be given to find the correct continue event ... if none given, the processing will stop.
-    subs[sub.From][sub.Event][sub].name = name
-    subs[sub.From][sub.Event][sub].fsmparent = self
+    -- The same entry as in _Processes, so SetProcess() also changes the sub-process that is started.
+    sub.ReturnEvents = sub.ReturnEvents or {} -- these events need to be given to find the correct continue event ... if none given, the processing will stop.
+    sub.name = name
+    sub.fsmparent = self
+    subs[sub.From][sub.Event][sub] = sub
 
   end
 
