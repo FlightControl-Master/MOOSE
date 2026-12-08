@@ -47,7 +47,7 @@
 -- @field #number StaticTargetRadius Shots at a static: only SEAD groups within this radius (meters) count as attacked.
 -- @field #number SeekerHalfAngle Weapons without target data: seeker half-angle in degrees of the target corridor, default 10.
 -- @field #number CorridorMinWidth Weapons without target data: minimum half-width of the target corridor in meters, default 2000.
--- @extends Core.Base#BASE
+-- @extends Core.Fsm#FSM
 
 --- Make SAM sites execute evasive and defensive behaviour when being fired upon.
 --

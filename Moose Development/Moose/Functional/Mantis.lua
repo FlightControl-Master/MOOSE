@@ -69,7 +69,7 @@
 -- @field #boolean DetectAccoustic Set if we can also detect units accousticly.
 -- @field #number DetectAccousticRadius We can hear in this range.
 -- @field #table DetectAccousticCategories We can hear these categories.
--- @extends Core.Base#BASE
+-- @extends Core.Fsm#FSM
 
 
 --- *The worst thing that can happen to a good cause is, not to be skillfully attacked, but to be ineptly defended.* - Frédéric Bastiat

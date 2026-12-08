@@ -30,7 +30,7 @@
 -- @field #string lid String for DCS log file.
 -- @field #number FilterCoalition If not nil, will only activate for aircraft of the given coalition value.
 -- @field #number FilterCategory If not nil, will only activate for aircraft of the given category value.
--- @extends Core.Fsm#FSM_CONTROLLABLE
+-- @extends Core.Fsm#FSM
 
 --- Manage and track client slots easily to add your own client-based menus and modules to.
 -- 
@@ -126,6 +126,7 @@ CLIENTWATCH.DebugEventData = false
 CLIENTWATCH.lid = nil
 
 -- @type CLIENTWATCHTools
+-- @extends Core.Fsm#FSM
 -- @field #table Unit Wrapper.UNIT of the cient object
 -- @field #table Group Wrapper.GROUP of the cient object
 -- @field #table Client Wrapper.CLIENT of the cient object
