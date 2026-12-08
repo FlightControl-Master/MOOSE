@@ -4531,6 +4531,27 @@ function AIRBOSS:onafterStop( From, Event, To )
   self:UnHandleEvent( EVENTS.MissionEnd )
 
   self.CallScheduler:Clear()
+
+  -- Release the radio queue checks and drop waiting transmissions. A transmission that already started plays to the end.
+  -- The queue tables are emptied in place, because the queue checks get them as arguments.
+  self.radiotimer:Stop( nil, true )
+  self.RQLid = nil
+  self.RQMid = nil
+  for i = #self.RQLSO, 1, -1 do
+    self.RQLSO[i] = nil
+  end
+  for i = #self.RQMarshal, 1, -1 do
+    self.RQMarshal[i] = nil
+  end
+
+  -- Release pending debriefs.
+  for _, _playerData in pairs( self.players ) do
+    local playerData = _playerData -- #AIRBOSS.PlayerData
+    if playerData.debriefschedulerID then
+      self:ScheduleStop( playerData.debriefschedulerID, true )
+      playerData.debriefschedulerID = nil
+    end
+  end
 end
 
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -17446,9 +17467,9 @@ function AIRBOSS:_ResetPlayerStatus( _unitName )
       -- Section members are removed from the Spinning queue. If flight is member, he is removed from the section.
       self:_RemoveFlight( playerData )
 
-      -- Stop pending debrief scheduler.
-      if playerData.debriefschedulerID and self.Scheduler then
-        self.Scheduler:Stop( playerData.debriefschedulerID )
+      -- Stop and release pending debrief scheduler. _InitPlayer() discards its ID.
+      if playerData.debriefschedulerID then
+        self:ScheduleStop( playerData.debriefschedulerID, true )
       end
 
       -- Initialize player data.

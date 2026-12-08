@@ -444,7 +444,7 @@ function PSEUDOATC:PlayerLeft(unit)
     
     -- Stop scheduler for menu updates
     if self.group[GID].player[UID].schedulerid then
-      self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid)
+      self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid, true)
     end
     
     -- Stop scheduler for reporting alt if it runs.

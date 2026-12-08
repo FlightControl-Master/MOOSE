@@ -38,6 +38,7 @@
 -- @field #number power Power of radio station in Watts. Default 100 W.
 -- @field #table numbers Table of number transmission parameters.
 -- @field #boolean checking Scheduler is checking the radio queue. 
+-- @field #string RQonceID Schedule ID of the pending queue check in schedonce mode.
 -- @field #boolean schedonce Call ScheduleOnce instead of normal scheduler.
 -- @field Sound.SRS#MSRS msrs Moose SRS class.
 -- @extends Core.Base#BASE
@@ -153,6 +154,12 @@ function RADIOQUEUE:Stop()
   self:I(self.lid.."Stopping RADIOQUEUE.")
   self.scheduler:Stop(self.RQid, true)
   self.RQid=nil
+  -- Release a pending check of the schedonce mode.
+  if self.RQonceID then
+    self:ScheduleStop(self.RQonceID, true)
+    self.RQonceID=nil
+  end
+  self.checking=false
   self.queue={}
   return self
 end
@@ -489,7 +496,11 @@ end
 -- @param #number delay Delay in seconds before checking.
 function RADIOQUEUE:_CheckRadioQueueDelayed(delay)
   self.checking=true
-  self:ScheduleOnce(delay or self.dt, RADIOQUEUE._CheckRadioQueue, self)
+  -- Release a pending check, so that at most one check is planned.
+  if self.RQonceID then
+    self:ScheduleStop(self.RQonceID, true)
+  end
+  self.RQonceID=self:ScheduleOnce(delay or self.dt, RADIOQUEUE._CheckRadioQueue, self)
 end
 
 --- Check radio queue for transmissions to be broadcasted.
