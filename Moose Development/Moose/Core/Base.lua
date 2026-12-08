@@ -79,10 +79,19 @@ local _ClassID = 0
 --     local GroupObject = GROUP:FindByName( "Group" )
 --     self:E( { Spawn = SpawnObject, Group = GroupObject } )
 --
--- Results with the text { Group = GROUP#000000012, Spawn = SPAWN#000000011 } in the dcs.log.
+-- Results with the text { Group = <GROUP#12 name="Group">, Spawn = <SPAWN#11> } in the dcs.log.
 --
 -- Text is logged unchanged, including blanks and line breaks. Tables are written on one line with sorted keys,
--- up to a depth of 4 and a length of about 4000 characters. MOOSE objects in tables are written as class name and ID.
+-- up to a depth of 4 and a length of about 4000 characters. Strings in tables are escaped, so a table stays on one line.
+-- MOOSE objects in tables are written as class name, ID and object name.
+--
+-- Each log entry starts with the kind and level of the message, the object, the function and the source lines:
+--
+--     [T2] AIRBOSS#12._Status [L1234 <- _Update:L567] | { active = true, case = 3 }
+--
+-- The fields are the method (F, F2, F3, T, T2, T3, E or I), class name and ID of the object, the traced function,
+-- its current line, the calling function and its line, and the message. Unknown names and lines are shown as `?`.
+-- The calling function is left out when Lua has no name for it, for example for FSM handlers and scheduled functions.
 --
 -- Below a more detailed explanation of the different method types for tracing.
 --
@@ -90,10 +99,10 @@ local _ClassID = 0
 --
 -- There are basically 4 types of tracing methods available:
 --
---   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The log line is marked with "/F:" after the line numbers.
---   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The log line is marked with "/T:".
---   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry has an `E:` marker.
---   * @{#BASE.I}() logs information independently of the trace settings. The entry has an `I:` marker.
+--   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The entry starts with `[F]`, `[F2]` or `[F3]`.
+--   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The entry starts with `[T]`, `[T2]` or `[T3]`.
+--   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry starts with `[E]`.
+--   * @{#BASE.I}() logs information independently of the trace settings. The entry starts with `[I]`.
 --
 -- ## 2.2 Tracing levels.
 --
@@ -1386,6 +1395,19 @@ local function _TraceKeyLess( a, b )
   return tostring( a ) < tostring( b )
 end
 
+--- (Internal) Escape control characters, quotes and backslashes of a string inside a table, so the log entry stays readable and on one line.
+-- @param #string Text The string.
+-- @return #string Escaped string.
+local _TraceEscapes = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ['"'] = '\\"', ["\\"] = "\\\\" }
+local function _TraceEscape( Text )
+  return ( string.gsub( Text, '[%c"\\]', function( Char )
+    return _TraceEscapes[Char] or string.format( "\\%03d", string.byte( Char ) )
+  end ) )
+end
+
+-- Instance fields that hold the name of a MOOSE object, in the order they are checked.
+local _TraceObjectNameFields = { "ObjectName", "GroupName", "UnitName", "ControllableName", "PositionableName", "ZoneName", "AirbaseName", "IdentifiableName" }
+
 --- (Internal) Append a value to the trace output. Stops when the output reaches the maximum length.
 -- @param Value The value.
 -- @param #number Depth Depth of the value. The arguments have depth 1.
@@ -1403,14 +1425,22 @@ local function _TraceAppend( Value, Depth, Output )
   local ValueType = type( Value )
 
   if ValueType == "string" then
-    Add( '"' .. Value .. '"' )
+    Add( '"' .. _TraceEscape( Value ) .. '"' )
 
   elseif ValueType ~= "table" then
     Add( tostring( Value ) )
 
-  elseif rawget( Value, "ClassName" ) and type( Value.GetClassNameAndID ) == "function" then
-    -- MOOSE objects can be large and refer to each other. Show only class name and ID.
-    Add( Value:GetClassNameAndID() )
+  elseif rawget( Value, "ClassName" ) and type( Value.ClassID ) == "number" then
+    -- MOOSE objects can be large and refer to each other. Show only class name, ID and the name of the object, if it has one.
+    local Text = "<" .. tostring( Value.ClassName ) .. "#" .. Value.ClassID
+    for _, Field in ipairs( _TraceObjectNameFields ) do
+      local Name = rawget( Value, Field )
+      if type( Name ) == "string" then
+        Text = Text .. ' name="' .. _TraceEscape( Name ) .. '"'
+        break
+      end
+    end
+    Add( Text .. ">" )
 
   elseif Output.Seen[Value] then
     Add( "<cycle>" )
@@ -1438,7 +1468,7 @@ local function _TraceAppend( Value, Depth, Output )
       if type( Key ) == "string" and Key:match( "^[%a_][%w_]*$" ) then
         Add( Key .. " = " )
       elseif type( Key ) == "string" then
-        Add( '["' .. Key .. '"] = ' )
+        Add( '["' .. _TraceEscape( Key ) .. '"] = ' )
       else
         Add( "[" .. tostring( Key ) .. "] = " )
       end
@@ -1453,7 +1483,8 @@ end
 
 --- (Internal) Serialize the arguments of a trace or log message to one text.
 -- A string is returned unchanged, including blanks and line breaks. Tables are written on one line with sorted keys,
--- up to a depth of 4 and a length of about 4000 characters. MOOSE objects are written as class name and ID.
+-- up to a depth of 4 and a length of about 4000 characters. Strings in tables are escaped. MOOSE objects are written
+-- as class name, ID and object name.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 -- @return #string Text. Empty for `nil`.
@@ -1476,25 +1507,55 @@ function BASE:_Serialize( Arguments )
   return Text
 end
 
+--- (Internal) Write a trace or log message in the format `[T2] CLASS#ID.Function [L123 <- Caller:L45] | Message`.
+-- Unknown names and lines are written as `?`. The caller name is left out when the caller has none.
+-- @param #BASE self
+-- @param #string Kind Kind and level of the message, for example `F`, `T2`, `E` or `I`.
+-- @param Arguments A #table or any field.
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline.
+-- @param #table DebugInfoFrom (Optional) Debug info of its caller with the fields name and currentline.
+local function _TraceWrite( self, Kind, Arguments, DebugInfoCurrent, DebugInfoFrom )
+
+  local function Line( DebugInfo )
+    local LineNumber = DebugInfo and DebugInfo.currentline
+    if LineNumber and LineNumber > 0 then
+      return "L" .. LineNumber
+    end
+    return "L?"
+  end
+
+  local function Name( DebugInfo )
+    local FunctionName = DebugInfo and DebugInfo.name
+    if FunctionName and FunctionName ~= "" then
+      return FunctionName
+    end
+  end
+
+  local Function = Name( DebugInfoCurrent ) or "?"
+  local Caller = Line( DebugInfoFrom )
+  if Name( DebugInfoFrom ) then
+    Caller = Name( DebugInfoFrom ) .. ":" .. Caller
+  end
+
+  env.info( string.format( "[%s] %s#%s.%s [%s <- %s] | %s", Kind, tostring( self.ClassName ), tostring( self.ClassID ), Function, Line( DebugInfoCurrent ), Caller, BASE:_Serialize( Arguments ) ) )
+end
+
 --- (Internal) Write a function call trace. F, F2 and F3 check the trace switch, level and filters before.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 -- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline. Defaults to the calling function.
--- @param #table DebugInfoFrom (Optional) Debug info of the caller of the traced function with the field currentline.
-function BASE:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
+-- @param #table DebugInfoFrom (Optional) Debug info of the caller of the traced function with the fields name and currentline.
+-- @param #number Level (Optional) Trace level shown in the message. Defaults to `1`.
+function BASE:_F( Arguments, DebugInfoCurrent, DebugInfoFrom, Level )
 
   if not BASE.Debug then
     return
   end
 
   DebugInfoCurrent = DebugInfoCurrent or BASE.Debug.getinfo( 2, "nl" )
-  DebugInfoFrom = DebugInfoFrom or BASE.Debug.getinfo( 3, "l" )
+  DebugInfoFrom = DebugInfoFrom or BASE.Debug.getinfo( 3, "nl" )
 
-  local Function = DebugInfoCurrent.name or "function"
-  local LineCurrent = DebugInfoCurrent.currentline or 0
-  local LineFrom = DebugInfoFrom and DebugInfoFrom.currentline or 0
-
-  env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "F", self.ClassName, self.ClassID, Function, BASE:_Serialize( Arguments ) ) )
+  _TraceWrite( self, ( Level or 1 ) > 1 and "F" .. Level or "F", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
 --- Trace a function call. Must be at the beginning of the function logic.
@@ -1504,7 +1565,7 @@ function BASE:F( Arguments )
 
   -- The switch is checked first, so a disabled trace costs as little as possible.
   if _TraceOnOff and _TraceSelect( self, 1, 2 ) then
-    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "l" ) )
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ) )
   end
 end
 
@@ -1515,7 +1576,7 @@ function BASE:F2( Arguments )
 
   -- The switch is checked first, so a disabled trace costs as little as possible.
   if _TraceOnOff and _TraceSelect( self, 2, 2 ) then
-    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "l" ) )
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 2 )
   end
 end
 
@@ -1526,28 +1587,26 @@ function BASE:F3( Arguments )
 
   -- The switch is checked first, so a disabled trace costs as little as possible.
   if _TraceOnOff and _TraceSelect( self, 3, 2 ) then
-    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "l" ) )
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 3 )
   end
 end
 
 --- (Internal) Write a function logic trace. T, T2 and T3 check the trace switch, level and filters before.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
--- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the field currentline. Defaults to the calling function.
--- @param #table DebugInfoFrom (Optional) Debug info of the caller of the traced function with the field currentline.
-function BASE:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline. Defaults to the calling function.
+-- @param #table DebugInfoFrom (Optional) Debug info of the caller of the traced function with the fields name and currentline.
+-- @param #number Level (Optional) Trace level shown in the message. Defaults to `1`.
+function BASE:_T( Arguments, DebugInfoCurrent, DebugInfoFrom, Level )
 
   if not BASE.Debug then
     return
   end
 
   DebugInfoCurrent = DebugInfoCurrent or BASE.Debug.getinfo( 2, "nl" )
-  DebugInfoFrom = DebugInfoFrom or BASE.Debug.getinfo( 3, "l" )
+  DebugInfoFrom = DebugInfoFrom or BASE.Debug.getinfo( 3, "nl" )
 
-  local LineCurrent = DebugInfoCurrent.currentline or 0
-  local LineFrom = DebugInfoFrom and DebugInfoFrom.currentline or 0
-
-  env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s", LineCurrent, LineFrom, "T", self.ClassName, self.ClassID, BASE:_Serialize( Arguments ) ) )
+  _TraceWrite( self, ( Level or 1 ) > 1 and "T" .. Level or "T", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
 --- Trace a function logic level 1. Can be anywhere within the function logic.
@@ -1557,7 +1616,7 @@ function BASE:T( Arguments )
 
   -- The switch is checked first, so a disabled trace costs as little as possible.
   if _TraceOnOff and _TraceSelect( self, 1, 2 ) then
-    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "l" ) )
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ) )
   end
 end
 
@@ -1568,7 +1627,7 @@ function BASE:T2( Arguments )
 
   -- The switch is checked first, so a disabled trace costs as little as possible.
   if _TraceOnOff and _TraceSelect( self, 2, 2 ) then
-    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "l" ) )
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 2 )
   end
 end
 
@@ -1579,60 +1638,36 @@ function BASE:T3( Arguments )
 
   -- The switch is checked first, so a disabled trace costs as little as possible.
   if _TraceOnOff and _TraceSelect( self, 3, 2 ) then
-    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "l" ) )
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 3 )
   end
 end
 
 --- Log an exception which will be traced always. Can be anywhere within the function logic.
+-- Without the Lua debug library, the function name and lines are written as `?`.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:E( Arguments )
 
+  local DebugInfoCurrent, DebugInfoFrom
   if BASE.Debug then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    local LineCurrent = DebugInfoCurrent.currentline
-    local LineFrom = -1
-    if DebugInfoFrom then
-      LineFrom = DebugInfoFrom.currentline
-    end
-
-    env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "E", self.ClassName, self.ClassID, Function, BASE:_Serialize( Arguments ) ) )
-  else
-    env.info( string.format( "%1s:%30s%05d(%s)", "E", self.ClassName, self.ClassID, BASE:_Serialize( Arguments ) ) )
+    DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
+    DebugInfoFrom = BASE.Debug.getinfo( 3, "nl" )
   end
 
+  _TraceWrite( self, "E", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
 --- Log an information which will be traced always. Can be anywhere within the function logic.
+-- Without the Lua debug library, the function name and lines are written as `?`.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:I( Arguments )
 
+  local DebugInfoCurrent, DebugInfoFrom
   if BASE.Debug then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    local LineCurrent = DebugInfoCurrent.currentline
-    local LineFrom = -1
-    if DebugInfoFrom then
-      LineFrom = DebugInfoFrom.currentline
-    end
-
-    env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "I", self.ClassName, self.ClassID, Function, BASE:_Serialize( Arguments ) ) )
-  else
-    env.info( string.format( "%1s:%30s%05d(%s)", "I", self.ClassName, self.ClassID, BASE:_Serialize( Arguments )) )
+    DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
+    DebugInfoFrom = BASE.Debug.getinfo( 3, "nl" )
   end
 
+  _TraceWrite( self, "I", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
