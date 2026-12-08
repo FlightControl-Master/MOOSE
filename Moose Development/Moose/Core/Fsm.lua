@@ -346,8 +346,8 @@ do -- FSM
   --    * When the Sub-FSM enters an end state with a return event, it calls its own OnEnter handlers before its OnAfter handlers.
   --      Then the **state of the main FSM is set to the end state name** of the Sub-FSM, and the return event of the main FSM is triggered.
   --      The transition rule for the return event must therefore accept the end state of the Sub-FSM as From state, for example with "*".
-  --    * The Sub-FSM returns only while the main FSM is still in the From state that started it.
-  --      If the main FSM has changed its state in the meantime, for example by a Stop event, the Sub-FSM finishes without changing the main FSM.
+  --    * The Sub-FSM returns only while the main FSM is still in the From state that started it and has not changed its state since then.
+  --      If the main FSM has changed its state in the meantime, for example by a Stop event or by Stop and Start, the Sub-FSM finishes without changing the main FSM.
   --    * @{#FSM.SetProcess}() replaces the Sub-FSM that is started by the next Event.
   --
   -- ===
@@ -380,6 +380,9 @@ do -- FSM
     self._EndStates = {}
     self._Scores = {}
     self._EventSchedules = {}
+
+    -- Number of state changes. A waiting sub-process returns only if the parent has not left its state since the start.
+    self._StateEpoch = 0
 
     self.CallScheduler = SCHEDULER:New( self )
 
@@ -724,6 +727,9 @@ do -- FSM
 
       -- New current state.
       self.current = To
+      if To ~= From then
+        self._StateEpoch = self._StateEpoch + 1
+      end
 
       -- An accepted Stop releases the pending events before the after and enter handlers run, so these handlers can schedule new events.
       if EventName == "Stop" and self._ClearSchedulesOnStop then
@@ -745,6 +751,7 @@ do -- FSM
 
         sub.fsm.fsmparent = self
         sub.fsm.fsmparentfrom = From
+        sub.fsm.fsmparentepoch = self._StateEpoch
         sub.fsm.ReturnEvents = sub.ReturnEvents
         sub.fsm[sub.StartEvent]( sub.fsm )
 
@@ -763,7 +770,14 @@ do -- FSM
         self:_call_handler( "OnAfter", EventName, Params, EventName )
         self:_call_handler( "onstate", "change", Params, EventName )
 
-        fsmparent[Event]( fsmparent )
+        -- The handlers above may have changed the parent, so check again right before the return.
+        if self:_IsParentWaiting() then
+          fsmparent.current = To
+          fsmparent._StateEpoch = fsmparent._StateEpoch + 1
+          fsmparent[Event]( fsmparent )
+        else
+          self:T( "*** FSM ***    No return *** parent changed its state during the end state handlers" )
+        end
 
         execute = false
       end
@@ -916,19 +930,27 @@ do -- FSM
       local Event = self.ReturnEvents[Current]
       -- self:T( { Event } )
 
-      -- Return only while the parent is still in the state that started this sub-process, e.g. not after the parent was stopped.
-      if Event and FSMParent.current ~= self.fsmparentfrom then
+      -- Return only while the parent still waits for this sub-process, e.g. not after the parent was stopped or restarted.
+      if Event and not self:_IsParentWaiting() then
         self:T( "*** FSM ***    No return *** parent left state " .. tostring( self.fsmparentfrom ) .. " and is in state " .. tostring( FSMParent.current ) )
         return nil
       end
 
       if Event then
-        FSMParent.current = Current
         return FSMParent, Event
       end
     end
 
     return nil
+  end
+
+  --- Check if the parent FSM still waits for this sub-process.
+  -- The parent waits while it is in the state that started the sub-process and has not changed its state since then.
+  -- @param #FSM self
+  -- @return #boolean If true, the parent still waits.
+  function FSM:_IsParentWaiting()
+    local FSMParent = self.fsmparent
+    return FSMParent ~= nil and FSMParent.current == self.fsmparentfrom and FSMParent._StateEpoch == self.fsmparentepoch
   end
 
   --- Add to map.
