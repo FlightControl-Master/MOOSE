@@ -214,7 +214,7 @@ REDGCI = {}
 REDGCI.ClassName = "REDGCI"
 
 --- Version
-REDGCI.version = "2.0.6"
+REDGCI.version = "2.0.7"
 
 --- Waypoint lookahead: WP is clamped to this factor × speed × tick_interval (minimum 15 km)
 -- @field #number WP_DISTANCE_FACTOR
@@ -548,7 +548,7 @@ function REDGCI:SetSRS(Path, Frequency, Modulation, Culture, Voice, Port, Speed)
     return self
 end
 
---- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend!
+--- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend (see SetSRSBackend)!
 -- @param #REDGCI self
 -- @param #string languagecode Language to translate to, defaults to "fr". Takes [ISO 639-1](https://en.wikipedia.org/wiki/ISO_639-1) language codes.
 -- @param #string provider (optional) Translation provider, defaults to `MSRS.Provider.GOOGLE`
@@ -590,6 +590,18 @@ end
 function REDGCI:SetSRSProvider(Provider)
   self:T(self.lid.."SetSRSProvider "..tostring(Provider))
   self.SRSProvider = Provider or MSRS.Provider.GOOGLE
+  return self
+end
+
+--- Set the SRS backend used for the GCI and pilot voices.
+-- @param #REDGCI self
+-- @param #string Backend `MSRS.Backend.SRSEXE` (DCS-SR-ExternalAudio.exe), `MSRS.Backend.GRPC` (DCS-gRPC) or
+--   `MSRS.Backend.HOUND` (Hound-TTS, needed for EnableSRSAutoTranslate). nil = MSRS default (config file or SRSEXE).
+-- @return #REDGCI self
+function REDGCI:SetSRSBackend(Backend)
+  -- Fix: new. The backend could only be set globally via the MSRS config file / MSRS.SetDefaultBackend.
+  self:T(self.lid.."SetSRSBackend "..tostring(Backend))
+  self.SRSBackend = Backend
   return self
 end
 
@@ -879,7 +891,8 @@ end
 -- @param #REDGCI self
 function REDGCI:_InitSRS()
     -- GCI controller voice
-    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod)
+    -- Fix: pass the backend from SetSRSBackend (nil = MSRS default). Was always the MSRS default.
+    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod, self.SRSBackend)
     self._msrs:SetPort(self.SRSPort)
     self._msrs:SetLabel("GCI")
     self._msrs:SetCulture(self.SRSCulture)
@@ -898,7 +911,7 @@ function REDGCI:_InitSRS()
 
     -- Pilot voice (only when a pilot callsign has been configured)
     if self.PilotCallsign then
-        self._pilot_msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod)
+        self._pilot_msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod, self.SRSBackend) -- Fix: backend, see above
         self._pilot_msrs:SetPort(self.SRSPort)
         self._pilot_msrs:SetLabel("PILOT")
         self._pilot_msrs:SetCulture(self.PilotSRSCulture)

@@ -55,7 +55,7 @@
 -- @field #REDGCIDISPATCHER 
 REDGCIDISPATCHER = {
   ClassName = "REDGCIDISPATCHER",
-  version   = "2.0.5",
+  version   = "2.0.6",
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -169,6 +169,8 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
     self.SRSPort     = 5002
     self.SRSSpeed    = 1
     self.SRSProvider = nil
+    self.SRSBackend  = nil   -- Fix: new. nil = MSRS default, see SetSRSBackend()
+    self.SRSSpeaker  = nil   -- Fix: new. Piper speaker, see SetSRSPiperSpeaker()
     -- Fix: removed unused field SRSFreqPilotsStart (see SetSRS).
     -- GCI (engagement) radio defaults, see SetSRSGCIDetails()
     self.SRSGCIFrequency = 125
@@ -289,7 +291,7 @@ function REDGCIDISPATCHER:SetSRS(Path, Frequency, Modulation, Culture, Voice, Po
     return self
 end
 
---- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend!
+--- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend (see SetSRSBackend)!
 -- @param #REDGCIDISPATCHER self
 -- @param #string languagecode Language to translate to, defaults to "fr". Takes [ISO 639-1](https://en.wikipedia.org/wiki/ISO_639-1) language codes.
 -- @param #string provider (optional) Translation provider, defaults to `MSRS.Provider.GOOGLE`
@@ -343,19 +345,45 @@ end
 -- so the radio channel list should be spaced 0.5 MHz apart, starting at StartFrequency.
 -- @param #number StartFrequency Single Frequency, e.g. 125 (default) - this is the frequency of the first GCI channel (channel 2) of the radio channel list.
 -- @param #string Voice The SRS Voice to be used (default: the dispatcher voice).
--- @return #REDGCIDISPATCHER self 
+-- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetSRSGCIDetails(StartFrequency,Voice)
   self:T({F=StartFrequency,V=Voice})
   self.SRSGCIFrequency = StartFrequency or 125
-  self.SRSGCIVoice = Voice or self.SRSVoice or MSRS.Voices.Google.Wavenet.de_DE_Wavenet_B
+  -- Fix: nil = dispatcher voice, resolved at dispatch time. Was copied from SRSVoice here, so a SetSRS() call after
+  -- SetSRSGCIDetails() without a voice left the GCIs on the old (default Russian) voice.
+  self.SRSGCIVoice = Voice
   return self
 end
 
---- Set SRS provider.
+--- Set the SRS provider (text to speech) for the dispatcher and the GCIs.
 -- @param #REDGCIDISPATCHER self
+-- @param #string Provider e.g. `MSRS.Provider.WINDOWS` or `MSRS.Provider.GOOGLE`. nil = MSRS default.
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetSRSProvider(Provider)
     self.SRSProvider = Provider
+    return self
+end
+
+--- Set the SRS backend for the dispatcher and the GCIs.
+-- @param #REDGCIDISPATCHER self
+-- @param #string Backend `MSRS.Backend.SRSEXE` (DCS-SR-ExternalAudio.exe), `MSRS.Backend.GRPC` (DCS-gRPC) or
+--   `MSRS.Backend.HOUND` (Hound-TTS, needed for EnableSRSAutoTranslate). nil = MSRS default (config file or SRSEXE).
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetSRSBackend(Backend)
+    -- Fix: new. The backend could only be set globally via the MSRS config file / MSRS.SetDefaultBackend.
+    self.SRSBackend = Backend
+    return self
+end
+
+--- Set the Piper speaker (Hound backend) for the dispatcher and the GCI voices.
+-- @param #REDGCIDISPATCHER self
+-- @param #number Speaker Speaker number, e.g. 11 for speaker "318 (11)".
+-- @param #number GCISpeaker (Optional) Speaker for the GCI voice, default the same as the dispatcher.
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetSRSPiperSpeaker(Speaker, GCISpeaker)
+    -- Fix: new. REDGCI/REDGCI2v2 have SetSRSPiperSpeaker, the dispatcher could not set or pass on a speaker.
+    self.SRSSpeaker    = Speaker
+    self.SRSGCISpeaker = GCISpeaker
     return self
 end
 
@@ -371,7 +399,7 @@ end
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetPilotOneSRS(PilotCallsign, Culture, Voice, Speaker)
     self.PilotOneCallsign   = PilotCallsign
-    self.PilotOneSRSCulture = Culture or self.SRSCulture
+    self.PilotOneSRSCulture = Culture -- Fix: nil = GCI culture, resolved at dispatch time (was copied here, before a later SetSRS)
     self.PilotOneSRSVoice   = Voice   or MSRS.Voices.Google.Standard.ru_RU_Standard_B
     self.PilotOneSRSSpeaker = Speaker
     return self
@@ -389,7 +417,7 @@ end
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetPilotTwoSRS(PilotCallsign, Culture, Voice, Speaker)
     self.PilotTwoCallsign   = PilotCallsign
-    self.PilotTwoSRSCulture = Culture or self.SRSCulture
+    self.PilotTwoSRSCulture = Culture -- Fix: nil = GCI culture, resolved at dispatch time (was copied here, before a later SetSRS)
     self.PilotTwoSRSVoice   = Voice   or MSRS.Voices.Google.Standard.ru_RU_Standard_B
     self.PilotTwoSRSSpeaker = Speaker
     return self
@@ -536,7 +564,7 @@ function REDGCIDISPATCHER:_Transmit(Key, Vars, GroupName, Delay)
         #subgroups > 0 and subgroups or nil,
         text, 8,
         nil, nil, nil, nil, nil, nil, "DISPATCH",
-        nil, nil, nil,75)
+        nil, self.SRSSpeed, nil,75) -- Fix: speed from SetSRS (was nil, the Speed parameter had no effect on the dispatcher voice)
 
     self:_Log("[TX/" .. Key .. "] " .. text)
 end
@@ -611,7 +639,7 @@ function REDGCIDISPATCHER:_TransmitToAllCAP(Key, Vars)
         #subgroups > 0 and subgroups or nil,
         text, 8,
         nil, nil, nil, nil, nil, nil, "DISPATCH",
-        nil, nil, nil,100)
+        nil, self.SRSSpeed, nil,100) -- Fix: speed from SetSRS (was nil)
 
     self:_Log("[TX_ALL/" .. Key .. "] " .. text)
 end
@@ -657,12 +685,15 @@ end
 --- [INTERNAL] Initialize SRS.
 -- @param #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:_InitSRS()
-    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod)
+    -- Fix: pass the backend from SetSRSBackend (nil = MSRS default). Was always the MSRS default.
+    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod, self.SRSBackend)
     self._msrs:SetPort(self.SRSPort)
     self._msrs:SetLabel("DISPATCH")
     self._msrs:SetCulture(self.SRSCulture)
     self._msrs:SetVoice(self.SRSVoice)
     self._msrs:SetCoalition(self.Coalition)
+    -- Fix: new. Piper speaker for the dispatcher voice (SetSRSPiperSpeaker).
+    if self.SRSSpeaker then self._msrs:SetSpeakerPiper(self.SRSSpeaker) end
     if self.translateEnabled == true then
       self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
     end
@@ -1079,10 +1110,10 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         -- Fix: new. Tactic weights from SetTacticWeights (nil = REDGCI2v2 class defaults).
         if self.TacticWeights then gci2v2:SetTacticWeights(self.TacticWeights) end
         if self.PilotOneCallsign then
-            gci2v2:SetPilotOneSRS(self.PilotOneCallsign, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
+            gci2v2:SetPilotOneSRS(self.PilotOneCallsign, self.PilotOneSRSCulture or self.SRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
         end
         if self.PilotTwoCallsign then
-            gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign, self.PilotTwoSRSCulture, self.PilotTwoSRSVoice, self.PilotTwoSRSSpeaker)
+            gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign, self.PilotTwoSRSCulture or self.SRSCulture, self.PilotTwoSRSVoice, self.PilotTwoSRSSpeaker)
         end
     else
         -- Solo: a single REDGCI. (Previously a REDGCI2v2 with f1 as both fighters,
@@ -1093,7 +1124,7 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         gci2v2:SetAIMode(isAI, self.HomeBaseName)
         gci2v2:SetMissileFiringFlag(self._missilerangeflag)
         if self.PilotOneCallsign then
-            gci2v2:SetPilotSRS(cs1, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
+            gci2v2:SetPilotSRS(cs1, self.PilotOneSRSCulture or self.SRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
         end
     end
 
@@ -1101,6 +1132,10 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
     gci2v2:SetSRS(self.SRSPath, gcifreq, self.SRSMod,
                   self.SRSCulture, gcivoice, self.SRSPort, self.SRSSpeed)
     if self.SRSProvider then gci2v2:SetSRSProvider(self.SRSProvider) end
+    -- Fix: new. Pass on backend and Piper speaker (SetSRSBackend, SetSRSPiperSpeaker).
+    if self.SRSBackend then gci2v2:SetSRSBackend(self.SRSBackend) end
+    local gcispeaker = self.SRSGCISpeaker or self.SRSSpeaker
+    if gcispeaker then gci2v2:SetSRSPiperSpeaker(gcispeaker) end
     if self.translateEnabled == true then
         gci2v2:EnableSRSAutoTranslate(self.translateLanguage, self.translateProvider)
     end
