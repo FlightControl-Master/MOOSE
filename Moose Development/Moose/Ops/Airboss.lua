@@ -166,6 +166,7 @@
 -- @field Core.Zone#ZONE_UNIT zoneCCA Carrier controlled area (CCA), i.e. a zone of 50 NM radius around the carrier.
 -- @field Core.Zone#ZONE_UNIT zoneCCZ Carrier controlled zone (CCZ), i.e. a zone of 5 NM radius around the carrier.
 -- @field #table players Table of players.
+-- @field #table debriefIDs Schedule IDs of pending debriefs (ID -> true). Kept independent of the player data, so that Stop() can release them.
 -- @field #table menuadded Table of units where the F10 radio menu was added.
 -- @field #AIRBOSS.Checkpoint BreakEntry Break entry checkpoint.
 -- @field #AIRBOSS.Checkpoint BreakEarly Early break checkpoint.
@@ -4531,6 +4532,36 @@ function AIRBOSS:onafterStop( From, Event, To )
   self:UnHandleEvent( EVENTS.MissionEnd )
 
   self.CallScheduler:Clear()
+
+  -- Release the radio queue checks and drop waiting transmissions. A transmission that already started plays to the end.
+  -- The queue tables are emptied in place, because the queue checks get them as arguments.
+  self.radiotimer:Stop( nil, true )
+  self.RQLid = nil
+  self.RQMid = nil
+  for i = #self.RQLSO, 1, -1 do
+    self.RQLSO[i] = nil
+  end
+  for i = #self.RQMarshal, 1, -1 do
+    self.RQMarshal[i] = nil
+  end
+
+  -- Drop waiting SRS transmissions. Its queue check ends when the queue is empty.
+  if self.SRSQ then
+    self.SRSQ:Clear()
+  end
+
+  -- Release pending debriefs, also of players that left or were reset in the meantime.
+  for debriefID in pairs( self.debriefIDs or {} ) do
+    self:ScheduleStop( debriefID, true )
+  end
+  self.debriefIDs = {}
+  for _, _playerData in pairs( self.players ) do
+    local playerData = _playerData -- #AIRBOSS.PlayerData
+    if playerData.debriefschedulerID then
+      self:ScheduleStop( playerData.debriefschedulerID, true )
+      playerData.debriefschedulerID = nil
+    end
+  end
 end
 
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -8441,6 +8472,16 @@ function AIRBOSS:_CheckPlayerStatus()
             -- Debriefing in 5 seconds.
             -- SCHEDULER:New(nil, self._Debrief, {self, playerData}, 5)
             playerData.debriefschedulerID = self:ScheduleOnce( 5, self._Debrief, self, playerData )
+
+            -- Remember the debrief independent of the player data, which can be removed or reset before the debrief.
+            -- IDs of debriefs that have run or were released are dropped here, so the table stays small.
+            self.debriefIDs = self.debriefIDs or {}
+            for debriefID in pairs( self.debriefIDs ) do
+              if not self.Scheduler:HasSchedule( debriefID ) then
+                self.debriefIDs[debriefID] = nil
+              end
+            end
+            self.debriefIDs[playerData.debriefschedulerID] = true
 
             -- Undefined status.
             playerData.step = AIRBOSS.PatternStep.UNDEFINED
@@ -15666,11 +15707,11 @@ function AIRBOSS:_CheckRadioQueue( radioqueue, name )
 
     if name == "LSO" then
       self:T( self.lid .. string.format( "Stopping LSO radio queue." ) )
-      self.radiotimer:Stop( self.RQLid )
+      self.radiotimer:Stop( self.RQLid, true )
       self.RQLid = nil
     elseif name == "MARSHAL" then
       self:T( self.lid .. string.format( "Stopping Marshal radio queue." ) )
-      self.radiotimer:Stop( self.RQMid )
+      self.radiotimer:Stop( self.RQMid, true )
       self.RQMid = nil
     end
 
@@ -17446,9 +17487,9 @@ function AIRBOSS:_ResetPlayerStatus( _unitName )
       -- Section members are removed from the Spinning queue. If flight is member, he is removed from the section.
       self:_RemoveFlight( playerData )
 
-      -- Stop pending debrief scheduler.
-      if playerData.debriefschedulerID and self.Scheduler then
-        self.Scheduler:Stop( playerData.debriefschedulerID )
+      -- Stop and release pending debrief scheduler. _InitPlayer() discards its ID.
+      if playerData.debriefschedulerID then
+        self:ScheduleStop( playerData.debriefschedulerID, true )
       end
 
       -- Initialize player data.

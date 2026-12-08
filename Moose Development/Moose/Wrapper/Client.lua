@@ -329,9 +329,9 @@ function CLIENT:Alive( CallBackFunction, ... )
   -- Fix: Used the implicit Lua 5.0 "arg" table, which is nil if vararg compatibility is off, so unpack() in the scheduler crashed. Now the varargs are packed explicitly.
   self.ClientParameters = { ... }
 
-  -- Fix: Calling Alive() again started a second scheduler, so the callback fired twice. The previous scheduler is stopped first.
+  -- Fix: Calling Alive() again started a second scheduler, so the callback fired twice. The previous scheduler is stopped and released first.
   if self.AliveCheckScheduler then
-    self.AliveCheckScheduler:Stop()
+    self.AliveCheckScheduler:Stop( nil, true )
   end
 
   self.AliveCheckScheduler = SCHEDULER:New( self, self._AliveCheckScheduler, { "Client Alive " .. self.ClientName }, 0.1, 5, 0.5 )
