@@ -348,6 +348,9 @@ do -- FSM
   --      The transition rule for the return event must therefore accept the end state of the Sub-FSM as From state, for example with "*".
   --    * The Sub-FSM returns only while the main FSM is still in the From state that started it and has not changed its state since then.
   --      If the main FSM has changed its state in the meantime, for example by a Stop event or by Stop and Start, the Sub-FSM finishes without changing the main FSM.
+  --    * When the Sub-FSM accepts its Start event, its pending delayed events from an earlier run are released, before its OnAfter and OnEnter handlers run.
+  --      A rejected Start event leaves the Sub-FSM and its binding to the main FSM unchanged.
+  --    * A return belongs to the run that reached the end state. If a handler of the end state starts a new run, only the new run returns.
   --    * While the Sub-FSM is running, i.e. it is neither in its start state nor in an end state, the Event of the main FSM is rejected.
   --      A Sub-FSM therefore never runs twice at the same time.
   --    * @{#FSM.SetProcess}() replaces the Sub-FSM that is started by the next Event.
@@ -385,6 +388,9 @@ do -- FSM
 
     -- Number of state changes. A waiting sub-process returns only if the parent has not left its state since the start.
     self._StateEpoch = 0
+
+    -- Number of accepted starts as sub-process. A return belongs to the run that reached the end state.
+    self._RunID = 0
 
     self.CallScheduler = SCHEDULER:New( self )
 
@@ -746,6 +752,19 @@ do -- FSM
         self:_ClearSchedules()
       end
 
+      -- An accepted start as sub-process binds this FSM to the waiting parent and releases the pending events of an earlier run.
+      -- This happens before the after and enter handlers run, so these handlers can schedule new events.
+      local SubStart = self._SubStartPending
+      if SubStart and EventName == SubStart.StartEvent then
+        self._SubStartPending = nil
+        self:_ClearSchedules()
+        self._RunID = self._RunID + 1
+        self.fsmparent = SubStart.Parent
+        self.fsmparentfrom = SubStart.From
+        self.fsmparentepoch = SubStart.Epoch
+        self.ReturnEvents = SubStart.ReturnEvents
+      end
+
       local execute = true
 
       local subtable = self:_gosub( From, EventName )
@@ -759,16 +778,15 @@ do -- FSM
 
         self:T( "*** FSM ***    Sub *** " .. sub.StartEvent )
 
-        sub.fsm.fsmparent = self
-        sub.fsm.fsmparentfrom = From
-        sub.fsm.fsmparentepoch = self._StateEpoch
-        sub.fsm.ReturnEvents = sub.ReturnEvents
+        -- The binding to this parent is applied only if the sub-process accepts its start event.
+        sub.fsm._SubStartPending = { StartEvent = sub.StartEvent, Parent = self, From = From, Epoch = self._StateEpoch, ReturnEvents = sub.ReturnEvents }
         sub.fsm[sub.StartEvent]( sub.fsm )
+        sub.fsm._SubStartPending = nil
 
         execute = false
       end
 
-      local fsmparent, Event, ParentFrom, ParentEpoch = self:_isendstate( To )
+      local fsmparent, Event, ParentFrom, ParentEpoch, RunID = self:_isendstate( To )
 
       if fsmparent and Event then
 
@@ -781,7 +799,8 @@ do -- FSM
         self:_call_handler( "onstate", "change", Params, EventName )
 
         -- The handlers above may have changed the parent, so check the same waiting phase again right before the return.
-        if self:_IsParentWaiting( fsmparent, ParentFrom, ParentEpoch ) then
+        -- A new run started by these handlers has its own return.
+        if self._RunID == RunID and self:_IsParentWaiting( fsmparent, ParentFrom, ParentEpoch ) then
           fsmparent.current = To
           fsmparent._StateEpoch = fsmparent._StateEpoch + 1
           fsmparent[Event]( fsmparent )
@@ -934,6 +953,7 @@ do -- FSM
   -- @return #string Event name.
   -- @return #string Parent state that started the sub-process.
   -- @return #number State change count of the parent when the sub-process was started.
+  -- @return #number Run ID of the sub-process.
   function FSM:_isendstate( Current )
     local FSMParent = self.fsmparent
 
@@ -949,7 +969,7 @@ do -- FSM
       end
 
       if Event then
-        return FSMParent, Event, self.fsmparentfrom, self.fsmparentepoch
+        return FSMParent, Event, self.fsmparentfrom, self.fsmparentepoch, self._RunID
       end
     end
 
