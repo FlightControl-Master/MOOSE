@@ -696,11 +696,11 @@ do -- FSM
         end
 
         if ClassName == "FSM_CONTROLLABLE" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** TaskUnit: " .. self.Controllable.ControllableName .. " *** " )
+          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable.ControllableName ) .. " *** " )
         end
 
         if ClassName == "FSM_PROCESS" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** Task: " .. self.Task:GetName() .. ", TaskUnit: " .. self.Controllable.ControllableName .. " *** " )
+          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** Task: " .. tostring( self.Task and self.Task:GetName() ) .. ", TaskUnit: " .. tostring( self.Controllable and self.Controllable.ControllableName ) .. " *** " )
         end
       end
 
@@ -1082,7 +1082,8 @@ do -- FSM_CONTROLLABLE
     end
 
     if self[handler] then
-      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. self.Controllable:GetName() )
+      -- The trace text is built on every call, so it must not require a controllable.
+      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
       local Result, Value = xpcall( function()
         return self[handler]( self, self.Controllable, unpack( params ) )
       end, ErrorHandler )
@@ -1142,7 +1143,8 @@ do -- FSM_PROCESS
 
     if self[handler] then
       if handler ~= "onstatechange" then
-        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. self.Task:GetName() .. ", TaskUnit: " .. self.Controllable:GetName() )
+        -- The trace text is built on every call, so it must not require a task or controllable.
+        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. tostring( self.Task and self.Task:GetName() ) .. ", TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
       end
       local Result, Value
       if self.Controllable and self.Controllable:IsAlive() == true then
