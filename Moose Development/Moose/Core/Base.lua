@@ -32,7 +32,7 @@ local _TraceAll = false
 local _TraceClass = {}
 local _TraceClassMethod = {}
 local _TraceMaxDepth = 4 -- deepest table level written by trace and log messages
-local _TraceMaxLength = 4000 -- characters after which the arguments of a trace or log message are cut
+local _TraceMaxLength = 4000 -- maximum message body in bytes before the truncation marker
 
 local _ClassID = 0
 
@@ -81,17 +81,18 @@ local _ClassID = 0
 --
 -- Results with the text { Group = <GROUP#12 name="Group">, Spawn = <SPAWN#11> } in the dcs.log.
 --
--- Text is logged unchanged, including blanks and line breaks. Tables are written on one line with sorted keys, up to a depth of 4.
--- Text and tables are cut after 4000 characters and end with " ...". Strings in tables are escaped, so a table stays on one line.
--- MOOSE objects in tables are written as class name, ID and object name.
+-- Plain text retains its spaces and line breaks. Tables are written on one line with sorted keys and a maximum depth of four levels.
+-- The formatter escapes quotes, backslashes and control characters in table strings. MOOSE objects are shown with their class, ID
+-- and, when available, object name. Ordinary tables keep their fields, including fields named `ClassName` and `ClassID`.
+-- The message body is limited to 4000 bytes at a UTF-8 character boundary. The log prefix and the truncation marker ` ...` are outside that limit.
 --
 -- Each log entry starts with the kind and level of the message, the object, the function and the source lines:
 --
 --     [T2] AIRBOSS#12._Status [L1234 <- _Update:L567] | { active = true, case = 3 }
 --
 -- The fields are the method (F, F2, F3, T, T2, T3, E or I), class name and ID of the object, the traced function,
--- its current line, the calling function and its line, and the message. Unknown names and lines are shown as `?`.
--- The calling function is left out when Lua has no name for it, for example for FSM handlers and scheduled functions.
+-- its current line, the caller and its line, and the message. The traced function is shown as `?` when Lua has no name for it.
+-- If the caller has no name, the caller field shows only its line. An unavailable line is shown as `L?`.
 --
 -- Below a more detailed explanation of the different method types for tracing.
 --
@@ -126,8 +127,8 @@ local _ClassID = 0
 --   * Select a method of a class through @{#BASE.TraceClassMethod}().
 --   * Set the highest trace level through the @{#BASE.TraceLevel}() method. Level 2 also enables level 1, level 3 enables all levels.
 --
--- F and T methods only write to the log when tracing is switched on **and** @{#BASE.TraceAll}(), @{#BASE.TraceClass}() or
--- @{#BASE.TraceClassMethod}() selects the object. Tracing also needs the Lua debug library (BASE.Debug).
+-- F and T methods write to the log when tracing is switched on, the message level is enabled and at least one filter
+-- selects the class or method. Tracing also needs the Lua debug library (BASE.Debug). Filters are additive.
 -- E and I methods always write to the log.
 --
 --     BASE:TraceOn()
@@ -144,8 +145,26 @@ local _ClassID = 0
 --       self:T2( string.format( "Event %s delayed by %.3f sec", EventName, DelaySeconds ) )
 --     end
 --
--- The class filters compare the class name of the object, so objects of derived classes are not included.
--- The method filter also selects methods called without a name, for example FSM handlers.
+-- Class and method filters apply to the object's exact class name.
+-- Method filters use the name at a named call site and the function reference for indirect calls such as FSM handlers.
+--
+-- ### Method filter example
+--
+--     local Probe = BASE:Inherit( { ClassName = "TRACEEXAMPLE" }, BASE:New() )
+--     function Probe:Run()
+--       if self:IsTrace( 2 ) then
+--         self:T2( "Running" )
+--       end
+--     end
+--     Probe.Alias = Probe.Run
+--
+--     BASE:TraceOn()
+--     BASE:TraceLevel( 2 )
+--     BASE:TraceClassMethod( "TRACEEXAMPLE", "Run" )
+--     Probe:Run()
+--     Probe:Alias()
+--
+-- With this method filter alone, Run() writes one `[T2]` entry. The filter skips Alias().
 --
 -- ## 2.5. Debug flag of derived classes.
 --
@@ -1298,6 +1317,7 @@ function BASE:TraceOff()
 end
 
 --- Switch F and T tracing on or off. Tracing starts disabled in BASE.
+-- The switch preserves the selected classes, methods and trace level.
 -- @{#BASE.E}() and @{#BASE.I}() log independently of this switch.
 -- @param #BASE self
 -- @param #boolean TraceOnOff (Optional) Use `false` to disable tracing. Defaults to `true`.
@@ -1319,13 +1339,11 @@ function BASE:TraceOnOff( TraceOnOff )
   end
 end
 
---- Check whether tracing is enabled for the object, or whether a trace message of a given level would be written at this point.
--- Without `Level`, the method checks the object: the Lua debug library is available, tracing is on, and TraceAll, TraceClass,
--- or TraceClassMethod selects the class of the object, for any of its methods.
--- With `Level`, the method checks the calling method like an F or T call of that level: the trace level must include `Level`,
--- and a method filter must select the calling method. Use it to skip building expensive trace arguments in frequently executed code.
+--- Check whether tracing is enabled for the object or for a message at the calling method.
+-- Without `Level`, the check uses the debug library, global switch and class selection, including any method filter for that class.
+-- With `Level`, it applies the same level and method filter as an F or T call at that point. Use it before building expensive trace arguments.
 -- @param #BASE self
--- @param #number Level (Optional) Trace level 1, 2, or 3 of the message to check at the calling method.
+-- @param #number|#string Level (Optional) Trace level 1, 2 or 3 of the message. Numeric strings are accepted.
 -- @return #boolean `true` when tracing is enabled for the object, or with `Level` when the message would be written.
 -- @usage
 --   if self:IsTrace( 2 ) then
@@ -1341,17 +1359,18 @@ function BASE:IsTrace( Level )
   return Selected
 end
 
---- Set the highest trace level. F and T methods up to this level write to the log.
+--- Set the highest trace level. F and T messages up to this level are eligible for logging.
 -- @param #BASE self
--- @param #number Level (Optional) Trace level 1, 2, or 3. Defaults to `1`.
+-- @param #number|#string Level (Optional) Trace level 1, 2 or 3. Numeric strings are accepted. Defaults to `1`.
 function BASE:TraceLevel( Level )
   _TraceLevel = tonumber( Level ) or 1
   self:I( "Tracing level " .. _TraceLevel )
 end
 
---- Trace all methods in MOOSE
+--- Select all classes and methods while BASE tracing is enabled.
+-- Turning off this filter leaves the explicit class and method filters in effect.
 -- @param #BASE self
--- @param #boolean TraceAll (Optional) true or nil = trace all methods in MOOSE, false = switch it off.
+-- @param #boolean TraceAll (Optional) Pass false to use only the explicit filters. Defaults to true.
 function BASE:TraceAll( TraceAll )
 
   if TraceAll == false then
@@ -1381,12 +1400,12 @@ function BASE:TraceClass( Class )
 end
 
 --- Set tracing for a specific method of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
--- The filter compares the running function with the method of the object, `self[Method]`, so it also selects methods
--- called without a name, for example FSM handlers.
+-- A named call matches the name used at the call site. This distinguishes aliases and allows an explicit call to a parent implementation.
+-- For an indirect call, such as an FSM handler, the filter compares the running function with `self[Method]`.
 -- Trace calls in local functions within the method are not selected.
 -- @param #BASE self
--- @param #string Class Class name.
--- @param #string Method Method.
+-- @param #string Class Exact class name of the object.
+-- @param #string Method Name of the method to select.
 function BASE:TraceClassMethod( Class, Method )
   if Class == nil or Method == nil then
     self:E( "TraceClassMethod needs a class name and a method name" )
@@ -1528,9 +1547,10 @@ local function _TraceAppend( Value, Depth, Output )
 end
 
 --- (Internal) Serialize the arguments of a trace or log message to one text.
--- A string is returned unchanged, including blanks and line breaks, up to 4000 characters. Tables are written on one line with sorted keys,
--- up to a depth of 4 and a length of 4000 characters. Longer output is cut and ends with " ...". Strings in tables are escaped. MOOSE objects are written
--- as class name, ID and object name.
+-- Plain text keeps spaces and line breaks. Tables use sorted keys, escaped strings and a maximum depth of four levels.
+-- MOOSE objects are shown with their class, ID and any available object name.
+-- The body is limited to 4000 bytes at a UTF-8 character boundary. The truncation marker is appended when a table reaches
+-- the limit or plain text exceeds it.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 -- @return #string Text. Empty for `nil`.
@@ -1691,7 +1711,7 @@ function BASE:T3( Arguments )
   end
 end
 
---- Log an exception which will be traced always. Can be anywhere within the function logic.
+--- Log an error or warning with an `[E]` prefix, independently of BASE tracing.
 -- Without the Lua debug library, the function name and lines are written as `?`.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
@@ -1706,7 +1726,7 @@ function BASE:E( Arguments )
   _TraceWrite( self, "E", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
---- Log an information which will be traced always. Can be anywhere within the function logic.
+--- Log an informational message with an `[I]` prefix, independently of BASE tracing.
 -- Without the Lua debug library, the function name and lines are written as `?`.
 -- @param #BASE self
 -- @param Arguments A #table or any field.

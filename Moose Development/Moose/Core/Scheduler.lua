@@ -41,7 +41,8 @@
 -- @type SCHEDULER
 -- @field #table Schedules Not used. The schedules are registered in the @{Core.ScheduleDispatcher#SCHEDULEDISPATCHER}.
 -- @field #table MasterObject Not used. Each schedule keeps its own master object given to @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}(), so the SCHEDULER does not keep it after the schedule has ended.
--- @field #boolean ShowTraceOn If true, each call of a scheduled function is traced. Set with @{#SCHEDULER.ShowTrace}() and @{#SCHEDULER.NoTrace}().
+-- @field #boolean ShowTraceOn Enables additional level 1 messages for scheduled calls, subject to the BASE trace settings.
+-- Set with @{#SCHEDULER.ShowTrace}() and @{#SCHEDULER.NoTrace}(). Defaults to false.
 -- @extends Core.Base#BASE
 
 --- Calls functions after a delay, once or repeatedly, with an optional randomized interval and an optional time limit.
@@ -200,7 +201,7 @@ end
 -- @param #number Repeat (Optional) Interval in seconds between the calls. Default 0, which calls the function once.
 -- @param #number RandomizeFactor (Optional) Randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2. Default 0.
 -- @param #number Stop (Optional) Time limit in seconds, counted from the start of the schedule. The limit is checked after each call. Default 0, which means no limit.
--- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown by @{#SCHEDULER.ShowTrace}(). Default 3, the caller of this method.
+-- @param #number TraceLevel (Optional) Stack depth used to record the planning location for @{#SCHEDULER.ShowTrace}(). Defaults to 3, the caller of this method.
 -- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
 -- @return #string The ScheduleID of the planned schedule.
 function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, TraceLevel, Fsm )
@@ -235,8 +236,9 @@ end
 --- Restarts stopped schedules.
 -- A restarted schedule waits its Start delay again, and its Stop time counts from the restart. A schedule that is already planned is not planned twice.
 -- Released schedules cannot be restarted.
+-- The schedule retains its original planning location for @{#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULER self
--- @param #string ScheduleID (Optional) ScheduleID of the schedule to restart. If nil, all registered schedules of this SCHEDULER are restarted.
+-- @param #string ScheduleID (Optional) ID of a stopped schedule to restart. Omit it to restart all stopped schedules of this SCHEDULER.
 function SCHEDULER:Start( ScheduleID )
   self:F3( { ScheduleID } )
   if self:IsTrace( 1 ) then
@@ -294,14 +296,23 @@ function SCHEDULER:Clear()
   _SCHEDULEDISPATCHER:Clear( self )
 end
 
---- Traces each call of a scheduled function of this SCHEDULER with the source location where the schedule was planned.
--- The trace is written with the trace level T, so tracing must be enabled for the class of the master object or for SCHEDULEDISPATCHER.
+--- Enable an additional level 1 trace entry for each subsequent scheduled call.
+-- For a MOOSE master object, select its class. For schedules without a master object, select `SCHEDULEDISPATCHER`.
+-- The normal BASE trace switch and filters apply.
+-- The dispatcher records the planning location when the Lua debug library is available, even if tracing is off at that point.
+-- The same location is shown after a stopped schedule is restarted.
 -- @param #SCHEDULER self
+-- @usage
+--   BASE:TraceOn()
+--   BASE:TraceClass( "SCHEDULEDISPATCHER" )
+--   local Scheduler = SCHEDULER:New()
+--   local ScheduleID = Scheduler:Schedule( nil, function() end, {}, 5, 10 )
+--   Scheduler:ShowTrace()
 function SCHEDULER:ShowTrace()
   _SCHEDULEDISPATCHER:ShowTrace( self )
 end
 
---- Stops tracing the calls of the scheduled functions of this SCHEDULER.
+--- Disable the additional per-call trace entries enabled by @{#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULER self
 function SCHEDULER:NoTrace()
   _SCHEDULEDISPATCHER:NoTrace( self )
