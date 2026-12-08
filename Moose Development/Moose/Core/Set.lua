@@ -84,7 +84,7 @@ do -- SET_BASE
   -- @field #SET_BASE.Filters Filter Filters
   -- @field #boolean filterNoRegex Whether name filters perform a plain-text search. Defaults to `false`.
   -- @field #boolean filterReplaceDash Whether to escape hyphens in Lua patterns. Defaults to `true`.
-  -- @extends Core.Base#BASE
+  -- @extends Core.Fsm#FSM
 
   --- The @{Core.Set#SET_BASE} class defines the core functions that define a collection of objects.
   -- @{#SET_BASE.ForEach}() and @{#SET_BASE.ForSome}() call their callbacks synchronously.

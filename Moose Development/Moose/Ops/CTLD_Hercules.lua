@@ -22,7 +22,7 @@ do
 -- @field #string lid
 -- @field #string Name
 -- @field #string Version
--- @extends Core.Base#BASE
+-- @extends Core.Fsm#FSM
 CTLD_HERCULES = {
   ClassName = "CTLD_HERCULES",
   lid = "",
