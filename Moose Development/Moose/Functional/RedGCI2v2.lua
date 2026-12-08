@@ -52,7 +52,7 @@
 -- @field #REDGCI2v2
 REDGCI2v2 = {}
 REDGCI2v2.ClassName = "REDGCI2v2"
-REDGCI2v2.version   = "1.0.4"
+REDGCI2v2.version   = "1.0.5"
 
 -- ─────────────────────────────────────────────────────────────
 --  Tactic weights (sum must equal 100)
@@ -242,7 +242,7 @@ function REDGCI2v2:SetSRS(Path, Frequency, Modulation, Culture, Voice, Port, Spe
     return self
 end
 
---- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend!
+--- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend (see SetSRSBackend)!
 -- @param #REDGCI2v2 self
 -- @param #string languagecode Language to translate to, defaults to "fr". Takes [ISO 639-1](https://en.wikipedia.org/wiki/ISO_639-1) language codes.
 -- @param #string provider (optional) Translation provider, defaults to `MSRS.Provider.GOOGLE`
@@ -283,6 +283,16 @@ end
 --@param #string Provider
 function REDGCI2v2:SetSRSProvider(Provider)
     self.SRSProvider = Provider or MSRS.Provider.GOOGLE
+    return self
+end
+
+--- Set the SRS backend for both GCIs (see REDGCI:SetSRSBackend).
+-- @param #REDGCI2v2 self
+-- @param #string Backend `MSRS.Backend.SRSEXE`, `MSRS.Backend.GRPC` or `MSRS.Backend.HOUND`. nil = MSRS default.
+-- @return #REDGCI2v2 self
+function REDGCI2v2:SetSRSBackend(Backend)
+    -- Fix: new. Passed on to the sub-GCIs in _MakeGCI.
+    self.SRSBackend = Backend
     return self
 end
 
@@ -487,6 +497,10 @@ function REDGCI2v2:_MakeGCI(FighterGroup, TargetGroup, Callsign, FreqOffSet)
     end
     if self.SRSProvider then
       gci:SetSRSProvider(self.SRSProvider)
+    end
+    -- Fix: new. Pass on the backend set with SetSRSBackend().
+    if self.SRSBackend then
+      gci:SetSRSBackend(self.SRSBackend)
     end
     if self.translateEnabled == true then
       gci:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)

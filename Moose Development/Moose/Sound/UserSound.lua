@@ -4,7 +4,7 @@
 -- 
 -- ## Features:
 -- 
---   * Play sounds wihtin running missions.
+--   * Play sounds within running missions.
 -- 
 -- ===
 -- 
@@ -21,7 +21,7 @@
 
 do -- UserSound
 
-  -- @type USERSOUND
+  --- @type USERSOUND
   -- @extends Core.Base#BASE
 
 
@@ -129,9 +129,13 @@ do -- UserSound
   
     Delay=Delay or 0
     if Delay>0 then
-      SCHEDULER:New(nil, USERSOUND.ToGroup,{self, Group}, Delay)      
+      SCHEDULER:New(nil, USERSOUND.ToGroup,{self, Group}, Delay)
     else
-      trigger.action.outSoundForGroup( Group:GetID(), self.UserSoundFileName )
+      -- Fix: nil guard. A group that is dead (e.g. after the delay) has no ID, outSoundForGroup(nil) raised an error.
+      local GroupID = Group and Group:GetID()
+      if GroupID then
+        trigger.action.outSoundForGroup( GroupID, self.UserSoundFileName )
+      end
     end
     
     return self
@@ -151,9 +155,13 @@ do -- UserSound
   
     Delay=Delay or 0
     if Delay>0 then
-      SCHEDULER:New(nil, USERSOUND.ToUnit,{self, Unit}, Delay)      
+      SCHEDULER:New(nil, USERSOUND.ToUnit,{self, Unit}, Delay)
     else
-      trigger.action.outSoundForUnit( Unit:GetID(), self.UserSoundFileName )
+      -- Fix: nil guard, see ToGroup.
+      local UnitID = Unit and Unit:GetID()
+      if UnitID then
+        trigger.action.outSoundForUnit( UnitID, self.UserSoundFileName )
+      end
     end
     
     return self
@@ -162,7 +170,7 @@ do -- UserSound
 
   --- Play the usersound to the given @{Wrapper.Client}.
   -- @param #USERSOUND self
-  -- @param Wrapper.Client#CLIENT The @{Wrapper.Client} to play the usersound to.
+  -- @param Wrapper.Client#CLIENT Client The @{Wrapper.Client} to play the usersound to.
   -- @param #number Delay (Optional) Delay in seconds, before the sound is played. Default 0.
   -- @return #USERSOUND The usersound instance.
   -- @usage
@@ -173,9 +181,13 @@ do -- UserSound
   function USERSOUND:ToClient( Client, Delay ) 
     Delay=Delay or 0
     if Delay>0 then
-      SCHEDULER:New(nil, USERSOUND.ToClient,{self, Client}, Delay)      
+      SCHEDULER:New(nil, USERSOUND.ToClient,{self, Client}, Delay)
     else
-      trigger.action.outSoundForUnit( Client:GetID(), self.UserSoundFileName )
+      -- Fix: nil guard, see ToGroup.
+      local UnitID = Client and Client:GetID()
+      if UnitID then
+        trigger.action.outSoundForUnit( UnitID, self.UserSoundFileName )
+      end
     end
     return self
   end 

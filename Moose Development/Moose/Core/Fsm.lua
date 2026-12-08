@@ -614,11 +614,9 @@ do -- FSM
       end
       ]]
 
-      self._EventSchedules[EventName] = nil
-
       -- Error handler.
       local ErrorHandler = function( errmsg )
-        env.info( "Error in SCHEDULER function:" .. errmsg )
+        env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
         if BASE.Debug ~= nil then
           env.info( BASE.Debug.traceback() )
         end
@@ -782,10 +780,25 @@ do -- FSM
 
           DelaySeconds = math.abs( DelaySeconds )
 
+          -- A lock whose schedule was removed, for example by CallScheduler:Clear(), no longer blocks the event.
+          local PendingID = self._EventSchedules[EventName]
+          if PendingID and not self.CallScheduler:HasSchedule( PendingID ) then
+            self._EventSchedules[EventName] = nil
+          end
+
           if not self._EventSchedules[EventName] then
 
+            -- Release the lock when this schedule fires, also when the transition is not possible or has no handler.
+            -- A positive delay of the same event must not release it.
+            local function DelayedHandler( Fsm, ... )
+              if Fsm._EventSchedules[EventName] == CallID then
+                Fsm._EventSchedules[EventName] = nil
+              end
+              return Fsm._handler( Fsm, ... )
+            end
+
             -- Call _handler.
-            CallID = self.CallScheduler:Schedule( self, self._handler, { EventName, ... }, DelaySeconds or 1, nil, nil, nil, 4, true )
+            CallID = self.CallScheduler:Schedule( self, DelayedHandler, { EventName, ... }, DelaySeconds or 1, nil, nil, nil, 4, true )
 
             -- Set call ID.
             self._EventSchedules[EventName] = CallID
@@ -1059,7 +1072,7 @@ do -- FSM_CONTROLLABLE
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in SCHEDULER function:" .. errmsg )
+      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -1069,7 +1082,6 @@ do -- FSM_CONTROLLABLE
 
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. self.Controllable:GetName() )
-      self._EventSchedules[EventName] = nil
       local Result, Value = xpcall( function()
         return self[handler]( self, self.Controllable, unpack( params ) )
       end, ErrorHandler )
@@ -1119,7 +1131,7 @@ do -- FSM_PROCESS
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in FSM_PROCESS call handler:" .. errmsg )
+      env.info( "Error in FSM_PROCESS call handler:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -1131,7 +1143,6 @@ do -- FSM_PROCESS
       if handler ~= "onstatechange" then
         self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. self.Task:GetName() .. ", TaskUnit: " .. self.Controllable:GetName() )
       end
-      self._EventSchedules[EventName] = nil
       local Result, Value
       if self.Controllable and self.Controllable:IsAlive() == true then
         Result, Value = xpcall( function()
@@ -1355,7 +1366,7 @@ do -- FSM_TASK
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in SCHEDULER function:" .. errmsg )
+      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -1365,7 +1376,6 @@ do -- FSM_TASK
 
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. self.TaskName )
-      self._EventSchedules[EventName] = nil
       -- return self[handler]( self, unpack( params ) )
       local Result, Value = xpcall( function()
         return self[handler]( self, unpack( params ) )
@@ -1430,7 +1440,6 @@ do -- FSM_SET
     local handler = step .. trigger
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
-      self._EventSchedules[EventName] = nil
       return self[handler]( self, self.Set, unpack( params ) )
     end
   end

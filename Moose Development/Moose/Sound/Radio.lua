@@ -77,14 +77,15 @@
 --   * Note that if the transmission has a subtitle, it will be readable, regardless of the quality of the transmission.
 --
 -- @type RADIO
--- @field Wrapper.Controllable#CONTROLLABLE Positionable The @{#CONTROLLABLE} that will transmit the radio calls.
+-- @field Wrapper.Positionable#POSITIONABLE Positionable The @{Wrapper.Positionable#POSITIONABLE} that will transmit the radio calls.
 -- @field #string FileName Name of the sound file played.
--- @field #number Frequency Frequency of the transmission in Hz.
+-- @field #number Frequency Frequency of the transmission in MHz.
+-- @field #number HertzFrequency Frequency of the transmission in Hz.
 -- @field #number Modulation Modulation of the transmission (either radio.modulation.AM or radio.modulation.FM).
 -- @field #string Subtitle Subtitle of the transmission.
 -- @field #number SubtitleDuration Duration of the Subtitle in seconds.
 -- @field #number Power Power of the antenna is Watts.
--- @field #boolean Loop Transmission is repeated (default true).
+-- @field #boolean Loop Transmission is repeated (default false).
 -- @field #string alias Name of the radio transmitter.
 -- @extends Core.Base#BASE
 RADIO = {
@@ -111,7 +112,8 @@ function RADIO:New(Positionable)
   local self = BASE:Inherit( self, BASE:New() ) -- Sound.Radio#RADIO
   self:F(Positionable)
 
-  if Positionable:GetPointVec2() then -- It's stupid, but the only way I found to make sure positionable is valid
+  -- Fix: nil guard, RADIO:New(nil) raised an error instead of returning nil as documented.
+  if Positionable and Positionable:GetPointVec2() then -- It's stupid, but the only way I found to make sure positionable is valid
     self.Positionable = Positionable
     return self
   end
@@ -145,8 +147,9 @@ function RADIO:SetFileName(FileName)
 
   if type(FileName) == "string" then
 
-    if FileName:find(".ogg") or FileName:find(".wav") then
-      if not FileName:find("l10n/DEFAULT/") then
+    -- Fix: plain find. ".ogg" as pattern matched any character before "ogg" (e.g. "Frogg").
+    if FileName:find(".ogg", 1, true) or FileName:find(".wav", 1, true) then
+      if not FileName:find("l10n/DEFAULT/", 1, true) then
         FileName = "l10n/DEFAULT/" .. FileName
       end
 
@@ -207,8 +210,11 @@ function RADIO:SetModulation(Modulation)
   self:F2(Modulation)
   if type(Modulation) == "number" then
     if Modulation == radio.modulation.AM or Modulation == radio.modulation.FM then --TODO Maybe make this future proof if ED decides to add an other modulation ?
+      local changed = (Modulation ~= self.Modulation)
       self.Modulation = Modulation
-      if self.moduhasbeenset == false and Modulation == radio.modulation.FM then -- override default
+      -- Fix: re-send the frequency command when the modulation changed and a frequency is set. Was only on the first
+      -- switch to FM, and also when no frequency was set yet, which sent "SetFrequency" with 0 Hz to the unit.
+      if changed and self.Frequency and self.Frequency > 0 then
         self:SetFrequency(self.Frequency)
       end
       self.moduhasbeenset = true
@@ -261,7 +267,7 @@ end
 -- local MyUnitRadio = MyUnit:GetRadio()
 --
 -- -- add a subtitle for the next transmission, which will be up for 10s
--- MyUnitRadio:SetSubtitle("My Subtitle, 10)
+-- MyUnitRadio:SetSubtitle("My Subtitle", 10)
 function RADIO:SetSubtitle(Subtitle, SubtitleDuration)
   self:F2({Subtitle, SubtitleDuration})
   if type(Subtitle) == "string" then
@@ -288,6 +294,7 @@ end
 -- @param #number Frequency Frequency in MHz.
 -- @param #number Modulation Modulation of frequency, which is either radio.modulation.AM or radio.modulation.FM.
 -- @param #number Power Power in W.
+-- @param #boolean Loop (Optional) If true, loop the transmission.
 -- @return #RADIO self
 function RADIO:NewGenericTransmission(FileName, Frequency, Modulation, Power, Loop)
   self:F({FileName, Frequency, Modulation, Power})
@@ -376,10 +383,21 @@ function RADIO:Broadcast(viatrigger)
     -- If the POSITIONABLE is anything else, we revert to the general singleton function
     -- I need to give it a unique name, so that the transmission can be stopped later. I use the class ID
     self:T("Broadcasting from a POSITIONABLE")
-    trigger.action.radioTransmission(self.FileName, self.Positionable:GetPositionVec3(), self.Modulation, self.Loop, self.Frequency, self.Power, tostring(self.ID))
+    -- Fix: frequency in Hz as DCS expects it (as RADIOQUEUE does). Was the MHz value, so 251 MHz went out on 251 Hz.
+    -- Fix: unique transmission name from the ClassID. self.ID does not exist, so all RADIOs used the name "nil" and
+    -- StopBroadcast() of one stopped the transmissions of all.
+    trigger.action.radioTransmission(self.FileName, self.Positionable:GetPositionVec3(), self.Modulation, self.Loop, self.HertzFrequency or self.Frequency*1000000, self.Power, self:_GetTransmissionName())
   end
 
   return self
+end
+
+--- [Internal] Name of the transmission used with trigger.action.radioTransmission() and stopRadioTransmission().
+-- @param #RADIO self
+-- @return #string Unique name of this RADIO's transmission.
+function RADIO:_GetTransmissionName()
+  -- Fix: new. See Broadcast.
+  return "RADIO-" .. tostring(self.ClassID)
 end
 
 
@@ -397,8 +415,8 @@ function RADIO:StopBroadcast()
 
     self.Positionable:SetCommand(commandStopTransmission)
   else
-    -- Else, we use the appropriate singleton funciton
-    trigger.action.stopRadioTransmission(tostring(self.ID))
+    -- Else, we use the appropriate singleton function
+    trigger.action.stopRadioTransmission(self:_GetTransmissionName()) -- Fix: same name as in Broadcast (was "nil")
   end
   return self
 end

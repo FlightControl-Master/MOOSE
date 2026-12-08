@@ -217,12 +217,20 @@ local _ClassID = 0
 --
 --   * @{#BASE.ScheduleOnce}(): Calls a function once after a delay.
 --   * @{#BASE.ScheduleRepeat}(): Calls a function repeatedly.
---   * @{#BASE.ScheduleStop}(): Stops a schedule of the object.
+--   * @{#BASE.ScheduleStop}(): Stops a schedule of the object, or stops and releases it.
 --
 -- The schedules start immediately. The function is called **without** the object as first argument.
 -- Pass the object explicitly if needed:
 --
 --     self:ScheduleOnce( 5, MYCLASS.Stop, self )
+--
+-- A once schedule is released after its call. A repeating schedule keeps its function and arguments, and thereby usually the object itself, in memory
+-- until it has passed its stop time or is released. Stop it with `self:ScheduleStop( ScheduleID, true )` when it is no longer needed:
+--
+--     self.StatusID = self:ScheduleRepeat( 1, 30, nil, nil, MYCLASS.Status, self )
+--     ...
+--     self:ScheduleStop( self.StatusID, true )
+--     self.StatusID = nil
 --
 -- # 8. Inheritance.
 --
@@ -1108,15 +1116,18 @@ do -- Scheduling
     return ScheduleID
   end
 
-  --- Stops the Schedule.
+  --- Stops a schedule of the object, or all schedules of the object.
+  -- Without Remove, a stopped schedule stays registered and keeps its function and arguments in memory.
+  -- It can be restarted with `self.Scheduler:Start( SchedulerID )`.
+  -- With Remove, the schedule is also released. Use this when the schedule is no longer needed.
   -- @param #BASE self
-  -- @param #string SchedulerID (Optional) Scheduler ID to be stopped. If nil, all pending schedules are stopped.
-  function BASE:ScheduleStop( SchedulerID )  
-    self:F3( { "ScheduleStop:" } )
+  -- @param #string SchedulerID (Optional) Schedule ID returned by @{#BASE.ScheduleOnce}() or @{#BASE.ScheduleRepeat}(). If nil, all schedules of the object are stopped.
+  -- @param #boolean Remove (Optional) If true, the schedule is also released. With SchedulerID nil, all schedules of the object are released. Default false. See @{Core.Scheduler#SCHEDULER.Stop}().
+  function BASE:ScheduleStop( SchedulerID, Remove )
+    self:F3( { "ScheduleStop:", SchedulerID, Remove } )
 
     if self.Scheduler then
-      --_SCHEDULEDISPATCHER:Stop( self.Scheduler, self._.Schedules[SchedulerFunction] )
-      _SCHEDULEDISPATCHER:Stop(self.Scheduler, SchedulerID)
+      self.Scheduler:Stop( SchedulerID, Remove )
     end
   end
 
