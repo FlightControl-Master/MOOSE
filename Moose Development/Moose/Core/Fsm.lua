@@ -203,6 +203,69 @@ do -- FSM
   --
   -- After each transition, the method **onstatechange**( From, Event, To, ... ) is called if it is defined.
   --
+  -- #### Example: Handler order and parameters
+  --
+  --     local Light = FSM:New()
+  --     Light:SetStartState( "Green" )
+  --     Light:AddTransition( "Green", "Switch", "Red" )
+  --
+  --     function Light:OnBeforeSwitch( From, Event, To, Count, Text ) self:I( "OnBeforeSwitch" ) end
+  --     function Light:OnLeaveGreen( From, Event, To, Count, Text )   self:I( "OnLeaveGreen" )   end
+  --     function Light:OnAfterSwitch( From, Event, To, Count, Text )  self:I( "OnAfterSwitch" )  end
+  --     function Light:OnEnterRed( From, Event, To, Count, Text )     self:I( "OnEnterRed" )     end
+  --
+  --     Light:Switch( 1, nil, "x" )
+  --
+  -- What happens:
+  --
+  --   * Switch() is processed immediately. The handlers are called in the order OnBeforeSwitch, OnLeaveGreen, OnAfterSwitch, OnEnterRed.
+  --   * The state changes from "Green" to "Red" between OnLeaveGreen and OnAfterSwitch.
+  --   * Each handler receives From = "Green", Event = "Switch", To = "Red", followed by the event arguments Count = 1, nil and Text = "x".
+  --   * A second Light:Switch() does nothing, because there is no transition rule for Switch from state "Red".
+  --
+  -- #### Example: Cancel a transition
+  --
+  --     local Door = FSM:New()
+  --     Door:SetStartState( "Closed" )
+  --     Door:AddTransition( "Closed", "Open", "Open" )
+  --     Door.Locked = true
+  --
+  --     function Door:OnBeforeOpen( From, Event, To )
+  --       if self.Locked then
+  --         return false
+  --       end
+  --     end
+  --
+  --     local Result = Door:Open()  -- Result is false, the door stays "Closed".
+  --     Door.Locked = false
+  --     Door:Open()                 -- The door is "Open" now.
+  --
+  -- What happens:
+  --
+  --   * In the first call, OnBeforeOpen returns false. The transition is cancelled: the state stays "Closed",
+  --     no other handler is called, and Open() returns false.
+  --   * In the second call, OnBeforeOpen returns nothing, so the transition is done and the state becomes "Open".
+  --
+  -- #### Example: Class logic and mission handlers
+  --
+  --     -- A MOOSE class implements its logic with a lower case handler.
+  --     function PATROL:onafterStart( From, Event, To )
+  --       -- Set the patrol route.
+  --     end
+  --
+  --     -- The mission script adds its own behavior with an upper case handler.
+  --     local Patrol = PATROL:New()
+  --     function Patrol:OnAfterStart( From, Event, To )
+  --       MESSAGE:New( "Patrol started", 10 ):ToAll()
+  --     end
+  --
+  --     Patrol:Start()
+  --
+  -- What happens:
+  --
+  --   * Start() calls PATROL:onafterStart() first, which sets the route, and then Patrol:OnAfterStart(), which shows the message.
+  --   * If the mission script had defined Patrol:onafterStart() instead, it would have replaced the class logic and the route would not be set.
+  --
   -- **The OnLeave and OnBefore transition methods may return false, which will cancel the transition!**
   -- A cancelled synchronous event returns false.
   --
@@ -273,6 +336,58 @@ do -- FSM
   --      Synchronous calls and calls with a positive delay of the same event neither set nor respect this lock.
   --
   -- A delay is required. **FSM:__Event()** without a delay raises an error.
+  --
+  -- #### Example: Positive and negative delays
+  --
+  --     local Radar = FSM:New()
+  --     Radar:SetStartState( "On" )
+  --     Radar:AddTransition( "*", "Ping", "*" )
+  --
+  --     function Radar:OnAfterPing( From, Event, To, Text )
+  --       self:I( Text )
+  --     end
+  --
+  --     Radar:__Ping( 5, "first" )
+  --     Radar:__Ping( 5, "second" )
+  --     Radar:__Ping( -5, "third" )
+  --     Radar:__Ping( -1, "fourth" )
+  --     Radar:Ping( "now" )
+  --
+  -- What happens:
+  --
+  --   * "now" is logged immediately, because Ping() is synchronous.
+  --   * After 5 seconds, "first", "second" and "third" are logged. Each positive delay schedules its own event.
+  --   * "fourth" is never logged. When __Ping( -1 ) is called, the event "third" from the negative delay -5 is still waiting, so the call is ignored.
+  --
+  -- #### Example: Status loop
+  --
+  --     local Monitor = FSM:New()
+  --     Monitor:SetStartState( "Stopped" )
+  --     Monitor:AddTransition( "Stopped", "Start", "Running" )
+  --     Monitor:AddTransition( "*", "Status", "*" )
+  --     Monitor:AddTransition( "*", "Stop", "Stopped" )
+  --
+  --     function Monitor:OnAfterStart( From, Event, To )
+  --       self:__Status( -10 )
+  --     end
+  --
+  --     function Monitor:OnAfterStatus( From, Event, To )
+  --       self:I( "Status in state " .. To )
+  --       if self:Is( "Running" ) then
+  --         self:__Status( -10 )
+  --       end
+  --     end
+  --
+  --     Monitor:Start()
+  --     Monitor:__Status( -10 )  -- Ignored, a Status event is already waiting.
+  --
+  -- What happens:
+  --
+  --   * Start() changes the state to "Running" and OnAfterStart schedules the first Status event in 10 seconds.
+  --   * The second __Status( -10 ) is ignored, so there is only one status loop. With a positive delay, there would be two loops running in parallel.
+  --   * Every 10 seconds, OnAfterStatus logs the state and schedules the next Status event.
+  --   * If Monitor:Stop() is called at 35 seconds, the Status event scheduled for 40 seconds still runs, because the base FSM keeps pending events after Stop.
+  --     It logs "Status in state Stopped" and does not schedule a new event, so the loop ends.
   --
   -- Delayed events stay scheduled when the FSM changes its state. For the FSM base class, this also applies to a **Stop** event:
   -- pending events still run afterwards, and their transition rules decide whether they have an effect.
@@ -389,6 +504,39 @@ do -- FSM
   --    * While the Sub-FSM is running, i.e. it is neither in its start state nor in an end state, the Event of the main FSM is rejected.
   --      A Sub-FSM therefore never runs twice at the same time.
   --    * @{#FSM.SetProcess}() replaces the Sub-FSM that is started by the next Event.
+  --
+  -- #### Example: Sub-process
+  --
+  --     -- The sub-process refuels an aircraft. It ends in "Full" or "Aborted".
+  --     local Refuel = FSM:New()
+  --     Refuel:SetStartState( "Idle" )
+  --     Refuel:AddTransition( { "Idle", "Full", "Aborted" }, "Start", "Refueling" )
+  --     Refuel:AddTransition( "Refueling", "Done", "Full" )
+  --     Refuel:AddTransition( "Refueling", "Abort", "Aborted" )
+  --     Refuel:AddEndState( "Full" )
+  --     Refuel:AddEndState( "Aborted" )
+  --
+  --     function Refuel:OnAfterStart( From, Event, To )
+  --       self:__Done( 60 )
+  --     end
+  --
+  --     -- The main FSM starts the sub-process with the event Refuel in state "Parked".
+  --     local Mission = FSM:New()
+  --     Mission:SetStartState( "Parked" )
+  --     Mission:AddProcess( "Parked", "Refuel", Refuel, { Full = "Ready", Aborted = "Grounded" } )
+  --     Mission:AddTransition( "*", "Ready", "ReadyForTakeoff" )
+  --     Mission:AddTransition( "*", "Grounded", "Grounded" )
+  --
+  --     Mission:Refuel()
+  --
+  -- What happens:
+  --
+  --   * Mission:Refuel() keeps the Mission in state "Parked" and triggers Refuel:Start(). The Refuel FSM changes to "Refueling" and schedules Done in 60 seconds.
+  --     The OnAfterRefuel and OnEnterParked handlers of the Mission are not called.
+  --   * Another Mission:Refuel() while the Refuel FSM is "Refueling" is rejected and returns false.
+  --   * After 60 seconds, Done changes the Refuel FSM to its end state "Full". The ReturnEvents table maps "Full" to the event "Ready" of the Mission.
+  --   * The state of the Mission is set to "Full", and Mission:Ready() changes it to "ReadyForTakeoff". This works because the transition rule for Ready uses "*" as From state.
+  --   * If the Mission had been stopped in the meantime, the Refuel FSM would still end in "Full", but the Mission would not be changed.
   --
   -- ===
   --
