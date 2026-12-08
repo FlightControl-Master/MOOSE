@@ -344,9 +344,9 @@ do -- FSM
     -- Inherits from BASE
     self = BASE:Inherit( self, BASE:New() )
 
-    self.options = options or {}
-    self.options.subs = self.options.subs or {}
-    self.current = self.options.initial or 'none'
+    -- Each FSM has its own options table. A global variable named options must not leak into the FSM.
+    self.options = {}
+    self.current = "none"
     self.Events = {}
     self.subs = {}
     self.endstates = {}
