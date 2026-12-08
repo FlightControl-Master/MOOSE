@@ -189,7 +189,7 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       -- self:T3( { Schedule = Schedule } )
 
       local SchedulerObject = Schedule.MasterObject -- The master object given to SCHEDULER:Schedule() for this schedule, or nil.
-      local ShowTrace       = Scheduler.ShowTrace
+      local ShowTrace       = Scheduler.ShowTraceOn
 
       local ScheduleFunction  = Schedule.Function
       local ScheduleArguments = Schedule.Arguments or {}
@@ -301,7 +301,9 @@ function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
       -- Start DCS schedule function https://wiki.hoggitworld.com/view/DCS_func_scheduleFunction
       Schedule.ScheduleID = timer.scheduleFunction( Schedule.CallHandler, { CallID = CallID, Info = Info }, Tnow + Schedule.Start )
 
-      self:T( string.format( "Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      end
     end
 
   else
@@ -331,7 +333,9 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
     -- Only stop when there is a ScheduleID defined for the CallID. So, when the scheduler was stopped before, do nothing.
     if Schedule and Schedule.ScheduleID then
 
-      self:T( string.format( "SCHEDULEDISPATCHER stopping scheduler CallID=%s, ScheduleID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "SCHEDULEDISPATCHER stopping scheduler CallID=%s, ScheduleID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      end
 
       -- Remove schedule function https://wiki.hoggitworld.com/view/DCS_func_removeFunction
       timer.removeFunction( Schedule.ScheduleID )
@@ -339,7 +343,9 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
       Schedule.ScheduleID = nil
 
     else
-      self:T( string.format( "Error no ScheduleID for CallID=%s", tostring( CallID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "Error no ScheduleID for CallID=%s", tostring( CallID ) ) )
+      end
     end
 
   else
@@ -383,7 +389,7 @@ end
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:ShowTrace( Scheduler )
   self:F2( { Scheduler = Scheduler } )
-  Scheduler.ShowTrace = true
+  Scheduler.ShowTraceOn = true
 end
 
 --- Stops the trace lines for the calls of the schedules of a scheduler.
@@ -391,7 +397,7 @@ end
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:NoTrace( Scheduler )
   self:F2( { Scheduler = Scheduler } )
-  Scheduler.ShowTrace = false
+  Scheduler.ShowTraceOn = false
 end
 
 --- Stops and releases a schedule. If it was the last schedule of the scheduler, the dispatcher no longer keeps the scheduler alive.

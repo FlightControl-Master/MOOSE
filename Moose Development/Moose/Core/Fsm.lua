@@ -930,7 +930,7 @@ do -- FSM
       else
 
         -- Each transition passes here, so the text is only built for an active trace.
-        if self:IsTrace() then
+        if self:IsTrace( 1 ) then
 
           local ClassName = self:GetClassName()
 
@@ -1405,7 +1405,7 @@ do -- FSM_CONTROLLABLE
 
     if self[handler] then
       -- The trace text must not require a controllable. Each handler call passes here, so it is only built for an active trace.
-      if self:IsTrace() then
+      if self:IsTrace( 1 ) then
         self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
       end
       local Result, Value = xpcall( function()
@@ -1477,7 +1477,7 @@ do -- FSM_SET
   function FSM_SET:_call_handler( step, trigger, params, EventName )
     local handler = step .. trigger
     if self[handler] then
-      if self:IsTrace() then
+      if self:IsTrace( 1 ) then
         self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
       end
       return self[handler]( self, self.FSMSet, unpack( params, 1, params.n or #params ) )

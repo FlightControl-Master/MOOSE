@@ -81,8 +81,8 @@ local _ClassID = 0
 --
 -- Results with the text { Group = <GROUP#12 name="Group">, Spawn = <SPAWN#11> } in the dcs.log.
 --
--- Text is logged unchanged, including blanks and line breaks. Tables are written on one line with sorted keys,
--- up to a depth of 4 and a length of about 4000 characters. Strings in tables are escaped, so a table stays on one line.
+-- Text is logged unchanged, including blanks and line breaks. Tables are written on one line with sorted keys, up to a depth of 4.
+-- Text and tables are cut after 4000 characters and end with " ...". Strings in tables are escaped, so a table stays on one line.
 -- MOOSE objects in tables are written as class name, ID and object name.
 --
 -- Each log entry starts with the kind and level of the message, the object, the function and the source lines:
@@ -136,6 +136,7 @@ local _ClassID = 0
 --
 -- ## 2.4. Check if tracing is on.
 --
+-- @{#BASE.IsTrace}() checks whether tracing is enabled for the object, that is, a filter selects its class or one of its methods.
 -- @{#BASE.IsTrace}( Level ) checks whether a trace message of the given level would be written at this point,
 -- following the trace switch, level and filters. Use it to skip expensive trace arguments in frequently executed code:
 --
@@ -1252,12 +1253,15 @@ local function _TraceSelect( self, Level, StackLevel )
     return false
   end
 
-  -- Compare the function reference, not the name. An indirectly called method, for example an FSM handler
-  -- called as a tail call, has no name, and the reference alone is the cheapest stack query.
-  local DebugInfo = BASE.Debug.getinfo( StackLevel + 1, "f" )
-  if DebugInfo and DebugInfo.func then
+  -- Compare the name first. It also selects an explicit call of a parent implementation, such as PARENT.Method( self ).
+  -- An indirectly called method, for example an FSM handler called as a tail call, has no name. Then compare the function reference.
+  local DebugInfo = BASE.Debug.getinfo( StackLevel + 1, "nf" )
+  if DebugInfo then
+    if DebugInfo.name and ClassMethods.Method[DebugInfo.name] then
+      return true
+    end
     for Method in pairs( ClassMethods.Method ) do
-      if self[Method] == DebugInfo.func then
+      if DebugInfo.func ~= nil and self[Method] == DebugInfo.func then
         return true
       end
     end
@@ -1306,17 +1310,24 @@ function BASE:TraceOnOff( TraceOnOff )
   end
 end
 
---- Check whether a trace message of the given level would be written for the object at this point.
--- Use it to skip building expensive trace arguments in frequently executed code.
+--- Check whether tracing is enabled for the object, or whether a trace message of a given level would be written at this point.
+-- Without `Level`, the method checks the object: the Lua debug library is available, tracing is on, and TraceAll, TraceClass,
+-- or TraceClassMethod selects the class of the object, for any of its methods.
+-- With `Level`, the method checks the calling method like an F or T call of that level: the trace level must include `Level`,
+-- and a method filter must select the calling method. Use it to skip building expensive trace arguments in frequently executed code.
 -- @param #BASE self
--- @param #number Level (Optional) Trace level 1, 2, or 3. Defaults to `1`.
--- @return #boolean `true` when the Lua debug library is available, tracing is on, the trace level includes `Level`,
--- and TraceAll, TraceClass, or TraceClassMethod selects the object and the calling method.
+-- @param #number Level (Optional) Trace level 1, 2, or 3 of the message to check at the calling method.
+-- @return #boolean `true` when tracing is enabled for the object, or with `Level` when the message would be written.
 -- @usage
 --   if self:IsTrace( 2 ) then
 --     self:T2( string.format( "Event %s delayed by %.3f sec", EventName, DelaySeconds ) )
 --   end
 function BASE:IsTrace( Level )
+
+  if Level == nil then
+    return ( BASE.Debug and _TraceOnOff and ( _TraceAll or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName] ) ) and true or false
+  end
+
   local Selected = _TraceSelect( self, tonumber( Level ) or 1, 2 )
   return Selected
 end
@@ -1414,18 +1425,24 @@ local _TraceObjectNameFields = { "ObjectName", "GroupName", "UnitName", "Control
 -- @param #table Output Output with the fields Parts (#table), Length (#number), Seen (#table) and Full (#boolean).
 local function _TraceAppend( Value, Depth, Output )
 
+  -- Each part is cut to the remaining length before it is added.
   local function Add( Text )
     if not Output.Full then
+      local Remaining = _TraceMaxLength - Output.Length
+      if #Text >= Remaining then
+        Text = string.sub( Text, 1, Remaining )
+        Output.Full = true
+      end
       Output.Parts[#Output.Parts + 1] = Text
       Output.Length = Output.Length + #Text
-      Output.Full = Output.Length >= _TraceMaxLength
     end
   end
 
   local ValueType = type( Value )
 
   if ValueType == "string" then
-    Add( '"' .. _TraceEscape( Value ) .. '"' )
+    -- Only the part that can still be written is escaped.
+    Add( '"' .. _TraceEscape( string.sub( Value, 1, _TraceMaxLength ) ) .. '"' )
 
   elseif ValueType ~= "table" then
     Add( tostring( Value ) )
@@ -1482,8 +1499,8 @@ local function _TraceAppend( Value, Depth, Output )
 end
 
 --- (Internal) Serialize the arguments of a trace or log message to one text.
--- A string is returned unchanged, including blanks and line breaks. Tables are written on one line with sorted keys,
--- up to a depth of 4 and a length of about 4000 characters. Strings in tables are escaped. MOOSE objects are written
+-- A string is returned unchanged, including blanks and line breaks, up to 4000 characters. Tables are written on one line with sorted keys,
+-- up to a depth of 4 and a length of 4000 characters. Longer output is cut and ends with " ...". Strings in tables are escaped. MOOSE objects are written
 -- as class name, ID and object name.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
@@ -1493,6 +1510,9 @@ function BASE:_Serialize( Arguments )
   if Arguments == nil then
     return ""
   elseif type( Arguments ) == "string" then
+    if #Arguments > _TraceMaxLength then
+      return string.sub( Arguments, 1, _TraceMaxLength ) .. " ..."
+    end
     return Arguments
   end
 

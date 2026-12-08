@@ -41,7 +41,7 @@
 -- @type SCHEDULER
 -- @field #table Schedules Not used. The schedules are registered in the @{Core.ScheduleDispatcher#SCHEDULEDISPATCHER}.
 -- @field #table MasterObject Not used. Each schedule keeps its own master object given to @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}(), so the SCHEDULER does not keep it after the schedule has ended.
--- @field #boolean ShowTrace If true, each call of a scheduled function is traced. See @{#SCHEDULER.ShowTrace}().
+-- @field #boolean ShowTraceOn If true, each call of a scheduled function is traced. Set with @{#SCHEDULER.ShowTrace}() and @{#SCHEDULER.NoTrace}().
 -- @extends Core.Base#BASE
 
 --- Calls functions after a delay, once or repeatedly, with an optional randomized interval and an optional time limit.
@@ -157,7 +157,7 @@ SCHEDULER = {
   ClassName = "SCHEDULER",
   Schedules = {},
   MasterObject = nil,
-  ShowTrace = nil,
+  ShowTraceOn = false,
 }
 
 --- Creates a SCHEDULER and, if a function is given, plans its first schedule.
@@ -180,7 +180,8 @@ function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Sta
   local ScheduleID = nil
 
   -- The master object is stored with the schedule only, so the scheduler does not keep it after the schedule has ended.
-  self.ShowTrace = false
+  -- The switch has its own name, so it does not hide the method SCHEDULER:ShowTrace().
+  self.ShowTraceOn = false
 
   if SchedulerFunction then
     ScheduleID = self:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, 3 )
@@ -238,7 +239,7 @@ end
 -- @param #string ScheduleID (Optional) ScheduleID of the schedule to restart. If nil, all registered schedules of this SCHEDULER are restarted.
 function SCHEDULER:Start( ScheduleID )
   self:F3( { ScheduleID } )
-  if self:IsTrace() then
+  if self:IsTrace( 1 ) then
     self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
   end
   _SCHEDULEDISPATCHER:Start( self, ScheduleID )
@@ -251,7 +252,7 @@ end
 -- @param #boolean Remove (Optional) If true, the schedule is also released, like with @{#SCHEDULER.Remove}(). With ScheduleID nil, all schedules are released, like with @{#SCHEDULER.Clear}(). Default false.
 function SCHEDULER:Stop( ScheduleID, Remove )
   self:F3( { ScheduleID, Remove } )
-  if self:IsTrace() then
+  if self:IsTrace( 1 ) then
     self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
   end
   if Remove then
@@ -270,7 +271,7 @@ end
 -- @param #string ScheduleID (Optional) ID of a schedule registered with this SCHEDULER. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULER:Remove( ScheduleID )
   self:F3( { ScheduleID } )
-  if self:IsTrace() then
+  if self:IsTrace( 1 ) then
     self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
   end
   _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
