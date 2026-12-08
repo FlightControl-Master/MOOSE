@@ -936,15 +936,16 @@ do -- FSM
   --- Check if can do an event.
   -- @param #FSM self
   -- @param #string e Event name.
-  -- @return #boolean If true, FSM can do the event.
-  -- @return #string To state.
+  -- @return #boolean If true, FSM can do the event. False if the event is not possible from the current state or not defined.
+  -- @return #string To state, or nil if the event is not possible.
   function FSM:can( e )
 
     local Event = self.Events[e]
 
     -- self:F3( { self.current, Event } )
 
-    local To = Event and Event.map[self.current] or Event.map['*']
+    -- An event without transition rules returns false instead of raising an error.
+    local To = Event and ( Event.map[self.current] or Event.map["*"] )
 
     return To ~= nil, To
   end
