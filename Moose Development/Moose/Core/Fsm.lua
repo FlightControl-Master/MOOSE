@@ -57,8 +57,7 @@
 -- The following derived classes are available in the MOOSE framework and implement a specialized form of an FSM:
 --
 --   * @{#FSM_CONTROLLABLE}: Models Finite State Machines for @{Wrapper.Controllable}s, which are @{Wrapper.Group}s, @{Wrapper.Unit}s, @{Wrapper.Client}s.
---   * @{#FSM_SET}: Models Finite State Machines for @{Core.Set}s. Note that these FSMs control multiple objects.
---     The state applies to all objects of the set, or describes the position of the state machine in the process.
+  --   * @{#FSM_SET}: Provides a @{Core.Set} to the handlers of a workflow involving multiple objects.
 --
 -- ===
 --
@@ -75,9 +74,9 @@ do -- FSM
   --- FSM class
   -- @type FSM
   -- @field #string ClassName Name of the class.
-  -- @field Core.Scheduler#SCHEDULER CallScheduler Call scheduler.
-  -- @field #table options Options.
-  -- @field #table subs Subs.
+  -- @field Core.Scheduler#SCHEDULER CallScheduler The scheduler for delayed FSM events.
+  -- @field #table options Options local to this FSM instance.
+  -- @field #table subs Sub-process rules indexed by source state and event name.
   -- @field #table Scores Scores.
   -- @field #string current Current state name.
   -- @extends Core.Base#BASE
@@ -170,7 +169,7 @@ do -- FSM
   -- Note that Linear Transition Rules **can be declared in a few variations**:
   --
   --    * The From states can be **a table of strings**, indicating that the transition rule will be valid **if the current state** of the FSM is **one of the given From states**.
-  --    * The From state can be a **"*"**, indicating that **the transition rule will always be valid**, regardless of the current state of the FSM.
+  --    * The From state can be **"*"**, which applies when the event has no rule for the current state.
   --    * The To state can be a **"*"**, indicating that the FSM **stays in its current state**.
   --
   -- The below code snippet shows how the two last lines can be rewritten and condensed.
@@ -188,11 +187,12 @@ do -- FSM
   --    * To handle **State** transition moments, create methods starting with OnLeave or OnEnter concatenated with the State name.
   --    * To handle **Event** transition moments, create methods starting with OnBefore or OnAfter concatenated with the Event name.
   --
-  -- The handlers are called in this order: OnBefore*Event*, OnLeave*From*, then the state changes, then OnAfter*Event* and OnEnter*To*.
+  -- For a linear transition, OnBefore*Event* and OnLeave*From* run before the state update.
+  -- OnAfter*Event* and OnEnter*To* follow in that order. A sub-process returning to its parent runs its OnEnter handlers before its OnAfter handlers.
   --
   -- #### Lower case and upper case handlers
   --
-  -- Each handler exists in two variants, which are both called. The lower case variant is called first:
+  -- For these four steps, the FSM calls the lower-case handler first and then the upper-case handler when both are defined and the transition continues.
   --
   --    * **onbefore**, **onleave**, **onafter**, **onenter**: Used by the MOOSE classes to implement their own logic, e.g. ARTY:onafterStop().
   --    * **OnBefore**, **OnLeave**, **OnAfter**, **OnEnter**: Intended for the mission designer, to add behavior to a MOOSE class without replacing its logic.
@@ -201,7 +201,8 @@ do -- FSM
   -- So mission scripts should use the upper case handlers, unless they deliberately want to change the behavior of the class.
   -- For an FSM of your own, both variants work the same way.
   --
-  -- After each transition, the method **onstatechange**( From, Event, To, ... ) is called if it is defined.
+  -- The optional **onstatechange**( From, Event, To, ... ) handler runs after the OnAfter and OnEnter handlers.
+  -- A parent event that starts a sub-process skips these handlers in the parent.
   --
   -- #### Example: Handler order and parameters
   --
@@ -209,10 +210,10 @@ do -- FSM
   --     Light:SetStartState( "Green" )
   --     Light:AddTransition( "Green", "Switch", "Red" )
   --
-  --     function Light:OnBeforeSwitch( From, Event, To, Count, Text ) self:I( "OnBeforeSwitch" ) end
-  --     function Light:OnLeaveGreen( From, Event, To, Count, Text )   self:I( "OnLeaveGreen" )   end
-  --     function Light:OnAfterSwitch( From, Event, To, Count, Text )  self:I( "OnAfterSwitch" )  end
-  --     function Light:OnEnterRed( From, Event, To, Count, Text )     self:I( "OnEnterRed" )     end
+  --     function Light:OnBeforeSwitch( From, Event, To, Count, Note, Text ) self:I( "OnBeforeSwitch" ) end
+  --     function Light:OnLeaveGreen( From, Event, To, Count, Note, Text )   self:I( "OnLeaveGreen" )   end
+  --     function Light:OnAfterSwitch( From, Event, To, Count, Note, Text )  self:I( "OnAfterSwitch" )  end
+  --     function Light:OnEnterRed( From, Event, To, Count, Note, Text )     self:I( "OnEnterRed" )     end
   --
   --     Light:Switch( 1, nil, "x" )
   --
@@ -220,7 +221,7 @@ do -- FSM
   --
   --   * Switch() is processed immediately. The handlers are called in the order OnBeforeSwitch, OnLeaveGreen, OnAfterSwitch, OnEnterRed.
   --   * The state changes from "Green" to "Red" between OnLeaveGreen and OnAfterSwitch.
-  --   * Each handler receives From = "Green", Event = "Switch", To = "Red", followed by the event arguments Count = 1, nil and Text = "x".
+  --   * Each handler receives From = "Green", Event = "Switch", To = "Red", followed by Count = 1, Note = nil and Text = "x".
   --   * A second Light:Switch() does nothing, because there is no transition rule for Switch from state "Red".
   --
   -- #### Example: Cancel a transition
@@ -248,28 +249,24 @@ do -- FSM
   --
   -- #### Example: Class logic and mission handlers
   --
-  --     -- A MOOSE class implements its logic with a lower case handler.
-  --     function PATROL:onafterStart( From, Event, To )
-  --       -- Set the patrol route.
+  --     -- Place an artillery group named "Artillery" in the mission first.
+  --     local Artillery = ARTY:New( GROUP:FindByName( "Artillery" ) )
+  --     function Artillery:OnAfterStart( Controllable, From, Event, To )
+  --       MESSAGE:New( "Artillery started", 10 ):ToAll()
   --     end
   --
-  --     -- The mission script adds its own behavior with an upper case handler.
-  --     local Patrol = PATROL:New()
-  --     function Patrol:OnAfterStart( From, Event, To )
-  --       MESSAGE:New( "Patrol started", 10 ):ToAll()
-  --     end
-  --
-  --     Patrol:Start()
+  --     Artillery:Start()
   --
   -- What happens:
   --
-  --   * Start() calls PATROL:onafterStart() first, which sets the route, and then Patrol:OnAfterStart(), which shows the message.
-  --   * If the mission script had defined Patrol:onafterStart() instead, it would have replaced the class logic and the route would not be set.
+  --   * Start() calls ARTY:onafterStart() first to initialize the artillery, then Artillery:OnAfterStart() to show the message.
+  --   * Defining Artillery:onafterStart() would replace the class's initialization handler.
   --
   -- **The OnLeave and OnBefore transition methods may return false, which will cancel the transition!**
   -- A cancelled synchronous event returns false.
   --
-  -- If a handler raises an error, the error is written to the DCS log and the transition continues. An error in OnBefore or OnLeave does not cancel the transition.
+  -- FSM and FSM_CONTROLLABLE catch handler errors, write the handler name and error to the DCS log, and continue processing the transition.
+  -- FSM_SET calls its handlers directly, so their errors propagate to the caller.
   --
   -- Transition Handler methods need to follow the above specified naming convention, and they receive parameters from the FSM.
   -- These parameters are in this order: From, Event, To:
@@ -329,11 +326,12 @@ do -- FSM
   --
   -- The sign of the delay decides what happens if the same event is already scheduled:
   --
-  --    * **Positive delay**, e.g. **FSM:__Event( 5 )**: The event is scheduled after 5 seconds. Each call schedules its own event, so calling it twice processes the event twice.
+  --    * **Positive or zero delay**, e.g. **FSM:__Event( 5 )**. Each call schedules its own event. The transition rules still apply when each event fires.
+  --      A delay of zero schedules the event for the next timer opportunity.
   --    * **Negative delay**, e.g. **FSM:__Event( -5 )**: The event is scheduled after 5 seconds, but only if the same event is not already waiting from an earlier call with a negative delay.
-  --      Otherwise the call is ignored. This keeps exactly one pending event, which is useful for a status loop that may be triggered from several places.
+  --      Otherwise the call is ignored. This keeps at most one event scheduled with a negative delay per event name and FSM instance.
   --      The lock ends when the scheduled event is processed, also if its transition is not possible at that time.
-  --      Synchronous calls and calls with a positive delay of the same event neither set nor respect this lock.
+  --      Synchronous calls and calls with a non-negative delay are independent of this lock.
   --
   -- A delay is required. **FSM:__Event()** without a delay raises an error.
   --
@@ -391,7 +389,8 @@ do -- FSM
   --
   -- Delayed events stay scheduled when the FSM changes its state. For the FSM base class, this also applies to a **Stop** event:
   -- pending events still run afterwards, and their transition rules decide whether they have an effect.
-  -- To remove them, use events that are not possible from the stopped state, or call **self.CallScheduler:Clear()** in the Stop handler.
+  -- To let queued events expire without taking a transition, define their rules to exclude the stopped state.
+  -- To remove the schedules immediately, call **self.CallScheduler:Clear()** in the Stop handler.
   -- @{#FSM_CONTROLLABLE} and the classes derived from it release all pending delayed events when a Stop event is accepted, before the OnAfterStop and OnEnterStopped handlers run.
   --
   -- ### Linear Transition Example
@@ -493,16 +492,17 @@ do -- FSM
   --    * When the main FSM is in the From state and the Event is triggered, the main FSM stays in the From state and triggers the **Start** event of the Sub-FSM.
   --      The OnAfter and OnEnter handlers of this Event in the main FSM are not called.
   --    * The Sub-FSM defines its end states with @{#FSM.AddEndState}(). The ReturnEvents table of AddProcess maps each end state to an event of the main FSM.
-  --    * When the Sub-FSM enters an end state with a return event, it calls its own OnEnter handlers before its OnAfter handlers.
+  --    * When the Sub-FSM enters a mapped end state and its parent is still waiting, it calls its own OnEnter handlers before its OnAfter handlers.
   --      Then the **state of the main FSM is set to the end state name** of the Sub-FSM, and the return event of the main FSM is triggered.
   --      The transition rule for the return event must therefore accept the end state of the Sub-FSM as From state, for example with "*".
-  --    * The Sub-FSM returns only while the main FSM is still in the From state that started it and has not changed its state since then.
-  --      If the main FSM has changed its state in the meantime, for example by a Stop event or by Stop and Start, the Sub-FSM finishes without changing the main FSM.
-  --    * When the Sub-FSM accepts its Start event, its pending delayed events from an earlier run are released, before its OnAfter and OnEnter handlers run.
-  --      A rejected Start event leaves the Sub-FSM and its binding to the main FSM unchanged.
+  --    * The Sub-FSM returns only while the main FSM is still in the From state that started it and has taken no transition out of that state since then.
+  --      A Stop transition out of that state ends the wait, even if a subsequent Start brings the main FSM back to the same state.
+  --    * When the Sub-FSM accepts its Start event, it clears all of its pending delayed events and binds the new run to the waiting parent.
+  --      This happens before the child's OnAfter and OnEnter handlers, which can schedule events for the new run.
+  --      A rejected Start keeps the existing binding and pending delayed events.
   --    * A return belongs to the run that reached the end state. If a handler of the end state starts a new run, only the new run returns.
   --    * While the Sub-FSM is running, i.e. it is neither in its start state nor in an end state, the Event of the main FSM is rejected.
-  --      A Sub-FSM therefore never runs twice at the same time.
+  --      The synchronous Event trigger returns false in this case.
   --    * @{#FSM.SetProcess}() replaces the Sub-FSM that is started by the next Event.
   --
   -- #### Example: Sub-process
@@ -524,6 +524,7 @@ do -- FSM
   --     local Mission = FSM:New()
   --     Mission:SetStartState( "Parked" )
   --     Mission:AddProcess( "Parked", "Refuel", Refuel, { Full = "Ready", Aborted = "Grounded" } )
+  --     Mission:AddTransition( "Parked", "Stop", "Stopped" )
   --     Mission:AddTransition( "*", "Ready", "ReadyForTakeoff" )
   --     Mission:AddTransition( "*", "Grounded", "Grounded" )
   --
@@ -598,7 +599,7 @@ do -- FSM
   --- Add a new transition rule to the FSM.
   -- A transition rule defines when and if the FSM can transition from a state towards another state upon a triggered event.
   -- @param #FSM self
-  -- @param #string From The From state, a table of strings containing multiple From states, or "*" for any state.
+  -- @param #string|#table From The source state, a list of source state names, or "*" as a fallback for any state without an explicit rule for this event.
   -- @param #string Event The Event name.
   -- @param #string To The To state, or "*" to stay in the current state.
   function FSM:AddTransition( From, Event, To )
@@ -627,8 +628,8 @@ do -- FSM
   -- @param #FSM self
   -- @param #string From The From state. Must be a single state name. A table of states or "*" is not supported.
   -- @param #string Event The Event name.
-  -- @param Core.Fsm#FSM Process The sub-process FSM. It needs a Start event.
-  -- @param #table ReturnEvents Maps end states of the sub-process to the events that are triggered in this FSM, e.g. { Success = "Finish" }.
+  -- @param Core.Fsm#FSM Process The sub-process FSM. Its Start event must be valid in each state from which it should start.
+  -- @param #table ReturnEvents (Optional) Maps child end states to parent events, e.g. { Success = "Finish" }. Unmapped end states finish without returning.
   -- @return Core.Fsm#FSM The sub-process FSM.
   function FSM:AddProcess( From, Event, Process, ReturnEvents )
     --self:T3( { From, Event } )
@@ -700,7 +701,8 @@ do -- FSM
     error( "Sub-Process from state " .. From .. " with event " .. Event .. " not found!" )
   end
 
-  --- Adds an End state. When this FSM runs as a sub-process and enters an End state, it returns to the main FSM.
+  --- Marks a state as an end state for a sub-process.
+  -- A return requires a mapped parent event and a parent that is still waiting for this run.
   -- @param #FSM self
   -- @param #string State The FSM state.
   function FSM:AddEndState( State )
@@ -762,7 +764,7 @@ do -- FSM
 
   --- Returns a table with the Subs defined.
   -- @param #FSM self
-  -- @return #table Sub processes, indexed by From state and Event name.
+  -- @return #table Sub-process rules indexed by From state and Event name. Each event entry holds the rules registered for that pair.
   function FSM:GetSubs()
     return self.subs
   end
@@ -1174,7 +1176,7 @@ do -- FSM
   end
 
   --- Check if a parent FSM still waits for a sub-process.
-  -- The parent waits while it is in the state that started the sub-process and has not changed its state since then.
+  -- The parent waits while it is still in the state that started the sub-process and has taken no transition out of that state since then.
   -- @param #FSM self
   -- @param #FSM FSMParent The parent FSM.
   -- @param #string ParentFrom Parent state that started the sub-process.
@@ -1239,11 +1241,12 @@ do -- FSM
     return self.current == state
   end
 
-  --- Check if can do an event.
+  --- Check whether a transition rule exists for an event in the current state.
+  -- The rule check happens before handlers run or sub-process availability is checked.
   -- @param #FSM self
   -- @param #string e Event name.
   -- @return #boolean If true, FSM can do the event. False if the event is not possible from the current state or not defined.
-  -- @return #string To state, or nil if the event is not possible.
+  -- @return #string Target state from the rule, "*" for a transition that stays in the current state, or nil if no rule applies.
   function FSM:can( e )
 
     local Event = self.Events[e]
@@ -1256,10 +1259,10 @@ do -- FSM
     return To ~= nil, To
   end
 
-  --- Check if cannot do an event.
+  --- Check whether the current state has no transition rule for an event.
   -- @param #FSM self
   -- @param #string e Event name.
-  -- @return #boolean If true, FSM cannot do the event.
+  -- @return #boolean True if no rule applies. See @{#FSM.can}() for the rule check.
   function FSM:cannot( e )
     return not self:can( e )
   end
@@ -1275,7 +1278,8 @@ do -- FSM_CONTROLLABLE
 
   --- Models Finite State Machines for @{Wrapper.Controllable}s, which are @{Wrapper.Group}s, @{Wrapper.Unit}s, @{Wrapper.Client}s.
   --
-  -- The transition handlers receive the controllable as first parameter: Controllable, From, Event, To, followed by the event arguments.
+  -- After self, transition handlers receive Controllable, From, Event, To and the event arguments.
+  -- Controllable is nil until an object has been assigned.
   --
   -- The FSM_CONTROLLABLE has a Stop event from any state to the state "Stopped".
   -- When a Stop event is accepted, all pending delayed events of the FSM are released before the OnAfterStop and OnEnterStopped handlers run.
@@ -1314,22 +1318,17 @@ do -- FSM_CONTROLLABLE
     -- @param #string To The To State string.
     -- @return #boolean Return false to cancel Transition.
 
-    --- OnAfter Transition Handler for Event Stop.
-    -- @function [parent=#FSM_CONTROLLABLE] OnAfterStop
-    -- @param #FSM_CONTROLLABLE self
-    -- @param Wrapper.Controllable#CONTROLLABLE Controllable The Controllable Object managed by the FSM.
-    -- @param #string From The From State string.
-    -- @param #string Event The Event string.
-    -- @param #string To The To State string.
-
     --- Synchronous Event Trigger for Event Stop.
     -- @function [parent=#FSM_CONTROLLABLE] Stop
     -- @param #FSM_CONTROLLABLE self
+    -- @param ... Optional arguments passed to the transition handlers.
+    -- @return #boolean False if the transition is cancelled, otherwise nil.
 
     --- Asynchronous Event Trigger for Event Stop.
     -- @function [parent=#FSM_CONTROLLABLE] __Stop
     -- @param #FSM_CONTROLLABLE self
-    -- @param #number Delay The delay in seconds.  
+    -- @param #number Delay The delay in seconds. A negative delay allows one pending delayed Stop from a negative-delay call.
+    -- @param ... Optional arguments passed to the transition handlers.
 
     --- OnLeave Transition Handler for State Stopped.
     -- @function [parent=#FSM_CONTROLLABLE] OnLeaveStopped
@@ -1375,7 +1374,7 @@ do -- FSM_CONTROLLABLE
 
   --- Gets the CONTROLLABLE object that the FSM_CONTROLLABLE governs.
   -- @param #FSM_CONTROLLABLE self
-  -- @return Wrapper.Controllable#CONTROLLABLE The controllable.
+  -- @return Wrapper.Controllable#CONTROLLABLE The controllable, or nil if none is assigned.
   function FSM_CONTROLLABLE:GetControllable()
     return self.Controllable
   end
@@ -1414,10 +1413,11 @@ do -- FSM_SET
   -- @field Core.Set#SET_BASE FSMSet The Set object that the FSM_SET governs.
   -- @extends Core.Fsm#FSM
 
-  --- FSM_SET class models Finite State Machines for @{Core.Set}s. Note that these FSMs control multiple objects.
-  -- The state applies to all objects of the set, or describes the position of the state machine in the process.
+  --- Models a workflow involving a @{Core.Set}.
+  -- The FSM tracks one state for the workflow and passes the set to its handlers.
   --
-  -- The transition handlers receive the set as first parameter: Set, From, Event, To, followed by the event arguments.
+  -- After self, transition handlers receive Set, From, Event, To and the event arguments.
+  -- Set is nil until a set has been assigned.
   --
   -- ===
   --
@@ -1457,7 +1457,7 @@ do -- FSM_SET
 
   --- Gets the SET_BASE object that the FSM_SET governs.
   -- @param #FSM_SET self
-  -- @return Core.Set#SET_BASE The set.
+  -- @return Core.Set#SET_BASE The set, or nil if none is assigned.
   function FSM_SET:Get()
     return self.FSMSet
   end
