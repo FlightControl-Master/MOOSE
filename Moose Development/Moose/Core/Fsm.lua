@@ -630,9 +630,9 @@ do -- FSM
 
       -- return self[handler](self, unpack( params ))
 
-      -- Protected call.
+      -- Protected call. Parameters built without a count (n) are unpacked by their length.
       local Result, Value = xpcall( function()
-        return self[handler]( self, unpack( params ) )
+        return self[handler]( self, unpack( params, 1, params.n or #params ) )
       end, ErrorHandler )
       return Value
     end
@@ -656,8 +656,8 @@ do -- FSM
       -- From state.
       local From = self.current
 
-      -- Parameters.
-      local Params = { From, EventName, To, ... }
+      -- Parameters. The count keeps nil values in the middle and at the end of the event arguments.
+      local Params = { n = 3 + select( "#", ... ), From, EventName, To, ... }
 
       if self["onleave" .. From] or
          self["OnLeave" .. From] or
@@ -777,7 +777,10 @@ do -- FSM
 
       -- Debug.
       self:T3( "Delayed Event: " .. EventName )
-      
+
+      -- Event arguments with their count, so nil values in the middle and at the end are kept.
+      local Args = { n = select( "#", ... ), ... }
+
       local CallID = 0
       if DelaySeconds ~= nil then
 
@@ -795,15 +798,15 @@ do -- FSM
 
             -- Release the lock when this schedule fires, also when the transition is not possible or has no handler.
             -- A positive delay of the same event must not release it.
-            local function DelayedHandler( Fsm, ... )
+            local function DelayedHandler( Fsm, Event, EventArgs )
               if Fsm._EventSchedules[EventName] == CallID then
                 Fsm._EventSchedules[EventName] = nil
               end
-              return Fsm._handler( Fsm, ... )
+              return Fsm:_delayed_handler( Event, EventArgs )
             end
 
             -- Call _handler.
-            CallID = self.CallScheduler:Schedule( self, DelayedHandler, { EventName, ... }, DelaySeconds or 1, nil, nil, nil, 4, true )
+            CallID = self.CallScheduler:Schedule( self, DelayedHandler, { EventName, Args }, DelaySeconds or 1, nil, nil, nil, 4, true )
 
             -- Set call ID.
             self._EventSchedules[EventName] = CallID
@@ -816,7 +819,7 @@ do -- FSM
           end
         else
 
-          CallID = self.CallScheduler:Schedule( self, self._handler, { EventName, ... }, DelaySeconds or 1, nil, nil, nil, 4, true )
+          CallID = self.CallScheduler:Schedule( self, self._delayed_handler, { EventName, Args }, DelaySeconds or 1, nil, nil, nil, 4, true )
           
           self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
         end
@@ -828,6 +831,15 @@ do -- FSM
       --self:T3( { CallID = CallID } )
     end
 
+  end
+
+  --- Handle a delayed event with its packed arguments.
+  -- @param #FSM self
+  -- @param #string EventName Event name.
+  -- @param #table Args Event arguments with their count in field n.
+  -- @return #boolean False if the transition was cancelled, otherwise nil.
+  function FSM:_delayed_handler( EventName, Args )
+    return self._handler( self, EventName, unpack( Args, 1, Args.n ) )
   end
 
   --- Create transition.
@@ -1090,7 +1102,7 @@ do -- FSM_CONTROLLABLE
       -- The trace text is built on every call, so it must not require a controllable.
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
       local Result, Value = xpcall( function()
-        return self[handler]( self, self.Controllable, unpack( params ) )
+        return self[handler]( self, self.Controllable, unpack( params, 1, params.n or #params ) )
       end, ErrorHandler )
       return Value
       -- return self[handler]( self, self.Controllable, unpack( params ) )
@@ -1154,7 +1166,7 @@ do -- FSM_PROCESS
       local Result, Value
       if self.Controllable and self.Controllable:IsAlive() == true then
         Result, Value = xpcall( function()
-          return self[handler]( self, self.Controllable, self.Task, unpack( params ) )
+          return self[handler]( self, self.Controllable, self.Task, unpack( params, 1, params.n or #params ) )
         end, ErrorHandler )
       end
       return Value
@@ -1386,7 +1398,7 @@ do -- FSM_TASK
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. self.TaskName )
       -- return self[handler]( self, unpack( params ) )
       local Result, Value = xpcall( function()
-        return self[handler]( self, unpack( params ) )
+        return self[handler]( self, unpack( params, 1, params.n or #params ) )
       end, ErrorHandler )
       return Value
     end
@@ -1450,7 +1462,7 @@ do -- FSM_SET
     local handler = step .. trigger
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
-      return self[handler]( self, self.FSMSet, unpack( params ) )
+      return self[handler]( self, self.FSMSet, unpack( params, 1, params.n or #params ) )
     end
   end
 
