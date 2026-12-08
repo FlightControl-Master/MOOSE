@@ -3832,7 +3832,7 @@ do -- ZONE_ELASTIC
 
       if self.updateID then
 
-        self:ScheduleStop(self.updateID)
+        self:ScheduleStop(self.updateID, true)
 
         self.updateID=nil
 

@@ -695,19 +695,7 @@ function RAT:Stop(delay)
   
     self:T(self.lid.."Stopping RAT: Clearing schedulers and unhandling events!")
   
-    if self.sid_Activate then
-      self.Scheduler:ScheduleStop(self.sid_Activate)
-    end
-    
-    if self.sid_Spawn then
-      self.Scheduler:ScheduleStop(self.sid_Spawn)
-    end
-    
-    if self.sid_Status then
-      self.Scheduler:ScheduleStop(self.sid_Status)
-    end
-  
-  
+    -- Clear() releases all schedules of this RAT object, including sid_Activate, sid_Spawn and sid_Status.
     if self.Scheduler then
       self.Scheduler:Clear()
     end

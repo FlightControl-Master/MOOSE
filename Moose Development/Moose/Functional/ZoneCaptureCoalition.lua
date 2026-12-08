@@ -577,7 +577,7 @@ do -- ZONE_CAPTURE_COALITION
     self.RepeatInterval = RepeatInterval or 15
   
     if self.ScheduleStatusZone then
-      self:ScheduleStop( self.ScheduleStatusZone )
+      self:ScheduleStop( self.ScheduleStatusZone, true )
     end
     
     -- Start Status scheduler.
@@ -631,11 +631,13 @@ do -- ZONE_CAPTURE_COALITION
   function ZONE_CAPTURE_COALITION:Stop()
   
     if self.ScheduleStatusZone then
-      self:ScheduleStop(self.ScheduleStatusZone)
+      self:ScheduleStop(self.ScheduleStatusZone, true)
+      self.ScheduleStatusZone = nil
     end
     
     if self.SmokeScheduler then
-      self:ScheduleStop(self.SmokeScheduler)
+      self:ScheduleStop(self.SmokeScheduler, true)
+      self.SmokeScheduler = nil
     end
     
     self:UnHandleEvent(EVENTS.Hit)
