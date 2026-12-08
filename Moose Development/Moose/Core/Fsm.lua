@@ -1072,17 +1072,23 @@ do -- FSM
             -- Set call ID.
             self._EventSchedules[EventName] = CallID
 
-            -- Debug output.
-            self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+            -- Debug output. Delayed events are frequent, so the text is only formatted for an active trace.
+            if self:IsTrace( 2 ) then
+              self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+            end
           else
-            self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.", EventName, DelaySeconds))
+            if self:IsTrace( 2 ) then
+              self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.", EventName, DelaySeconds))
+            end
             -- reschedule
           end
         else
 
           CallID = self.CallScheduler:Schedule( self, self._delayed_handler, { EventName, Args }, DelaySeconds or 1, nil, nil, nil, 4, true )
           
-          self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+          if self:IsTrace( 2 ) then
+            self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+          end
         end
       else
         error( "FSM: An asynchronous event trigger requires a DelaySeconds parameter!!! This can be positive or negative! Sorry, but will not process this." )
