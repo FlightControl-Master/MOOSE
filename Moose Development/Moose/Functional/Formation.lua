@@ -31,9 +31,11 @@
 -- @field #string FollowName
 -- @field Core.Scheduler#SCHEDULER FollowScheduler The instance of the SCHEDULER class.
 -- @field #number FollowDistance The current follow distance.
--- @field DCS#AI.Option.Air.val.ROE OptionROE Which ROE is set to the FollowGroup.
--- @field DCS#AI.Option.Air.val.REACTION_ON_THREAT OptionReactionOnThreat Which REACTION_ON_THREAT is set to the FollowGroup.
+-- @field DCS#AI.Option.Air.val.ROE OptionROE Not used at the moment, the follow groups are always set to ROE return fire.
+-- @field DCS#AI.Option.Air.val.REACTION_ON_THREAT OptionReactionOnThreat Not used at the moment, the follow groups are always set to reaction evade fire.
 -- @field #number dtFollow Time step between position updates.
+-- @field #number FlightRandomization Range in meters for the random formation flying errors.
+-- @field #boolean SmokeDirectionVector If true, the calculated destination points are smoked (test only).
 
 
 --- Build (large) formations, make AI follow a @{Wrapper.Client#CLIENT} (player) leader or a @{Wrapper.Unit#UNIT} (AI) leader.
@@ -60,33 +62,40 @@
 --
 -- ## FORMATION construction
 --
--- Create a new SPAWN object with the @{#FORMATION.New} method:
+-- Create a new FORMATION object with the @{#FORMATION.New} method:
 --
---   * @{#FORMATION.New}(): Creates a new FORMATION object from a @{Wrapper.Group#GROUP} for a @{Wrapper.Client#CLIENT} or a @{Wrapper.Unit#UNIT}, with an optional briefing text.
+--   * @{#FORMATION.New}(): Creates a new FORMATION object for a set of AI groups following a @{Wrapper.Unit#UNIT} (AI or player).
+--
+-- By default, a left line formation is set (`FormationLeftLine( 500, 0, 250, 250 )`). Start the formation with @{#FORMATION.Start}() or @{#FORMATION.__Start}(),
+-- stop it with @{#FORMATION.Stop}(). The formation is updated every @{#FORMATION.dtFollow} seconds, see @{#FORMATION.SetFollowTimeInterval}().
+-- If the leader is dead, the formation updates stop.
 --
 -- ## Formation methods
 --
--- The following methods can be used to set or change the formation:
+-- The following methods can be used to set or change the formation. The axis are relative to the leader: X is behind (positive) the leader,
+-- Y is the height, Z is the side (positive is right). Parameters that are not given keep their last value (or 0) in @{#FORMATION.FormationLine}.
 --
 --  * @{#FORMATION.FormationLine}(): Form a line formation (core formation function).
 --  * @{#FORMATION.FormationTrail}(): Form a trail formation.
+--  * @{#FORMATION.FormationStack}(): Form a stacked trail formation.
 --  * @{#FORMATION.FormationLeftLine}(): Form a left line formation.
 --  * @{#FORMATION.FormationRightLine}(): Form a right line formation.
 --  * @{#FORMATION.FormationRightWing}(): Form a right wing formation.
 --  * @{#FORMATION.FormationLeftWing}(): Form a left wing formation.
 --  * @{#FORMATION.FormationCenterWing}(): Form a center wing formation.
---  * @{#FORMATION.FormationCenterVic}(): Form a Vic formation (same as CenterWing).
---  * @{#FORMATION.FormationCenterBoxed}(): Form a center boxed formation.
+--  * @{#FORMATION.FormationVic}(): Form a Vic formation (same as CenterWing).
+--  * @{#FORMATION.FormationBox}(): Form a box formation.
 --
 -- ## Randomization
 --
--- Use the method @{FORMATION#FORMATION.SetFlightRandomization}() to simulate the formation flying errors that pilots make while in formation. Is a range set in meters.
+-- Use the method @{#FORMATION.SetFlightRandomization}() to simulate the formation flying errors that pilots make while in formation. Is a range set in meters.
 --
 -- @usage
 -- local FollowGroupSet = SET_GROUP:New():FilterCategories("plane"):FilterCoalitions("blue"):FilterPrefixes("Follow"):FilterStart()
 -- local LeaderUnit = UNIT:FindByName( "Leader" )
--- local LargeFormation = FORMATION:New( LeaderUnit, FollowGroupSet, "Center Wing Formation", "Briefing" )
--- LargeFormation:FormationCenterWing( 500, 50, 0, 250, 250 )
+-- local LargeFormation = FORMATION:New( LeaderUnit, FollowGroupSet, "Center Wing Formation" )
+-- -- XStart, XSpace, YStart, YSpace, ZStart, ZSpace
+-- LargeFormation:FormationCenterWing( 500, 50, 0, 0, 250, 250 )
 -- LargeFormation:__Start( 1 )
 --
 -- @field #FORMATION
@@ -506,8 +515,8 @@ function FORMATION:New( FollowUnit, FollowGroupSet, FollowName )
 
   self.FollowName = FollowName
 
-  self.CT1 = 0
-  self.GT1 = 0
+  -- Fix: removed unused self.CT1/self.GT1 (the times are kept as unit states). New: OptionsSet, DCS group ID per group name for which ROT/ROE were set.
+  self.OptionsSet = {}
 
   return self
 end
@@ -548,12 +557,14 @@ end
 function FORMATION:onafterFormationLine( FollowGroupSet, From , Event , To, XStart, XSpace, YStart, YSpace, ZStart, ZSpace, Formation )
   self:F( { FollowGroupSet, From , Event ,To, XStart, XSpace, YStart, YSpace, ZStart, ZSpace, Formation } )
 
-  XStart = XStart or self.XStart
-  XSpace = XSpace or self.XSpace
-  YStart = YStart or self.YStart
-  YSpace = YSpace or self.YSpace
-  ZStart = ZStart or self.ZStart
-  ZSpace = ZSpace or self.ZSpace
+  -- Fix: self.XStart etc. were never set, so a missing parameter raised an arithmetic error on nil. Now falls back to the last used value or 0, and stores the values.
+  XStart = XStart or self.XStart or 0
+  XSpace = XSpace or self.XSpace or 0
+  YStart = YStart or self.YStart or 0
+  YSpace = YSpace or self.YSpace or 0
+  ZStart = ZStart or self.ZStart or 0
+  ZSpace = ZSpace or self.ZSpace or 0
+  self.XStart, self.XSpace, self.YStart, self.YSpace, self.ZStart, self.ZSpace = XStart, XSpace, YStart, YSpace, ZStart, ZSpace
 
   local FollowSet = FollowGroupSet:GetSet()
 
@@ -626,7 +637,8 @@ end
 -- @return #FORMATION
 function FORMATION:onafterFormationLeftLine( FollowGroupSet, From , Event , To, XStart, YStart, ZStart, ZSpace )
 
-  self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,0,YStart,0,-ZStart,-ZSpace, self.Formation.LeftLine )
+  -- Fix: nil-safe, -nil raised an arithmetic error if ZStart or ZSpace was not given.
+  self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,0,YStart,0,-(ZStart or 0),-(ZSpace or 0), self.Formation.LeftLine )
 
   return self
 end
@@ -662,13 +674,13 @@ end
 -- @param #number ZSpace The space between groups on the Z-axis in meters for each sequent group.
 function FORMATION:onafterFormationLeftWing( FollowGroupSet, From , Event , To, XStart, XSpace, YStart, ZStart, ZSpace )
 
-  self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,0,-ZStart,-ZSpace,self.Formation.LeftWing)
+  -- Fix: nil-safe, -nil raised an arithmetic error if ZStart or ZSpace was not given.
+  self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,0,-(ZStart or 0),-(ZSpace or 0),self.Formation.LeftWing)
 
   return self
 end
 
 --- FormationRightWing Handler OnAfter for FORMATION
--- @function [parent=#FORMATION] OnAfterFormationRightWing
 -- @param #FORMATION self
 -- @param Core.Set#SET_GROUP FollowGroupSet The group AI escorting the FollowUnit.
 -- @param #string From
@@ -695,10 +707,17 @@ end
 -- @param #number XStart The start position on the X-axis in meters for the first group.
 -- @param #number XSpace The space between groups on the X-axis in meters for each sequent group.
 -- @param #number YStart The start position on the Y-axis in meters for the first group.
--- @param #number YSpace The space between groups on the Y-axis in meters for each sequent group.
+-- @param #number YSpace Not used. All groups fly at YStart.
 -- @param #number ZStart The start position on the Z-axis in meters for the first group.
 -- @param #number ZSpace The space between groups on the Z-axis in meters for each sequent group.
 function FORMATION:onafterFormationCenterWing( FollowGroupSet, From , Event , To, XStart, XSpace, YStart, YSpace, ZStart, ZSpace )
+
+  -- Fix: nil-safe defaults, a missing parameter raised an arithmetic error on nil.
+  XStart = XStart or 0
+  XSpace = XSpace or 0
+  YStart = YStart or 0
+  ZStart = ZStart or 0
+  ZSpace = ZSpace or 0
 
   local FollowSet = FollowGroupSet:GetSet()
 
@@ -758,6 +777,15 @@ end
 -- @return #FORMATION
 function FORMATION:onafterFormationBox( FollowGroupSet, From , Event , To, XStart, XSpace, YStart, YSpace, ZStart, ZSpace, ZLevels )
 
+  -- Fix: nil-safe defaults, a missing parameter raised an arithmetic error on nil (i % nil for ZLevels). ZLevels is at least 1.
+  XStart = XStart or 0
+  XSpace = XSpace or 0
+  YStart = YStart or 0
+  YSpace = YSpace or 0
+  ZStart = ZStart or 0
+  ZSpace = ZSpace or 0
+  ZLevels = math.max( math.floor( ZLevels or 1 ), 1 )
+
   local FollowSet = FollowGroupSet:GetSet()
 
   local i = 0
@@ -785,10 +813,11 @@ end
 
 --- Use the method @{FORMATION#FORMATION.SetFlightRandomization}() to make the air units in your formation randomize their flight a bit while in formation.
 -- @param #FORMATION self
--- @param #number FlightRandomization The formation flying errors that pilots can make while in formation. Is a range set in meters.
+-- @param #number FlightRandomization (Optional) The formation flying errors that pilots can make while in formation. Is a range set in meters. Default 0 (no randomization).
 -- @return #FORMATION
 function FORMATION:SetFlightRandomization( FlightRandomization )
-  self.FlightRandomization = FlightRandomization
+  -- Fix: nil-safe, nil raised an arithmetic error in FollowMe on every update. Now 0.
+  self.FlightRandomization = FlightRandomization or 0
   return self
 end
 
@@ -799,7 +828,8 @@ end
 -- @param #string Event Event.
 -- @param #string To The to state.
 function FORMATION:onafterStop(FollowGroupSet, From, Event, To)
-  self:E("Stopping formation.")
+  -- Fix: was logged as error (self:E), a normal stop is info only.
+  self:I("Stopping formation.")
 end
 
 --- Follow event fuction. Check if coming from state "stopped". If so the transition is rejected.
@@ -873,36 +903,43 @@ function FORMATION:FollowMe(FollowGroup, ClientUnit, CT1, CV1, CT2, CV2)
 
     self:T({Mode=FollowGroup:GetState( FollowGroup, "Mode" )})
 
-    FollowGroup:OptionROTEvadeFire()
-    FollowGroup:OptionROEReturnFire()
+    -- Fix: ROT/ROE were set for every group on every update (every dtFollow seconds). Now only once per spawned group,
+    -- the DCS group ID changes on respawn, so respawned groups get the options again.
+    local GroupName = FollowGroup:GetName()
+    local GroupID = FollowGroup:GetID()
+    if self.OptionsSet[GroupName] ~= GroupID then
+      FollowGroup:OptionROTEvadeFire()
+      FollowGroup:OptionROEReturnFire()
+      self.OptionsSet[GroupName] = GroupID
+    end
 
-    local GroupUnit = FollowGroup:GetUnit( 1 )
+    -- Fix: used GetUnit(1), which is nil if the first unit is dead while the group is alive, GetVec3 raised an error then. Now the first alive unit.
+    local GroupUnit = FollowGroup:GetFirstUnitAlive()
+    if GroupUnit == nil then return end
 
     local GuVec3=GroupUnit:GetVec3()
 
     local FollowFormation = FollowGroup:GetState( self, "FormationVec3" )
 
     if FollowFormation then
-      local FollowDistance = FollowFormation.x
 
+      -- Fix: removed unused code (FollowDistance, GV1 state, GD path length, GT, GV, alpha, DV, DVu, ADDx, ADDz). DVu divided by FollowFormation.x, which is 0 for the first group of some formations.
       local GT1 = GroupUnit:GetState( self, "GT1" )
 
       if CT1 == nil or CT1 == 0 or GT1 == nil or GT1 == 0 then
-        GroupUnit:SetState( self, "GV1", GuVec3)
         GroupUnit:SetState( self, "GT1", timer.getTime() )
       else
         local CD = ( ( CV2.x - CV1.x )^2 + ( CV2.y - CV1.y )^2 + ( CV2.z - CV1.z )^2 ) ^ 0.5
-        local CT = CT2 - CT1
+        -- Fix: guard against CT = 0 (e.g. SetFollowTimeInterval(0)), the division gave inf/nan speeds for RouteToVec3.
+        local CT = math.max( CT2 - CT1, 0.01 )
 
         local CS = ( 3600 / CT ) * ( CD / 1000 ) / 3.6
 
         local CDv = { x = CV2.x - CV1.x, y = CV2.y - CV1.y, z = CV2.z - CV1.z }
         local Ca = math.atan2( CDv.x, CDv.z )
 
-        local GT1 = GroupUnit:GetState( self, "GT1" )
         local GT2 = timer.getTime()
 
-        local GV1 = GroupUnit:GetState( self, "GV1" )
         local GV2 = GuVec3
 
         GV2.x=GV2.x+math.random( -self.FlightRandomization / 2, self.FlightRandomization / 2 )
@@ -910,10 +947,6 @@ function FORMATION:FollowMe(FollowGroup, ClientUnit, CT1, CV1, CT2, CV2)
         GV2.z=GV2.z+math.random( -self.FlightRandomization / 2, self.FlightRandomization / 2 )
 
         GroupUnit:SetState( self, "GT1", GT2 )
-        GroupUnit:SetState( self, "GV1", GV2 )
-
-        local GD = ( ( GV2.x - GV1.x )^2 + ( GV2.y - GV1.y )^2 + ( GV2.z - GV1.z )^2 ) ^ 0.5
-        local GT = GT2 - GT1
 
         -- Compare positions from the same sample so the formation offset does not
         -- depend on the update interval. Previous leader data is only used for motion.
@@ -924,20 +957,14 @@ function FORMATION:FollowMe(FollowGroup, ClientUnit, CT1, CV1, CT2, CV2)
         local GD = ( ( GDv.x )^2 + ( GDv.z )^2 ) ^ 0.5
         local Distance = GD * Position
 
-        -- Calculate the group direction vector
-        local GV = { x = GV2.x - CV2.x, y = GV2.y - CV2.y, z = GV2.z - CV2.z  }
-
-        -- Calculate GH2, GH2 with the same height as CV2.
+        -- Calculate GH2, GH2 with the same height as CV2 plus the formation height.
         local GH2 = { x = GV2.x, y = CV2.y + FollowFormation.y, z = GV2.z }
 
-        -- Calculate the angle of GV to the orthonormal plane
-        local alpha = math.atan2( GV.x, GV.z )
-
+        -- Formation offset rotated into the leader heading.
         local GVx = FollowFormation.z * math.cos( Ca ) + FollowFormation.x * math.sin( Ca )
         local GVz = FollowFormation.x * math.cos( Ca ) - FollowFormation.z * math.sin( Ca )
 
-        -- Now we calculate the intersecting vector between the circle around CV2 with radius FollowDistance and GH2.
-        -- From the GeoGebra model: CVI = (x(CV2) + FollowDistance cos(alpha), y(GH2) + FollowDistance sin(alpha), z(CV2))
+        -- Climb/descend depending on the position in the formation, at most 30 m down.
         local Inclination = ( Distance + FollowFormation.x ) / 10
         if Inclination < -30 then
           Inclination = - 30
@@ -954,19 +981,8 @@ function FORMATION:FollowMe(FollowGroup, ClientUnit, CT1, CV1, CT2, CV2)
           z = CV2.z + LookAheadDistance * math.cos(Ca),
         }
 
-        -- Calculate the direction vector DV of the escort group. We use CVI as the base and CV2 as the direction.
-        local DV = { x = CV2.x - CVI.x, y = CV2.y - CVI.y, z = CV2.z - CVI.z }
-
-        -- We now calculate the unary direction vector DVu, so that we can multiply DVu with the speed, which is expressed in meters / s.
-        -- We need to calculate this vector to predict the point the escort group needs to fly to according its speed.
-        -- The distance of the destination point should be far enough not to have the aircraft starting to swipe left to right...
-        local DVu = { x = DV.x / FollowDistance, y = DV.y, z = DV.z / FollowDistance }
-
-        -- Now we can calculate the group destination vector GDV.
-        local GDV = { x = CVI.x, y = CVI.y, z = CVI.z }
-
-        local ADDx = FollowFormation.x * math.cos(alpha) - FollowFormation.z * math.sin(alpha)
-        local ADDz = FollowFormation.z * math.cos(alpha) + FollowFormation.x * math.sin(alpha)
+        -- The group destination vector GDV is the look ahead point of the leader, GDV_Formation adds the formation offset.
+        local GDV = CVI
 
         local GDV_Formation = {
           x = GDV.x - GVx,
