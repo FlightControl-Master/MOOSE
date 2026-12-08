@@ -835,7 +835,7 @@ function POSITIONABLE:GetHeading()
     end
   end
 
-  self:E( { "Cannot GetHeading", Positionable = self, Alive = self:IsAlive() } )
+  self:T( { "Cannot GetHeading", Positionable = self, Alive = self:IsAlive() } )
   return nil
 end
 

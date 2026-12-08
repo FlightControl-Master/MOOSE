@@ -1415,7 +1415,7 @@ function GROUP:GetHeading( DCSGroup, Units )
     end
   end
 
-  BASE:E( { "Cannot GetHeading", Group = self, Alive = self:IsAlive() } )
+  BASE:T( { "Cannot GetHeading", Group = self, Alive = self:IsAlive() } )
 
   return nil
 
