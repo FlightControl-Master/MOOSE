@@ -236,6 +236,15 @@ do -- FSM
   --
   -- Because ... When Event was asynchronously processed after 5 seconds, Amount was set to 2. So be careful when processing and passing values and objects in asynchronous processing!
   --
+  -- Event arguments are passed to the handlers as given, including nil values in the middle or at the end.
+  --
+  -- A negative delay, like **FSM:__Event( -5 )**, schedules the event only if the same event is not already waiting from an earlier negative delay.
+  --
+  -- Delayed events stay scheduled when the FSM changes its state. For the FSM base class, this also applies to a **Stop** event:
+  -- pending events still run afterwards, and their transition rules decide whether they have an effect.
+  -- To remove them, use events that are not possible from the stopped state, or call **self.CallScheduler:Clear()** in the Stop handler.
+  -- @{#FSM_CONTROLLABLE} and the classes derived from it release all pending delayed events when a Stop event is accepted, before the OnAfterStop and OnEnterStopped handlers run.
+  --
   -- ### Linear Transition Example
   --
   -- This example is fully implemented in the MOOSE test mission on GitHub: [FSM-100 - Transition Explanation](https://github.com/FlightControl-Master/MOOSE_MISSIONS/tree/master/Core/FSM/FSM-100%20-%20Transition%20Explanation)
@@ -328,6 +337,16 @@ do -- FSM
   -- Depending upon **which state is returned**, the main FSM can continue the flow **triggering specific events**.
   --
   -- The method @{#FSM.AddProcess}() adds a new Sub-FSM to the FSM.
+  --
+  -- The flow of a Sub-FSM is:
+  --
+  --    * The Sub-FSM is added for a single **From** state and an **Event** of the main FSM. A table of states or "*" is not supported.
+  --    * When the main FSM is in the From state and the Event is triggered, the main FSM stays in the From state and triggers the **Start** event of the Sub-FSM.
+  --      The OnAfter and OnEnter handlers of this Event in the main FSM are not called.
+  --    * The Sub-FSM defines its end states with @{#FSM.AddEndState}(). The ReturnEvents table of AddProcess maps each end state to an event of the main FSM.
+  --    * When the Sub-FSM enters an end state with a return event, it calls its own OnEnter handlers before its OnAfter handlers.
+  --      Then the **state of the main FSM is set to the end state name** of the Sub-FSM, and the return event of the main FSM is triggered.
+  --      The transition rule for the return event must therefore accept the end state of the Sub-FSM as From state, for example with "*".
   --
   -- ===
   --
