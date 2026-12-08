@@ -528,9 +528,9 @@ do -- FSM
 
   --- Returns a table with the Subs defined.
   -- @param #FSM self
-  -- @return #table Sub processes.
+  -- @return #table Sub processes, indexed by From state and Event name.
   function FSM:GetSubs()
-    return self.options.subs
+    return self.subs
   end
 
   --- Load call backs.
