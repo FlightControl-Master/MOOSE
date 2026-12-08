@@ -88,11 +88,13 @@
 -- While a schedule is registered, planned or stopped, it keeps its function, its arguments and its master object in memory,
 -- even when the mission no longer references them. A schedule is released when:
 --
---   * a once schedule has been called,
---   * a repeating schedule has passed its Stop time,
---   * it is removed with @{#SCHEDULER.Remove}() or @{#SCHEDULER.Clear}().
+--   * a one-shot finishes its final call, including a call that raises an error,
+--   * a repeating schedule finishes after its time limit,
+--   * it is removed with @{#SCHEDULER.Remove}(), @{#SCHEDULER.Clear}() or `Stop( ScheduleID, true )`.
 --
--- Stopped schedules are not released. Use `Stop( ScheduleID, true )`, @{#SCHEDULER.Remove}() or @{#SCHEDULER.Clear}() when they are no longer needed.
+-- Releasing a schedule drops its references to the callback, arguments and master object.
+-- Its master object can be collected once any other references are gone, even while other schedules of the same SCHEDULER run.
+-- A pending one-shot can be paused with Stop(). Use Remove() or Stop() with the second parameter set to true to cancel it and release its arguments.
 --
 -- ## Stop and restart
 --
@@ -102,16 +104,19 @@
 --    A restarted schedule waits its Start delay again, and its Stop time counts from the restart. A schedule that is already planned is not planned twice.
 --  * @{#SCHEDULER.Remove}(): Stops and releases the schedule with the given ScheduleID.
 --  * @{#SCHEDULER.Clear}(): Stops and releases all schedules of the SCHEDULER.
---  * @{#SCHEDULER.HasSchedule}(): Checks whether a schedule is still registered.
+--  * @{#SCHEDULER.HasSchedule}(): Checks whether a schedule is still registered, including while it is stopped.
 --
--- A repeating schedule is stopped when its function returns false or raises an error. It stays registered and can be restarted with @{#SCHEDULER.Start}().
--- These methods can also be called from the scheduled function itself.
+-- Returning any value other than `false`, including `nil`, allows a repeating schedule to continue.
+-- A `false` result or an error stops a repeat that is still within its time limit. It stays registered and can be restarted with @{#SCHEDULER.Start}().
+-- A callback can call these methods on its own schedule. Stop(), Remove() and Clear() affect future calls, and a callback already running continues to completion.
 --
 --     local MyScheduler, ScheduleID = SCHEDULER:New( nil, MyFunction, {}, 10, 10 )
 --     ...
 --     MyScheduler:Stop( ScheduleID )
 --     ...
 --     MyScheduler:Start( ScheduleID )  -- First call 10 seconds later, then every 10 seconds.
+--     ...
+--     MyScheduler:Stop( ScheduleID, true )  -- Stop and release this schedule.
 --
 -- ## Schedule parameters
 --
@@ -144,8 +149,8 @@
 --
 --     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {}, 10, 60, 0.5, 300 )
 --
--- As above, but the schedule ends **300** seconds after it was started, and is then released.
--- The limit is checked after each call, so a call that was already planned before the limit can still run after it.
+-- This repeat has a time limit of **300** seconds from its last start.
+-- The dispatcher checks the limit after each call and releases the schedule after the first call past the limit.
 --
 -- @field #SCHEDULER
 SCHEDULER = {
@@ -184,8 +189,8 @@ function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Sta
   return self, ScheduleID
 end
 
---- Plans a new schedule. The schedule starts immediately.
--- A repeating schedule is stopped when SchedulerFunction returns false or raises an error. It stays registered and can be restarted with @{#SCHEDULER.Start}().
+--- Registers and starts a new schedule. The first call runs after the start delay.
+-- Returning `false` or raising an error stops a repeating schedule within its time limit and leaves it registered for @{#SCHEDULER.Start}().
 -- @param #SCHEDULER self
 -- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to SchedulerFunction, and the schedule keeps the object in memory while it is registered.
 -- @param #function SchedulerFunction Function to call.
@@ -195,7 +200,7 @@ end
 -- @param #number RandomizeFactor (Optional) Randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2. Default 0.
 -- @param #number Stop (Optional) Time limit in seconds, counted from the start of the schedule. The limit is checked after each call. Default 0, which means no limit.
 -- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown by @{#SCHEDULER.ShowTrace}(). Default 3, the caller of this method.
--- @param Core.Fsm#FSM Fsm (Optional) Not used.
+-- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
 -- @return #string The ScheduleID of the planned schedule.
 function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, TraceLevel, Fsm )
   self:F2( { Start, Repeat, RandomizeFactor, Stop } )
@@ -256,7 +261,7 @@ end
 
 --- Stops and releases a schedule. It cannot be restarted afterwards.
 -- @param #SCHEDULER self
--- @param #string ScheduleID ScheduleID of the schedule to remove. If nil, nothing is removed.
+-- @param #string ScheduleID (Optional) ID of a schedule registered with this SCHEDULER. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULER:Remove( ScheduleID )
   self:F3( { ScheduleID } )
   self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
@@ -266,8 +271,8 @@ end
 --- Checks whether a schedule is registered, either planned or stopped.
 -- Finished and removed schedules are no longer registered.
 -- @param #SCHEDULER self
--- @param #string ScheduleID Schedule ID returned by @{#SCHEDULER.Schedule}().
--- @return #boolean True if the schedule is registered.
+-- @param #string ScheduleID Schedule ID returned by @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}().
+-- @return #boolean True if this SCHEDULER still has the schedule registered.
 function SCHEDULER:HasSchedule( ScheduleID )
   return _SCHEDULEDISPATCHER:HasSchedule( self, ScheduleID )
 end

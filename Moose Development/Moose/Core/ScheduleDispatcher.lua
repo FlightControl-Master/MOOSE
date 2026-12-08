@@ -8,9 +8,9 @@
 -- The SCHEDULEDISPATCHER class ensures that:
 --
 --   - Scheduled functions are planned with the DCS function timer.scheduleFunction() according to the schedule parameters.
---   - Scheduled functions are repeated, if a repeat interval is given.
---   - Scheduled functions are released when they have ended: a once schedule after its call, a repeating schedule after its stop time.
---   - A repeating schedule is stopped, but stays registered, when its function returns false or raises an error. It can be restarted with Start().
+--   - A repeat interval of zero schedules a single call. A positive interval schedules subsequent calls.
+--   - A one-shot is released after its final call. A repeat with a time limit is released after its first call past the limit.
+--   - A repeat within its time limit stays registered when its callback returns `false` or raises an error. Start() can restart it.
 --
 -- Each planned schedule is identified by a CallID, which @{#SCHEDULEDISPATCHER.AddSchedule}() returns.
 -- The SCHEDULER object returns this CallID as ScheduleID from @{Core.Scheduler#SCHEDULER.Schedule}().
@@ -21,8 +21,9 @@
 --   - A schedule *with* a master object is registered in the weak ObjectSchedulers table. The KeepAlive table keeps the SCHEDULER object alive,
 --     as long as the SCHEDULER object has registered schedules, planned or stopped. Each schedule keeps its master object, function and arguments.
 --     Pending schedules therefore still run when the mission no longer references the master object.
---   - Once all schedules of the SCHEDULER object have ended or were removed, for example with @{Core.Scheduler#SCHEDULER.Clear}(),
---     the dispatcher no longer references it, and the SCHEDULER object and its master object can be garbage collected.
+--   - Releasing one schedule drops its references to the callback, arguments and master object.
+--     The master can be collected once other references are gone, even when the same SCHEDULER still has other schedules.
+--   - After the last registered schedule is released, the dispatcher also drops its reference to the SCHEDULER object.
 --
 -- ===
 --
@@ -38,7 +39,7 @@
 -- @field #number CallID Counter of planned schedules, used to create unique CallIDs.
 -- @field #table PersistentSchedulers Schedulers of schedules without master object, indexed by CallID.
 -- @field #table ObjectSchedulers Schedulers of schedules with master object, indexed by CallID. Weak values.
--- @field #table KeepAlive Schedulers that have registered schedules with master object (Scheduler -> true). Keeps them in memory until all their schedules have ended.
+-- @field #table KeepAlive Strong references added by schedules with a master object (Scheduler -> true). The entry stays until the scheduler's last registered schedule is released.
 -- @field #table Schedule Registered schedules: Scheduler -> { CallID -> #SCHEDULEDISPATCHER.ScheduleData }. Weak keys.
 -- @extends Core.Base#BASE
 
@@ -86,7 +87,7 @@ end
 -- @param #number Randomize (Optional) Randomization factor [0,1]. The repeat interval varies by up to +/- Randomize * Repeat / 2. Default 0.
 -- @param #number Stop (Optional) Time limit in seconds, counted from the start. The schedule ends after the first call later than this. Default no limit.
 -- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown in the trace output. Default 2.
--- @param Core.Fsm#FSM Fsm (Optional) Not used.
+-- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
 -- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to the ScheduleFunction, and the schedule is bound to it.
 -- @return #string CallID of the new schedule.
 function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm, MasterObject )
@@ -106,8 +107,7 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   -- Initialize PersistentSchedulers
   self.PersistentSchedulers = self.PersistentSchedulers or {}
 
-  -- Initialize the ObjectSchedulers array, which is a weakly coupled table.
-  -- If the object used as the key is nil, then the garbage collector will remove the item from the Functions array.
+  -- Index object schedules by CallID with weak scheduler values. KeepAlive holds the strong scheduler reference.
   self.ObjectSchedulers = self.ObjectSchedulers or setmetatable( {}, { __mode = "v" } )
 
   if MasterObject then
@@ -261,7 +261,7 @@ end
 --- Removes a schedule. The planned call is cancelled and the schedule is released.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID (Optional) Call ID. If nil, nothing is removed.
+-- @param #string CallID (Optional) Call ID of a schedule registered with Scheduler. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULEDISPATCHER:RemoveSchedule( Scheduler, CallID )
   self:F2( { Remove = CallID, Scheduler = Scheduler } )
 
