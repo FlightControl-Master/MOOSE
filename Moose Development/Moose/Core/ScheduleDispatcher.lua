@@ -3,27 +3,26 @@
 -- ===
 --
 -- Takes care of the creation and dispatching of scheduled functions for SCHEDULER objects.
+-- Mission code normally uses @{Core.Scheduler#SCHEDULER} or the BASE schedule methods and does not call this class directly.
 --
--- This class is tricky and needs some thorough explanation.
--- SCHEDULE classes are used to schedule functions for objects, or as persistent objects.
 -- The SCHEDULEDISPATCHER class ensures that:
 --
---   - Scheduled functions are planned according the SCHEDULER object parameters.
---   - Scheduled functions are repeated when requested, according the SCHEDULER object parameters.
---   - Scheduled functions are automatically removed when the schedule is finished, according the SCHEDULER object parameters.
+--   - Scheduled functions are planned with the DCS function timer.scheduleFunction() according to the schedule parameters.
+--   - Scheduled functions are repeated, if a repeat interval is given.
+--   - Scheduled functions are released when they have ended: a once schedule after its call, a repeating schedule after its stop time.
+--   - A repeating schedule is stopped, but stays registered, when its function returns false or raises an error. It can be restarted with Start().
+--
+-- Each planned schedule is identified by a CallID, which @{#SCHEDULEDISPATCHER.AddSchedule}() returns.
+-- The SCHEDULER object returns this CallID as ScheduleID from @{Core.Scheduler#SCHEDULER.Schedule}().
 --
 -- The SCHEDULEDISPATCHER class keeps SCHEDULER objects in memory as follows:
 --
---   - When a SCHEDULER object is not attached to another object (that is, its first :Schedule() parameter is nil), then the SCHEDULER object is _persistent_ within memory.
---   - When a SCHEDULER object *is* attached to another object (the master object), the dispatcher keeps the SCHEDULER object and its master object alive
---     as long as the SCHEDULER object has registered schedules, planned or stopped. Pending schedules therefore still run when the mission no longer references the master object.
---   - Once all schedules of the SCHEDULER object have finished or were removed, for example with @{Core.Scheduler#SCHEDULER.Clear}(),
---     the dispatcher no longer references it, and the master object can be garbage collected.
---
--- The SCHEDULEDISPATCHER allows multiple scheduled functions to be planned and executed for one SCHEDULER object.
--- The SCHEDULER object therefore keeps a table of "CallID's", which are returned after each planning of a new scheduled function by the SCHEDULEDISPATCHER.
--- The SCHEDULER object plans new scheduled functions through the @{Core.Scheduler#SCHEDULER.Schedule}() method.
--- The Schedule() method returns the CallID that is the reference ID for each planned schedule.
+--   - A schedule without master object is registered in the PersistentSchedulers table. The SCHEDULER object stays in memory as long as this schedule is registered.
+--   - A schedule *with* a master object is registered in the weak ObjectSchedulers table. The KeepAlive table keeps the SCHEDULER object alive,
+--     as long as the SCHEDULER object has registered schedules, planned or stopped. Each schedule keeps its master object, function and arguments.
+--     Pending schedules therefore still run when the mission no longer references the master object.
+--   - Once all schedules of the SCHEDULER object have ended or were removed, for example with @{Core.Scheduler#SCHEDULER.Clear}(),
+--     the dispatcher no longer references it, and the SCHEDULER object and its master object can be garbage collected.
 --
 -- ===
 --
@@ -36,10 +35,11 @@
 --- SCHEDULEDISPATCHER class.
 -- @type SCHEDULEDISPATCHER
 -- @field #string ClassName Name of the class.
--- @field #number CallID Call ID counter.
--- @field #table PersistentSchedulers Persistent schedulers.
--- @field #table ObjectSchedulers Schedulers that only exist as long as the master object exists.
--- @field #table Schedule Meta table setmetatable( {}, { __mode = "k" } ).
+-- @field #number CallID Counter of planned schedules, used to create unique CallIDs.
+-- @field #table PersistentSchedulers Schedulers of schedules without master object, indexed by CallID.
+-- @field #table ObjectSchedulers Schedulers of schedules with master object, indexed by CallID. Weak values.
+-- @field #table KeepAlive Schedulers that have registered schedules with master object (Scheduler -> true). Keeps them in memory until all their schedules have ended.
+-- @field #table Schedule Registered schedules: Scheduler -> { CallID -> #SCHEDULEDISPATCHER.ScheduleData }. Weak keys.
 -- @extends Core.Base#BASE
 
 --- The SCHEDULEDISPATCHER structure
@@ -52,19 +52,18 @@ SCHEDULEDISPATCHER = {
   Schedule = nil,
 }
 
---- Player data table holding all important parameters of each player.
+--- Data of one registered schedule.
 -- @type SCHEDULEDISPATCHER.ScheduleData
 -- @field #table MasterObject Master object passed as first argument to the function, or nil.
 -- @field #function Function The schedule function to be called.
 -- @field #table Arguments Schedule function arguments.
--- @field #number Start Start time in seconds.
--- @field #number Repeat Repeat time interval in seconds.
--- @field #number Randomize Randomization factor [0,1].
--- @field #number Stop Stop time in seconds.
--- @field #number StartTime Time in seconds when the scheduler is created.
--- @field #number ScheduleID Schedule ID.
--- @field #function CallHandler Function to be passed to the DCS timer.scheduleFunction().
--- @field #boolean ShowTrace If true, show tracing info.
+-- @field #number Start Delay in seconds from Start() until the first call.
+-- @field #number Repeat Repeat interval in seconds. 0 means the schedule is called once.
+-- @field #number Randomize Randomization factor [0,1] of the repeat interval.
+-- @field #number Stop Time limit in seconds, counted from the last Start(). nil or 0 means no limit.
+-- @field #number StartTime Mission time in seconds when the schedule was last started.
+-- @field #number ScheduleID DCS timer ID while the schedule is planned, nil while it is stopped.
+-- @field #function CallHandler Function passed to the DCS timer.scheduleFunction().
 
 --- Create a new schedule dispatcher object.
 -- @param #SCHEDULEDISPATCHER self
@@ -75,25 +74,23 @@ function SCHEDULEDISPATCHER:New()
   return self
 end
 
---- Add a Schedule to the ScheduleDispatcher.
--- The development of this method was really tidy.
--- It is constructed as such that a garbage collection is executed on the weak tables, when the Scheduler is set to nil.
--- Nothing of this code should be modified without testing it thoroughly.
+--- Adds a schedule to the dispatcher and plans it immediately.
+-- If a master object is given, the schedule keeps it in memory until the schedule has ended or was removed.
+-- Changes to this method need thorough testing, as they affect memory release and all scheduled calls of MOOSE.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #function ScheduleFunction Scheduler function.
--- @param #table ScheduleArguments Table of arguments passed to the ScheduleFunction.
--- @param #number Start Start time in seconds.
--- @param #number Repeat Repeat interval in seconds.
--- @param #number Randomize Randomization factor [0,1].
--- @param #number Stop Stop time in seconds.
--- @param #number TraceLevel Trace level [0,3].
--- @param Core.Fsm#FSM Fsm Finite state model.
+-- @param #function ScheduleFunction Function to be called.
+-- @param #table ScheduleArguments (Optional) Table of arguments passed to the ScheduleFunction.
+-- @param #number Start (Optional) Delay in seconds until the first call. Default 0, that is the next possible time.
+-- @param #number Repeat (Optional) Repeat interval in seconds. Default 0, that is the function is called once.
+-- @param #number Randomize (Optional) Randomization factor [0,1]. The repeat interval varies by up to +/- Randomize * Repeat / 2. Default 0.
+-- @param #number Stop (Optional) Time limit in seconds, counted from the start. The schedule ends after the first call later than this. Default no limit.
+-- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown in the trace output. Default 2.
+-- @param Core.Fsm#FSM Fsm (Optional) Not used.
 -- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to the ScheduleFunction, and the schedule is bound to it.
--- @return #string Call ID or nil.
+-- @return #string CallID of the new schedule.
 function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm, MasterObject )
   self:F2( { Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm } )
-
 
   -- A missing start delay means the next possible time.
   Start = Start or 0
@@ -137,28 +134,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   self.Schedule[Scheduler][CallID].Randomize = Randomize or 0
   self.Schedule[Scheduler][CallID].Stop = Stop
 
-  -- This section handles the tracing of the scheduled calls.
-  -- Because these calls will be executed with a delay, we inspect the place where these scheduled calls are initiated.
-  -- The Info structure contains the output of the debug.getinfo() calls, which inspects the call stack for the function name, line number and source name.
-  -- The call stack has many levels, and the correct semantical function call depends on where in the code AddSchedule was "used".
-  --   - Using SCHEDULER:New()
-  --   - Using Schedule:AddSchedule()
-  --   - Using Fsm:__Func()
-  --   - Using Class:ScheduleOnce()
-  --   - Using Class:ScheduleRepeat()
-  --   - ...
-  -- So for each of these scheduled call variations, AddSchedule is the workhorse which will schedule the call.
-  -- But the correct level with the correct semantical function location will differ depending on the above scheduled call invocation forms.
-  -- That's where the field TraceLevel contains optionally the level in the call stack where the call information is obtained.
-  -- The TraceLevel field indicates the correct level where the semantical scheduled call was invoked within the source, ensuring that function name, line number and source name are correct.
-  -- There is one quick ...
-  -- The FSM class models scheduled calls using the __Func syntax. However, these functions are "tailed".
-  -- There aren't defined anywhere within the source code, but rather implemented as triggers within the FSM logic, 
-  -- and using the onbefore, onafter, onenter, onleave prefixes. (See the FSM for details).
-  -- Therefore, in the call stack, at the TraceLevel these functions are mentioned as "tail calls", and the Info.name field will be nil as a result.
-  -- To obtain the correct function name for FSM object calls, the function is mentioned in the call stack at a higher stack level.
-  -- So when function name stored in Info.name is nil, then I inspect the function name within the call stack one level higher.
-  -- So this little piece of code does its magic wonderfully, performance overhead is negligible, as scheduled calls don't happen that often.
+  -- Trace information: the call is executed later, so the source location where it was planned is stored now.
+  -- TraceLevel is the level in the call stack of this planning call. It differs for SCHEDULER:New(), SCHEDULER:Schedule(), BASE:ScheduleOnce(), FSM:__Event() etc.
+  -- FSM events are tail calls, so their name is taken from one level lower in the call stack, if available.
 
   local Info = {}
 
@@ -280,10 +258,10 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   return CallID
 end
 
---- Remove schedule.
+--- Removes a schedule. The planned call is cancelled and the schedule is released.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #table CallID Call ID.
+-- @param #string CallID (Optional) Call ID. If nil, nothing is removed.
 function SCHEDULEDISPATCHER:RemoveSchedule( Scheduler, CallID )
   self:F2( { Remove = CallID, Scheduler = Scheduler } )
 
@@ -292,11 +270,12 @@ function SCHEDULEDISPATCHER:RemoveSchedule( Scheduler, CallID )
   end
 end
 
---- Start dispatcher.
+--- Starts a stopped schedule, or all stopped schedules of a scheduler.
+-- The first call follows after the start delay of the schedule, and the time limit is counted from now. Planned schedules are not changed.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #table CallID (Optional) Call ID.
--- @param #string Info (Optional) Debug info.
+-- @param #string CallID (Optional) Call ID. If nil, all schedules of the scheduler are started.
+-- @param #table Info (Optional) Trace information from debug.getinfo().
 function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
   self:F2( { Start = CallID, Scheduler = Scheduler } )
 
@@ -331,10 +310,11 @@ function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
   end
 end
 
---- Stop dispatcher.
+--- Stops a planned schedule, or all planned schedules of a scheduler.
+-- A stopped schedule stays registered and can be restarted with Start(). Use RemoveSchedule() or Clear() to release it.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID (Optional) Scheduler Call ID. If nil, all pending schedules are stopped recursively.
+-- @param #string CallID (Optional) Call ID. If nil, all schedules of the scheduler are stopped.
 function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
   self:F2( { Stop = CallID, Scheduler = Scheduler } )
 
@@ -370,14 +350,14 @@ end
 --- Checks whether a schedule of a scheduler is registered, either planned or stopped.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID Scheduler Call ID.
+-- @param #string CallID Call ID.
 -- @return #boolean True if the schedule is registered.
 function SCHEDULEDISPATCHER:HasSchedule( Scheduler, CallID )
   local Schedules = self.Schedule and self.Schedule[Scheduler]
   return ( Schedules and CallID and Schedules[CallID] ) ~= nil
 end
 
---- Clear all schedules by stopping all dispatchers.
+--- Removes all schedules of a scheduler. The planned calls are cancelled and the schedules are released.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:Clear( Scheduler )
@@ -394,7 +374,7 @@ function SCHEDULEDISPATCHER:Clear( Scheduler )
   end
 end
 
---- Show tracing info.
+--- Shows a trace line for each call of the schedules of a scheduler. See @{Core.Scheduler#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:ShowTrace( Scheduler )
@@ -402,7 +382,7 @@ function SCHEDULEDISPATCHER:ShowTrace( Scheduler )
   Scheduler.ShowTrace = true
 end
 
---- No tracing info.
+--- Stops the trace lines for the calls of the schedules of a scheduler.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:NoTrace( Scheduler )
@@ -410,10 +390,10 @@ function SCHEDULEDISPATCHER:NoTrace( Scheduler )
   Scheduler.ShowTrace = false
 end
 
---- Helper for memory cleanup for self stopping schedulers
+--- Stops and releases a schedule. If it was the last schedule of the scheduler, the dispatcher no longer keeps the scheduler alive.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID (Optional) Scheduler Call ID.
+-- @param #string CallID Call ID.
 function SCHEDULEDISPATCHER:_Reclaim( Scheduler, CallID )
   self:Stop( Scheduler, CallID )                          -- remove DCS timer, nil ScheduleID
   local Schedules = self.Schedule and self.Schedule[Scheduler]
