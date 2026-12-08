@@ -33,7 +33,8 @@
 -- @field Core.Set#SET_ZONE corridorzoneset Set of corridor zones. Contacts in these zones are never considered. Also see corridorfloorheight and corridorfloorceiling.
 -- @field #number corridorfloor [Air] Contacts below this height (ASL!) are considered, even if they are in a corridor zone.
 -- @field #number corridorceiling [Air] Contacts above this height (ASL!) are considered, even if they are in a corridor zone.
--- @field #table Contacts Table of detected items.
+-- @field #table Contacts Table of detected items. Use AddContact/RemoveContact to change it, so the name index ContactsByName stays valid.
+-- @field #table ContactsByName [Internal] Index of the contacts by group name.
 -- @field #table ContactsLost Table of lost detected items.
 -- @field #table ContactsUnknown Table of new detected items.
 -- @field #table Clusters Clusters of detected groups.
@@ -101,6 +102,7 @@ INTEL = {
   filterCategory  =    {},
   detectionset    =   nil,
   Contacts        =    {},
+  ContactsByName  =    {},
   ContactsLost    =    {},
   ContactsUnknown =    {},
   Clusters        =    {},
@@ -179,7 +181,7 @@ INTEL.Ctype={
 
 --- INTEL class version.
 -- @field #string version
-INTEL.version="0.3.12"
+INTEL.version="0.3.13"
 
 ---
 -- ══════════════════════════════════════════════════════════════════
@@ -885,6 +887,38 @@ function INTEL:SetVerbosity(Verbosity)
   return self
 end
 
+--- Set the time interval between status updates (detection runs).
+-- @param #INTEL self
+-- @param #number Seconds (Optional) Interval in seconds. Default 60.
+-- @return #INTEL self
+function INTEL:SetStatusInterval(Seconds)
+  -- Fix: new. Public setter, statusupdate was only settable by writing the internal field (e.g. AWACS sets -30).
+  self.statusupdate=-math.max(1, math.abs(Seconds or 60))
+  return self
+end
+
+--- Spread the detection run over several frames. Instead of querying all detection groups at once, only `BatchSize` groups
+-- are queried every `Interval` seconds. Contacts and clusters are published when the whole sweep is done.
+-- The batch size is increased automatically if needed, so that a sweep finishes within the status interval.
+-- Useful for large detection sets (many SAM or EWR groups) to avoid frame time spikes.
+-- @param #INTEL self
+-- @param #number BatchSize Number of detection groups per batch. Use `nil` or 0 to switch batching off (default, all groups in one go).
+-- @param #number Interval (Optional) Seconds between two batches. Default 0.5 sec, min 0.05 sec.
+-- @return #INTEL self
+-- @usage
+--   -- Query 2 groups every 0.2 seconds
+--   myintel:SetDetectionBatching(2, 0.2)
+function INTEL:SetDetectionBatching(BatchSize, Interval)
+  -- Fix: new. Public setter for the batch mode, which was only usable by writing the internal fields (as MANTIS does).
+  if BatchSize and BatchSize>0 then
+    self._detectionBatchSize=math.max(1, math.floor(BatchSize))
+    self._detectionBatchInterval=math.max(0.05, Interval or 0.5)
+  else
+    self._detectionBatchSize=nil
+  end
+  return self
+end
+
 --- Add a Mission (Auftrag) to a contact for tracking.
 -- @param #INTEL self
 -- @param #INTEL.Contact Contact The contact
@@ -1206,93 +1240,34 @@ function INTEL:UpdateIntel()
     self.ContactsUnknown={}
   end
 
+  -- Fix: performance. Zone set sizes are counted once per run (were counted for every unit), the unit position is read
+  -- once per unit and checked with zone:IsVec3InZone (unit:IsInZone did IsAlive + GetVec3, i.e. 3 DCS calls, for every
+  -- unit and every zone), and the remaining checks are skipped as soon as a unit is removed. Results are unchanged.
+  local nConflict=self.conflictzoneset:Count()
+  local nAccept=self.acceptzoneset:Count()
+  local nReject=self.rejectzoneset:Count()
+  local nCorridor=self.corridorzoneset:Count()
+  local function inAnyZone(zoneset, vec3)
+    if not vec3 then return false end
+    for _,_zone in pairs(zoneset.Set) do
+      local zone=_zone --Core.Zone#ZONE
+      if zone:IsVec3InZone(vec3) then
+        return true, zone
+      end
+    end
+    return false
+  end
+
   local remove={}
   for unitname,_unit in pairs(DetectedUnits) do
     local unit=_unit --Wrapper.Unit#UNIT
-    
+
     if sweep and (not unit:IsAlive() or unit:GetDCSObject().id_ ~= DetectedObjects[unitname]) then
       table.insert(remove,unitname)
     else
-      local inconflictzone=false
-      -- Check if unit is in any of the conflict zones.
-      if self.conflictzoneset:Count()>0 then
-        for _,_zone in pairs(self.conflictzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            inconflictzone=true
-            break
-          end
-        end
-      end
-    
-      -- Check if unit is in any of the accept zones.
-      if self.acceptzoneset:Count()>0 then
-        local inzone=false
-        for _,_zone in pairs(self.acceptzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            inzone=true
-            break
-          end
-        end
+      local removed=false
 
-        -- Unit is not in accept zone ==> remove!
-        if (not inzone) and (not inconflictzone) then
-          table.insert(remove, unitname)
-        end
-      end
-
-      -- Check if unit is in any of the reject zones.
-      if self.rejectzoneset:Count()>0 then
-        local inzone=false
-        for _,_zone in pairs(self.rejectzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            inzone=true
-            break
-          end
-        end
-
-        -- Unit is inside a reject zone ==> remove!
-        if inzone and (not inconflictzone) then
-          table.insert(remove, unitname)
-        end
-      end
-
-      -- Check if unit is in any of the corridor zones.
-      if self.corridorzoneset:Count()>0 then
-        self:T("Corridorzone Check for unit "..unit:GetName())
-        local inzone = false
-        for _,_zone in pairs(self.corridorzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            local corridorfloor = zone:GetProperty("CorridorFloor") or self.corridorfloor
-            local corridorceiling = zone:GetProperty("CorridorCeiling") or self.corridorceiling
-            -- Fix: build the debug text and MESSAGE only in debug mode (was done for every unit in every corridor zone on each status update).
-            if self.verbose>1 then
-              local debugtext = "Corridorzone Check for unit "..unit:GetName().."\n"
-              debugtext = debugtext .. string.format("IsAir %s | Alt %dft | Floor %s | Ceil %s",tostring(unit:IsAir()),tonumber(UTILS.MetersToFeet(unit:GetAltitude())),
-              corridorfloor and string.format("%dft",UTILS.MetersToFeet(corridorfloor)) or "none",corridorceiling and string.format("%dft",UTILS.MetersToFeet(corridorceiling)) or "none")
-              MESSAGE:New(debugtext,15,"INTEL"):ToAll():ToLog()
-            end
-            if unit:IsAir() and (corridorfloor ~= nil or corridorceiling ~= nil) then
-              local alt = unit:GetAltitude()
-              if corridorfloor and alt > corridorfloor then inzone = true end
-              if (inzone == true or corridorfloor == nil) and (corridorceiling == nil or alt < corridorceiling) then inzone = true else inzone = false end
-              if inzone == true then break end
-            else
-              inzone=true
-              break
-            end
-          end
-        end
-        -- Unit is inside a corridor zone ==> remove!
-        if inzone then
-          table.insert(remove, unitname)
-        end
-      end
-
-      -- Filter unit categories. Added check that we have a UNIT and not a STATIC object because :GetUnitCategory() is only available for units.
+      -- Filter unit categories first, this needs no position. Added check that we have a UNIT and not a STATIC object because :GetUnitCategory() is only available for units.
       if #self.filterCategory>0 and unit:IsInstanceOf("UNIT") then
         local unitcategory=unit:GetUnitCategory()
         local keepit=false
@@ -1304,8 +1279,74 @@ function INTEL:UpdateIntel()
         end
         if not keepit then
           self:T(self.lid..string.format("Removing unit %s category=%d", unitname, unit:GetCategory()))
-          table.insert(remove, unitname)
+          removed=true
         end
+      end
+
+      -- Position, read once. Nil for dead objects, then all zone checks are false (as unit:IsInZone before).
+      local vec3=nil
+      if (not removed) and (nAccept>0 or nReject>0 or nCorridor>0) then
+        vec3=unit:GetVec3()
+      end
+
+      -- Check if unit is in any of the conflict zones (only needed if accept or reject zones are defined).
+      local inconflictzone=false
+      if (not removed) and nConflict>0 and (nAccept>0 or nReject>0) then
+        inconflictzone=inAnyZone(self.conflictzoneset, vec3)
+      end
+
+      -- Check if unit is in any of the accept zones.
+      if (not removed) and nAccept>0 then
+        -- Unit is not in accept zone ==> remove!
+        if (not inAnyZone(self.acceptzoneset, vec3)) and (not inconflictzone) then
+          removed=true
+        end
+      end
+
+      -- Check if unit is in any of the reject zones.
+      if (not removed) and nReject>0 then
+        -- Unit is inside a reject zone ==> remove!
+        if inAnyZone(self.rejectzoneset, vec3) and (not inconflictzone) then
+          removed=true
+        end
+      end
+
+      -- Check if unit is in any of the corridor zones.
+      if (not removed) and nCorridor>0 then
+        self:T("Corridorzone Check for unit "..unitname)
+        local inzone = false
+        for _,_zone in pairs(self.corridorzoneset.Set) do
+          local zone=_zone --Core.Zone#ZONE
+          if vec3 and zone:IsVec3InZone(vec3) then
+            local corridorfloor = zone:GetProperty("CorridorFloor") or self.corridorfloor
+            local corridorceiling = zone:GetProperty("CorridorCeiling") or self.corridorceiling
+            -- Fix: build the debug text and MESSAGE only in debug mode (was done for every unit in every corridor zone on each status update).
+            if self.verbose>1 then
+              local debugtext = "Corridorzone Check for unit "..unit:GetName().."\n"
+              debugtext = debugtext .. string.format("IsAir %s | Alt %dft | Floor %s | Ceil %s",tostring(unit:IsAir()),tonumber(UTILS.MetersToFeet(unit:GetAltitude())),
+              corridorfloor and string.format("%dft",UTILS.MetersToFeet(corridorfloor)) or "none",corridorceiling and string.format("%dft",UTILS.MetersToFeet(corridorceiling)) or "none")
+              MESSAGE:New(debugtext,15,"INTEL"):ToAll():ToLog()
+            end
+            if unit:IsAir() and (corridorfloor ~= nil or corridorceiling ~= nil) then
+              -- Fix: performance. ASL altitude from the position read above (same value as unit:GetAltitude()).
+              local alt = vec3.y
+              if corridorfloor and alt > corridorfloor then inzone = true end
+              if (inzone == true or corridorfloor == nil) and (corridorceiling == nil or alt < corridorceiling) then inzone = true else inzone = false end
+              if inzone == true then break end
+            else
+              inzone=true
+              break
+            end
+          end
+        end
+        -- Unit is inside a corridor zone ==> remove!
+        if inzone then
+          removed=true
+        end
+      end
+
+      if removed then
+        table.insert(remove, unitname)
       end
 
     end
@@ -1398,9 +1439,12 @@ function INTEL:_UpdateContact(Contact)
 
       Contact.Tdetected=timer.getAbsTime()
       Contact.position=Contact.group:GetCoordinate()
-      Contact.velocity=Contact.group:GetVelocityVec3()
-      Contact.speed=Contact.group:GetVelocityMPS()
-      if Contact.group:IsAir() then
+      -- Fix: performance. Speed from the velocity vector (GetVelocityMPS read the group velocity, i.e. all units, a second time)
+      -- and the contact type instead of a DCS IsAir() call. Same values as before.
+      local vel=Contact.group:GetVelocityVec3()
+      Contact.velocity=vel
+      Contact.speed=vel and math.sqrt(vel.x*vel.x+vel.y*vel.y+vel.z*vel.z) or 0
+      if Contact.ctype==INTEL.Ctype.AIRCRAFT then
         Contact.altitude=Contact.group:GetAltitude()
         local newheading = Contact.group:GetHeading() or 0
         local oldheading = Contact.heading or newheading
@@ -1414,7 +1458,10 @@ function INTEL:_UpdateContact(Contact)
         else
           Contact.maneuvering = false
         end
-        Contact.rcs = self:_GetBaseRCS(Contact.group)
+        -- Fix: performance. The nominal RCS depends only on type and category, it is set once (also on creation) and not looked up on every update.
+        if not Contact.rcs then
+          Contact.rcs = self:_GetBaseRCS(Contact.group)
+        end
       end
     end
 
@@ -1566,11 +1613,17 @@ end
 -- @param #boolean DetectRWR (Optional) If *false*, do not include targets detected by RWR.
 -- @param #boolean DetectDLINK (Optional) If *false*, do not include targets detected by data link.
 -- @param #table DetectedObjects (Optional) Table of native object IDs for the current sweep.
-function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisual, DetectOptical, DetectRadar, DetectIRST, DetectRWR, DetectDLINK, DetectedObjects)
+-- @param #table KnownUnits (Optional) Units already accepted in this detection run, these are skipped. Default is DetectedUnits.
+function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisual, DetectOptical, DetectRadar, DetectIRST, DetectRWR, DetectDLINK, DetectedObjects, KnownUnits)
 
   -- Get detected DCS units.
   local reccename = Unit:GetName()
-  local reccecoord
+  local reccevec3
+
+  -- Fix: performance. Units already accepted in this run (seen by another recce before) are skipped. Before, a target seen
+  -- by R recces was processed R times (FindByName, IsAlive, range/blur calculation). A rejection by a later recce never
+  -- removed an accepted unit, so the detection result is the same; only RecceDetecting keeps the first instead of the last recce.
+  local known = KnownUnits or DetectedUnits
 
   local detectedtargets=Unit:GetDetectedTargets(DetectVisual, DetectOptical, DetectRadar, DetectIRST, DetectRWR, DetectDLINK)
 
@@ -1581,35 +1634,36 @@ function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisua
     if DetectedObject and DetectedObject:isExist() and DetectedObject.id_<50000000 then
 
       -- Protected call to get the name of the object.
-      local status,name =  pcall(
-      function()
-        local name=DetectedObject:getName()
-        return name
-      end)
+      -- Fix: performance. pcall on the method directly instead of creating a new closure for every detected object.
+      local status,name = pcall(DetectedObject.getName, DetectedObject)
 
-      if status then
+      if status and name and not known[name] then
 
         local unit=UNIT:FindByName(name)
- 
+
         if unit and unit:IsAlive() then
           local DetectionAccepted = true
-          local coord, dist
-          
+          local vec3, dist
+
+          -- Fix: performance. Plain Vec3 math instead of COORDINATE objects (same 2D distance in km).
           if self.RadarAcceptRange then
-            reccecoord = reccecoord or Unit:GetCoord()
-            coord = unit:GetCoord()
-            dist = math.floor(coord:Get2DDistance(reccecoord)/1000) -- km
-            if dist > self.RadarAcceptRangeKilometers then DetectionAccepted = false end
+            reccevec3 = reccevec3 or Unit:GetVec3()
+            vec3 = unit:GetVec3()
+            if reccevec3 and vec3 then
+              local dx, dz = vec3.x - reccevec3.x, vec3.z - reccevec3.z
+              dist = math.floor(math.sqrt(dx*dx + dz*dz)/1000) -- km
+              if dist > self.RadarAcceptRangeKilometers then DetectionAccepted = false end
+            end
           end
-          
+
           if self.RadarBlur then
-            reccecoord = reccecoord or Unit:GetCoord()
-            coord = coord or unit:GetCoord()
+            reccevec3 = reccevec3 or Unit:GetVec3()
+            vec3 = vec3 or unit:GetVec3()
             if not dist then
-              local dx, dz = coord.x - reccecoord.x, coord.z - reccecoord.z
+              local dx, dz = vec3.x - reccevec3.x, vec3.z - reccevec3.z
               dist = math.floor(math.sqrt(dx*dx + dz*dz)/1000) -- km
             end
-            local AGL = coord.y - coord:GetLandHeight()
+            local AGL = vec3.y - land.getHeight({x=vec3.x, y=vec3.z})
             local minheight = self.RadarBlurMinHeight or 250 -- meters
             local thresheight = self.RadarBlurThresHeight or 90 -- 10% chance to find a low flying group
             local thresblur = self.RadarBlurThresBlur or 85 -- 25% chance to escape the radar overall
@@ -1648,7 +1702,7 @@ function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisua
           end
         end
 
-      else
+      elseif not status then
         -- Warning!
         self:T(self.lid..string.format("WARNING: Could not get name of detected object ID=%s! Detected by %s", DetectedObject.id_, reccename))
       end
@@ -1842,6 +1896,13 @@ end
 -- @return #INTEL.Contact The contact.
 function INTEL:GetContactByName(groupname)
 
+  -- Fix: performance. Look up the name index first (O(1)); KnowObject calls this for every detected group, the linear search
+  -- made each status update O(N^2) for N contacts. The linear search remains as fallback for contacts inserted directly.
+  local contact=self.ContactsByName and self.ContactsByName[groupname]
+  if contact then
+    return contact
+  end
+
   for i,_contact in pairs(self.Contacts) do
     local contact=_contact --#INTEL.Contact
     if contact.groupname==groupname then
@@ -1858,14 +1919,8 @@ end
 -- @return #boolean If `true`, contact is already known.
 function INTEL:_IsContactKnown(Contact)
 
-  for i,_contact in pairs(self.Contacts) do
-    local contact=_contact --#INTEL.Contact
-    if contact.groupname==Contact.groupname then
-      return true
-    end
-  end
-
-  return false
+  -- Fix: performance. Uses the indexed lookup (was a separate linear search).
+  return self:GetContactByName(Contact.groupname)~=nil
 end
 
 
@@ -1881,6 +1936,11 @@ function INTEL:AddContact(Contact)
   else
     self:T(self.lid..string.format("Adding new Contact %s to table", tostring(Contact.groupname)))
     table.insert(self.Contacts, Contact)
+    -- Fix: new. Maintain the name index.
+    self.ContactsByName = self.ContactsByName or {}
+    if Contact.groupname then
+      self.ContactsByName[Contact.groupname]=Contact
+    end
   end
 
   return self
@@ -1899,6 +1959,10 @@ function INTEL:RemoveContact(Contact)
       table.remove(self.Contacts, i)
     end
 
+  end
+  -- Fix: new. Maintain the name index.
+  if self.ContactsByName and Contact.groupname then
+    self.ContactsByName[Contact.groupname]=nil
   end
   return self
 end
@@ -1955,6 +2019,9 @@ end
 -- @param #INTEL self
 function INTEL:PaintPicture()
   self:F(self.lid.."Painting Picture!")
+
+  -- Fix: new. Cache of alive unit counts per contact for this run (see ContactCountUnits), removed at the end.
+  self._unitCountCache={}
 
   -- First remove all lost contacts from clusters.
   for _,_contact in pairs(self.ContactsLost) do
@@ -2106,6 +2173,9 @@ function INTEL:PaintPicture()
 
     end
   end
+
+  -- Fix: new. Drop the unit count cache, counts are only valid for this run.
+  self._unitCountCache=nil
 
   return self
 end
@@ -2729,20 +2799,28 @@ end
 -- @param #INTEL.Contact Contact The contact.
 -- @return #number unitcount
 function INTEL:ContactCountUnits(Contact)
+  -- Fix: performance. During PaintPicture the count is cached per contact. It was counted (DCS calls for every unit) twice
+  -- per status update, for the lost cluster check and again for the marker text.
+  local cache=self._unitCountCache
+  if cache and cache[Contact]~=nil then
+    return cache[Contact]
+  end
+
+  local n=0
   if Contact.isStatic then
     if Contact.group and Contact.group:IsAlive() then
-      return 1
-    else
-      return 0
+      n=1
     end
   else
     if Contact.group then
-      local n=Contact.group:CountAliveUnits()
-      return n
-    else
-      return 0
+      n=Contact.group:CountAliveUnits() or 0
     end
   end
+
+  if cache then
+    cache[Contact]=n
+  end
+  return n
 end
 
 --- Count number of alive units in cluster.
@@ -3035,7 +3113,8 @@ function INTEL:GetDetectedUnitsDoppler(Unit, DetectedUnits, RecceDetecting,Detec
     local foundObjects = DetectedObjects and {} or nil
 
     -- Run the original detection
-    self:GetDetectedUnits(Unit,found,foundRecce,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,foundObjects)
+    -- Fix: performance. Pass DetectedUnits as known units, so targets already accepted from other recces are skipped.
+    self:GetDetectedUnits(Unit,found,foundRecce,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,foundObjects,DetectedUnits)
 
     -- Apply Doppler post-filter only when radar channel is active
     if self.DopplerRadar ~= false and DetectRadar ~= false then
