@@ -1,4 +1,4 @@
---- **Core** - FSM (Finite State Machine) are objects that model and control long lasting business processes and workflow.
+--- **Core** - FSMs (Finite State Machines) are objects that model and control long lasting processes and workflows.
 --
 -- ===
 --
@@ -8,21 +8,21 @@
 --   * Trigger events synchronously.
 --   * Trigger events asynchronously.
 --   * Handle events before or after the event was triggered.
---   * Handle state transitions as a result of event before and after the state change.
---   * For internal moose purposes, further state machines have been designed:
+--   * Handle state transitions before and after the state change caused by an event.
+--   * Embed FSMs as sub-processes in a main FSM.
+--   * For internal MOOSE purposes, further state machines have been designed:
 --     - to handle controllables (groups and units).
---     - to handle tasks.
---     - to handle processes.
+--     - to handle sets of objects.
 --
 -- ===
 --
 -- A Finite State Machine (FSM) models a process flow that transitions between various **States** through triggered **Events**.
 --
--- A FSM can only be in one of a finite number of states.
+-- An FSM can only be in one of a finite number of states.
 -- The machine is in only one state at a time; the state it is in at any given time is called the **current state**.
 -- It can change from one state to another when initiated by an **__internal__ or __external__ triggering event**, which is called a **transition**.
--- A **FSM implementation** is defined by **a list of its states**, **its initial state**, and **the triggering events** for **each possible transition**.
--- A FSM implementation is composed out of **two parts**, a set of **state transition rules**, and an implementation set of **state transition handlers**, implementing those transitions.
+-- An **FSM implementation** is defined by **a list of its states**, **its initial state**, and **the triggering events** for **each possible transition**.
+-- An FSM implementation consists of **two parts**: a set of **state transition rules**, and a set of **state transition handlers** implementing those transitions.
 --
 -- The FSM class supports a **hierarchical implementation of a Finite State Machine**,
 -- that is, it allows to **embed existing FSM implementations in a master FSM**.
@@ -30,9 +30,9 @@
 --
 -- ![Workflow Example](..\Presentations\FSM\Dia2.JPG)
 --
--- The above diagram shows a graphical representation of a FSM implementation for a **Task**, which guides a Human towards a Zone,
--- orders him to destroy x targets and account the results.
--- Other examples of ready made FSM could be:
+-- The above diagram shows a graphical representation of an FSM implementation for a **Task**, which guides a human player towards a zone,
+-- orders the player to destroy x targets and accounts the results.
+-- Other examples of ready made FSMs could be:
 --
 --   * Route a plane to a zone flown by a human.
 --   * Detect targets by an AI and report to humans.
@@ -43,21 +43,22 @@
 -- The **MOOSE framework** extensively uses the FSM class and derived FSM\_ classes,
 -- because **the goal of MOOSE is to simplify mission design complexity for mission building**.
 -- By efficiently utilizing the FSM class and derived classes, MOOSE allows mission designers to quickly build processes.
--- **Ready made FSM-based implementations classes** exist within the MOOSE framework that **can easily be re-used,
+-- **Ready made FSM-based implementation classes** exist within the MOOSE framework that **can easily be re-used,
 -- and tailored** by mission designers through **the implementation of Transition Handlers**.
--- Detailed explanations and API specifics are further below clarified and FSM derived class specifics are described in those class documentation sections.
+-- Detailed explanations and API specifics are given below. The specifics of the derived FSM classes are described in their class documentation.
 --
--- ##__Disclaimer:__
--- The FSM class development is based on a finite state machine implementation made by Conroy Kyle.
--- The state machine can be found on [github](https://github.com/kyleconroy/lua-state-machine)
+-- ## Disclaimer
+--
+-- The FSM class development is based on a finite state machine implementation made by Kyle Conroy.
+-- The state machine can be found on [github](https://github.com/kyleconroy/lua-state-machine).
 -- I've reworked this development (taken the concept), and created a **hierarchical state machine** out of it, embedded within the DCS simulator.
 -- Additionally, I've added extendability and created an API that allows seamless FSM implementation.
 --
--- The following derived classes are available in the MOOSE framework, that implement a specialized form of a FSM:
+-- The following derived classes are available in the MOOSE framework and implement a specialized form of an FSM:
 --
 --   * @{#FSM_CONTROLLABLE}: Models Finite State Machines for @{Wrapper.Controllable}s, which are @{Wrapper.Group}s, @{Wrapper.Unit}s, @{Wrapper.Client}s.
---   * @{#FSM_SET}: Models Finite State Machines for @{Core.Set}s. Note that these FSMs control multiple objects!!! So State concerns here
---     for multiple objects or the position of the state machine in the process.
+--   * @{#FSM_SET}: Models Finite State Machines for @{Core.Set}s. Note that these FSMs control multiple objects.
+--     The state applies to all objects of the set, or describes the position of the state machine in the process.
 --
 -- ===
 --
@@ -83,11 +84,11 @@ do -- FSM
 
   --- A Finite State Machine (FSM) models a process flow that transitions between various **States** through triggered **Events**.
   --
-  -- A FSM can only be in one of a finite number of states. 
+  -- An FSM can only be in one of a finite number of states.
   -- The machine is in only one state at a time; the state it is in at any given time is called the **current state**.
   -- It can change from one state to another when initiated by an **__internal__ or __external__ triggering event**, which is called a **transition**.
   -- An **FSM implementation** is defined by **a list of its states**, **its initial state**, and **the triggering events** for **each possible transition**.
-  -- An FSM implementation is composed out of **two parts**, a set of **state transition rules**, and an implementation set of **state transition handlers**, implementing those transitions.
+  -- An FSM implementation consists of **two parts**: a set of **state transition rules**, and a set of **state transition handlers** implementing those transitions.
   --
   -- The FSM class supports a **hierarchical implementation of a Finite State Machine**,
   -- that is, it allows to **embed existing FSM implementations in a master FSM**.
@@ -95,9 +96,9 @@ do -- FSM
   --
   -- ![Workflow Example](..\Presentations\FSM\Dia2.JPG)
   --
-  -- The above diagram shows a graphical representation of a FSM implementation for a **Task**, which guides a Human towards a Zone,
-  -- orders him to destroy x targets and account the results.
-  -- Other examples of ready made FSM could be:
+  -- The above diagram shows a graphical representation of an FSM implementation for a **Task**, which guides a human player towards a zone,
+  -- orders the player to destroy x targets and accounts the results.
+  -- Other examples of ready made FSMs could be:
   --
   --   * route a plane to a zone flown by a human
   --   * detect targets by an AI and report to humans
@@ -105,10 +106,10 @@ do -- FSM
   --   * handle AI infantry to deploy from or embark to a helicopter or airplane or vehicle
   --   * let an AI patrol a zone
   --
-  -- The **MOOSE framework** uses extensively the FSM class and derived FSM\_ classes,
+  -- The **MOOSE framework** extensively uses the FSM class and derived FSM\_ classes,
   -- because **the goal of MOOSE is to simplify mission design complexity for mission building**.
   -- By efficiently utilizing the FSM class and derived classes, MOOSE allows mission designers to quickly build processes.
-  -- **Ready made FSM-based implementations classes** exist within the MOOSE framework that **can easily be re-used,
+  -- **Ready made FSM-based implementation classes** exist within the MOOSE framework that **can easily be re-used,
   -- and tailored** by mission designers through **the implementation of Transition Handlers**.
   --
   -- ![Transition Rules and Transition Handlers and Event Triggers](..\Presentations\FSM\Dia3.JPG)
@@ -120,8 +121,8 @@ do -- FSM
   --
   -- The **Transition Rules** define the "Process Flow Boundaries", that is,
   -- the path that can be followed hopping from state to state upon triggered events.
-  -- If an event is triggered, and there is no valid path found for that event,
-  -- an error will be raised and the FSM will stop functioning.
+  -- If an event is triggered and there is no valid path for that event from the current state,
+  -- the event is ignored: the state does not change and no handler is called.
   --
   -- The **Transition Handlers** are special methods that can be defined by the mission designer, following a defined syntax.
   -- If the FSM object finds a method of such a handler, then the method will be called by the FSM, passing specific parameters.
@@ -137,7 +138,7 @@ do -- FSM
   --
   -- Linear Transitions are Transition Rules allowing an FSM to transition from one or multiple possible **From** state(s) towards a **To** state upon a Triggered **Event**.
   -- The Linear transition rule evaluation will always be done from the **current state** of the FSM.
-  -- If no valid Transition Rule can be found in the FSM, the FSM will log an error and stop.
+  -- If no valid Transition Rule can be found, the event is ignored and the FSM stays in its current state.
   --
   -- ### FSM Transition Rules
   --
@@ -146,11 +147,11 @@ do -- FSM
   --
   -- The method @{#FSM.AddTransition}() specifies a new possible Transition Rule for the FSM.
   --
-  -- The initial state can be defined using the method @{#FSM.SetStartState}(). The default start state of an FSM is "None".
+  -- The initial state can be defined using the method @{#FSM.SetStartState}(). The default start state of an FSM is "none".
   --
   -- Find below an example of a Linear Transition Rule definition for an FSM.
   --
-  --      local Fsm3Switch = FSM:New() -- #FsmDemo
+  --      local FsmSwitch = FSM:New() -- Core.Fsm#FSM
   --      FsmSwitch:SetStartState( "Off" )
   --      FsmSwitch:AddTransition( "Off", "SwitchOn", "On" )
   --      FsmSwitch:AddTransition( "Off", "SwitchMiddle", "Middle" )
@@ -168,8 +169,9 @@ do -- FSM
   --
   -- Note that Linear Transition Rules **can be declared in a few variations**:
   --
-  --    * The From states can be **a table of strings**, indicating that the transition rule will be valid **if the current state** of the FSM will be **one of the given From states**.
+  --    * The From states can be **a table of strings**, indicating that the transition rule will be valid **if the current state** of the FSM is **one of the given From states**.
   --    * The From state can be a **"*"**, indicating that **the transition rule will always be valid**, regardless of the current state of the FSM.
+  --    * The To state can be a **"*"**, indicating that the FSM **stays in its current state**.
   --
   -- The below code snippet shows how the two last lines can be rewritten and condensed.
   --
@@ -180,60 +182,68 @@ do -- FSM
   -- ![Transition Handlers](..\Presentations\FSM\Dia4.JPG)
   --
   -- An FSM transitions in **4 moments** when an Event is being triggered and processed.
-  -- The mission designer can define for each moment specific logic within methods implementations following a defined API syntax.
-  -- These methods define the flow of the FSM process; because in those methods the FSM Internal Events will be triggered.
+  -- The mission designer can define specific logic for each moment in methods following a defined naming syntax.
+  -- These methods define the flow of the FSM process, because the FSM events are typically triggered within those methods.
   --
   --    * To handle **State** transition moments, create methods starting with OnLeave or OnEnter concatenated with the State name.
   --    * To handle **Event** transition moments, create methods starting with OnBefore or OnAfter concatenated with the Event name.
   --
-  -- **The OnLeave and OnBefore transition methods may return false, which will cancel the transition!**
+  -- The handlers are called in this order: OnBefore*Event*, OnLeave*From*, then the state changes, then OnAfter*Event* and OnEnter*To*.
+  -- Methods with the same names in lower case (onbefore, onleave, onafter, onenter) are called as well, each one before its upper case variant.
   --
-  -- Transition Handler methods need to follow the above specified naming convention, but are also passed parameters from the FSM.
-  -- These parameters are on the correct order: From, Event, To:
+  -- **The OnLeave and OnBefore transition methods may return false, which will cancel the transition!**
+  -- A cancelled synchronous event returns false.
+  --
+  -- If a handler raises an error, the error is written to the DCS log and the transition continues. An error in OnBefore or OnLeave does not cancel the transition.
+  --
+  -- Transition Handler methods need to follow the above specified naming convention, and they receive parameters from the FSM.
+  -- These parameters are in this order: From, Event, To:
   --
   --    * From = A string containing the From state.
   --    * Event = A string containing the Event name that was triggered.
   --    * To = A string containing the To state.
   --
-  -- On top, each of these methods can have a variable amount of parameters passed. See the example in section [1.1.3](#1.1.3\)-event-triggers).
+  -- In addition, each of these methods receives the arguments that were passed to the Event Trigger. See the example in the section Event Triggers below.
   --
   -- ### Event Triggers
   --
   -- ![Event Triggers](..\Presentations\FSM\Dia5.JPG)
   --
-  -- The FSM creates for each Event two **Event Trigger methods**.
-  -- There are two modes how Events can be triggered, which is **synchronous** and **asynchronous**:
+  -- The FSM creates two **Event Trigger methods** for each Event.
+  -- Events can be triggered in two modes, **synchronous** and **asynchronous**:
   --
   --    * The method **FSM:Event()** triggers an Event that will be processed **synchronously** or **immediately**.
   --    * The method **FSM:__Event( __seconds__ )** triggers an Event that will be processed **asynchronously** over time, waiting __x seconds__.
   --
-  -- The distinction between these 2 Event Trigger methods are important to understand. An asynchronous call will "log" the Event Trigger to be executed at a later time.
-  -- Processing will just continue. Synchronous Event Trigger methods are useful to change states of the FSM immediately, but may have a larger processing impact.
+  -- The distinction between these 2 Event Trigger methods is important to understand. An asynchronous call schedules the Event Trigger to be executed at a later time,
+  -- and processing just continues. Synchronous Event Trigger methods are useful to change the state of the FSM immediately, but may have a larger processing impact.
   --
-  -- The following example provides a little demonstration on the difference between synchronous and asynchronous Event Triggering.
+  -- The following example demonstrates the difference between synchronous and asynchronous Event Triggering.
   --
-  --       function FSM:OnAfterEvent( From, Event, To, Amount )
-  --         self:T( { Amount = Amount } )
+  --       function MyFsm:OnAfterEvent( From, Event, To, Amount, Data )
+  --         self:I( { Amount = Amount, Value = Data.Value } )
   --       end
   --
   --       local Amount = 1
-  --       FSM:__Event( 5, Amount )
+  --       local Data = { Value = 1 }
+  --       MyFsm:__Event( 5, Amount, Data )
   --
   --       Amount = Amount + 1
-  --       FSM:Event( Text, Amount )
+  --       Data.Value = Data.Value + 1
+  --       MyFsm:Event( Amount, Data )
   --
-  -- In this example, the **:OnAfterEvent**() Transition Handler implementation will get called when **Event** is being triggered.
-  -- Before we go into more detail, let's look at the last 4 lines of the example.
-  -- The last line triggers synchronously the **Event**, and passes Amount as a parameter.
-  -- The 3rd last line of the example triggers asynchronously **Event**.
-  -- Event will be processed after 5 seconds, and Amount is given as a parameter.
+  -- In this example, the **:OnAfterEvent**() Transition Handler will be called whenever **Event** is processed.
+  -- The last line triggers the **Event** synchronously, so the handler runs immediately.
+  -- The **__Event**( 5, ... ) line triggers the **Event** asynchronously, so the handler runs after 5 seconds.
   --
-  -- The output of this little code fragment will be:
+  -- The output of this code fragment will be:
   --
-  --    * Amount = 2
-  --    * Amount = 2
+  --    * Amount = 2, Value = 2 (immediately)
+  --    * Amount = 1, Value = 2 (after 5 seconds)
   --
-  -- Because ... When Event was asynchronously processed after 5 seconds, Amount was set to 2. So be careful when processing and passing values and objects in asynchronous processing!
+  -- The arguments of an asynchronous event are stored when the event is triggered. A number or string keeps the value it had at that time.
+  -- A table or object, however, is passed by reference, so the handler sees the changes made in the meantime.
+  -- So be careful when passing tables and objects in asynchronous processing!
   --
   -- Event arguments are passed to the handlers as given, including nil values in the middle or at the end.
   --
@@ -285,9 +295,9 @@ do -- FSM
   --      FsmDemo:__Switch( 5, FsmUnit ) -- Trigger the first Switch event to happen in 5 seconds.
   --
   -- The OnAfterSwitch implements a loop. The last line of the code fragment triggers the Switch Event within 5 seconds.
-  -- Upon the event execution (after 5 seconds), the OnAfterSwitch method is called of FsmDemo (cfr. the double point notation!!! ":").
+  -- Upon the event execution (after 5 seconds), the OnAfterSwitch method of FsmDemo is called (note the colon notation ":").
   -- The OnAfterSwitch method receives from the FSM the 3 transition parameter details ( From, Event, To ),
-  -- and one additional parameter that was given when the event was triggered, which is in this case the Unit that is used within OnSwitchAfter.
+  -- and one additional parameter that was given when the event was triggered, which is in this case the Unit that is used within OnAfterSwitch.
   --
   --      function FsmDemo:OnAfterSwitch( From, Event, To, FsmUnit )
   --
@@ -305,11 +315,11 @@ do -- FSM
   --          end
   --        end
   --
-  -- It is important that the Switch event is again triggered, otherwise, the FsmDemo would stop working after having the first Event being handled.
+  -- It is important that the Switch event is triggered again, otherwise the FsmDemo would stop working after the first Event has been handled.
   --
   --        FsmDemo:__Switch( 5, FsmUnit ) -- Trigger the next Switch event to happen in 5 seconds.
   --
-  -- The below code fragment extends the FsmDemo, demonstrating multiple **From states declared as a table**, adding a **Linear Transition Rule**.
+  -- The code fragment below extends the FsmDemo with a **Linear Transition Rule** that has multiple **From states declared as a table**.
   -- The new event **Stop** will cancel the Switching process.
   -- The transition for event Stop can be executed if the current state of the FSM is either "Red" or "Green".
   --
@@ -324,13 +334,13 @@ do -- FSM
   --      FsmDemo:AddTransition( "*", "Stop", "Stopped" )
   --
   -- So... When FsmDemo:Stop() is being triggered, the state of FsmDemo will transition from Red or Green to Stopped.
-  -- And there is no transition handling method defined for that transition, thus, no new event is being triggered causing the FsmDemo process flow to halt.
+  -- As no transition handler is defined for that transition, no new event is triggered, and the FsmDemo process flow halts.
   --
   -- ## FSM Hierarchical Transitions
   --
   -- Hierarchical Transitions allow to re-use readily available and implemented FSMs.
-  -- This becomes in very useful for mission building, where mission designers build complex processes and workflows,
-  -- combining smaller FSMs to one single FSM.
+  -- This is very useful for mission building, where mission designers build complex processes and workflows
+  -- by combining smaller FSMs into one single FSM.
   --
   -- The FSM can embed **Sub-FSMs** that will execute and return **multiple possible Return (End) States**.
   -- Depending upon **which state is returned**, the main FSM can continue the flow **triggering specific events**.
@@ -397,7 +407,7 @@ do -- FSM
     return self
   end
 
-  --- Sets the start state of the FSM.
+  --- Sets the start state of the FSM. The current state is set to this state as well.
   -- @param #FSM self
   -- @param #string State A string defining the start state.
   function FSM:SetStartState( State )
@@ -415,9 +425,9 @@ do -- FSM
   --- Add a new transition rule to the FSM.
   -- A transition rule defines when and if the FSM can transition from a state towards another state upon a triggered event.
   -- @param #FSM self
-  -- @param #table From Can contain a string indicating the From state or a table of strings containing multiple From states.
+  -- @param #string From The From state, a table of strings containing multiple From states, or "*" for any state.
   -- @param #string Event The Event name.
-  -- @param #string To The To state.
+  -- @param #string To The To state, or "*" to stay in the current state.
   function FSM:AddTransition( From, Event, To )
 
     local Transition = {}
@@ -445,7 +455,7 @@ do -- FSM
   -- @param #string From The From state. Must be a single state name. A table of states or "*" is not supported.
   -- @param #string Event The Event name.
   -- @param Core.Fsm#FSM Process The sub-process FSM. It needs a Start event.
-  -- @param #table ReturnEvents A table indicating for which returned events of the SubFSM which Event must be triggered in the FSM.
+  -- @param #table ReturnEvents Maps end states of the sub-process to the events that are triggered in this FSM, e.g. { Success = "Finish" }.
   -- @return Core.Fsm#FSM The sub-process FSM.
   function FSM:AddProcess( From, Event, Process, ReturnEvents )
     --self:T3( { From, Event } )
@@ -471,9 +481,9 @@ do -- FSM
     return Process
   end
 
-  --- Returns a table of the SubFSM rules defined within the FSM.
+  --- Returns a table of the sub-process rules defined within the FSM.
   -- @param #FSM self
-  -- @return #table Sub processes.
+  -- @return #table Sub-process rules with the fields From, Event, fsm, StartEvent and ReturnEvents.
   function FSM:GetProcesses()
 
     self:F( { Processes = self._Processes } )
@@ -481,6 +491,12 @@ do -- FSM
     return self._Processes or {}
   end
 
+  --- Returns the sub-process that is started by an event in a state.
+  -- Raises an error if no such sub-process exists.
+  -- @param #FSM self
+  -- @param #string From The From state.
+  -- @param #string Event The Event name.
+  -- @return #FSM The sub-process FSM.
   function FSM:GetProcess( From, Event )
 
     for ProcessID, Process in pairs( self:GetProcesses() ) do
@@ -492,6 +508,13 @@ do -- FSM
     error( "Sub-Process from state " .. From .. " with event " .. Event .. " not found!" )
   end
 
+  --- Replaces the sub-process that is started by an event in a state.
+  -- Raises an error if no such sub-process exists.
+  -- @param #FSM self
+  -- @param #string From The From state.
+  -- @param #string Event The Event name.
+  -- @param #FSM Fsm The new sub-process FSM.
+  -- @return #boolean True if the sub-process was replaced.
   function FSM:SetProcess( From, Event, Fsm )
 
     for ProcessID, Process in pairs( self:GetProcesses() ) do
@@ -504,7 +527,7 @@ do -- FSM
     error( "Sub-Process from state " .. From .. " with event " .. Event .. " not found!" )
   end
 
-  --- Adds an End state.
+  --- Adds an End state. When this FSM runs as a sub-process and enters an End state, it returns to the main FSM.
   -- @param #FSM self
   -- @param #string State The FSM state.
   function FSM:AddEndState( State )
@@ -521,9 +544,9 @@ do -- FSM
 
   --- Adds a score for the FSM to be achieved.
   -- @param #FSM self
-  -- @param #string State is the state of the process when the score needs to be given. (See the relevant state descriptions of the process).
-  -- @param #string ScoreText is a text describing the score that is given according the status.
-  -- @param #number Score is a number providing the score of the status.
+  -- @param #string State The state of the process when the score needs to be given. (See the relevant state descriptions of the process.)
+  -- @param #string ScoreText A text describing the score that is given according to the status.
+  -- @param #number Score A number providing the score of the status.
   -- @return #FSM self
   function FSM:AddScore( State, ScoreText, Score )
     self:F( { State, ScoreText, Score } )
@@ -537,12 +560,12 @@ do -- FSM
 
   --- Adds a score for a sub-process to be achieved.
   -- @param #FSM self
-  -- @param #string From is the From State of the main process.
-  -- @param #string Event is the Event of the main process.
-  -- @param #string State is the state of the process when the score needs to be given. (See the relevant state descriptions of the process).
-  -- @param #string ScoreText is a text describing the score that is given according the status.
-  -- @param #number Score is a number providing the score of the status.
-  -- @return #FSM self
+  -- @param #string From The From state of the main process.
+  -- @param #string Event The Event of the main process.
+  -- @param #string State The state of the sub-process when the score needs to be given. (See the relevant state descriptions of the process.)
+  -- @param #string ScoreText A text describing the score that is given according to the status.
+  -- @param #number Score A number providing the score of the status.
+  -- @return #FSM The sub-process FSM.
   function FSM:AddScoreProcess( From, Event, State, ScoreText, Score )
     self:F( { From, Event, State, ScoreText, Score } )
 
@@ -571,9 +594,9 @@ do -- FSM
     return self.subs
   end
 
-  --- Load call backs.
+  --- Load transition handlers from a table. Each key is the handler name, e.g. "OnAfterStart", and each value the handler function.
   -- @param #FSM self
-  -- @param #table CallBackTable Table of call backs.
+  -- @param #table CallBackTable Table of handler functions.
   function FSM:LoadCallBacks( CallBackTable )
 
     for name, callback in pairs( CallBackTable or {} ) do
@@ -671,10 +694,11 @@ do -- FSM
 
   end
 
-  --- Handler.
+  --- Process an event: check the transition rules, call the handlers and start or return from sub-processes.
   -- @param #FSM self
   -- @param #string EventName Event name.
   -- @param ... Arguments.
+  -- @return #boolean False if the transition was cancelled, otherwise nil.
   function FSM._handler( self, EventName, ... )
 
     local Can, To = self:can( EventName )
@@ -1034,10 +1058,10 @@ do -- FSM
     return self.current == State
   end
 
-  --- Check if FSM is in state.
+  --- Check if FSM is in state. Lower case variant of @{#FSM.Is}().
   -- @param #FSM self
-  -- @param #string State State name.
-  -- @return #boolean If true, FSM is in this state.  
+  -- @param #string state State name.
+  -- @return #boolean If true, FSM is in this state.
   function FSM:is(state)
     return self.current == state
   end
@@ -1078,6 +1102,11 @@ do -- FSM_CONTROLLABLE
 
   --- Models Finite State Machines for @{Wrapper.Controllable}s, which are @{Wrapper.Group}s, @{Wrapper.Unit}s, @{Wrapper.Client}s.
   --
+  -- The transition handlers receive the controllable as first parameter: Controllable, From, Event, To, followed by the event arguments.
+  --
+  -- The FSM_CONTROLLABLE has a Stop event from any state to the state "Stopped".
+  -- When a Stop event is accepted, all pending delayed events of the FSM are released before the OnAfterStop and OnEnterStopped handlers run.
+  --
   -- ===
   --
   -- @field #FSM_CONTROLLABLE
@@ -1087,8 +1116,7 @@ do -- FSM_CONTROLLABLE
 
   --- Creates a new FSM_CONTROLLABLE object.
   -- @param #FSM_CONTROLLABLE self
-  -- @param #table FSMT Finite State Machine Table
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable (optional) The CONTROLLABLE object that the FSM_CONTROLLABLE governs.
+  -- @param Wrapper.Controllable#CONTROLLABLE Controllable (Optional) The CONTROLLABLE object that the FSM_CONTROLLABLE governs.
   -- @return #FSM_CONTROLLABLE
   function FSM_CONTROLLABLE:New( Controllable )
 
@@ -1164,16 +1192,17 @@ do -- FSM_CONTROLLABLE
 
   --- Sets the CONTROLLABLE object that the FSM_CONTROLLABLE governs.
   -- @param #FSM_CONTROLLABLE self
-  -- @param Wrapper.Controllable#CONTROLLABLE FSMControllable
-  -- @return #FSM_CONTROLLABLE
+  -- @param Wrapper.Controllable#CONTROLLABLE FSMControllable The controllable.
+  -- @return #FSM_CONTROLLABLE self
   function FSM_CONTROLLABLE:SetControllable( FSMControllable )
     -- self:F( FSMControllable:GetName() )
     self.Controllable = FSMControllable
+    return self
   end
 
   --- Gets the CONTROLLABLE object that the FSM_CONTROLLABLE governs.
   -- @param #FSM_CONTROLLABLE self
-  -- @return Wrapper.Controllable#CONTROLLABLE
+  -- @return Wrapper.Controllable#CONTROLLABLE The controllable.
   function FSM_CONTROLLABLE:GetControllable()
     return self.Controllable
   end
@@ -1212,8 +1241,10 @@ do -- FSM_SET
   -- @field Core.Set#SET_BASE FSMSet The Set object that the FSM_SET governs.
   -- @extends Core.Fsm#FSM
 
-  --- FSM_SET class models Finite State Machines for @{Core.Set}s. Note that these FSMs control multiple objects!!! So State concerns here
-  -- for multiple objects or the position of the state machine in the process.
+  --- FSM_SET class models Finite State Machines for @{Core.Set}s. Note that these FSMs control multiple objects.
+  -- The state applies to all objects of the set, or describes the position of the state machine in the process.
+  --
+  -- The transition handlers receive the set as first parameter: Set, From, Event, To, followed by the event arguments.
   --
   -- ===
   --
@@ -1224,8 +1255,7 @@ do -- FSM_SET
 
   --- Creates a new FSM_SET object.
   -- @param #FSM_SET self
-  -- @param #table FSMT Finite State Machine Table
-  -- @param Set_SET_BASE FSMSet (optional) The Set object that the FSM_SET governs.
+  -- @param Core.Set#SET_BASE FSMSet (Optional) The Set object that the FSM_SET governs.
   -- @return #FSM_SET
   function FSM_SET:New( FSMSet )
 
@@ -1241,18 +1271,20 @@ do -- FSM_SET
 
   --- Sets the SET_BASE object that the FSM_SET governs.
   -- @param #FSM_SET self
-  -- @param Core.Set#SET_BASE FSMSet
-  -- @return #FSM_SET
+  -- @param Core.Set#SET_BASE FSMSet The set.
+  -- @return #FSM_SET self
   function FSM_SET:Set( FSMSet )
     self:F( FSMSet )
 
     -- Stored in its own field, so the Set method is not overwritten.
     self.FSMSet = FSMSet
+
+    return self
   end
 
   --- Gets the SET_BASE object that the FSM_SET governs.
   -- @param #FSM_SET self
-  -- @return Core.Set#SET_BASE
+  -- @return Core.Set#SET_BASE The set.
   function FSM_SET:Get()
     return self.FSMSet
   end
