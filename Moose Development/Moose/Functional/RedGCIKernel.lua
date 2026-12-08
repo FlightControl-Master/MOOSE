@@ -13,7 +13,7 @@
 -- ===
 -- @module Functional.RedGCIKernel
 -- @image Func_RedGCI.png
--- @version 1.0.4
+-- @version 1.0.5
 
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -67,7 +67,7 @@
 --
 -- @field #REDGCI_KERNEL
 REDGCI_KERNEL = {}
-REDGCI_KERNEL.version = "1.0.4"
+REDGCI_KERNEL.version = "1.0.5"
 
 -- ─────────────────────────────────────────────────────────────
 --  Constants (from gci_types.h)
@@ -83,8 +83,13 @@ REDGCI_KERNEL.version = "1.0.4"
 -- @field #number WF_RANGE_MAX        25 km. Weapons free range of the kernel (see computeIntercept).
 -- @field #number ALT_OFFSET_LOOKDOWN Altitude offset of the intercept point to the target altitude (0 = co-altitude).
 --                                    The doctrine offset (shoot-up/look-down) is applied by REDGCI (SetAltOffset).
--- @field #number ASPECT_NOTCH_MIN    80°. Aspect between NOTCH_MIN and NOTCH_MAX = target beaming (in the Doppler notch) → NOTCH.
+-- @field #number ASPECT_NOTCH_MIN    80°. Aspect between NOTCH_MIN and NOTCH_MAX = target beaming (in the Doppler notch of the
+--                                    fighter's radar) → NOTCH, but only from COMMIT/RADAR_CONTACT without lock (in VECTOR the radar is off).
 -- @field #number ASPECT_NOTCH_MAX    100°.
+-- @field #number ASPECT_NOTCH_HYST   5°. Hysteresis for leaving NOTCH: the aspect must be this far outside the beam band
+--                                    (below 75° or above 105°), so an aspect around 80° does not toggle COMMIT/NOTCH every tick.
+-- @field #number IP_ALT_LOOKAHEAD    60 s. The intercept point altitude extrapolates the target's vertical speed over
+--                                    the time to intercept, but at most this long (see interceptAltitude).
 -- @field #number ASPECT_FRONT_MAX    60°. Weapons free in the front quarter up to this aspect (head-on shot).
 -- @field #number ASPECT_REAR_ATTACK  120°. Weapons free in the rear quarter from this aspect. In between (beam) = hold fire.
 -- @field #number MAX_TTI             600 s. Longest accepted time to intercept for the collision course.
@@ -114,6 +119,8 @@ REDGCI_KERNEL.C = {
     ALT_OFFSET_LOOKDOWN =    0.0,
     ASPECT_NOTCH_MIN    =   80.0,
     ASPECT_NOTCH_MAX    =  100.0,
+    ASPECT_NOTCH_HYST   =    5.0,  -- Fix: new. Hysteresis for NOTCH → COMMIT, see REDGCI:_FsmTransition
+    IP_ALT_LOOKAHEAD    =   60.0,  -- Fix: new. Max. look-ahead for the target's vertical speed, see interceptAltitude
     ASPECT_FRONT_MAX    =   60.0,  -- WF: front quarter (head-on shot) up to this aspect
     ASPECT_REAR_ATTACK  =  120.0,  -- WF: rear quarter from this aspect; in between (beam) = hold fire
     MAX_TTI             =  600.0,
@@ -247,6 +254,28 @@ function REDGCI_KERNEL.closureRate(f, t)
 end
 
 -- ─────────────────────────────────────────────────────────────
+--  interceptAltitude
+-- ─────────────────────────────────────────────────────────────
+
+--- Altitude of the intercept point: target altitude extrapolated along its vertical speed.
+--
+--    alt = max( y + vy · min(tti, IP_ALT_LOOKAHEAD) + ALT_OFFSET_LOOKDOWN , 300 m )
+--
+-- The look-ahead is limited to IP_ALT_LOOKAHEAD (60 s): a climb or descent rarely lasts longer, and a long
+-- extrapolation of a short pitch change would send the fighter far too high or low. Once the TTI is below 60 s the
+-- result is the target altitude at the intercept point. Works in GCI and DCS coordinates (only y and vy are used).
+-- @param #table t Target (y, vy).
+-- @param #number tti Time to intercept (s).
+-- @return #number Intercept point altitude (m MSL), at least 300 m.
+function REDGCI_KERNEL.interceptAltitude(t, tti)
+    -- Fix: new. The intercept point used the current target altitude, so a target sinking at 50 m/s with 2 min TTI
+    -- was announced 6 km too high. Now the vertical speed is extrapolated for at most IP_ALT_LOOKAHEAD seconds.
+    local C  = REDGCI_KERNEL.C
+    local dt = REDGCI_KERNEL.clamp(tti or 0.0, 0.0, C.IP_ALT_LOOKAHEAD)
+    return math.max((t.y or 0.0) + (t.vy or 0.0) * dt + C.ALT_OFFSET_LOOKDOWN, 300.0)
+end
+
+-- ─────────────────────────────────────────────────────────────
 --  _solveCollision (internal, GCI coordinates)
 -- ─────────────────────────────────────────────────────────────
 
@@ -266,10 +295,11 @@ end
 --    * otherwise: discriminant b² - 4ac < 0 → no solution (fighter too slow to catch the target);
 --      else the smallest positive root is the earliest intercept.
 --
--- The solution is valid for 0 < t <= MAX_TTI (600 s). The intercept point (IP) is T + Vt·t at the target altitude
--- (plus ALT_OFFSET_LOOKDOWN, minimum 300 m); the heading is the bearing from the fighter to the IP.
+-- The solution is valid for 0 < t <= MAX_TTI (600 s). The intercept point (IP) is T + Vt·t at the altitude from
+-- @{#REDGCI_KERNEL.interceptAltitude} (target altitude plus vertical speed over at most 60 s, minimum 300 m); the
+-- heading is the bearing from the fighter to the IP. The course itself is solved in 2D (horizontal plane).
 -- @param #table f Fighter, GCI coordinates (x, z, speed).
--- @param #table t Target, GCI coordinates (x, y, z, vx, vz).
+-- @param #table t Target, GCI coordinates (x, y, z, vx, vy, vz).
 -- @return #boolean true if a solution was found.
 -- @return #number Heading to the intercept point (deg).
 -- @return #number Time to intercept (s).
@@ -307,7 +337,8 @@ function REDGCI_KERNEL._solveCollision(f, t)
     local ip = {
         x = t.x + vtx * sol_t,
         z = t.z + vtz * sol_t,
-        y = math.max(t.y + C.ALT_OFFSET_LOOKDOWN, 300.0),
+        -- Fix: altitude with the target's vertical speed (was the current target altitude), see interceptAltitude
+        y = REDGCI_KERNEL.interceptAltitude(t, sol_t),
     }
     local hdg = REDGCI_KERNEL.bearing(ip.x - f.x, ip.z - f.z)
     return true, hdg, sol_t, ip
@@ -377,10 +408,11 @@ end
 --       REDGCI only acts on this flag in RADAR_CONTACT/VISUAL.
 --    3. Collision course (see _solveCollision). If there is none, lead pursuit (see _solveLead) with the
 --       intercept point extrapolated along the target velocity: IP = T + Vt·tti.
+--       In both cases the IP altitude comes from interceptAltitude (vertical speed over at most 60 s).
 --
 -- Note: a solution is always returned (collision or lead), mode PURSUIT_NO_SOLUTION does not occur.
 -- @param #table fighter Fighter, GCI coordinates (x, y, z, vx, vz, speed).
--- @param #table target Target, GCI coordinates (x, y, z, vx, vz, speed).
+-- @param #table target Target, GCI coordinates (x, y, z, vx, vy, vz, speed).
 -- @return #table Solution: { heading_deg, time_to_intercept, intercept_point = {x, z, y}, target_alt,
 --   solution_found, aspect_angle, range, mode, weapons_free }.
 function REDGCI_KERNEL.computeIntercept(fighter, target)
@@ -420,7 +452,8 @@ function REDGCI_KERNEL.computeIntercept(fighter, target)
     sol.intercept_point   = {
         x = target.x + (target.vx or 0.0) * ltti,
         z = target.z + (target.vz or 0.0) * ltti,
-        y = math.max(target.y + C.ALT_OFFSET_LOOKDOWN, 300.0),
+        -- Fix: altitude with the target's vertical speed (was the current target altitude), see interceptAltitude
+        y = REDGCI_KERNEL.interceptAltitude(target, ltti),
     }
     return sol
 end
@@ -653,10 +686,10 @@ end
 -- | State         | On entry                                   | While in state                                                 |
 -- |---------------|--------------------------------------------|----------------------------------------------------------------|
 -- | VECTOR        | VECTOR_WITH_TTI (TTI >= 1 min) or VECTOR   | VECTOR again if heading changed >= 5° or altitude >= 500 m versus the last sent vector, and every 6th tick |
--- | COMMIT        | COMMIT_FIRST ("radar on"), priority 100    | COMMIT_NO_LOCK at tick 6, COMMIT_NUDGE every tick after tick 8 |
+-- | COMMIT        | COMMIT_FIRST ("radar on"), priority 100; from NOTCH or RADAR_CONTACT (lock lost): COMMIT_NO_LOCK | COMMIT_NO_LOCK at tick 6, COMMIT_NUDGE every tick after tick 8 |
 -- | RADAR_CONTACT | RADAR_LOCK_WF (WF geometry, priority 100) or RADAR_LOCK_HOLD | RADAR_WF_NOW once the WF geometry is reached (priority 100) |
 -- | VISUAL        | VISUAL_CONFIRM (always weapons free)       | silent                                                         |
--- | NOTCH         | NOTCH_ENTRY ("target maneuvering")         | NOTCH_UPDATE every 3rd tick                                    |
+-- | NOTCH         | NOTCH_ENTRY ("target maneuvering")         | NOTCH_UPDATE every 3rd tick (NOTCH is only entered from COMMIT or RADAR_CONTACT, radar on, no lock) |
 -- | ABORT         | ABORT_BINGO (fuel < FUEL_BINGO) or ABORT_THREAT, priority 100 | silent                                      |
 --
 -- Weapons free is only ever given from RADAR_CONTACT/VISUAL on and, once given, stays (prev.weapons_free).
@@ -729,7 +762,12 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
         end
 
     elseif state == "COMMIT" then
-        if prev_state ~= "COMMIT" then
+        if prev_state == "NOTCH" or prev_state == "RADAR_CONTACT" then
+            -- Fix: new. Back in COMMIT from NOTCH (target out of the beam) or after a lost lock: the radar is
+            -- already on, so give bearing and range for a new lock instead of repeating the picture call.
+            emit("COMMIT_NO_LOCK|hdg=%d|rng=%d|aspect=%d|delay=%.1f",
+                hdg_i, rng_km, aspect_i, delay)
+        elseif prev_state ~= "COMMIT" then
             tx.priority = 100
             emit("COMMIT_FIRST|hdg=%d|alt=%d|rng=%d|aspect=%d|delay=%.1f",
                 hdg_i, alt_i, rng_km, aspect_i, delay)

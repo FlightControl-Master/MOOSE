@@ -94,7 +94,15 @@
 -- default option. The controller is building your radar geometry toward a lock.
 -- 
 -- **What you should do:** Activate your radar. Acquire the target. Do not fire yet.
--- 
+--
+-- ### NOTCH (side branch of COMMIT / RADAR_CONTACT)
+-- Your radar is on but has no lock (or lost it), and the target is beaming you (aspect 80–100°), i.e. it flies in the Doppler notch of your radar.
+-- The controller calls "target maneuvering, standby" and then direction and range every third tick. Once the target turns out of the beam
+-- (aspect below 75° or above 105°) you are back in COMMIT with a bearing and range for a new lock; a lock takes you to RADAR_CONTACT,
+-- 5 km to VISUAL. There is no NOTCH during VECTOR — your radar is off there, so the controller simply keeps vectoring.
+--
+-- **What you should do:** Keep the radar on and keep searching. Follow the direction calls.
+--
 -- ### RADAR_CONTACT
 -- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable (inside ~25km, target in the front quarter
 -- or rear quarter), weapons free follows immediately. If not — for example the target is beaming (aspect 60–120°) — the controller holds fire and calls weapons free
@@ -206,7 +214,7 @@ REDGCI = {}
 REDGCI.ClassName = "REDGCI"
 
 --- Version
-REDGCI.version = "2.0.5"
+REDGCI.version = "2.0.6"
 
 --- Waypoint lookahead: WP is clamped to this factor × speed × tick_interval (minimum 15 km)
 -- @field #number WP_DISTANCE_FACTOR
@@ -243,7 +251,7 @@ REDGCI.Messages = {
         VECTOR              = "{CALLSIGN}, vector {HDG}, {ALT}.",
         VECTOR_WITH_TTI     = "{CALLSIGN}, vector {HDG}, {ALT}. Target in {TTI_M}.",
         COMMIT_FIRST        = "{CALLSIGN}, target, {COUNT}, {TYPE}. Radar on.",
-        COMMIT_NO_LOCK      = "{CALLSIGN}, correction: bearing {ASPECT}, {RNG} kilometers. No lock?",
+        COMMIT_NO_LOCK      = "{CALLSIGN}, correction: vector {HDG}, {RNG} kilometers. No lock?", -- Fix: {HDG}, was "bearing {ASPECT}" (aspect angle is no bearing)
         COMMIT_NUDGE        = "{CALLSIGN}, {DIR_LR} ten degrees.",
         RADAR_LOCK_WF       = "{CALLSIGN}, lock confirmed. {RNG} kilometers. WEAPONS FREE.",
         RADAR_LOCK_HOLD     = "{CALLSIGN}, lock confirmed. {RNG} kilometers. Hold fire.",
@@ -278,7 +286,7 @@ REDGCI.Messages = {
         VECTOR              = "{CALLSIGN}, Kurs {HDG}, {ALT}.",
         VECTOR_WITH_TTI     = "{CALLSIGN}, Kurs {HDG}, {ALT}. Ziel in {TTI_M}.",
         COMMIT_FIRST        = "{CALLSIGN}, Ziel, {COUNT}, {TYPE}. Radar an.",
-        COMMIT_NO_LOCK      = "{CALLSIGN}, Korrektur: Peilung {ASPECT}, {RNG} Kilometer. Kein Lock?",
+        COMMIT_NO_LOCK      = "{CALLSIGN}, Korrektur: Kurs {HDG}, {RNG} Kilometer. Kein Lock?", -- Fix: {HDG}, was "Peilung {ASPECT}"
         COMMIT_NUDGE        = "{CALLSIGN}, {DIR_LR} zehn Grad.",
         RADAR_LOCK_WF       = "{CALLSIGN}, Lock bestätigt. {RNG} Kilometer. Feuer frei.",
         RADAR_LOCK_HOLD     = "{CALLSIGN}, Lock bestätigt. {RNG} Kilometer. Warten.",
@@ -313,7 +321,7 @@ REDGCI.Messages = {
         VECTOR              = "{CALLSIGN}, курс {HDG}, высота {ALT}.",
         VECTOR_WITH_TTI     = "{CALLSIGN}, курс {HDG}, высота {ALT}. До цели {TTI_M} минут.",
         COMMIT_FIRST        = "{CALLSIGN}, цель, {COUNT}, {TYPE}. Локатор.",
-        COMMIT_NO_LOCK      = "{CALLSIGN}, поправка: азимут {ASPECT}, дальность {RNG}. Захват?",
+        COMMIT_NO_LOCK      = "{CALLSIGN}, поправка: курс {HDG}, дальность {RNG}. Захват?", -- Fix: {HDG}, was "азимут {ASPECT}"
         COMMIT_NUDGE        = "{CALLSIGN}, довернись {DIR_LR}.",
         RADAR_LOCK_WF       = "{CALLSIGN}, захват. Дальность {RNG}. Цель разрешена.",
         RADAR_LOCK_HOLD     = "{CALLSIGN}, захват. Дальность {RNG}. Жди.",
@@ -1574,18 +1582,26 @@ function REDGCI:_FsmTransition(current, range, aspect, has_radar, has_visual, th
     if (fuel or 1.0) < C.FUEL_BINGO then return "ABORT" end
     if threat and range > C.RANGE_VISUAL  then return "ABORT" end
  
+    -- Target beaming: aspect inside the Doppler notch band of the fighter's radar
+    local beaming = aspect > C.ASPECT_NOTCH_MIN and aspect < C.ASPECT_NOTCH_MAX
+
     if current == "VECTOR" then
+        -- Fix: no NOTCH from VECTOR. The fighter's radar is off in VECTOR and the ground radar has no Doppler notch,
+        -- so a crossing target sent the GCI into NOTCH on the first tick: "target maneuvering" and no headings until
+        -- 30 km. Now VECTOR keeps vectoring, NOTCH only comes from COMMIT/RADAR_CONTACT.
         if range <= C.RANGE_COMMIT                              then return "COMMIT" end
-        if aspect > C.ASPECT_NOTCH_MIN and
-           aspect < C.ASPECT_NOTCH_MAX                         then return "NOTCH"  end
         return "VECTOR"
- 
+
     elseif current == "COMMIT" then
         if has_radar                                            then return "RADAR_CONTACT" end
         if range <= C.RANGE_VISUAL and not has_radar           then return "VISUAL" end
+        -- Fix: new. Radar on, no lock and the target is beaming → NOTCH (was only reachable from VECTOR).
+        if beaming                                              then return "NOTCH" end
         return "COMMIT"
- 
+
     elseif current == "RADAR_CONTACT" then
+        -- Fix: lock lost while the target is beaming → NOTCH directly (was always COMMIT, RADAR_CONTACT never went to NOTCH).
+        if not has_radar and beaming and range > C.RANGE_VISUAL then return "NOTCH" end
         if not has_radar                                        then return "COMMIT" end
         if has_visual or range <= C.RANGE_VISUAL               then return "VISUAL" end
         return "RADAR_CONTACT"
@@ -1595,12 +1611,14 @@ function REDGCI:_FsmTransition(current, range, aspect, has_radar, has_visual, th
         return "VISUAL"
  
     elseif current == "NOTCH" then
-        -- Fix: inside commit range go on to COMMIT. NOTCH could only return to VECTOR when the aspect left the
-        -- beam band. On a collision course against a crossing target the aspect stays constant, so the GCI stayed
-        -- in NOTCH (radar off, no weapons free, silent) all the way in.
-        if range <= C.RANGE_COMMIT                              then return "COMMIT" end
-        if aspect < C.ASPECT_NOTCH_MIN or
-           aspect > C.ASPECT_NOTCH_MAX                         then return "VECTOR" end
+        -- Fix: NOTCH is entered from COMMIT/RADAR_CONTACT now (radar on, no lock) and is left by a lock
+        -- (RADAR_CONTACT), visual range (VISUAL) or the target leaving the beam band (COMMIT, with
+        -- ASPECT_NOTCH_HYST so an aspect around 80° does not toggle every tick). Was: back to VECTOR only when the
+        -- aspect left the band, which got stuck on a collision course against a crossing target (constant aspect).
+        if has_radar                                            then return "RADAR_CONTACT" end
+        if range <= C.RANGE_VISUAL                             then return "VISUAL" end
+        if aspect < C.ASPECT_NOTCH_MIN - C.ASPECT_NOTCH_HYST or
+           aspect > C.ASPECT_NOTCH_MAX + C.ASPECT_NOTCH_HYST   then return "COMMIT" end
         return "NOTCH"
  
     else
@@ -1802,7 +1820,9 @@ function REDGCI:onafterStatus(From, Event, To)
     if state ~= self._prev_state then
         self:T(self.lid .. "State: " .. (self._prev_state or "START") .. " → " .. state)
 
-        if state == "COMMIT" then
+        -- Fix: "radar on" only when coming from VECTOR. Back from NOTCH or RADAR_CONTACT (lock lost) the radar is
+        -- already on; the kernel sends COMMIT_NO_LOCK instead. Was sent on every entry into COMMIT.
+        if state == "COMMIT" and self._prev_state ~= "NOTCH" and self._prev_state ~= "RADAR_CONTACT" then
             self:_Transmit("RADAR_ON|delay=1.5", nil, nil,75)
             self:_TransmitPilot("ACK_COMMIT", {}, 1.5)
         elseif state == "ABORT" or state == "RTB" then
@@ -1835,8 +1855,7 @@ function REDGCI:onafterStatus(From, Event, To)
     -- so the AI flew 2×AltOffset while the radio call reported 1×AltOffset).
     local min_spd = UTILS.KmphToMps(self.InterceptSpeed or 900)
     local vector_alt = ip_y + self.AltOffset  -- altitude flown/reported during VECTOR
-    if state == "VECTOR" or state == "NOTCH" then
-        -- NOTCH: keep vectoring with radar off instead of holding a stale waypoint
+    if state == "VECTOR" then
         if self._prev_radar then
            self:_SetRadar(false)
            self._prev_radar = false
@@ -1851,7 +1870,9 @@ function REDGCI:onafterStatus(From, Event, To)
         local wx, wz, wy = self:_ComputeRollingWaypoint(f, tx, tz, ty)
         self:_PushWaypoint(wx, wz, wy, cruise_spd)
 
-    elseif state == "COMMIT" or state == "RADAR_CONTACT" then
+    -- Fix: NOTCH moved here from the VECTOR branch. NOTCH now comes from COMMIT/RADAR_CONTACT, so the radar stays on
+    -- (the pilot keeps trying to lock) and the fighter keeps flying the intercept. Was: radar off in NOTCH.
+    elseif state == "COMMIT" or state == "RADAR_CONTACT" or state == "NOTCH" then
         if self._prev_radar == false then
            -- Radar only. Weapons free is a separate, controller-called event (WF edge below).
            self:_SetRadar(true,2)
