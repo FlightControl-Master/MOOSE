@@ -1391,7 +1391,7 @@ do -- FSM_SET
 
   --- FSM_SET class
   -- @type FSM_SET
-  -- @field Core.Set#SET_BASE Set
+  -- @field Core.Set#SET_BASE FSMSet The Set object that the FSM_SET governs.
   -- @extends Core.Fsm#FSM
 
   --- FSM_SET class models Finite State Machines for @{Core.Set}s. Note that these FSMs control multiple objects!!! So State concerns here
@@ -1427,21 +1427,23 @@ do -- FSM_SET
   -- @return #FSM_SET
   function FSM_SET:Set( FSMSet )
     self:F( FSMSet )
-    self.Set = FSMSet
+
+    -- Stored in its own field, so the Set method is not overwritten.
+    self.FSMSet = FSMSet
   end
 
   --- Gets the SET_BASE object that the FSM_SET governs.
   -- @param #FSM_SET self
   -- @return Core.Set#SET_BASE
   function FSM_SET:Get()
-    return self.Set
+    return self.FSMSet
   end
 
   function FSM_SET:_call_handler( step, trigger, params, EventName )
     local handler = step .. trigger
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
-      return self[handler]( self, self.Set, unpack( params ) )
+      return self[handler]( self, self.FSMSet, unpack( params ) )
     end
   end
 
