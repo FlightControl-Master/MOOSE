@@ -348,6 +348,8 @@ do -- FSM
   --      The transition rule for the return event must therefore accept the end state of the Sub-FSM as From state, for example with "*".
   --    * The Sub-FSM returns only while the main FSM is still in the From state that started it and has not changed its state since then.
   --      If the main FSM has changed its state in the meantime, for example by a Stop event or by Stop and Start, the Sub-FSM finishes without changing the main FSM.
+  --    * While the Sub-FSM is running, i.e. it is neither in its start state nor in an end state, the Event of the main FSM is rejected.
+  --      A Sub-FSM therefore never runs twice at the same time.
   --    * @{#FSM.SetProcess}() replaces the Sub-FSM that is started by the next Event.
   --
   -- ===
@@ -680,6 +682,14 @@ do -- FSM
       -- From state.
       local From = self.current
 
+      -- An event whose sub-process is still running is rejected, so a sub-process never runs twice at the same time.
+      for _, sub in pairs( self:_gosub( From, EventName ) ) do
+        if sub.fsm:_IsSubProcessRunning() then
+          self:T( "*** FSM ***    Cancel *** " .. From .. " --> " .. EventName .. " *** sub-process is still running in state " .. tostring( sub.fsm.current ) )
+          return false
+        end
+      end
+
       -- Parameters. The count keeps nil values in the middle and at the end of the event arguments.
       local Params = { n = 3 + select( "#", ... ), From, EventName, To, ... }
 
@@ -758,7 +768,7 @@ do -- FSM
         execute = false
       end
 
-      local fsmparent, Event = self:_isendstate( To )
+      local fsmparent, Event, ParentFrom, ParentEpoch = self:_isendstate( To )
 
       if fsmparent and Event then
 
@@ -770,8 +780,8 @@ do -- FSM
         self:_call_handler( "OnAfter", EventName, Params, EventName )
         self:_call_handler( "onstate", "change", Params, EventName )
 
-        -- The handlers above may have changed the parent, so check again right before the return.
-        if self:_IsParentWaiting() then
+        -- The handlers above may have changed the parent, so check the same waiting phase again right before the return.
+        if self:_IsParentWaiting( fsmparent, ParentFrom, ParentEpoch ) then
           fsmparent.current = To
           fsmparent._StateEpoch = fsmparent._StateEpoch + 1
           fsmparent[Event]( fsmparent )
@@ -922,6 +932,8 @@ do -- FSM
   -- @param #string Current Current state name.
   -- @return #table FSM parent.
   -- @return #string Event name.
+  -- @return #string Parent state that started the sub-process.
+  -- @return #number State change count of the parent when the sub-process was started.
   function FSM:_isendstate( Current )
     local FSMParent = self.fsmparent
 
@@ -931,26 +943,35 @@ do -- FSM
       -- self:T( { Event } )
 
       -- Return only while the parent still waits for this sub-process, e.g. not after the parent was stopped or restarted.
-      if Event and not self:_IsParentWaiting() then
+      if Event and not self:_IsParentWaiting( FSMParent, self.fsmparentfrom, self.fsmparentepoch ) then
         self:T( "*** FSM ***    No return *** parent left state " .. tostring( self.fsmparentfrom ) .. " and is in state " .. tostring( FSMParent.current ) )
         return nil
       end
 
       if Event then
-        return FSMParent, Event
+        return FSMParent, Event, self.fsmparentfrom, self.fsmparentepoch
       end
     end
 
     return nil
   end
 
-  --- Check if the parent FSM still waits for this sub-process.
+  --- Check if a parent FSM still waits for a sub-process.
   -- The parent waits while it is in the state that started the sub-process and has not changed its state since then.
   -- @param #FSM self
+  -- @param #FSM FSMParent The parent FSM.
+  -- @param #string ParentFrom Parent state that started the sub-process.
+  -- @param #number ParentEpoch State change count of the parent when the sub-process was started.
   -- @return #boolean If true, the parent still waits.
-  function FSM:_IsParentWaiting()
-    local FSMParent = self.fsmparent
-    return FSMParent ~= nil and FSMParent.current == self.fsmparentfrom and FSMParent._StateEpoch == self.fsmparentepoch
+  function FSM:_IsParentWaiting( FSMParent, ParentFrom, ParentEpoch )
+    return FSMParent ~= nil and FSMParent.current == ParentFrom and FSMParent._StateEpoch == ParentEpoch
+  end
+
+  --- Check if this FSM runs as a sub-process, i.e. it is neither in its start state nor in an end state.
+  -- @param #FSM self
+  -- @return #boolean If true, the sub-process is still running.
+  function FSM:_IsSubProcessRunning()
+    return self.current ~= self._StartState and not self.endstates[self.current]
   end
 
   --- Add to map.
