@@ -96,7 +96,12 @@
 -- @field Sound.SRS#MSRS msrs Moose SRS object.
 -- @field #number dTQueueCheck Time interval to check the radio queue. Default 5 sec or 90 sec if SRS is used.
 -- @field #boolean ReportmBar Report mBar/hpa even if not metric, i.e. for Mirage flights
--- @field #boolean TransmitOnlyWithPlayers For SRS - If true, only transmit if there are alive Players.
+-- @field #boolean TransmitOnlyWithPlayers If true (default), only transmit if there are alive players. Applies to SRS and radio transmissions.
+-- @field Core.Set#SET_CLIENT PlayerSet Set of clients used to check for alive players if TransmitOnlyWithPlayers is true.
+-- @field #number weatherInterval Time interval in seconds after which the weather data is read again. Default 900 sec (15 min). 0 = every broadcast.
+-- @field #table weatherSnapshot Last weather data read (qfe, qnh, T0, wind, temperature, fog).
+-- @field #number weatherTime Abs. mission time in seconds when the weather snapshot was taken.
+-- @field #string markertext Text of the current F10 mark.
 -- @field #string SRSText Text of the complete SRS message (if done at least once, else nil)
 -- @field #boolean ATISforFARPs Will be set to true if the base given is a FARP/Helipad
 -- @field Core.TextAndSound#TEXTANDSOUND gettext Gettext for localization
@@ -266,6 +271,21 @@
 -- # Marks on the F10 Map
 --
 -- You can place marks on the F10 map via the @{#ATIS.SetMapMarks}() function. These will contain info about the ATIS frequency, the currently active runway and some basic info about the weather (wind, pressure and temperature).
+-- The mark is only replaced if its content has changed.
+--
+-- # Weather Updates
+--
+-- Weather in DCS changes only slowly. Therefore, the weather data (pressure, temperature, wind, fog) is read once and then kept for 15 minutes by default, like a real ATIS
+-- is only updated with a new weather observation. This also keeps the reported values stable between two broadcasts.
+-- The time and the information letter are always current. You can change the interval with @{#ATIS.SetWeatherUpdateInterval}(*minutes*). Use 0 to read the weather for every broadcast.
+--
+--     atisBatumi:SetWeatherUpdateInterval(5) -- update the weather every 5 minutes
+--
+-- # Transmit Only With Players
+--
+-- By default, the ATIS is only broadcast if there are alive players (clients) in the mission, for SRS and for radio (sound file) transmissions.
+-- Without players, the message is not even created, which saves performance and, for paid TTS providers like Google, costs.
+-- Use @{#ATIS.SetTransmitOnlyWithPlayers}(false) to broadcast permanently.
 --
 -- # Text-To-Speech
 --
@@ -276,6 +296,9 @@
 --
 -- Unfortunately, it is not possible to determine the duration of the complete transmission. So once the transmission is finished, there might be some radio silence before
 -- the next iteration begins. You can fine tune the time interval between transmissions with the @{#ATIS.SetQueueUpdateTime}() function. The default interval is 90 seconds.
+--
+-- **Note** that the complete text is sent to the TTS provider for every transmission. With a paid provider like Google, an ATIS with a 90 second interval
+-- creates roughly 20,000 - 30,000 characters per hour. Keep @{#ATIS.SetTransmitOnlyWithPlayers}() switched on (default) and consider a longer interval via @{#ATIS.SetQueueUpdateTime}().
 --
 -- An SRS Setup-Guide can be found here: [Moose TTS Setup Guide](https://github.com/FlightControl-Master/MOOSE_GUIDES/blob/master/documents/Moose%20TTS%20Setup%20Guide.pdf)
 --
@@ -450,7 +473,12 @@ ATIS = {
   markerid       =   nil,
   relHumidity    =   nil,
   ReportmBar     =   false,
-  TransmitOnlyWithPlayers = false,
+  TransmitOnlyWithPlayers = true,
+  PlayerSet      =   nil,
+  weatherInterval =  900,
+  weatherSnapshot =  nil,
+  weatherTime    =   nil,
+  markertext     =   nil,
   ATISforFARPs   =   false,
   locale         =   "en",
 }
@@ -970,7 +998,7 @@ _ATIS = {}
 
 --- ATIS class version.
 -- @field #string version
-ATIS.version = "1.0.1"
+ATIS.version = "1.1.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -1252,16 +1280,78 @@ function ATIS:SetTowerFrequencies( freqs )
   return self
 end
 
---- For SRS - Switch to only transmit if there are players on the server.
+--- Switch to only transmit if there are players on the server. This is the default.
+-- Applies to SRS and radio (sound file) transmissions. Without players, the ATIS message is not created at all.
 -- @param #ATIS self
--- @param #boolean Switch If true, only send SRS if there are alive Players.
+-- @param #boolean Switch If true, only transmit if there are alive players. If false, transmit permanently.
 -- @return #ATIS self
 function ATIS:SetTransmitOnlyWithPlayers(Switch)
-  self.TransmitOnlyWithPlayers = Switch
+  -- Fix: also handles radio transmissions now (was SRS only) and stops the player set when switched off.
+  self.TransmitOnlyWithPlayers = Switch and true or false
+  if not self.TransmitOnlyWithPlayers and self.PlayerSet then
+    self.PlayerSet:FilterStop()
+    self.PlayerSet = nil
+  end
   if self.msrsQ then
-    self.msrsQ:SetTransmitOnlyWithPlayers(Switch)
+    self.msrsQ:SetTransmitOnlyWithPlayers(self.TransmitOnlyWithPlayers)
   end
   return self
+end
+
+--- [Internal] Check if the ATIS should transmit, i.e. if TransmitOnlyWithPlayers is off or there are alive players.
+-- @param #ATIS self
+-- @return #boolean If true, transmit.
+function ATIS:_ShouldTransmit()
+  -- Fix: new. Player check for SRS and radio transmissions. The player set is created on first use.
+  if not self.TransmitOnlyWithPlayers then
+    return true
+  end
+  if not self.PlayerSet then
+    self.PlayerSet = SET_CLIENT:New():FilterStart()
+  end
+  return self.PlayerSet:CountAlive() > 0
+end
+
+--- Set the time interval after which the weather data (pressure, temperature, wind, fog) is read again.
+-- Between updates, the last weather data is reported. Time and information letter are always current.
+-- @param #ATIS self
+-- @param #number Minutes (Optional) Interval in minutes. Default 15. Use 0 to read the weather for every broadcast.
+-- @return #ATIS self
+function ATIS:SetWeatherUpdateInterval(Minutes)
+  -- Fix: new. Weather snapshot interval.
+  self.weatherInterval = math.max(0, (Minutes or 15) * 60)
+  -- Force a new snapshot with the next broadcast.
+  self.weatherSnapshot = nil
+  return self
+end
+
+--- [Internal] Get the weather data at the airbase. The data is read from DCS if the snapshot is older than the weather update interval.
+-- @param #ATIS self
+-- @param Core.Point#COORDINATE coord Coordinate of the airbase.
+-- @param #number height Elevation of the airbase in meters.
+-- @return #table Weather table with fields qfe, qnh (hPa), T0 (temperature at sea level, °C), windFrom (deg true), windSpeed (m/s), temperature (°C), fogvis, fogheight (m).
+function ATIS:_GetWeather(coord, height)
+  -- Fix: new. Weather snapshot, see SetWeatherUpdateInterval.
+  local Tnow = timer.getAbsTime()
+  local wx = self.weatherSnapshot
+  if wx and self.weatherInterval > 0 and self.weatherTime and Tnow - self.weatherTime < self.weatherInterval then
+    return wx
+  end
+
+  wx = {}
+  wx.qfe = coord:GetPressure( height )
+  wx.qnh = coord:GetPressure( 0 )
+  wx.T0 = coord:GetTemperature( 0 )
+  wx.windFrom, wx.windSpeed = coord:GetWind( height + 10 )
+  wx.temperature = coord:GetTemperature( height + 5 )
+  wx.fogvis = world.weather.getFogVisibilityDistance()
+  wx.fogheight = world.weather.getFogThickness()
+
+  self.weatherSnapshot = wx
+  self.weatherTime = Tnow
+  self:T( self.lid .. string.format( "Weather snapshot: QFE=%.1f hPa, wind %03d at %.1f m/s, T=%.1f C", wx.qfe, wx.windFrom, wx.windSpeed, wx.temperature ) )
+
+  return wx
 end
 
 --- Set active runway for **landing** operations. This can be used if the automatic runway determination via the wind direction gives incorrect results.
@@ -1739,6 +1829,8 @@ end
 -- @return #ATIS self
 function ATIS:SetQueueUpdateTime( TimeInterval )
   self.dTQueueCheck = TimeInterval or 5
+  -- Fix: return self as documented (was nil, so the setter could not be chained).
+  return self
 end
 
 --- Get the coalition of the associated airbase.
@@ -1878,7 +1970,19 @@ end
 function ATIS:onafterCheckQueue( From, Event, To )
   self:T({From, Event, To})
   if not self:Is("Stopped") then
-    if self.useSRS then
+
+    -- Next check.
+    local dT = math.abs( self.dTQueueCheck )
+
+    -- Fix: new. Without players (and TransmitOnlyWithPlayers on), the message is not created at all. Before, it was built
+    -- every time and only dropped by the MSRSQUEUE (SRS) or broadcast anyway (radio). Check again within 10 sec, so
+    -- a joining player does not have to wait the full SRS interval.
+    if not self:_ShouldTransmit() then
+
+      self:T2( self.lid .. "No alive players. Skipping broadcast." )
+      dT = math.min( dT, 10 )
+
+    elseif self.useSRS then
 
       self:Broadcast()
 
@@ -1893,9 +1997,8 @@ function ATIS:onafterCheckQueue( From, Event, To )
 
     end
 
-
-    -- Check back in 5 seconds.
-    self:__CheckQueue( math.abs( self.dTQueueCheck ) )
+    -- Check back in dT seconds.
+    self:__CheckQueue( dT )
   end
 end
 
@@ -1912,13 +2015,17 @@ function ATIS:onafterBroadcast( From, Event, To )
   -- Get elevation.
   local height = coord:GetLandHeight()
 
+  -- Fix: new. Weather data from the snapshot, read again only after the weather update interval (see SetWeatherUpdateInterval).
+  -- Before, pressure, temperature, wind and fog were read from DCS for every broadcast.
+  local wx = self:_GetWeather( coord, height )
+
   ----------------
   --- Pressure ---
   ----------------
 
   -- Pressure in hPa.
-  local qfe = coord:GetPressure( height )
-  local qnh = coord:GetPressure( 0 )
+  local qfe = wx.qfe
+  local qnh = wx.qnh
 
   if self.altimeterQNH then
 
@@ -1927,7 +2034,7 @@ function ATIS:onafterBroadcast( From, Event, To )
     local R = 8.31446 -- [J/mol/K]
     local g = 9.80665 -- [m/s^2]
     local M = 0.0289644 -- [kg/mol]
-    local T0 = coord:GetTemperature( 0 ) + 273.15 -- [K] Temp at sea level.
+    local T0 = wx.T0 + 273.15 -- [K] Temp at sea level.
     local TS = 288.15 -- Standard Temperature assumed by Altimeter is 15°C
     local q = qnh * 100
 
@@ -1975,8 +2082,8 @@ function ATIS:onafterBroadcast( From, Event, To )
   --- Wind ---
   ------------
 
-  -- Get wind direction and speed in m/s.
-  local windFrom, windSpeed = coord:GetWind( height + 10 )
+  -- Get wind direction and speed in m/s (from the weather snapshot).
+  local windFrom, windSpeed = wx.windFrom, wx.windSpeed
 
   -- Wind in magnetic or true.
   local magvar = self.magvar
@@ -2087,8 +2194,8 @@ function ATIS:onafterBroadcast( From, Event, To )
   --- Temperature and Dew Point ---
   ---------------------------------
 
-  -- Temperature in °C.
-  local temperature = coord:GetTemperature( height + 5 )
+  -- Temperature in °C (from the weather snapshot).
+  local temperature = wx.temperature
 
   -- Dew point in °C.
   local dewpoint = temperature - (100 - self.relHumidity) / 5
@@ -2126,9 +2233,9 @@ function ATIS:onafterBroadcast( From, Event, To )
     
   else -- As of DCS 2.9.10.3948 (December 2024), fog and dust are mutually exclusive!
   
-    -- Get current fog visibility and thickness
-    local fvis=world.weather.getFogVisibilityDistance()
-    local fheight=world.weather.getFogThickness()
+    -- Get fog visibility and thickness (from the weather snapshot).
+    local fvis=wx.fogvis
+    local fheight=wx.fogheight
     
     if fvis>0 and fheight>height+25 then
       fog=true
@@ -3175,9 +3282,6 @@ end
 -- @return #number Marker ID.
 function ATIS:UpdateMarker( information, runact, wind, altimeter, temperature )
 
-  if self.markerid then
-    self.airbase:GetCoordinate():RemoveMark( self.markerid )
-  end
   local text = ""
   if type(self.frequency) == "table" then
     local frequency = table.concat(self.frequency,"/")
@@ -3195,8 +3299,19 @@ function ATIS:UpdateMarker( information, runact, wind, altimeter, temperature )
   text = text .. string.format( "%s", tostring( temperature ) )
   -- More info is not displayed on the marker!
 
+  -- Fix: only replace the mark if the text changed. Before, it was removed and created again on every broadcast.
+  if self.markerid and self.markertext == text then
+    return self.markerid
+  end
+
+  -- Remove old mark.
+  if self.markerid then
+    self.airbase:GetCoordinate():RemoveMark( self.markerid )
+  end
+
   -- Place new mark
   self.markerid = self.airbase:GetCoordinate():MarkToAll( text, true )
+  self.markertext = text
 
   return self.markerid
 end
