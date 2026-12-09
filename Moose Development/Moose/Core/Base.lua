@@ -31,6 +31,8 @@ local _TraceLevel = 1
 local _TraceAll = false
 local _TraceClass = {}
 local _TraceClassMethod = {}
+local _TraceMaxDepth = 4 -- deepest table level written by trace and log messages
+local _TraceMaxLength = 4000 -- maximum message body in bytes before the truncation marker
 
 local _ClassID = 0
 
@@ -64,7 +66,7 @@ local _ClassID = 0
 --     local Array = { 1, nil, "h", { "a","b" }, "x" }
 --     self:E( Array )
 --
--- Results with the text [1]=1,[3]="h",[4]={[1]="a",[2]="b"},[5]="x"} in the dcs.log.
+-- Results with the text { [1] = 1, [3] = "h", [4] = { [1] = "a", [2] = "b" }, [5] = "x" } in the dcs.log.
 --
 --     local Object1 = "Object1"
 --     local Object2 = 3
@@ -77,7 +79,20 @@ local _ClassID = 0
 --     local GroupObject = GROUP:FindByName( "Group" )
 --     self:E( { Spawn = SpawnObject, Group = GroupObject } )
 --
--- Results with the text [1]={Spawn={....),Group={...}} in the dcs.log.
+-- Results with the text { Group = <GROUP#12 name="Group">, Spawn = <SPAWN#11> } in the dcs.log.
+--
+-- Plain text retains its spaces and line breaks. Tables are written on one line with sorted keys and a maximum depth of four levels.
+-- The formatter escapes quotes, backslashes and control characters in table strings. MOOSE objects are shown with their class, ID
+-- and, when available, object name. Ordinary tables keep their fields, including fields named `ClassName` and `ClassID`.
+-- The message body is limited to 4000 bytes at a UTF-8 character boundary. The log prefix and the truncation marker ` ...` are outside that limit.
+--
+-- Each log entry starts with the kind and level of the message, the object, the function and the source lines:
+--
+--     [T2] AIRBOSS#12._Status [L1234 <- _Update:L567] | { active = true, case = 3 }
+--
+-- The fields are the method (F, F2, F3, T, T2, T3, E or I), class name and ID of the object, the traced function,
+-- its current line, the caller and its line, and the message. The traced function is shown as `?` when Lua has no name for it.
+-- If the caller has no name, the caller field shows only its line. An unavailable line is shown as `L?`.
 --
 -- Below a more detailed explanation of the different method types for tracing.
 --
@@ -85,10 +100,10 @@ local _ClassID = 0
 --
 -- There are basically 4 types of tracing methods available:
 --
---   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The log line is marked with "/F:" after the line numbers.
---   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The log line is marked with "/T:".
---   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry has an `E:` marker.
---   * @{#BASE.I}() logs information independently of the trace settings. The entry has an `I:` marker.
+--   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The entry starts with `[F]`, `[F2]` or `[F3]`.
+--   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The entry starts with `[T]`, `[T2]` or `[T3]`.
+--   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry starts with `[E]`.
+--   * @{#BASE.I}() logs information independently of the trace settings. The entry starts with `[I]`.
 --
 -- ## 2.2 Tracing levels.
 --
@@ -112,8 +127,8 @@ local _ClassID = 0
 --   * Select a method of a class through @{#BASE.TraceClassMethod}().
 --   * Set the highest trace level through the @{#BASE.TraceLevel}() method. Level 2 also enables level 1, level 3 enables all levels.
 --
--- F and T methods only write to the log when tracing is switched on **and** @{#BASE.TraceAll}(), @{#BASE.TraceClass}() or
--- @{#BASE.TraceClassMethod}() selects the object. Tracing also needs the Lua debug library (BASE.Debug).
+-- F and T methods write to the log when tracing is switched on, the message level is enabled and at least one filter
+-- selects the class or method. Tracing also needs the Lua debug library (BASE.Debug). Filters are additive.
 -- E and I methods always write to the log.
 --
 --     BASE:TraceOn()
@@ -122,8 +137,34 @@ local _ClassID = 0
 --
 -- ## 2.4. Check if tracing is on.
 --
--- @{#BASE.IsTrace}() checks whether tracing is enabled and a filter selects the object's class or one of its methods.
--- Individual F and T calls still follow the method filter and trace level.
+-- @{#BASE.IsTrace}() checks whether tracing is enabled for the object, that is, a filter selects its class or one of its methods.
+-- @{#BASE.IsTrace}( Level ) checks whether a trace message of the given level would be written at this point,
+-- following the trace switch, level and filters. Use it to skip expensive trace arguments in frequently executed code:
+--
+--     if self:IsTrace( 2 ) then
+--       self:T2( string.format( "Event %s delayed by %.3f sec", EventName, DelaySeconds ) )
+--     end
+--
+-- Class and method filters apply to the object's exact class name.
+-- Method filters use the name at a named call site and the function reference for indirect calls such as FSM handlers.
+--
+-- ### Method filter example
+--
+--     local Probe = BASE:Inherit( { ClassName = "TRACEEXAMPLE" }, BASE:New() )
+--     function Probe:Run()
+--       if self:IsTrace( 2 ) then
+--         self:T2( "Running" )
+--       end
+--     end
+--     Probe.Alias = Probe.Run
+--
+--     BASE:TraceOn()
+--     BASE:TraceLevel( 2 )
+--     BASE:TraceClassMethod( "TRACEEXAMPLE", "Run" )
+--     Probe:Run()
+--     Probe:Alias()
+--
+-- With this method filter alone, Run() writes one `[T2]` entry. The filter skips Alias().
 --
 -- ## 2.5. Debug flag of derived classes.
 --
@@ -1208,8 +1249,54 @@ end
             
 -- Trace section
 
--- Log a trace (only shown when trace is on)
--- TODO: Make trace function using variable parameters.
+--- (Internal) Check whether a trace message of the object is selected.
+-- Checks the debug library, the trace switch, the trace level and the class filter without a stack query.
+-- Queries the stack only when the class has a method filter and is not selected as a whole.
+-- @param #BASE self
+-- @param #number Level Trace level of the message.
+-- @param #number StackLevel Stack level of the traced function, as seen from the caller of this function.
+-- @return #boolean `true` when the message is selected.
+local function _TraceSelect( self, Level, StackLevel )
+
+  if not ( BASE.Debug and _TraceOnOff and _TraceLevel >= Level ) then
+    return false
+  end
+
+  local ClassName = self.ClassName
+  if _TraceAll or _TraceClass[ClassName] then
+    return true
+  end
+
+  local ClassMethods = _TraceClassMethod[ClassName]
+  if not ClassMethods then
+    return false
+  end
+
+  local DebugInfo = BASE.Debug.getinfo( StackLevel + 1, "nf" )
+  if not DebugInfo then
+    return false
+  end
+
+  -- A call by method or field name, such as obj:Method() or PARENT.Method( self ), is decided by the name.
+  -- This also selects an explicit call of a parent implementation and keeps two names of the same function apart.
+  local Name = DebugInfo.name
+  local NameWhat = DebugInfo.namewhat
+  if Name and Name ~= "?" and ( NameWhat == "method" or NameWhat == "field" or NameWhat == "global" ) then
+    return ClassMethods.Method[Name] == true
+  end
+
+  -- An indirect call has no usable name, for example an FSM handler called as a tail call or via self[handler]().
+  -- Then compare the function reference.
+  if DebugInfo.func ~= nil then
+    for Method in pairs( ClassMethods.Method ) do
+      if self[Method] == DebugInfo.func then
+        return true
+      end
+    end
+  end
+
+  return false
+end
 
 --- Set trace on.
 -- @param #BASE self
@@ -1230,6 +1317,7 @@ function BASE:TraceOff()
 end
 
 --- Switch F and T tracing on or off. Tracing starts disabled in BASE.
+-- The switch preserves the selected classes, methods and trace level.
 -- @{#BASE.E}() and @{#BASE.I}() log independently of this switch.
 -- @param #BASE self
 -- @param #boolean TraceOnOff (Optional) Use `false` to disable tracing. Defaults to `true`.
@@ -1251,30 +1339,38 @@ function BASE:TraceOnOff( TraceOnOff )
   end
 end
 
---- Check whether tracing is enabled for the object.
+--- Check whether tracing is enabled for the object or for a message at the calling method.
+-- Without `Level`, the check uses the debug library, global switch and class selection, including any method filter for that class.
+-- With `Level`, it applies the same level and method filter as an F or T call at that point. Use it before building expensive trace arguments.
 -- @param #BASE self
--- @return #boolean `true` when the Lua debug library is available, tracing is on, and TraceAll, TraceClass, or TraceClassMethod selects the object.
-function BASE:IsTrace()
+-- @param #number|#string Level (Optional) Trace level 1, 2 or 3 of the message. Numeric strings are accepted.
+-- @return #boolean `true` when tracing is enabled for the object, or with `Level` when the message would be written.
+-- @usage
+--   if self:IsTrace( 2 ) then
+--     self:T2( string.format( "Event %s delayed by %.3f sec", EventName, DelaySeconds ) )
+--   end
+function BASE:IsTrace( Level )
 
-  -- Tracing needs the debug library, the global switch (TraceOn) and a class filter or TraceAll.
-  if BASE.Debug and _TraceOnOff == true and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
-    return true
-  else
-    return false
+  if Level == nil then
+    return ( BASE.Debug and _TraceOnOff and ( _TraceAll or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName] ) ) and true or false
   end
+
+  local Selected = _TraceSelect( self, tonumber( Level ) or 1, 2 )
+  return Selected
 end
 
---- Set the highest trace level. F and T methods up to this level write to the log.
+--- Set the highest trace level. F and T messages up to this level are eligible for logging.
 -- @param #BASE self
--- @param #number Level (Optional) Trace level 1, 2, or 3. Defaults to `1`.
+-- @param #number|#string Level (Optional) Trace level 1, 2 or 3. Numeric strings are accepted. Defaults to `1`.
 function BASE:TraceLevel( Level )
-  _TraceLevel = Level or 1
+  _TraceLevel = tonumber( Level ) or 1
   self:I( "Tracing level " .. _TraceLevel )
 end
 
---- Trace all methods in MOOSE
+--- Select all classes and methods while BASE tracing is enabled.
+-- Turning off this filter leaves the explicit class and method filters in effect.
 -- @param #BASE self
--- @param #boolean TraceAll (Optional) true or nil = trace all methods in MOOSE, false = switch it off.
+-- @param #boolean TraceAll (Optional) Pass false to use only the explicit filters. Defaults to true.
 function BASE:TraceAll( TraceAll )
 
   if TraceAll == false then
@@ -1291,63 +1387,244 @@ function BASE:TraceAll( TraceAll )
 end
 
 --- Set tracing for all methods of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
+-- The filter compares the class name of the object, so objects of derived classes are not included.
 -- @param #BASE self
 -- @param #string Class Class name.
 function BASE:TraceClass( Class )
+  if Class == nil then
+    self:E( "TraceClass needs a class name" )
+    return
+  end
   _TraceClass[Class] = true
-  self:I( "Tracing class " .. Class )
+  self:I( "Tracing class " .. tostring( Class ) )
 end
 
 --- Set tracing for a specific method of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
+-- A named call matches the name used at the call site. This distinguishes aliases and allows an explicit call to a parent implementation.
+-- For an indirect call, such as an FSM handler, the filter compares the running function with `self[Method]`.
+-- Trace calls in local functions within the method are not selected.
 -- @param #BASE self
--- @param #string Class Class name.
--- @param #string Method Method.
+-- @param #string Class Exact class name of the object.
+-- @param #string Method Name of the method to select.
 function BASE:TraceClassMethod( Class, Method )
+  if Class == nil or Method == nil then
+    self:E( "TraceClassMethod needs a class name and a method name" )
+    return
+  end
   _TraceClassMethod[Class] = _TraceClassMethod[Class] or { Method = {} }
   _TraceClassMethod[Class].Method[Method] = true
-  self:I( "Tracing method " .. Method .. " of class " .. Class )
+  self:I( "Tracing method " .. tostring( Method ) .. " of class " .. tostring( Class ) )
 end
 
---- (Internal) Serialize arguments
--- @param #BASE self
--- @param #table Arguments
--- @return #string Text
-function BASE:_Serialize(Arguments)
-  local text = UTILS.PrintTableToLog({Arguments}, 0, true)
-  text = string.gsub(text,"(\n+)","")
-  text = string.gsub(text,"%(%(","%(")
-  text = string.gsub(text,"%)%)","%)")
-  text = string.gsub(text,"(%s+)"," ")
-  return text
-end
-
---- Trace a function call. This function is private.
--- @param #BASE self
--- @param Arguments A #table or any field.
-function BASE:_F( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
-
-  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
-
-    local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
+--- (Internal) Cut a text after at most the given number of bytes, at the start of a UTF-8 character.
+-- A character whose byte sequence would be cut is left out completely.
+-- @param #string Text The text.
+-- @param #number Length Maximum length in bytes.
+-- @return #string The text, cut if it is longer.
+local function _TraceCut( Text, Length )
+  if #Text <= Length then
+    return Text
+  end
+  -- Bytes 0x80 to 0xBF continue a UTF-8 character. Cut before the character they belong to.
+  while Length > 0 do
+    local Byte = string.byte( Text, Length + 1 )
+    if Byte < 0x80 or Byte > 0xBF then
+      break
     end
+    Length = Length - 1
+  end
+  return string.sub( Text, 1, Length )
+end
 
-    if _TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName].Method[Function] then
-      local LineCurrent = 0
-      if DebugInfoCurrent.currentline then
-        LineCurrent = DebugInfoCurrent.currentline
+--- (Internal) Compare two table keys for the trace output. Numbers come first, then strings, then other types.
+-- @param a First key.
+-- @param b Second key.
+-- @return #boolean `true` when `a` comes before `b`.
+local function _TraceKeyLess( a, b )
+  local TypeA, TypeB = type( a ), type( b )
+  if TypeA ~= TypeB then
+    if TypeA == "number" or TypeB == "number" then
+      return TypeA == "number"
+    end
+    return TypeA < TypeB
+  end
+  if TypeA == "number" or TypeA == "string" then
+    return a < b
+  end
+  return tostring( a ) < tostring( b )
+end
+
+--- (Internal) Escape control characters, quotes and backslashes of a string inside a table, so the log entry stays readable and on one line.
+-- @param #string Text The string.
+-- @return #string Escaped string.
+local _TraceEscapes = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ['"'] = '\\"', ["\\"] = "\\\\" }
+local function _TraceEscape( Text )
+  return ( string.gsub( Text, '[%c"\\]', function( Char )
+    return _TraceEscapes[Char] or string.format( "\\%03d", string.byte( Char ) )
+  end ) )
+end
+
+-- Instance fields that hold the name of a MOOSE object, in the order they are checked.
+local _TraceObjectNameFields = { "ObjectName", "GroupName", "UnitName", "ControllableName", "PositionableName", "ZoneName", "AirbaseName", "IdentifiableName" }
+
+--- (Internal) Append a value to the trace output. Stops when the output reaches the maximum length.
+-- @param Value The value.
+-- @param #number Depth Depth of the value. The arguments have depth 1.
+-- @param #table Output Output with the fields Parts (#table), Length (#number), Seen (#table) and Full (#boolean).
+local function _TraceAppend( Value, Depth, Output )
+
+  -- Each part is cut to the remaining length before it is added.
+  local function Add( Text )
+    if not Output.Full then
+      local Remaining = _TraceMaxLength - Output.Length
+      if #Text >= Remaining then
+        Text = _TraceCut( Text, Remaining )
+        Output.Full = true
       end
-      local LineFrom = 0
-      if DebugInfoFrom then
-        LineFrom = DebugInfoFrom.currentline
-      end
-      env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "F", self.ClassName, self.ClassID, Function, BASE:_Serialize(Arguments) ) )
+      Output.Parts[#Output.Parts + 1] = Text
+      Output.Length = Output.Length + #Text
     end
   end
+
+  local ValueType = type( Value )
+
+  if ValueType == "string" then
+    -- Only the part that can still be written is escaped.
+    Add( '"' .. _TraceEscape( _TraceCut( Value, _TraceMaxLength ) ) .. '"' )
+
+  elseif ValueType ~= "table" then
+    Add( tostring( Value ) )
+
+  elseif rawget( Value, "ClassName" ) and type( Value.ClassID ) == "number" and type( Value.GetClassNameAndID ) == "function" then
+    -- MOOSE objects can be large and refer to each other. Show only class name, ID and the name of the object, if it has one.
+    local Text = "<" .. tostring( Value.ClassName ) .. "#" .. Value.ClassID
+    for _, Field in ipairs( _TraceObjectNameFields ) do
+      local Name = rawget( Value, Field )
+      if type( Name ) == "string" then
+        Text = Text .. ' name="' .. _TraceEscape( Name ) .. '"'
+        break
+      end
+    end
+    Add( Text .. ">" )
+
+  elseif Output.Seen[Value] then
+    Add( "<cycle>" )
+
+  elseif Depth > _TraceMaxDepth then
+    Add( "{...}" )
+
+  else
+    Output.Seen[Value] = true
+
+    local Keys = {}
+    for Key in pairs( Value ) do
+      Keys[#Keys + 1] = Key
+    end
+    table.sort( Keys, _TraceKeyLess )
+
+    Add( "{ " )
+    for Index, Key in ipairs( Keys ) do
+      if Output.Full then
+        break
+      end
+      if Index > 1 then
+        Add( ", " )
+      end
+      if type( Key ) == "string" and Key:match( "^[%a_][%w_]*$" ) then
+        Add( Key .. " = " )
+      elseif type( Key ) == "string" then
+        Add( '["' .. _TraceEscape( Key ) .. '"] = ' )
+      else
+        Add( "[" .. tostring( Key ) .. "] = " )
+      end
+      _TraceAppend( Value[Key], Depth + 1, Output )
+    end
+    Add( #Keys > 0 and " }" or "}" )
+
+    -- Only tables in the current path are cycles. A table referenced twice is shown twice.
+    Output.Seen[Value] = nil
+  end
+end
+
+--- (Internal) Serialize the arguments of a trace or log message to one text.
+-- Plain text keeps spaces and line breaks. Tables use sorted keys, escaped strings and a maximum depth of four levels.
+-- MOOSE objects are shown with their class, ID and any available object name.
+-- The body is limited to 4000 bytes at a UTF-8 character boundary. The truncation marker is appended when a table reaches
+-- the limit or plain text exceeds it.
+-- @param #BASE self
+-- @param Arguments A #table or any field.
+-- @return #string Text. Empty for `nil`.
+function BASE:_Serialize( Arguments )
+
+  if Arguments == nil then
+    return ""
+  elseif type( Arguments ) == "string" then
+    if #Arguments > _TraceMaxLength then
+      return _TraceCut( Arguments, _TraceMaxLength ) .. " ..."
+    end
+    return Arguments
+  end
+
+  local Output = { Parts = {}, Length = 0, Seen = {}, Full = false }
+  _TraceAppend( Arguments, 1, Output )
+
+  local Text = table.concat( Output.Parts )
+  if Output.Full then
+    Text = Text .. " ..."
+  end
+
+  return Text
+end
+
+--- (Internal) Write a trace or log message in the format `[T2] CLASS#ID.Function [L123 <- Caller:L45] | Message`.
+-- Unknown names and lines are written as `?`. The caller name is left out when the caller has none.
+-- @param #BASE self
+-- @param #string Kind Kind and level of the message, for example `F`, `T2`, `E` or `I`.
+-- @param Arguments A #table or any field.
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline.
+-- @param #table DebugInfoFrom (Optional) Debug info of its caller with the fields name and currentline.
+local function _TraceWrite( self, Kind, Arguments, DebugInfoCurrent, DebugInfoFrom )
+
+  local function Line( DebugInfo )
+    local LineNumber = DebugInfo and DebugInfo.currentline
+    if LineNumber and LineNumber > 0 then
+      return "L" .. LineNumber
+    end
+    return "L?"
+  end
+
+  local function Name( DebugInfo )
+    local FunctionName = DebugInfo and DebugInfo.name
+    if FunctionName and FunctionName ~= "" then
+      return FunctionName
+    end
+  end
+
+  local Function = Name( DebugInfoCurrent ) or "?"
+  local Caller = Line( DebugInfoFrom )
+  if Name( DebugInfoFrom ) then
+    Caller = Name( DebugInfoFrom ) .. ":" .. Caller
+  end
+
+  env.info( string.format( "[%s] %s#%s.%s [%s <- %s] | %s", Kind, tostring( self.ClassName ), tostring( self.ClassID ), Function, Line( DebugInfoCurrent ), Caller, BASE:_Serialize( Arguments ) ) )
+end
+
+--- (Internal) Write a function call trace. F, F2 and F3 check the trace switch, level and filters before.
+-- @param #BASE self
+-- @param Arguments A #table or any field.
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline. Defaults to the calling function.
+-- @param #table DebugInfoFrom (Optional) Debug info of the caller of the traced function with the fields name and currentline.
+-- @param #number Level (Optional) Trace level shown in the message. Defaults to `1`.
+function BASE:_F( Arguments, DebugInfoCurrent, DebugInfoFrom, Level )
+
+  if not BASE.Debug then
+    return
+  end
+
+  DebugInfoCurrent = DebugInfoCurrent or BASE.Debug.getinfo( 2, "nl" )
+  DebugInfoFrom = DebugInfoFrom or BASE.Debug.getinfo( 3, "nl" )
+
+  _TraceWrite( self, ( Level or 1 ) > 1 and "F" .. Level or "F", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
 --- Trace a function call. Must be at the beginning of the function logic.
@@ -1355,13 +1632,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:F( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    if _TraceLevel >= 1 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 1, 2 ) then
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ) )
   end
 end
 
@@ -1370,11 +1643,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:F2( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 2 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 2, 2 ) then
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 2 )
   end
 end
 
@@ -1383,41 +1654,28 @@ end
 -- @param Arguments A #table or any field.
 function BASE:F3( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 3 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 3, 2 ) then
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 3 )
   end
 end
 
---- Trace a function logic.
+--- (Internal) Write a function logic trace. T, T2 and T3 check the trace switch, level and filters before.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
-function BASE:_T( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline. Defaults to the calling function.
+-- @param #table DebugInfoFrom (Optional) Debug info of the caller of the traced function with the fields name and currentline.
+-- @param #number Level (Optional) Trace level shown in the message. Defaults to `1`.
+function BASE:_T( Arguments, DebugInfoCurrent, DebugInfoFrom, Level )
 
-  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
-
-    local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    if _TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName].Method[Function] then
-      local LineCurrent = 0
-      if DebugInfoCurrent.currentline then
-        LineCurrent = DebugInfoCurrent.currentline
-      end
-      local LineFrom = 0
-      if DebugInfoFrom then
-        LineFrom = DebugInfoFrom.currentline
-      end
-      env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s", LineCurrent, LineFrom, "T", self.ClassName, self.ClassID, BASE:_Serialize(Arguments) ) )
-    end
+  if not BASE.Debug then
+    return
   end
+
+  DebugInfoCurrent = DebugInfoCurrent or BASE.Debug.getinfo( 2, "nl" )
+  DebugInfoFrom = DebugInfoFrom or BASE.Debug.getinfo( 3, "nl" )
+
+  _TraceWrite( self, ( Level or 1 ) > 1 and "T" .. Level or "T", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
 --- Trace a function logic level 1. Can be anywhere within the function logic.
@@ -1425,13 +1683,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:T( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    if _TraceLevel >= 1 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 1, 2 ) then
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ) )
   end
 end
 
@@ -1440,11 +1694,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:T2( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 2 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 2, 2 ) then
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 2 )
   end
 end
 
@@ -1453,64 +1705,38 @@ end
 -- @param Arguments A #table or any field.
 function BASE:T3( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 3 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 3, 2 ) then
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 3 )
   end
 end
 
---- Log an exception which will be traced always. Can be anywhere within the function logic.
+--- Log an error or warning with an `[E]` prefix, independently of BASE tracing.
+-- Without the Lua debug library, the function name and lines are written as `?`.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:E( Arguments )
 
+  local DebugInfoCurrent, DebugInfoFrom
   if BASE.Debug then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    local LineCurrent = DebugInfoCurrent.currentline
-    local LineFrom = -1
-    if DebugInfoFrom then
-      LineFrom = DebugInfoFrom.currentline
-    end
-
-    env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "E", self.ClassName, self.ClassID, Function, UTILS.BasicSerialize( Arguments ) ) )
-  else
-    env.info( string.format( "%1s:%30s%05d(%s)", "E", self.ClassName, self.ClassID, UTILS.BasicSerialize(Arguments) ) )
+    DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
+    DebugInfoFrom = BASE.Debug.getinfo( 3, "nl" )
   end
 
+  _TraceWrite( self, "E", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
---- Log an information which will be traced always. Can be anywhere within the function logic.
+--- Log an informational message with an `[I]` prefix, independently of BASE tracing.
+-- Without the Lua debug library, the function name and lines are written as `?`.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:I( Arguments )
 
+  local DebugInfoCurrent, DebugInfoFrom
   if BASE.Debug then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    local LineCurrent = DebugInfoCurrent.currentline
-    local LineFrom = -1
-    if DebugInfoFrom then
-      LineFrom = DebugInfoFrom.currentline
-    end
-
-    env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "I", self.ClassName, self.ClassID, Function, UTILS.BasicSerialize( Arguments ) ) )
-  else
-    env.info( string.format( "%1s:%30s%05d(%s)", "I", self.ClassName, self.ClassID, UTILS.BasicSerialize(Arguments)) )
+    DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
+    DebugInfoFrom = BASE.Debug.getinfo( 3, "nl" )
   end
 
+  _TraceWrite( self, "I", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end

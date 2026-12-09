@@ -65,6 +65,7 @@ SCHEDULEDISPATCHER = {
 -- @field #number StartTime Mission time in seconds when the schedule was last started.
 -- @field #number ScheduleID DCS timer ID while the schedule is planned, nil while it is stopped.
 -- @field #function CallHandler Function passed to the DCS timer.scheduleFunction().
+-- @field #table Info Original planning location used by @{Core.Scheduler#SCHEDULER.ShowTrace}(), with name, source and currentline when available.
 
 --- Create a new schedule dispatcher object.
 -- @param #SCHEDULEDISPATCHER self
@@ -77,7 +78,7 @@ end
 
 --- Adds a schedule to the dispatcher and plans it immediately.
 -- If a master object is given, the schedule keeps it in memory until the schedule has ended or was removed.
--- Changes to this method need thorough testing, as they affect memory release and all scheduled calls of MOOSE.
+-- When the Lua debug library is available, the dispatcher records the planning location for later tracing.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 -- @param #function ScheduleFunction Function to be called.
@@ -86,7 +87,7 @@ end
 -- @param #number Repeat (Optional) Repeat interval in seconds. Default 0, that is the function is called once.
 -- @param #number Randomize (Optional) Randomization factor [0,1]. The repeat interval varies by up to +/- Randomize * Repeat / 2. Default 0.
 -- @param #number Stop (Optional) Time limit in seconds, counted from the start. The schedule ends after the first call later than this. Default no limit.
--- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown in the trace output. Default 2.
+-- @param #number TraceLevel (Optional) Stack depth used to record the planning location. Defaults to 2.
 -- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
 -- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to the ScheduleFunction, and the schedule is bound to it.
 -- @return #string CallID of the new schedule.
@@ -102,7 +103,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   -- Create ID.
   local CallID = self.CallID .. "#" .. (MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID() or "") or ""
 
-  self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
+  if self:IsTrace( 2 ) then
+    self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
+  end
 
   -- Initialize PersistentSchedulers
   self.PersistentSchedulers = self.PersistentSchedulers or {}
@@ -115,7 +118,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
     self.ObjectSchedulers[CallID] = Scheduler
     self.KeepAlive = self.KeepAlive or {}
     self.KeepAlive[Scheduler] = true
-    self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
+    if self:IsTrace( 3 ) then
+      self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
+    end
   else
     --env.info("FF Persistent Scheduler")
     self.PersistentSchedulers[CallID] = Scheduler
@@ -148,6 +153,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       Info.name = name_fsm
     end
   end
+
+  -- Keep the planning location with the schedule, so a restart after Stop() can still show it.
+  self.Schedule[Scheduler][CallID].Info = Info
 
   self:T3( self.Schedule[Scheduler][CallID] )
 
@@ -182,12 +190,11 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
 
     if Scheduler and Schedule then
 
-      local MasterObject = tostring( Schedule.MasterObject )
-
       -- self:T3( { Schedule = Schedule } )
 
       local SchedulerObject = Schedule.MasterObject -- The master object given to SCHEDULER:Schedule() for this schedule, or nil.
-      local ShowTrace       = Scheduler.ShowTrace
+      local ShowTrace       = Scheduler.ShowTraceOn
+
 
       local ScheduleFunction  = Schedule.Function
       local ScheduleArguments = Schedule.Arguments or {}
@@ -204,7 +211,13 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       if SchedulerObject then
         local function Timer()
           if ShowTrace then
-            SchedulerObject:T( Prefix .. Name .. ":" .. Line .. " (" .. Source .. ")" )
+            -- ShowTrace() writes through the master object. A plain Lua table without T() uses the dispatcher instead.
+            -- The master object is only read here, inside the protected call and with ShowTrace() active.
+            local TraceObject = self
+            if type( SchedulerObject ) == "table" and type( SchedulerObject.T ) == "function" then
+              TraceObject = SchedulerObject
+            end
+            TraceObject:T( Prefix .. Name .. ":" .. Line .. " (" .. Source .. ")" )
           end
           -- The master object is passed as first parameter. A few :Schedule() calls in MOOSE expect this currently. But in principle it should be removed.
           return ScheduleFunction( SchedulerObject, unpack( ScheduleArguments ) ) 
@@ -223,8 +236,10 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       local CurrentTime = timer.getTime()
       local StartTime = Schedule.StartTime
 
-      -- Debug info.
-      self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = MasterObject, CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
+      -- Debug info. Each scheduled call passes here, so the table is only built for an active trace.
+      if self:IsTrace( 3 ) then
+        self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = tostring( Schedule.MasterObject ), CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
+      end
 
       -- The function may have stopped, removed or restarted its own schedule. Then this timer run must not plan it again.
       if Schedules[CallID] ~= Schedule or Schedule.ScheduleID ~= ScheduleID then
@@ -274,8 +289,8 @@ end
 -- The first call follows after the start delay of the schedule, and the time limit is counted from now. Planned schedules are not changed.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID (Optional) Call ID. If nil, all schedules of the scheduler are started.
--- @param #table Info (Optional) Trace information from debug.getinfo().
+-- @param #string CallID (Optional) ID of the stopped schedule to start. Omit it to start all stopped schedules of this scheduler.
+-- @param #table Info (Optional) Trace location for this start, with name, source and currentline. Defaults to each schedule's stored planning location.
 function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
   self:F2( { Start = CallID, Scheduler = Scheduler } )
 
@@ -295,9 +310,11 @@ function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
       Schedule.StartTime = Tnow -- Set the StartTime field to indicate when the scheduler started.
 
       -- Start DCS schedule function https://wiki.hoggitworld.com/view/DCS_func_scheduleFunction
-      Schedule.ScheduleID = timer.scheduleFunction( Schedule.CallHandler, { CallID = CallID, Info = Info }, Tnow + Schedule.Start )
+      Schedule.ScheduleID = timer.scheduleFunction( Schedule.CallHandler, { CallID = CallID, Info = Info or Schedule.Info }, Tnow + Schedule.Start )
 
-      self:T( string.format( "Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      end
     end
 
   else
@@ -327,7 +344,9 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
     -- Only stop when there is a ScheduleID defined for the CallID. So, when the scheduler was stopped before, do nothing.
     if Schedule and Schedule.ScheduleID then
 
-      self:T( string.format( "SCHEDULEDISPATCHER stopping scheduler CallID=%s, ScheduleID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "SCHEDULEDISPATCHER stopping scheduler CallID=%s, ScheduleID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      end
 
       -- Remove schedule function https://wiki.hoggitworld.com/view/DCS_func_removeFunction
       timer.removeFunction( Schedule.ScheduleID )
@@ -335,7 +354,9 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
       Schedule.ScheduleID = nil
 
     else
-      self:T( string.format( "Error no ScheduleID for CallID=%s", tostring( CallID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "Error no ScheduleID for CallID=%s", tostring( CallID ) ) )
+      end
     end
 
   else
@@ -374,20 +395,20 @@ function SCHEDULEDISPATCHER:Clear( Scheduler )
   end
 end
 
---- Shows a trace line for each call of the schedules of a scheduler. See @{Core.Scheduler#SCHEDULER.ShowTrace}().
+--- Enable per-call tracing on a scheduler, subject to the BASE trace settings. See @{Core.Scheduler#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:ShowTrace( Scheduler )
   self:F2( { Scheduler = Scheduler } )
-  Scheduler.ShowTrace = true
+  Scheduler.ShowTraceOn = true
 end
 
---- Stops the trace lines for the calls of the schedules of a scheduler.
+--- Disable the scheduler's additional per-call trace entries.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:NoTrace( Scheduler )
   self:F2( { Scheduler = Scheduler } )
-  Scheduler.ShowTrace = false
+  Scheduler.ShowTraceOn = false
 end
 
 --- Stops and releases a schedule. If it was the last schedule of the scheduler, the dispatcher no longer keeps the scheduler alive.
