@@ -89,7 +89,7 @@ end
 -- @param #ZONE_DETECTION self
 -- @param Utilities.Utils#SMOKECOLOR SmokeColor The smoke color.
 -- @param #number Points (optional) The amount of points in each circle. Default 360.
--- @param #number AddHeight (optional) The height to be added for the smoke.
+-- @param #number AddHeight (optional) The height above the terrain at each point, in meters. Default 0.
 -- @param #number AngleOffset (optional) The angle to be added for the smoking start position.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:SmokeZone( SmokeColor, Points, AddHeight, AngleOffset )
@@ -107,9 +107,8 @@ function ZONE_DETECTION:SmokeZone( SmokeColor, Points, AddHeight, AngleOffset )
 
     for PointID = 0, Points - 1 do
       local Radial = ( PointID * 360 / Points + AngleOffset ) * RadialBase / 360
-      local x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-      local y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-      COORDINATE:New( x, AddHeight, y ):Smoke( SmokeColor )
+      local Point = { x = Vec2.x + math.cos( Radial ) * self:GetRadius(), y = Vec2.y + math.sin( Radial ) * self:GetRadius() }
+      COORDINATE:NewFromVec2( Point, AddHeight ):Smoke( SmokeColor )
     end
   end
 
@@ -122,7 +121,7 @@ end
 -- @param Utilities.Utils#FLARECOLOR FlareColor The flare color.
 -- @param #number Points (optional) The amount of points in each circle. Default 360.
 -- @param DCS#Azimuth Azimuth (optional) Azimuth The azimuth of the flare.
--- @param #number AddHeight (optional) The height to be added for the flare.
+-- @param #number AddHeight (optional) The height above the terrain at each point, in meters. Default 0.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:FlareZone( FlareColor, Points, Azimuth, AddHeight )
   self:F2( { FlareColor, Azimuth } )
@@ -138,9 +137,8 @@ function ZONE_DETECTION:FlareZone( FlareColor, Points, Azimuth, AddHeight )
 
     for PointID = 0, Points - 1 do
       local Radial = PointID * RadialBase / Points
-      local x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-      local y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-      COORDINATE:New( x, AddHeight, y ):Flare( FlareColor, Azimuth )
+      local Point = { x = Vec2.x + math.cos( Radial ) * self:GetRadius(), y = Vec2.y + math.sin( Radial ) * self:GetRadius() }
+      COORDINATE:NewFromVec2( Point, AddHeight ):Flare( FlareColor, Azimuth )
     end
   end
 
