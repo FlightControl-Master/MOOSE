@@ -500,7 +500,7 @@ end
 
 --- Set the locale for radio messages.
 -- @param #REDGCI self
--- @param #string Locale  "en", "de", or "ru" (default "ru"), not case-sensitive
+-- @param #string Locale (Optional) Case-insensitive locale code "en", "de" or "ru". Defaults to "ru".
 -- @return #REDGCI self
 function REDGCI:SetLocale(Locale)
     self.Locale = string.lower(Locale or "ru")
