@@ -2,7 +2,7 @@
 --
 -- ===
 --
--- ## Features:
+-- ## Features
 --
 --   * Zone that follows the detected locations of a @{Functional.Detection#DETECTION_BASE} or compatible object.
 --   * Check whether a location lies within the radius around any detection.
@@ -15,7 +15,7 @@
 
 ---
 -- @type ZONE_DETECTION
--- @field Functional.Detection#DETECTION_BASE Detection The detection object that provides the detected locations.
+-- @field #table Detection The detection object that provides the detected locations through `GetDetectedItemCoordinates()`.
 -- @field DCS#Distance Radius The radius around each detected location in meters.
 -- @extends Core.Zone#ZONE_BASE
 
@@ -23,8 +23,8 @@
 --
 -- The zone is the union of circles with the given radius around each detected location. The locations are taken from
 -- the detection object at each call, so the zone moves with the detections and is empty while nothing is detected.
--- Any object that provides `GetDetectedItemCoordinates()` like @{Functional.Detection#DETECTION_BASE} or
--- @{Ops.Intelligence#INTEL_DLINK} can be used as detection object.
+-- The detection object must provide `GetDetectedItemCoordinates()`, which returns a table of @{Core.Point#COORDINATE} objects.
+-- @{Functional.Detection#DETECTION_BASE} and @{Ops.Intelligence#INTEL_DLINK} provide this method.
 --
 -- The zone has no common center, so the inherited position methods like @{Core.Zone#ZONE_BASE.GetVec2}(), @{Core.Zone#ZONE_BASE.GetVec3}() or @{Core.Zone#ZONE_BASE.GetCoordinate}()
 -- cannot be used with this class.
@@ -53,16 +53,28 @@
 --
 -- ## Example
 --
+-- Place an observer group with the prefix "Blue EWR" and a unit named "Player Unit" in the mission.
+-- The detection callback marks the zone the first time the unit is within range of a detected location.
+--
 --     local DetectionSet = SET_GROUP:New():FilterPrefixes( "Blue EWR" ):FilterStart()
 --     local Detection = DETECTION_AREAS:New( DetectionSet, 5000 )
---     Detection:Start()
---
---     -- Zone of 10 km around each detected area.
 --     local ThreatZone = ZONE_DETECTION:New( "Threat Zone", Detection, 10000 )
+--     local Marked = false
 --
---     if ThreatZone:IsVec2InZone( PlayerUnit:GetVec2() ) then
---       ThreatZone:SmokeZone( SMOKECOLOR.Red, 12 )
+--     function Detection:OnAfterDetectedItem()
+--       if Marked then
+--         return
+--       end
+--
+--       local PlayerUnit = UNIT:FindByName( "Player Unit" )
+--       local Vec2 = PlayerUnit and PlayerUnit:GetVec2()
+--       if Vec2 and ThreatZone:IsVec2InZone( Vec2 ) then
+--         ThreatZone:SmokeZone( SMOKECOLOR.Red, 12 )
+--         Marked = true
+--       end
 --     end
+--
+--     Detection:Start()
 --
 -- @field #ZONE_DETECTION
 ZONE_DETECTION = {
@@ -73,7 +85,7 @@ ZONE_DETECTION = {
 -- The zone is not registered in the database.
 -- @param #ZONE_DETECTION self
 -- @param #string ZoneName Name of the zone.
--- @param Functional.Detection#DETECTION_BASE Detection The detection object that provides the detected locations with `GetDetectedItemCoordinates()`.
+-- @param #table Detection A detection object whose `GetDetectedItemCoordinates()` method returns a table of coordinates.
 -- @param DCS#Distance Radius The radius around each detected location in meters.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:New( ZoneName, Detection, Radius )
@@ -88,10 +100,11 @@ end
 
 --- Bounds the zone with tires. Each detection gets its own circle of tires.
 -- The tires are static objects named "<ZoneName>-Tire #<circle>-<point>", where the circles are numbered from 1 and the points from 0.
+-- To remove all tires from a previous call, use the same point count and number of detections.
 -- @param #ZONE_DETECTION self
--- @param #number Points (Optional) The amount of points in each circle. Default 360.
+-- @param #number Points (Optional) Number of equally spaced points per circle. Defaults to 360.
 -- @param DCS#country.id CountryID The country id of the tire objects, e.g. country.id.USA for blue or country.id.RUSSIA for red.
--- @param #boolean UnBound (Optional) If true, each tire is destroyed right after it was placed. Placing a tire replaces an existing static with the same name, so this removes tires of an earlier call as long as the number of detections is unchanged.
+-- @param #boolean UnBound (Optional) If true, replace each matching static and immediately destroy the replacement.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:BoundZone( Points, CountryID, UnBound )
 
@@ -135,7 +148,7 @@ end
 --- Smokes the zone boundaries in a color. Each detection gets its own circle of smoke.
 -- @param #ZONE_DETECTION self
 -- @param Utilities.Utils#SMOKECOLOR SmokeColor The smoke color.
--- @param #number Points (Optional) The amount of points in each circle. Default 360.
+-- @param #number Points (Optional) Number of equally spaced points per circle. Defaults to 360.
 -- @param #number AddHeight (Optional) The height above the terrain at each point, in meters. Default 0.
 -- @param #number AngleOffset (Optional) The angle in degrees to be added for the smoking start position. Default 0.
 -- @return #ZONE_DETECTION self
@@ -166,7 +179,7 @@ end
 --- Flares the zone boundaries in a color. Each detection gets its own circle of flares.
 -- @param #ZONE_DETECTION self
 -- @param Utilities.Utils#FLARECOLOR FlareColor The flare color.
--- @param #number Points (Optional) The amount of points in each circle. Default 360.
+-- @param #number Points (Optional) Number of equally spaced points per circle. Defaults to 360.
 -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction in degrees. Default 0.
 -- @param #number AddHeight (Optional) The height above the terrain at each point, in meters. Default 0.
 -- @return #ZONE_DETECTION self

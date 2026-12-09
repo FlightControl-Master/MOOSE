@@ -927,7 +927,7 @@ end
 
 --- Mark the zone with markers on the F10 map.
 -- @param #ZONE_RADIUS self
--- @param #number Points (Optional) The amount of points in the circle. Default 360.
+-- @param #number Points (Optional) Number of equally spaced marks around the circle. Defaults to 360.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:MarkZone(Points)
 
@@ -978,10 +978,11 @@ function ZONE_RADIUS:DrawZone(Coalition, Color, Alpha, FillColor, FillAlpha, Lin
 end
 
 --- Bounds the zone with tires.
+-- To remove tires from a previous call, use the same point count.
 -- @param #ZONE_RADIUS self
--- @param #number Points (optional) The amount of points in the circle. Default 360.
--- @param DCS#country.id CountryID The country id of the tire objects, e.g. country.id.USA for blue or country.id.RUSSIA for red.
--- @param #boolean UnBound (Optional) If true the tyres will be destroyed.
+-- @param #number Points (Optional) Number of equally spaced tires around the circle. Defaults to 360.
+-- @param DCS#country.id CountryID (Optional) Country ID of the tire objects. Defaults to country.id.USA.
+-- @param #boolean UnBound (Optional) If true, replace each matching static and immediately destroy the replacement.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:BoundZone( Points, CountryID, UnBound )
 
@@ -1026,9 +1027,9 @@ end
 --- Smokes the zone boundaries in a color.
 -- @param #ZONE_RADIUS self
 -- @param Utilities.Utils#SMOKECOLOR SmokeColor The smoke color.
--- @param #number Points (optional) The amount of points in the circle. Default 360.
--- @param #number AddHeight (optional) The height above the terrain at each point, in meters. Default 0.
--- @param #number AngleOffset (optional) The angle in degrees to be added for the smoking start position. Default 0.
+-- @param #number Points (Optional) Number of equally spaced smoke markers around the circle. Defaults to 360.
+-- @param #number AddHeight (Optional) Height above the terrain at each point in meters. Defaults to 0.
+-- @param #number AngleOffset (Optional) Angle in degrees to rotate the circle of smoke markers. Defaults to 0.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:SmokeZone( SmokeColor, Points, AddHeight, AngleOffset )
   --self:F2( SmokeColor )
@@ -1056,9 +1057,9 @@ end
 --- Flares the zone boundaries in a color.
 -- @param #ZONE_RADIUS self
 -- @param Utilities.Utils#FLARECOLOR FlareColor The flare color.
--- @param #number Points (optional) The amount of points in the circle. Default 360.
--- @param DCS#Azimuth Azimuth (optional) Azimuth The azimuth of the flare.
--- @param #number AddHeight (optional) The height above the terrain at each point, in meters. Default 0.
+-- @param #number Points (Optional) Number of equally spaced flares around the circle. Defaults to 360.
+-- @param DCS#Azimuth Azimuth (Optional) Direction of the flare in degrees. Defaults to 0.
+-- @param #number AddHeight (Optional) Height above the terrain at each point in meters. Defaults to 0.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:FlareZone( FlareColor, Points, Azimuth, AddHeight )
   --self:F2( { FlareColor, Azimuth } )
