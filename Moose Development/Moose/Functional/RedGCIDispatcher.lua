@@ -261,10 +261,10 @@ end
 
 --- Set locale for radio messages.
 -- @param #REDGCIDISPATCHER self
--- @param #string Locale  "ru", "de", "en"
+-- @param #string Locale  "ru" (default), "de" or "en", not case-sensitive
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetLocale(Locale)
-    self.Locale = Locale or "ru"
+    self.Locale = string.lower(Locale or "ru")
     return self
 end
 

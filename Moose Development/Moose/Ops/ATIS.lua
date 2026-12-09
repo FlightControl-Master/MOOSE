@@ -1180,10 +1180,10 @@ end
 
 --- Set locale for localized text-to-sound output via SRS, defaults to "en".
 -- @param #ATIS self
--- @param #string locale Locale for localized text-to-sound output via SRS, defaults to "en".
+-- @param #string locale Locale for localized text-to-sound output via SRS, defaults to "en". Not case-sensitive.
 -- @return #ATIS self
 function ATIS:SetLocale(locale)
-  self.locale = string.lower(locale)
+  self.locale = string.lower(locale or "en")
   return self
 end
 

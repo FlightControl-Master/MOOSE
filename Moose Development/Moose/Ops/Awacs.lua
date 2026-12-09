@@ -1600,11 +1600,11 @@ end
 
 --- [User] Set locale for localization. Defaults to "en"
 -- @param #AWACS self
--- @param #string Locale The locale to use
+-- @param #string Locale The locale to use, e.g. "de", not case-sensitive
 -- @return #AWACS self
 function AWACS:SetLocale(Locale)
   self:T(self.lid.."SetLocale")
-  self.locale = Locale or "en"
+  self.locale = string.lower(Locale or "en")
   return self
 end
 
