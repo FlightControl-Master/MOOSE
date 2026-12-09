@@ -52,8 +52,8 @@
 -- @field #number NcargoDead Totalnumber of dead cargo groups.
 -- 
 -- @field #string formationArmy Default formation for ground vehicles.
--- @field #string formationHelo Default formation for helicopters.
--- @field #string formationPlane Default formation for airplanes.
+-- @field #number formationHelo Default formation for helicopters.
+-- @field #number formationPlane Default formation for airplanes.
 -- 
 -- @field Ops.Auftrag#AUFTRAG mission The mission attached to this transport.
 -- @field #table assets Warehouse assets assigned for this transport.
@@ -291,8 +291,8 @@ function OPSTRANSPORT:New(CargoGroups, PickupZone, DeployZone)
   self:SetRequiredCarriers()
   
   self.formationArmy=ENUMS.Formation.Vehicle.OnRoad
-  self.formationHelo=ENUMS.Formation.RotaryWing.Wedge
-  self.formationPlane=ENUMS.Formation.FixedWing.Wedge
+  self.formationHelo=ENUMS.Formation.RotaryWing.Wedge.D70
+  self.formationPlane=ENUMS.Formation.FixedWing.Wedge.Close
   
   -- Init arrays and counters.
   self.carriers={}  
@@ -914,7 +914,7 @@ end
 
 --- Set pickup formation.
 -- @param #OPSTRANSPORT self
--- @param #number Formation Pickup formation.
+-- @param #string Formation Pickup formation, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @return #OPSTRANSPORT self
 function OPSTRANSPORT:SetFormationPickup(Formation, TransportZoneCombo)
@@ -969,7 +969,7 @@ end
 
 --- Set transport formation.
 -- @param #OPSTRANSPORT self
--- @param #number Formation Pickup formation.
+-- @param #string Formation Transport formation, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @return #OPSTRANSPORT self
 function OPSTRANSPORT:SetFormationTransport(Formation, TransportZoneCombo)
