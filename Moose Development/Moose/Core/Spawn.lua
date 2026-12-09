@@ -1230,7 +1230,7 @@ function SPAWN:InitRandomizeZones( SpawnZoneTable, RandomizePositionInZone )
   return self
 end
 
---- [AIR/Fighter only!] This method randomizes the callsign for a new group.
+--- [AIR/Fighter only!] This method randomizes the callsign for a new group, i.e. the callsign name and the flight number (1-9), e.g. Colt-4-1.
 -- @param #SPAWN self
 -- @return #SPAWN self
 function SPAWN:InitRandomizeCallsign()
@@ -3737,12 +3737,14 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
           callsignname = name
         end
       end
+      -- Fix: random flight number 1-9, same for all units of the group. Was always 1, so groups with the same random name had identical callsigns.
+      local flightnr = math.random(1,9)
       for UnitID = 1, #SpawnTemplate.units do
         SpawnTemplate.units[UnitID].callsign[1] = callsignnr
         -- FIX: [2] = flight number, [3] = unit number (were swapped)
-        SpawnTemplate.units[UnitID].callsign[2] = 1
+        SpawnTemplate.units[UnitID].callsign[2] = flightnr
         SpawnTemplate.units[UnitID].callsign[3] = UnitID
-        SpawnTemplate.units[UnitID].callsign["name"] = tostring(callsignname).."1"..tostring(UnitID)
+        SpawnTemplate.units[UnitID].callsign["name"] = tostring(callsignname)..tostring(flightnr)..tostring(UnitID)
         -- UTILS.PrintTableToLog(SpawnTemplate.units[UnitID].callsign,1) 
       end         
     else

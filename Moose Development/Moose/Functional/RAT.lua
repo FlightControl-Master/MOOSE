@@ -2090,8 +2090,7 @@ function RAT:_InitAircraft(DCSgroup)
   local DCSdesc=DCSunit:getDesc()
   local DCScategory=DCSgroup:getCategory()
   local DCStype=DCSunit:getTypeName()
-  self:I({typename=DCStype})
-  UTILS.PrintTableToLog(DCSdesc.box,1,noprint,3,seen)
+  -- Fix: removed leftover debug output (type name and bounding box were always printed to the log for each RAT object). See the info message below at trace level.
 
   -- set category
   if DCScategory==Group.Category.AIRPLANE then
