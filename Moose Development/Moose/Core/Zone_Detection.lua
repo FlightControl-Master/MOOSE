@@ -11,6 +11,10 @@
 --- The ZONE_DETECTION class defined by a zone name, a location and a radius.
 -- This class implements the inherited functions from Core.Zone#ZONE_BASE taking into account the own zone format and properties.
 -- 
+-- The zone is the union of circles with the given radius around each detected location. It has no common center,
+-- so the inherited position methods like @{Core.Zone#ZONE_BASE.GetVec2}(), @{Core.Zone#ZONE_BASE.GetVec3}() or @{Core.Zone#ZONE_BASE.GetCoordinate}()
+-- cannot be used with this class.
+--
 -- ## ZONE_DETECTION constructor
 -- 
 --   * @{#ZONE_DETECTION.New}(): Constructor.
@@ -36,45 +40,44 @@ function ZONE_DETECTION:New( ZoneName, Detection, Radius )
   return self
 end
 
---- Bounds the zone with tires.
+--- Bounds the zone with tires. Each detection gets its own circle of tires.
 -- @param #ZONE_DETECTION self
--- @param #number Points (optional) The amount of points in the circle. Default 360.
+-- @param #number Points (optional) The amount of points in each circle. Default 360.
 -- @param DCS#country.id CountryID The country id of the tire objects, e.g. country.id.USA for blue or country.id.RUSSIA for red.
 -- @param #boolean UnBound (Optional) If true the tyres will be destroyed.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:BoundZone( Points, CountryID, UnBound )
 
-  local Point = {}
-  local Vec2 = self:GetVec2()
-
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
+  local CountryName = _DATABASE.COUNTRY_NAME[CountryID]
 
-  for Angle = 0, 360, (360 / Points ) do
-    local Radial = Angle * RadialBase / 360
-    Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-    Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
+  -- The zone has no single center, so draw a circle around each detection. The index keeps the tire names unique.
+  local CircleID = 0
+  for _, Coordinate in pairs( self.Detection:GetDetectedItemCoordinates() ) do
+    CircleID = CircleID + 1
+    local Vec2 = Coordinate:GetVec2()
 
-    local CountryName = _DATABASE.COUNTRY_NAME[CountryID]
+    for PointID = 0, Points - 1 do
+      local Radial = PointID * RadialBase / Points
 
-    local Tire = {
-        ["country"] = CountryName, 
-        ["category"] = "Fortifications",
-        ["canCargo"] = false,
-        ["shape_name"] = "H-tyre_B_WF",
-        ["type"] = "Black_Tyre_WF",
-        --["unitId"] = Angle + 10000,
-        ["y"] = Point.y,
-        ["x"] = Point.x,
-        ["name"] = string.format( "%s-Tire #%0d", self:GetName(), Angle ),
-        ["heading"] = 0,
-    } -- end of ["group"]
+      local Tire = {
+          ["country"] = CountryName,
+          ["category"] = "Fortifications",
+          ["canCargo"] = false,
+          ["shape_name"] = "H-tyre_B_WF",
+          ["type"] = "Black_Tyre_WF",
+          ["y"] = Vec2.y + math.sin( Radial ) * self:GetRadius(),
+          ["x"] = Vec2.x + math.cos( Radial ) * self:GetRadius(),
+          ["name"] = string.format( "%s-Tire #%d-%d", self:GetName(), CircleID, PointID ),
+          ["heading"] = 0,
+      }
 
-    local Group = coalition.addStaticObject( CountryID, Tire )
-    if UnBound and UnBound == true then
-      Group:destroy()
+      local Group = coalition.addStaticObject( CountryID, Tire )
+      if UnBound and UnBound == true then
+        Group:destroy()
+      end
     end
   end
 
@@ -82,63 +85,63 @@ function ZONE_DETECTION:BoundZone( Points, CountryID, UnBound )
 end
 
 
---- Smokes the zone boundaries in a color.
+--- Smokes the zone boundaries in a color. Each detection gets its own circle of smoke.
 -- @param #ZONE_DETECTION self
 -- @param Utilities.Utils#SMOKECOLOR SmokeColor The smoke color.
--- @param #number Points (optional) The amount of points in the circle.
+-- @param #number Points (optional) The amount of points in each circle. Default 360.
 -- @param #number AddHeight (optional) The height to be added for the smoke.
--- @param #number AddOffSet (optional) The angle to be added for the smoking start position.
+-- @param #number AngleOffset (optional) The angle to be added for the smoking start position.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:SmokeZone( SmokeColor, Points, AddHeight, AngleOffset )
   self:F2( SmokeColor )
 
-  local Point = {}
-  local Vec2 = self:GetVec2()
-  
   AddHeight = AddHeight or 0
   AngleOffset = AngleOffset or 0
 
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
-  
-  for Angle = 0, 360, 360 / Points do
-    local Radial = ( Angle + AngleOffset ) * RadialBase / 360
-    Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-    Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-    COORDINATE:New( Point.x, AddHeight, Point.y):Smoke( SmokeColor )
+
+  for _, Coordinate in pairs( self.Detection:GetDetectedItemCoordinates() ) do
+    local Vec2 = Coordinate:GetVec2()
+
+    for PointID = 0, Points - 1 do
+      local Radial = ( PointID * 360 / Points + AngleOffset ) * RadialBase / 360
+      local x = Vec2.x + math.cos( Radial ) * self:GetRadius()
+      local y = Vec2.y + math.sin( Radial ) * self:GetRadius()
+      COORDINATE:New( x, AddHeight, y ):Smoke( SmokeColor )
+    end
   end
 
   return self
 end
 
 
---- Flares the zone boundaries in a color.
+--- Flares the zone boundaries in a color. Each detection gets its own circle of flares.
 -- @param #ZONE_DETECTION self
 -- @param Utilities.Utils#FLARECOLOR FlareColor The flare color.
--- @param #number Points (optional) The amount of points in the circle.
+-- @param #number Points (optional) The amount of points in each circle. Default 360.
 -- @param DCS#Azimuth Azimuth (optional) Azimuth The azimuth of the flare.
--- @param #number AddHeight (optional) The height to be added for the smoke.
+-- @param #number AddHeight (optional) The height to be added for the flare.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:FlareZone( FlareColor, Points, Azimuth, AddHeight )
   self:F2( { FlareColor, Azimuth } )
 
-  local Point = {}
-  local Vec2 = self:GetVec2()
-  
   AddHeight = AddHeight or 0
-  
+
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
-  
-  for Angle = 0, 360, 360 / Points do
-    local Radial = Angle * RadialBase / 360
-    Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-    Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-    COORDINATE:New( Point.x, AddHeight, Point.y ):Flare( FlareColor, Azimuth )
+
+  for _, Coordinate in pairs( self.Detection:GetDetectedItemCoordinates() ) do
+    local Vec2 = Coordinate:GetVec2()
+
+    for PointID = 0, Points - 1 do
+      local Radial = PointID * RadialBase / Points
+      local x = Vec2.x + math.cos( Radial ) * self:GetRadius()
+      local y = Vec2.y + math.sin( Radial ) * self:GetRadius()
+      COORDINATE:New( x, AddHeight, y ):Flare( FlareColor, Azimuth )
+    end
   end
 
   return self
@@ -165,7 +168,7 @@ function ZONE_DETECTION:SetRadius( Radius )
   self.Radius = Radius
   self:T2( { self.Radius } )
 
-  return self.Radius
+  return self
 end
 
 
