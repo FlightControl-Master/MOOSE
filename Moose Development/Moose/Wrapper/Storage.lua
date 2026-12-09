@@ -626,6 +626,7 @@ end
 
 --- Returns a full itemized list of everything currently in a warehouse.
 -- Aircraft and weapons are only listed with an amount above 0. An unlimited category of aircraft or weapons is empty.
+-- Names with the same wsType share one stock, and the inventory lists only one of them, e.g. `F-16C bl.50` also for `F-16C bl.52d`.
 -- @param #STORAGE self
 -- @param #string Item (Optional) Passed to DCS, but DCS 2.9.33 ignores it and always returns the full inventory.
 -- @return #table Amount per aircraft type name. Empty `{}` if aircraft are unlimited.
@@ -645,11 +646,17 @@ end
 -- @param #STORAGE self
 -- @param #string Path The path to use. Use double backslashes \\\\ on Windows filesystems.
 -- @param #string Filename The base name of the files. Existing files will be overwritten.
--- @return #STORAGE self
+-- @return #STORAGE self, or `false` if io is not desanitized or there is no DCS warehouse.
 function STORAGE:SaveToFile(Path,Filename)
 
     if not io then
       BASE:E("ERROR: io not desanitized. Can't save the files.")
+      return false
+    end
+
+    -- Fix: Without a DCS warehouse all categories counted as limited, so empty files replaced the saved ones. Now nothing is saved.
+    if not self.warehouse then
+      self:E(self.lid.."ERROR: No DCS warehouse. Can't save the files.")
       return false
     end
   
@@ -709,11 +716,17 @@ end
 -- @param #STORAGE self
 -- @param #string Path The path to use. Use double backslashes \\\\ on Windows filesystems.
 -- @param #string Filename The name of the file.
--- @return #STORAGE self
+-- @return #STORAGE self, or `false` if io is not desanitized or there is no DCS warehouse.
 function STORAGE:LoadFromFile(Path,Filename)
  
  if not io then
       BASE:E("ERROR: io not desanitized. Can't read the files.")
+    return false
+  end
+
+  -- Fix: Without a DCS warehouse, setting the loaded amounts crashed. Now nothing is loaded.
+  if not self.warehouse then
+    self:E(self.lid.."ERROR: No DCS warehouse. Can't load the files.")
     return false
   end
   
