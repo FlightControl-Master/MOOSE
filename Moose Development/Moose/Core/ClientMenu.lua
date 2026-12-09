@@ -3,14 +3,15 @@
 -- **Main Features:**
 --
 --    * For complex, non-static menu structures
---    * Lightweigt implementation as alternative to MENU
---    * Separation of menu tree creation from menu on the clients's side
+--    * Lightweight implementation as alternative to MENU
+--    * Separation of menu tree creation from the menus on the clients' side
 --    * Works with a SET_CLIENT set of clients
 --    * Allow manipulation of the shadow tree in various ways
 --    * Push to all or only one client
 --    * Change entries' menu text
 --    * Option to make an entry usable once only across all clients
 --    * Auto appends GROUP and CLIENT objects to menu calls
+--    * DCS F10 menus are group menus: use one player slot per group
 --
 -- ===
 --
@@ -29,32 +30,45 @@
 --
 ----------------------------------------------------------------------------------------------------------------
 
----
+--- Class CLIENTMENU
 -- @type CLIENTMENU
 -- @field #string ClassName Class Name
 -- @field #string lid Lid for log entries
 -- @field #string version Version string
--- @field #string name Name
--- @field #string groupname Group name
--- @field #table path
--- @field #table parentpath
--- @field #CLIENTMENU Parent
--- @field Wrapper.Client#CLIENT client
--- @field #number GroupID Group ID
--- @field #number ID Entry ID
--- @field Wrapper.Group#GROUP group
--- @field #string UUID Unique ID based on path+name
--- @field #function Function
--- @field #table Functionargs Function arguments, field `n` holds the number of arguments (incl. nil values).
+-- @field #string name Text of the menu entry.
+-- @field #string groupname Group name (client entries only).
+-- @field #table path Menu path of the entry, i.e. the menu texts from the root down to and including this entry.
+-- @field #table parentpath Menu path of the parent, nil for root entries.
+-- @field #CLIENTMENU Parent Parent entry. Can also be a Core.Menu#MENU_BASE object, or nil for root entries.
+-- @field Wrapper.Client#CLIENT client The client of a client entry, nil for generic entries.
+-- @field #number GroupID Group ID (client entries only).
+-- @field #number ID Entry ID, unique for all CLIENTMENU objects.
+-- @field Wrapper.Group#GROUP group The group of a client entry, nil for generic entries.
+-- @field #string UUID Unique ID of the entry, the menu path joined with ";".
+-- @field #function Function Function called when the command entry is used. nil for sub menus.
+-- @field #table Functionargs Function arguments, field `n` holds the number of arguments (incl. nil values). Client entries have GROUP and CLIENT appended.
 -- @field #table Children Child entries, keyed by their ID.
--- @field #boolean Once
--- @field #boolean Generic
--- @field #boolean debug
--- @field #CLIENTMENUMANAGER Controller
--- @field #boolean active
+-- @field #boolean Once If true, the command entry is removed after being used once.
+-- @field #boolean Generic If true, this is a generic entry of the reference tree, which is not shown in any F10 menu.
+-- @field #boolean debug Debug switch.
+-- @field #CLIENTMENUMANAGER Controller The manager of a client entry created by a CLIENTMENUMANAGER.
+-- @field #boolean active If true, the client entry is added to the F10 menu.
+-- @field #function CallHandler Handler of a client command entry, called by DCS when the entry is used.
 -- @extends Core.Base#BASE
 
----
+--- *A menu entry for one client, or a generic entry for a CLIENTMENUMANAGER.*
+--
+-- ===
+--
+-- ## CLIENTMENU
+--
+-- A CLIENTMENU object is one entry of a menu tree, either a sub menu or a command with a function.
+--
+--   * A **client entry** (created with a CLIENT) is added to the F10 menu of the client's group right away.
+--   * A **generic entry** (created without a CLIENT) is only a template. It is not shown in any F10 menu until a @{#CLIENTMENUMANAGER} pushes it to the clients.
+--
+-- Usually the entries are created and managed via the @{#CLIENTMENUMANAGER}, see there for examples.
+--
 -- @field #CLIENTMENU
 CLIENTMENU = {
   ClassName = "CLIENTMENU",
@@ -78,12 +92,12 @@ CLIENTMENU = {
 -- @field #CLIENTMENU_ID
 CLIENTMENU_ID = 0
 
---- Create an new CLIENTMENU object.
+--- Create a new CLIENTMENU object. A client entry is added to the F10 menu of the client's group right away, a generic entry only serves as template.
 -- @param #CLIENTMENU self
 -- @param Wrapper.Client#CLIENT Client The client for whom this entry is. Leave as nil for a generic entry.
--- @param #string Text Text of the F10 menu entry.
--- @param #CLIENTMENU Parent The parent menu entry.
--- @param #function Function (optional) Function to call when the entry is used.
+-- @param #string Text Text of the F10 menu entry. Default "unknown entry".
+-- @param #CLIENTMENU Parent (optional) The parent menu entry, can also be a Core.Menu#MENU_BASE object. Leave as nil for a root entry.
+-- @param #function Function (optional) Function to call when the entry is used. Without a function, the entry is a sub menu.
 -- @param ... (optional) Arguments for the Function, comma separated. For client entries, GROUP and CLIENT are appended.
 -- @return #CLIENTMENU self
 function CLIENTMENU:NewEntry(Client,Text,Parent,Function,...)
@@ -172,10 +186,10 @@ function CLIENTMENU:NewEntry(Client,Text,Parent,Function,...)
   return self
 end
 
---- Create a UUID
+--- Create the UUID an entry with this text would get below the given parent. Nothing is created or registered.
 -- @param #CLIENTMENU self
--- @param #CLIENTMENU Parent The parent object if any
--- @param #string Text The menu entry text
+-- @param #CLIENTMENU Parent (optional) The parent entry, nil for a root entry.
+-- @param #string Text The menu entry text.
 -- @return #string UUID
 function CLIENTMENU:CreateUUID(Parent,Text)
   local path = {}
@@ -196,7 +210,9 @@ function CLIENTMENU:SetController(Controller)
   return self
 end
 
---- The entry will be deleted after being used used - for menu entries with functions only.
+--- The entry will be deleted after being used - for menu entries with functions only.
+-- For generic entries of a CLIENTMENUMANAGER, set this before the entry is pushed to the clients. When a client uses the entry, it is
+-- removed for all clients and from the reference tree.
 -- @param #CLIENTMENU self
 -- @return #CLIENTMENU self 
 function CLIENTMENU:SetOnce()
@@ -205,7 +221,8 @@ function CLIENTMENU:SetOnce()
   return self
 end
 
---- Remove the entry from the F10 menu.
+--- Remove the entry from the F10 menu of the client's group. Generic entries are not shown in the F10 menu, nothing is done for them.
+-- The links to the parent and the children are kept, use @{#CLIENTMENU.Clear}() to remove a branch.
 -- @param #CLIENTMENU self
 -- @return #CLIENTMENU self 
 function CLIENTMENU:RemoveF10()
@@ -226,7 +243,7 @@ end
 
 --- Get the menu path table.
 -- @param #CLIENTMENU self
--- @return #table Path
+-- @return #table Path Menu texts from the root down to and including this entry.
 function CLIENTMENU:GetPath()
   self:T(self.lid.."GetPath")
   return self.path 
@@ -261,7 +278,7 @@ function CLIENTMENU:RemoveChild(Child)
   return self
 end
 
---- Remove all subentries (children) from this entry, bottom-up.
+--- Remove all subentries (children) from the F10 menu and unlink them, bottom-up. The entry itself stays.
 -- @param #CLIENTMENU self
 -- @return #CLIENTMENU self
 function CLIENTMENU:RemoveSubEntries()
@@ -278,7 +295,7 @@ function CLIENTMENU:RemoveSubEntries()
   return self
 end
 
---- Remove this entry and all subentries (children) from this entry.
+--- Remove this entry and all subentries (children) from the F10 menu and unlink it from its parent.
 -- @param #CLIENTMENU self
 -- @return #CLIENTMENU self
 function CLIENTMENU:Clear()
@@ -312,10 +329,10 @@ end
 -- @field #table playertree Client entries per player name, keyed by UUID.
 -- @field #table groupowner Player name whose menu is built for a group, keyed by group name.
 -- @field #table warnedgroups Groups with several players for which a warning has been logged, keyed by group name.
--- @field #number entrycount
--- @field #boolean debug
--- @field #table PlayerMenu
--- @field #number Coalition
+-- @field #number entrycount Number of generic entries registered so far.
+-- @field #boolean debug Debug switch.
+-- @field #table PlayerMenu Not used.
+-- @field #number Coalition Only auto-propagate to players of this coalition, nil for any coalition.
 -- @extends Core.Base#BASE
 
 --- *As a child my family's menu consisted of two choices: take it, or leave it.*
@@ -328,7 +345,7 @@ end
 -- 
 -- ## Concept
 -- 
--- Separate creation of a menu tree structure from pushing it to each client. Create a shadow "reference" menu structure tree for your client pilot's in a mission. 
+-- Separate creation of a menu tree structure from pushing it to each client. Create a shadow "reference" menu structure tree for your client pilots in a mission.
 -- This can then be propagated to all clients. Manipulate the entries in the structure with removing, clearing or changing single entries, create replacement sub-structures 
 -- for entries etc, push to one or all clients.
 -- 
@@ -338,13 +355,13 @@ end
 -- 
 -- There's a couple of things to fully understand: 
 -- 
--- 1) **CLIENTMENUMANAGER** manages a set of entries from **CLIENTMENU**, it's main purpose is to administer the *shadow menu tree*, ie. a menu structure which is not 
+-- 1) **CLIENTMENUMANAGER** manages a set of entries from **CLIENTMENU**, its main purpose is to administer the *shadow menu tree*, ie. a menu structure which is not
 -- (yet) visible to any client   
 -- 2) The entries are **CLIENTMENU** objects, which are linked in a tree form. There's two ways to create them:   
 --          A) in the manager with ":NewEntry()" which initially 
 --              adds it to the shadow menu **only**   
---          B) stand-alone directly as `CLIENTMENU:NewEntry()` - here it depends on whether or not you gave a CLIENT object if the entry is created as generic entry or pushed 
---              a **specific** client. **Be aware** though that the entries are not managed by the CLIENTMANAGER before the next step!   
+--          B) stand-alone directly as `CLIENTMENU:NewEntry()` - here it depends on whether or not you gave a CLIENT object if the entry is created as generic entry or pushed to
+--              a **specific** client. **Be aware** though that the entries are not managed by the CLIENTMENUMANAGER before the next step!
 -- A generic entry can be added to the manager (and the shadow tree) with `:AddEntry()` - this will also push it to all clients(!) if no client is given, or a specific client only.  
 -- 3) Pushing only works for alive clients.   
 -- 3a) DCS F10 menus exist per **group**, not per player. If several players sit in different units of the same group, the menu is built only for
@@ -382,7 +399,7 @@ end
 --
 --            menumgr:RemoveSubEntries(mymenu_lv3a)
 --
--- ## Remove a single entry and also it's subtree (for all clients and from the reference tree)
+-- ## Remove a single entry and also its subtree (for all clients and from the reference tree)
 --
 --            menumgr:DeleteEntry(mymenu_lv3a)
 -- 
@@ -394,9 +411,9 @@ end
 --            
 -- ## Add an entry with a function 
 -- 
---            local baimenu = menumgr:NewEntry("Task Action", mymenu_lv1b, TestFunction, Argument1, Argument1)
+--            local baimenu = menumgr:NewEntry("Task Action", mymenu_lv1b, TestFunction, Argument1, Argument2)
 --            
---  Now, the class will **automatically append the call with GROUP and CLIENT objects**, as this is can only be done when pushing the entry to the clients. So, the actual function implementation needs to look like this:
+--  Now, the class will **automatically append the call with GROUP and CLIENT objects**, as this can only be done when pushing the entry to the clients. So, the actual function implementation needs to look like this:
 --  
 --            function TestFunction( Argument1, Argument2, Group, Client)
 --            
@@ -408,7 +425,7 @@ end
 --
 --            local _, newentry = menumgr:ChangeEntryText(mymenu_lv1b,"Attack")
 --            
--- ## Reset a single clients menu tree
+-- ## Reset a single client's menu tree
 -- 
 --            menumgr:ResetMenu(client)
 --            
@@ -417,6 +434,7 @@ end
 --            menumgr:ResetMenuComplete()
 --            
 -- ## Set to auto-propagate for CLIENTs joining the SET_CLIENT **after** the script is loaded - handy if you have a single menu tree.
+-- Clients which are alive already need a @{#CLIENTMENUMANAGER.Propagate}().
 -- 
 --            menumgr:InitAutoPropagation()
 --
@@ -442,7 +460,7 @@ CLIENTMENUMANAGER = {
 --- Create a new ClientManager instance.
 -- @param #CLIENTMENUMANAGER self
 -- @param Core.Set#SET_CLIENT ClientSet The set of clients to manage.
--- @param #string Alias The name of this manager.
+-- @param #string Alias (Optional) The name of this manager. Default "Nightshift".
 -- @param #number Coalition (Optional) Only auto-propagate (see @{#CLIENTMENUMANAGER.InitAutoPropagation}) to players of this coalition. Default: any coalition, the SET\_CLIENT filter decides.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:New(ClientSet, Alias, Coalition)
@@ -539,6 +557,7 @@ function CLIENTMENUMANAGER:_EventHandler(EventData,Retry)
 end
 
 --- Set this Client Manager to auto-propagate menus **once** to newly joined players. Useful if you have **one** menu structure only. Does not automatically push follow-up changes to the client(s).
+-- The menu of a player is removed when the player leaves the unit, ejects, crashes or dies. Players in Combined Arms ground units are handled, too.
 -- @param #CLIENTMENUMANAGER self
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:InitAutoPropagation()
@@ -558,9 +577,9 @@ end
 --- Create a new entry in the **generic** structure.
 -- @param #CLIENTMENUMANAGER self
 -- @param #string Text Text of the F10 menu entry.
--- @param #CLIENTMENU Parent The parent menu entry.
--- @param #function Function (optional) Function to call when the entry is used.
--- @param ... (optional) Arguments for the Function, comma separated. nil and false values are kept.
+-- @param #CLIENTMENU Parent (optional) The parent menu entry, can also be a Core.Menu#MENU_BASE object. Leave as nil for a root entry.
+-- @param #function Function (optional) Function to call when the entry is used. Without a function, the entry is a sub menu.
+-- @param ... (optional) Arguments for the Function, comma separated. nil and false values are kept. GROUP and CLIENT are appended when the entry is pushed to a client.
 -- @return #CLIENTMENU Entry
 function CLIENTMENUMANAGER:NewEntry(Text,Parent,Function,...)
   self:T(self.lid.."NewEntry "..(Text or "None"))
@@ -701,10 +720,10 @@ function CLIENTMENUMANAGER:_IsSelfOrDescendant(UUID, ParentUUID)
   return UUID == ParentUUID or string.sub(UUID, 1, #ParentUUID + 1) == ParentUUID..";"
 end
 
---- Find matching entries by text in the generic structure by UUID.
+--- Find matching entries in the generic structure by the menu text.
 -- @param #CLIENTMENUMANAGER self
--- @param #string Text Text or partial text of the menu entry to find.
--- @param #CLIENTMENU Parent (Optional) Only find entries under this parent entry.
+-- @param #string Text Text or partial text of the menu entry to find (plain text, no pattern).
+-- @param #CLIENTMENU Parent (Optional) Only find entries under this parent entry. The parent itself is included if its text matches.
 -- @return #table Table of matching UUIDs of #CLIENTMENU objects
 -- @return #table Table of matching #CLIENTMENU objects
 -- @return #number Number of matches
@@ -734,8 +753,8 @@ end
 
 --- Find matching entries in the generic structure by the menu text.
 -- @param #CLIENTMENUMANAGER self
--- @param #string Text Text or partial text of the F10 menu entry.
--- @param #CLIENTMENU Parent (Optional) Only find entries under this parent entry.
+-- @param #string Text Text or partial text of the F10 menu entry (plain text, no pattern).
+-- @param #CLIENTMENU Parent (Optional) Only find entries under this parent entry. The parent itself is included if its text matches.
 -- @return #table Table of matching #CLIENTMENU objects.
 -- @return #number Number of matches
 function CLIENTMENUMANAGER:FindEntriesByText(Text,Parent)
@@ -744,7 +763,7 @@ function CLIENTMENUMANAGER:FindEntriesByText(Text,Parent)
   return objects, number
 end
 
---- Find matching entries under a parent in the generic structure by UUID.
+--- Find all entries under a parent in the generic structure. The parent itself is included.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Parent Find entries under this parent entry.
 -- @return #table Table of matching UUIDs of #CLIENTMENU objects
@@ -768,7 +787,7 @@ function CLIENTMENUMANAGER:FindUUIDsByParent(Parent)
   return matches, entries, n
 end
 
---- Find matching entries in the generic structure under a parent.
+--- Find all entries in the generic structure under a parent. The parent itself is included.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Parent Find entries under this parent entry.
 -- @return #table Table of matching #CLIENTMENU objects.
@@ -780,8 +799,9 @@ function CLIENTMENUMANAGER:FindEntriesByParent(Parent)
 end
 
 --- Alter the text of a leaf entry in the generic structure and push it to the clients' F10 menus.
--- **NOTE**: The entry is replaced by a new entry (its UUID changes with the text). The generic structure is changed for **all** clients, the F10 menu
--- only for the given client - other clients get the change with their next @{#CLIENTMENUMANAGER.Propagate}(). Entries below the changed entry are removed.
+-- **NOTE**: The entry is replaced by a new entry (its UUID changes with the text), which is added as the last entry below its parent.
+-- Entries below the changed entry are removed. The generic structure is always changed for **all** clients. Without a client, the F10 menus of
+-- all clients are changed. With a client, only its F10 menu is changed - other clients get the change with their next @{#CLIENTMENUMANAGER.Propagate}().
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The menu entry.
 -- @param #string Text New Text of the F10 menu entry.
@@ -800,6 +820,7 @@ function CLIENTMENUMANAGER:ChangeEntryText(Entry, Text, Client)
 end
 
 --- Push the complete menu structure to each of the clients in the set - refresh the menu tree of the clients.
+-- The current F10 menu of each client is removed first. Only alive clients get a menu, and only one player per group (DCS menus are group menus).
 -- @param #CLIENTMENUMANAGER self
 -- @param Wrapper.Client#CLIENT Client (optional) If given, propagate only for this client.
 -- @return #CLIENTMENUMANAGER self
@@ -850,7 +871,7 @@ function CLIENTMENUMANAGER:Propagate(Client)
   return self
 end
 
---- Push a single previously created entry into the F10 menu structure of all clients.
+--- Push a single previously created entry into the F10 menu structure of all clients. Its parent entry must already be in the clients' F10 menus.
 -- A stand-alone generic entry (created with `CLIENTMENU:NewEntry(nil,...)`) is added to the reference tree, too.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry to add.
