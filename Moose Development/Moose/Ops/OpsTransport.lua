@@ -203,8 +203,8 @@ OPSTRANSPORT.Status={
 -- @field #boolean disembarkActivation If true, troops are spawned in late activated state when disembarked from carrier.
 -- @field #boolean disembarkInUtero If true, troops are disembarked "in utero".
 -- @field #boolean assets Cargo assets.
--- @field #number PickupFormation Formation used to pickup.
--- @field #number TransportFormation Formation used to transport.
+-- @field #string PickupFormation Formation used to pickup, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
+-- @field #string TransportFormation Formation used to transport, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
 
 --- Path used for pickup or transport.
 -- @type OPSTRANSPORT.Path
@@ -930,7 +930,7 @@ end
 --- Get pickup formation.
 -- @param #OPSTRANSPORT self
 -- @param Ops.OpsGroup#OPSGROUP OpsGroup
--- @return #string Formation.
+-- @return #string Formation. A string for ground groups, e.g. `ENUMS.Formation.Vehicle.OnRoad`. The default for flight groups is a number, see @{Utilities.Enums#ENUMS.Formation}.
 function OPSTRANSPORT:_GetFormationDefault(OpsGroup)
 
   if OpsGroup.isArmygroup then
@@ -956,7 +956,7 @@ end
 -- @param #OPSTRANSPORT self
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @param Ops.OpsGroup#OPSGROUP OpsGroup
--- @return #number Formation.
+-- @return #string Formation. A string for ground groups, e.g. `ENUMS.Formation.Vehicle.OnRoad`. The default for flight groups is a number, see @{Utilities.Enums#ENUMS.Formation}.
 function OPSTRANSPORT:_GetFormationPickup(TransportZoneCombo, OpsGroup)
 
   -- Use default TZC if no transport zone combo is provided.
@@ -986,7 +986,7 @@ end
 -- @param #OPSTRANSPORT self
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @param Ops.OpsGroup#OPSGROUP OpsGroup
--- @return #number Formation.
+-- @return #string Formation. A string for ground groups, e.g. `ENUMS.Formation.Vehicle.OnRoad`. The default for flight groups is a number, see @{Utilities.Enums#ENUMS.Formation}.
 function OPSTRANSPORT:_GetFormationTransport(TransportZoneCombo, OpsGroup)
 
   -- Use default TZC if no transport zone combo is provided.

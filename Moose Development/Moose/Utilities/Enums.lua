@@ -2117,8 +2117,6 @@ ENUMS.Storage.weapons.gunmounts.CH47_AFT_MG42_59 = 'weapons.gunmounts.{CH47_AFT_
 ENUMS.Storage.weapons.gunmounts.CH47_STBD_MG42_59 = 'weapons.gunmounts.{CH47_STBD_MG42_59}'
 ENUMS.Storage.weapons.shells.CHAP_30_MK258_APFSDS_T = 'weapons.shells.CHAP_30_MK258_APFSDS_T'
 ENUMS.Storage.weapons.shells.CHAP_30_MK266_HEI_T = 'weapons.shells.CHAP_30_MK266_HEI_T'
-ENUMS.Storage.weapons.shells.Mauser7_92x57_S_m_K_L_spur_gelb_ = 'weapons.shells.Mauser7.92x57_S.m.K._L\'spur(gelb)'
-ENUMS.Storage.weapons.shells.Mauser7_92x57_S_m_K_L_spur_weiss_ = 'weapons.shells.Mauser7.92x57_S.m.K._L\'spur(weiss)'
 
 ---
 -- @type ENUMS.FARPType
