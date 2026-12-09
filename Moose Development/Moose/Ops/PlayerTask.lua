@@ -2892,13 +2892,13 @@ function PLAYERTASKCONTROLLER:_EventHandler(EventData)
   return self
 end
 
---- [User] Set locale for localization. Defaults to "en"
+--- [User] Select the language for task messages and menus.
 -- @param #PLAYERTASKCONTROLLER self
--- @param #string Locale The locale to use
+-- @param #string Locale (Optional) Case-insensitive locale code, e.g. "de". Defaults to "en".
 -- @return #PLAYERTASKCONTROLLER self
 function PLAYERTASKCONTROLLER:SetLocale(Locale)
   self:T(self.lid.."SetLocale")
-  self.locale = Locale or "en"
+  self.locale = string.lower(Locale or "en")
   return self
 end
 
