@@ -125,35 +125,35 @@
 --     UTILS.PrintTableToLog(liquids)
 --     UTILS.PrintTableToLog(weapons)
 --
--- # Weapons Helper Enumerater
+-- # Weapon item names
 -- 
--- The currently available weapon items are available in the `ENUMS.Storage.weapons`, e.g. `ENUMS.Storage.weapons.bombs.Mk_82Y`.
+-- `ENUMS.Storage.weapons` lists weapon and equipment names you can use with `STORAGE`, such as `ENUMS.Storage.weapons.bombs.Mk_82Y`.
 -- 
 -- # Persistence
 -- 
--- The contents of the storage can be saved to and read from disk. For this to function, `io` and `lfs` need to be desanitized in `MissionScripting.lua`.
+-- Disk persistence requires `io` in the mission scripting environment. An explicit `Path` works with or without `lfs`.
+-- When `Path` is omitted, the default is the DCS write directory from `lfs.writedir()`. If `lfs` is unavailable, files are resolved relative to the DCS working directory.
+-- Only categories with limited stock are saved and loaded.
 -- 
 -- ## Save once
 -- 
--- ### To save once, e.g. this is sufficient:
+-- Save the current stock with @{#STORAGE.SaveToFile}.
 --    
---      -- Filenames created are the Filename given amended by "_Liquids", "_Aircraft" and "_Weapons" followed by a ".csv". Only Storage NOT set to unlimited will be saved.
---      local Path = "C:\\Users\\UserName\\Saved Games\\DCS\\Missions\\"
+--      local Path = "C:\\Users\\UserName\\Saved Games\\DCS\\Missions"
 --      local Filename = "Batumi"
 --      storage:SaveToFile(Path,Filename)
 --    
 -- ### Autosave
 -- 
---      storage:StartAutoSave(Path,Filename,300,true) -- save every 300 secs/5 mins starting in 5 mins, load the existing storage - if any - first if the last parameter is **not** `false`.
+--      storage:StartAutoSave(Path,Filename,300,true) -- Load existing files, then save every 300 seconds.
 -- 
 -- ### Stop Autosave
 -- 
---      storage:StopAutoSave() -- stop the scheduler.
+--      storage:StopAutoSave()
 --    
--- ### Load back with e.g.
+-- ### Load saved stock
 -- 
---      -- Filenames searched for the Filename given amended by "_Liquids", "_Aircraft" and "_Weapons" followed by a ".csv". Only Storage NOT set to unlimited will be loaded.
---      local Path = "C:\\Users\\UserName\\Saved Games\\DCS\\Missions\\"
+--      local Path = "C:\\Users\\UserName\\Saved Games\\DCS\\Missions"
 --      local Filename = "Batumi"
 --      storage:LoadFromFile(Path,Filename)
 --    
@@ -627,7 +627,8 @@ end
 
 --- Returns a full itemized list of everything currently in a warehouse.
 -- Aircraft and weapons are only listed with an amount above 0. An unlimited category of aircraft or weapons is empty.
--- Names with the same wsType share one stock, and the inventory lists only one of them, e.g. `F-16C bl.50` also for `F-16C bl.52d`.
+-- DCS can list a single name for items that share a stock. For example, `F-16C bl.50` can represent the stock also available as `F-16C bl.52d`.
+-- If the warehouse is unavailable or the DCS inventory query fails, all three returned tables are empty.
 -- @param #STORAGE self
 -- @param #string Item (Optional) Passed to DCS, but DCS 2.9.33 ignores it and always returns the full inventory.
 -- @return #table Amount per aircraft type name. Empty `{}` if aircraft are unlimited.
@@ -641,15 +642,15 @@ function STORAGE:GetInventory(Item)
   return inventory.aircraft or {}, inventory.liquids or {}, inventory.weapon or {}
 end
 
---- Save the contents of a STORAGE to files in CSV format. Filenames created are the Filename given amended by "_Liquids", "_Aircraft" and "_Weapons" followed by a ".csv". Requires io and lfs to be desanitized to be working.
--- Only limited categories are saved. The file of a limited category is always written, also when the category is empty, so an older file is not loaded again.
--- Aircraft and weapons are saved as listed in the inventory of the warehouse, including items not in @{Utilities.Enums#ENUMS.Storage}.
--- The header line of each file is marked with "(complete)" and the file ends with the line "End of Storage: N entries", so @{#STORAGE.LoadFromFile} can check it and apply it as the complete stock of the category.
--- If the inventory query of DCS fails, nothing is saved and existing files are kept.
+--- Save limited warehouse categories to CSV files with the suffixes `_Liquids.csv`, `_Aircraft.csv` and `_Weapons.csv`.
+-- An empty limited category still replaces its previous file. Aircraft and weapons are saved as listed by DCS, including items outside @{Utilities.Enums#ENUMS.Storage}.
+-- Each file is marked `(complete)` in its header and ends with an entry count. @{#STORAGE.LoadFromFile} checks these before restoring the complete stock of the category.
+-- A failed DCS inventory query leaves all existing files in place. If one category is missing from the inventory, its file is kept.
+-- Saving requires `io` in the mission scripting environment.
 -- @param #STORAGE self
--- @param #string Path The path to use. Use double backslashes \\\\ on Windows filesystems.
--- @param #string Filename The base name of the files. Existing files will be overwritten.
--- @return #STORAGE self, or `false` if io is not desanitized, there is no DCS warehouse or the inventory query failed.
+-- @param #string Path (Optional) Destination directory. Defaults to `lfs.writedir()` when available or the DCS working directory otherwise.
+-- @param #string Filename The base name of the files. A file is overwritten when its category is saved.
+-- @return #STORAGE self, or `false` if `io` is unavailable, no DCS warehouse is available or the inventory query fails.
 function STORAGE:SaveToFile(Path,Filename)
 
     if not io then
@@ -725,16 +726,15 @@ function STORAGE:_SaveInventoryFile(Path, Filename, Title, Inventory)
   end
 end
 
---- Load the contents of a STORAGE from files. Filenames searched for are the Filename given amended by "_Liquids", "_Aircraft" and "_Weapons" followed by a ".csv". Requires io and lfs to be desanitized to be working.
--- Only limited categories are loaded.
--- A complete file, as written by @{#STORAGE.SaveToFile}, defines the complete stock of the category: items of the warehouse not listed in the file are set to 0.
--- It is rejected, and the category is not changed, if a data line is malformed, the end line is missing or its number of entries does not match (e.g. a truncated file),
--- or if the inventory query of DCS fails.
--- A file without this mark (written by older versions) is a partial import: only the listed items are set, malformed lines are skipped.
+--- Load limited warehouse categories from CSV files with the suffixes `_Liquids.csv`, `_Aircraft.csv` and `_Weapons.csv`.
+-- A complete file written by @{#STORAGE.SaveToFile} replaces the category stock. Items absent from the file are set to zero.
+-- To apply a complete file, the loader needs valid data lines, a matching entry count in the closing line and the current DCS inventory for that category.
+-- A file from an older version is a partial import. Only valid entries in the file are applied.
+-- Loading requires `io` in the mission scripting environment.
 -- @param #STORAGE self
--- @param #string Path The path to use. Use double backslashes \\\\ on Windows filesystems.
--- @param #string Filename The name of the file.
--- @return #STORAGE self, or `false` if io is not desanitized or there is no DCS warehouse.
+-- @param #string Path (Optional) Directory containing the files. Defaults to `lfs.writedir()` when available or the DCS working directory otherwise.
+-- @param #string Filename The base name of the files.
+-- @return #STORAGE self, or `false` if `io` is unavailable or no DCS warehouse is available.
 function STORAGE:LoadFromFile(Path,Filename)
  
  if not io then
@@ -871,12 +871,12 @@ function STORAGE:_LoadInventoryFile(Path, Filename, Title, Inventory, Liquids)
   end
 end
 
---- Start a STORAGE autosave process.
+--- Start periodic saves with @{#STORAGE.SaveToFile}.
 -- @param #STORAGE self
--- @param #string Path The path to use. Use double backslashes \\\\ on Windows filesystems.
--- @param #string Filename The name of the file.
--- @param #number Interval (Optional) The interval, start after this many seconds and repeat every interval seconds. Defaults to 300.
--- @param #boolean LoadOnce If LoadOnce is true or nil, we try to load saved storage first.
+-- @param #string Path (Optional) Directory used for both saving and the initial load. Uses the same default as @{#STORAGE.SaveToFile}.
+-- @param #string Filename The base name of the files.
+-- @param #number Interval (Optional) Delay to the first save and interval between saves in seconds. Defaults to 300.
+-- @param #boolean LoadOnce (Optional) Attempt to load saved stock before starting the timer. Defaults to `true`. Pass `false` to skip the initial load.
 -- @return #STORAGE self
 function STORAGE:StartAutoSave(Path,Filename,Interval,LoadOnce)
   if LoadOnce ~= false then
