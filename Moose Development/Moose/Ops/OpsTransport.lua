@@ -52,8 +52,8 @@
 -- @field #number NcargoDead Totalnumber of dead cargo groups.
 -- 
 -- @field #string formationArmy Default formation for ground vehicles.
--- @field #string formationHelo Default formation for helicopters.
--- @field #string formationPlane Default formation for airplanes.
+-- @field #number formationHelo Default formation for helicopters.
+-- @field #number formationPlane Default formation for airplanes.
 -- 
 -- @field Ops.Auftrag#AUFTRAG mission The mission attached to this transport.
 -- @field #table assets Warehouse assets assigned for this transport.
@@ -203,8 +203,8 @@ OPSTRANSPORT.Status={
 -- @field #boolean disembarkActivation If true, troops are spawned in late activated state when disembarked from carrier.
 -- @field #boolean disembarkInUtero If true, troops are disembarked "in utero".
 -- @field #boolean assets Cargo assets.
--- @field #number PickupFormation Formation used to pickup.
--- @field #number TransportFormation Formation used to transport.
+-- @field #string PickupFormation Formation used to pickup, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
+-- @field #string TransportFormation Formation used to transport, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
 
 --- Path used for pickup or transport.
 -- @type OPSTRANSPORT.Path
@@ -291,8 +291,8 @@ function OPSTRANSPORT:New(CargoGroups, PickupZone, DeployZone)
   self:SetRequiredCarriers()
   
   self.formationArmy=ENUMS.Formation.Vehicle.OnRoad
-  self.formationHelo=ENUMS.Formation.RotaryWing.Wedge
-  self.formationPlane=ENUMS.Formation.FixedWing.Wedge
+  self.formationHelo=ENUMS.Formation.RotaryWing.Wedge.D70
+  self.formationPlane=ENUMS.Formation.FixedWing.Wedge.Close
   
   -- Init arrays and counters.
   self.carriers={}  
@@ -914,7 +914,7 @@ end
 
 --- Set pickup formation.
 -- @param #OPSTRANSPORT self
--- @param #number Formation Pickup formation.
+-- @param #string Formation Pickup formation, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @return #OPSTRANSPORT self
 function OPSTRANSPORT:SetFormationPickup(Formation, TransportZoneCombo)
@@ -930,7 +930,7 @@ end
 --- Get pickup formation.
 -- @param #OPSTRANSPORT self
 -- @param Ops.OpsGroup#OPSGROUP OpsGroup
--- @return #string Formation.
+-- @return #string Formation. A string for ground groups, e.g. `ENUMS.Formation.Vehicle.OnRoad`. The default for flight groups is a number, see @{Utilities.Enums#ENUMS.Formation}.
 function OPSTRANSPORT:_GetFormationDefault(OpsGroup)
 
   if OpsGroup.isArmygroup then
@@ -956,7 +956,7 @@ end
 -- @param #OPSTRANSPORT self
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @param Ops.OpsGroup#OPSGROUP OpsGroup
--- @return #number Formation.
+-- @return #string Formation. A string for ground groups, e.g. `ENUMS.Formation.Vehicle.OnRoad`. The default for flight groups is a number, see @{Utilities.Enums#ENUMS.Formation}.
 function OPSTRANSPORT:_GetFormationPickup(TransportZoneCombo, OpsGroup)
 
   -- Use default TZC if no transport zone combo is provided.
@@ -969,7 +969,7 @@ end
 
 --- Set transport formation.
 -- @param #OPSTRANSPORT self
--- @param #number Formation Pickup formation.
+-- @param #string Formation Transport formation, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @return #OPSTRANSPORT self
 function OPSTRANSPORT:SetFormationTransport(Formation, TransportZoneCombo)
@@ -986,7 +986,7 @@ end
 -- @param #OPSTRANSPORT self
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @param Ops.OpsGroup#OPSGROUP OpsGroup
--- @return #number Formation.
+-- @return #string Formation. A string for ground groups, e.g. `ENUMS.Formation.Vehicle.OnRoad`. The default for flight groups is a number, see @{Utilities.Enums#ENUMS.Formation}.
 function OPSTRANSPORT:_GetFormationTransport(TransportZoneCombo, OpsGroup)
 
   -- Use default TZC if no transport zone combo is provided.
