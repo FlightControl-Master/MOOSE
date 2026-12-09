@@ -2787,10 +2787,8 @@ function UTILS.SaveToFile(Path,Filename,Data)
   end
 
   -- Set path or default.
-  local path = nil
-  if lfs then
-    path=Path or lfs.writedir()
-  end
+  -- Fix: An explicit Path was ignored if lfs is not desanitized. Now lfs is only needed for the default path.
+  local path = Path or (lfs and lfs.writedir())
 
   -- Set file name.
   local filename=Filename
@@ -2824,10 +2822,8 @@ function UTILS.LoadFromFile(Path,Filename)
   end
 
   -- Set path or default.
-  local path = nil
-  if lfs then
-    path=Path or lfs.writedir()
-  end
+  -- Fix: An explicit Path was ignored if lfs is not desanitized. Now lfs is only needed for the default path.
+  local path = Path or (lfs and lfs.writedir())
 
   -- Set file name.
   local filename=Filename
@@ -2881,10 +2877,8 @@ function UTILS.CheckFileExists(Path,Filename)
   end
 
   -- Set path or default.
-  local path = nil
-  if lfs then
-    path=Path or lfs.writedir()
-  end
+  -- Fix: An explicit Path was ignored if lfs is not desanitized. Now lfs is only needed for the default path.
+  local path = Path or (lfs and lfs.writedir())
 
   -- Set file name.
   local filename=Filename
