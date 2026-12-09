@@ -111,6 +111,19 @@ do -- world
   -- @field SPHERE = 2
   -- @field PYRAMID = 3
 
+  --- Search volume for @{#world.searchObjects} and @{#world.removeJunk}.
+  -- The content of `params` depends on `id`:
+  -- 
+  -- * SEGMENT: `{from = #Vec3, to = #Vec3}`
+  -- * BOX: `{min = #Vec3, max = #Vec3}`
+  -- * SPHERE: `{point = #Vec3, radius = #number}`
+  -- * PYRAMID: `{pos = #Position3, length = #number, halfAngleHor = #number, halfAngleVer = #number}`, angles in radians.
+  -- 
+  -- See [hoggit](https://wiki.hoggitworld.com/view/DCS_func_searchObjects).
+  -- @type world.Volume
+  -- @field #world.VolumeType id Type of the volume.
+  -- @field #table params Parameters of the volume.
+
   --- Adds a function as an event handler that executes whenever a simulator event occurs. See [hoggit](https://wiki.hoggitworld.com/view/DCS_func_addEventHandler).
   -- @function [parent=#world] addEventHandler
   -- @param #table handler Event handler table.
@@ -131,10 +144,10 @@ do -- world
   --- Searches a defined volume of 3d space for the specified objects within it and then can run function on each returned object. See [hoggit](https://wiki.hoggitworld.com/view/DCS_func_searchObjects).
   -- @function [parent=#world] searchObjects
   -- @param #Object.Category objectcategory Category (can be a table) of objects to search.
-  -- @param #table volume Search volume, see @{#world.VolumeType}.
+  -- @param #world.Volume volume Search volume.
   -- @param #function handler A function that handles each found object. It is called as `handler(foundObject, data)` and must return true to continue the search.
   -- @param data Additional data passed to the handler.
-  -- @return #number Number of objects found.
+  -- @return The return value is not confirmed. Hoggit names a table of objects. Use the handler to collect the found objects.
   
   --- Returns a table of mark panels indexed numerically that are present within the mission. See [hoggit](https://wiki.hoggitworld.com/view/DCS_func_getMarkPanels)
   -- @function [parent=#world] getMarkPanels
@@ -142,28 +155,39 @@ do -- world
 
   --- Removes craters, wreckage and other debris inside the given volume. Wreckage of scenery objects is not removed. See [hoggit](https://wiki.hoggitworld.com/view/DCS_func_removeJunk).
   -- @function [parent=#world] removeJunk
-  -- @param #table searchVolume Search volume, see @{#world.VolumeType}.
+  -- @param #world.Volume searchVolume Search volume.
   -- @return #number Number of removed objects.
 
-  --- Returns a table of DCS airbase objects.
+  --- Returns all airbases of the mission: airdromes, helipads, FARPs and ships with a flight deck. See [hoggit](https://wiki.hoggitworld.com/view/DCS_func_getAirbases).
+  -- To get the airbases of one coalition, use @{#coalition.getAirbases}.
   -- @function [parent=#world] getAirbases
-  -- @param #number coalitionId (Optional) The coalition side number ID. Default is all airbases are returned.
-  -- @return #table Table of DCS airbase objects.
+  -- @return #list<#Airbase> Airbases.
 
+
+  --- Reads persistence data that is stored in the mission (.miz) or saved state (.sav) under the given name.
+  -- Inside the .miz/.sav the data is stored as `persistence/<name>.json`. Use this in the initialization part of a script.
+  -- During the mission it always returns the data stored in the original .miz/.sav. The data is only updated after the simulation finishes.
+  -- See [Eagle Dynamics](https://www.digitalcombatsimulator.com/en/support/faq/1257/).
+  -- @function [parent=#world] getPersistenceData
+  -- @param #string name Name of the data. Allowed characters: a-z, A-Z, 0-9, underscore, space and hyphen.
+  -- @return Lua value stored under the name, or nil if no value was found.
+
+  --- Registers a handler that creates persistent data when the simulation state is saved.
+  -- The handler is called every time the simulation state is saved. Saving during the mission does not change the values returned by @{#world.getPersistenceData}.
+  -- See [Eagle Dynamics](https://www.digitalcombatsimulator.com/en/support/faq/1257/).
+  -- @function [parent=#world] setPersistenceHandler
+  -- @param #string name Name of the data. Allowed characters: a-z, A-Z, 0-9, underscore, space and hyphen.
+  -- @param #function handler Function without arguments that returns the data. The returned value must be JSON-serializable.
+
+  --- Sets the names of the persistence data that pass through to the next mission. All other ways to load a mission clear this list.
+  -- See [Eagle Dynamics](https://www.digitalcombatsimulator.com/en/support/faq/1257/).
+  -- @function [parent=#world] setPersistencePassthrough
+  -- @param #list<#string> names Names of the persistence data, e.g. `{'data1', 'data2'}`.
 
   -- Undocumented functions. They exist in DCS 2.9.33, but Eagle Dynamics has not documented them. Parameters and return values are unknown.
 
   --- Undocumented. This function exists in DCS 2.9.33, but its parameters and return values are not documented.
-  -- @function [parent=#world] getPersistenceData
-
-  --- Undocumented. This function exists in DCS 2.9.33, but its parameters and return values are not documented.
   -- @function [parent=#world] runPersistenceHandlers
-
-  --- Undocumented. This function exists in DCS 2.9.33, but its parameters and return values are not documented.
-  -- @function [parent=#world] setPersistenceHandler
-
-  --- Undocumented. This function exists in DCS 2.9.33, but its parameters and return values are not documented.
-  -- @function [parent=#world] setPersistencePassthrough
 
   --- Weather functions.
   -- @type world.weather
@@ -388,7 +412,7 @@ do -- land
   --- Returns the intersection point of a ray with the terrain. See [hoggit](https://wiki.hoggitworld.com/view/DCS_func_getIP).
   -- @function [parent=#land] getIP
   -- @param #Vec3 origin Start point of the ray.
-  -- @param #Vec3 direction Direction of the ray.
+  -- @param #Vec3 direction Direction of the ray. Must be a unit vector. DCS does not normalize it, the ray length is the length of the direction vector times the distance.
   -- @param #number distance Maximum length of the ray in meters.
   -- @return #Vec3 Intersection point, or nil if the ray does not hit the terrain within the distance.
 
@@ -943,8 +967,8 @@ do -- trigger
   -- @function [parent=#trigger.action] arrowToAll
   -- @param #number coalition Coalition that sees the arrow: -1=all, 0=neutral, 1=red, 2=blue.
   -- @param #number id Unique ID of the drawing.
-  -- @param #Vec3 startPoint Start point.
-  -- @param #Vec3 endPoint End point (arrow head).
+  -- @param #Vec3 startPoint Point the arrow points at (arrow head).
+  -- @param #Vec3 endPoint Tail of the arrow.
   -- @param #table color Outline color {r, g, b, a} with values from 0 to 1.
   -- @param #table fillColor Fill color {r, g, b, a} with values from 0 to 1.
   -- @param #number lineType Line type: 0=no line, 1=solid, 2=dashed, 3=dotted, 4=dot dash, 5=long dash, 6=two dash.
@@ -1035,8 +1059,11 @@ do -- trigger
   --- Undocumented. This function exists in DCS 2.9.33, but its parameters and return values are not documented.
   -- @function [parent=#trigger.action] outSoundStop
 
-  --- Undocumented. This function exists in DCS 2.9.33, but its parameters and return values are not documented.
+  --- Sends a notification to the `onGameEvent()` hooks of the server scripts as `onGameEvent('user_event', ...)`.
+  -- For example, `trigger.action.userEvent(1, true, "text")` calls `onGameEvent('user_event', 1, true, "text")`.
+  -- See [Eagle Dynamics](https://www.digitalcombatsimulator.com/en/support/faq/1257/).
   -- @function [parent=#trigger.action] userEvent
+  -- @param ... Zero or more values of type boolean, number or string.
 
   --- [DCS Singleton trigger](https://wiki.hoggitworld.com/view/DCS_singleton_trigger)
   trigger = {} --#trigger
@@ -1419,12 +1446,13 @@ do -- Types
   -- @field #Distance x Vec2.x = Vec3.x
   -- @field #Distance y Vec2.y = Vec3.z
   
-  --- Position is a composite structure. It consists of both coordinate vector and orientation matrix. Position3 (also known as "Pos3" for short) is a table that has following format: 
+  --- Position is a composite structure. It consists of both coordinate vector and orientation matrix. Position3 (also known as "Pos3" for short) is a table that has following format.
+  -- The orientation vectors are given in world coordinates. See [Eagle Dynamics](https://www.digitalcombatsimulator.com/en/support/faq/1256/).
   -- @type Position3
   -- @field #Vec3 p 3D position vector.
-  -- @field #Vec3 x Orientation component of vector pointing East.
-  -- @field #Vec3 y Orientation component of vector pointing up.
-  -- @field #Vec3 z Orientation component of vector pointing North.
+  -- @field #Vec3 x Unit vector pointing to the front of the object.
+  -- @field #Vec3 y Unit vector pointing to the top of the object.
+  -- @field #Vec3 z Unit vector pointing to the right side of the object.
   
   --- 3-dimensional box.
   -- @type Box3
@@ -1921,25 +1949,25 @@ do -- Warehouse
   -- @function [parent=#Warehouse] addLiquid
   -- @param self
   -- @param #number liquidType Type of liquid to add: 0=jetfuel, 1=aviation gasoline, 2=MW50, 3=Diesel.
-  -- @param #number count Amount of liquid to add.
+  -- @param #number count Amount of liquid to add in kg.
 
   --- Returns the amount of the passed liquid type within a given warehouse.
   -- @function [parent=#Warehouse] getLiquidAmount
   -- @param self
   -- @param #number liquidType Type of liquid: 0=jetfuel, 1=aviation gasoline, 2=MW50, 3=Diesel.
-  -- @return #number Amount of liquid.
+  -- @return #number Amount of liquid in kg.
 
   --- Sets the passed amount of a liquid fuel into the warehouse inventory.
   -- @function [parent=#Warehouse] setLiquidAmount
   -- @param self
   -- @param #number liquidType Type of liquid: 0=jetfuel, 1=aviation gasoline, 2=MW50, 3=Diesel.
-  -- @param #number count Amount of liquid.
+  -- @param #number count Amount of liquid in kg.
 
   --- Removes the set amount of liquid from the inventory in a warehouse.
   -- @function [parent=#Warehouse] removeLiquid
   -- @param self
   -- @param #number liquidType Type of liquid to remove: 0=jetfuel, 1=aviation gasoline, 2=MW50, 3=Diesel.
-  -- @param #number count Amount of liquid to remove.
+  -- @param #number count Amount of liquid to remove in kg.
 
   --- Returns the airbase object associated with the warehouse object.
   -- @function [parent=#Warehouse] getOwner
@@ -1948,8 +1976,8 @@ do -- Warehouse
 
   --- Returns the wsType of every object that exists in DCS. A wsType is a table consisting of 4 entries indexed numerically. 
   -- It can be used to broadly categorize object types. The table can be broken down as: {mainCategory, subCat1, subCat2, index}
+  -- This is a static function: `Warehouse.getResourceMap()`.
   -- @function [parent=#Warehouse] getResourceMap
-  -- @param self
   -- @return #table wsType of every object that exists in DCS.
 
   --- Returns a full itemized list of everything currently in a warehouse. If a category is set to unlimited then the table will be returned empty.
@@ -2740,8 +2768,8 @@ do --Event
   -- @type Event
   -- @field #number id Event ID.
   -- @field #number time Mission time in seconds.
-  -- @field DCS#Unit initiator Unit initiating the event.
-  -- @field DCS#Unit target Target unit.
+  -- @field DCS#Object initiator Object initiating the event, e.g. a unit, a static object, a weapon or a scenery object.
+  -- @field DCS#Object target Target object.
   -- @field DCS#Airbase place Airbase.
   -- @field #number subPlace Subplace. Unknown and often just 0.
   -- @field #Weapon weapon Weapon object.
