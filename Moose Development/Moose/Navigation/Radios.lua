@@ -93,7 +93,7 @@ RADIOS = {
 
 --- RADIOS class version.
 -- @field #string version
-RADIOS.version="0.1.0"
+RADIOS.version="0.1.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -113,7 +113,10 @@ function RADIOS:NewFromTable(RadioTable)
 
   -- Inherit everything from BASE class.
   self=BASE:Inherit(self, BASE:New()) -- #RADIOS
-  
+
+  -- Fix: BASE:Inherit copies the list, so calling this on an existing instance also kept that instance's radios. Now always starts empty.
+  self.radios={}
+
   --local airbasenames=AIRBASE.GetAllAirbaseNames()
   
   -- Get all airdromes
@@ -168,13 +171,11 @@ end
 -- @return #RADIOS self
 function RADIOS:NewFromFile(FileName)
 
-  -- Inherit everything from BASE class.
-  self=BASE:Inherit(self, BASE:New()) -- #RADIOS
-  
+  -- Fix: inherited from BASE here and again in NewFromTable, creating a throw-away object. Now only NewFromTable does.
   local exists=UTILS.FileExists(FileName)
-  
+
   if exists==false then
-    self:E(string.format("ERROR: file with radios info does not exist! File=%s", tostring(FileName)))
+    BASE:E(string.format("ERROR: file with radios info does not exist! File=%s", tostring(FileName)))
     return nil
   end
   
