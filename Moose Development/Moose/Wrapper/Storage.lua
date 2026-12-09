@@ -644,7 +644,7 @@ end
 --- Save the contents of a STORAGE to files in CSV format. Filenames created are the Filename given amended by "_Liquids", "_Aircraft" and "_Weapons" followed by a ".csv". Requires io and lfs to be desanitized to be working.
 -- Only limited categories are saved. The file of a limited category is always written, also when the category is empty, so an older file is not loaded again.
 -- Aircraft and weapons are saved as listed in the inventory of the warehouse, including items not in @{Utilities.Enums#ENUMS.Storage}.
--- The header line of each file is marked with "(complete)", so @{#STORAGE.LoadFromFile} applies it as the complete stock of the category.
+-- The header line of each file is marked with "(complete)" and the file ends with the line "End of Storage: N entries", so @{#STORAGE.LoadFromFile} can check it and apply it as the complete stock of the category.
 -- If the inventory query of DCS fails, nothing is saved and existing files are kept.
 -- @param #STORAGE self
 -- @param #string Path The path to use. Use double backslashes \\\\ on Windows filesystems.
@@ -679,27 +679,27 @@ function STORAGE:SaveToFile(Path,Filename)
     -- Fix: A limited category that was used up is empty in the inventory, so no file was written and LoadFromFile() restored the old stock. Now the file of a limited category is always written.
     -- Fix: Unlimited liquids were saved with the values of the mission editor. Now unlimited categories are not saved.
     if self:IsLimitedLiquids() then
-      self:_SaveInventoryFile(Path, Filename.."_Liquids.csv", "Liquids in Storage (complete):", inventory.liquids)
+      self:_SaveInventoryFile(Path, Filename.."_Liquids.csv", "Liquids in Storage", inventory.liquids)
     end
 
     if self:IsLimitedAircraft() then
-      self:_SaveInventoryFile(Path, Filename.."_Aircraft.csv", "Aircraft in Storage (complete):", inventory.aircraft)
+      self:_SaveInventoryFile(Path, Filename.."_Aircraft.csv", "Aircraft in Storage", inventory.aircraft)
     end
 
     if self:IsLimitedWeapons() then
-      self:_SaveInventoryFile(Path, Filename.."_Weapons.csv", "Weapons and Materiel in Storage (complete):", inventory.weapon)
+      self:_SaveInventoryFile(Path, Filename.."_Weapons.csv", "Weapons and Materiel in Storage", inventory.weapon)
     end
 
   return self
 end
 
---- Write one category of the inventory to a file, one line "name=amount" per entry, sorted by name.
+--- Write one category of the inventory to a file: the header line "<Title> (complete):", one line "name=amount" per entry sorted by name, and the end line "End of Storage: N entries".
 -- @param #STORAGE self
 -- @param #string Path The path to use.
 -- @param #string Filename The name of the file.
--- @param #string Header First line of the file.
+-- @param #string Title Title of the category in the header line, e.g. "Aircraft in Storage".
 -- @param #table Inventory Amount per item name (aircraft, weapons) or liquid type. If `nil`, the category is missing in the DCS inventory and no file is written.
-function STORAGE:_SaveInventoryFile(Path, Filename, Header, Inventory)
+function STORAGE:_SaveInventoryFile(Path, Filename, Title, Inventory)
 
   if type(Inventory) ~= "table" then
     self:E(self.lid.."ERROR: Category missing in the inventory. Existing file is kept: "..tostring(Filename))
@@ -712,10 +712,11 @@ function STORAGE:_SaveInventoryFile(Path, Filename, Header, Inventory)
   end
   table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
 
-  local lines = { Header }
+  local lines = { Title.." (complete):" }
   for _, key in ipairs(keys) do
     lines[#lines+1] = tostring(key).."="..tostring(Inventory[key])
   end
+  lines[#lines+1] = string.format("End of Storage: %d entries", #keys)
 
   UTILS.SaveToFile(Path, Filename, table.concat(lines, "\n").."\n")
 
@@ -726,8 +727,9 @@ end
 
 --- Load the contents of a STORAGE from files. Filenames searched for are the Filename given amended by "_Liquids", "_Aircraft" and "_Weapons" followed by a ".csv". Requires io and lfs to be desanitized to be working.
 -- Only limited categories are loaded.
--- A file with "(complete)" in its header line, as written by @{#STORAGE.SaveToFile}, defines the complete stock of the category: items of the warehouse not listed in the file are set to 0.
--- If one of its data lines is malformed, the file is rejected and the category is not changed.
+-- A complete file, as written by @{#STORAGE.SaveToFile}, defines the complete stock of the category: items of the warehouse not listed in the file are set to 0.
+-- It is rejected, and the category is not changed, if a data line is malformed, the end line is missing or its number of entries does not match (e.g. a truncated file),
+-- or if the inventory query of DCS fails.
 -- A file without this mark (written by older versions) is a partial import: only the listed items are set, malformed lines are skipped.
 -- @param #STORAGE self
 -- @param #string Path The path to use. Use double backslashes \\\\ on Windows filesystems.
@@ -751,64 +753,80 @@ function STORAGE:LoadFromFile(Path,Filename)
     BASE:E("WARNING: lfs not desanitized. File will be read from DCS installation root directory rather than your give path.")
   end
 
-  local ac, lq, wp = self:GetInventory()
+  -- Fix: GetInventory() turns a failed DCS query into empty tables, so a complete file was applied without setting the missing entries to 0. Now the inventory is passed as nil and a complete file is rejected.
+  local inventory = self.warehouse:getInventory()
+  if type(inventory) ~= "table" then
+    self:E(self.lid.."ERROR: Inventory query failed. Complete files are not applied.")
+    inventory = {}
+  end
 
   -- Fix: Aircraft and weapons used up to 0 are not listed in the inventory and were missing in the file, so they kept the stock of the mission editor after loading.
   -- Now a complete file defines the whole category: entries of the warehouse that are not in the file are set to 0.
   if self:IsLimitedLiquids() then
-    self:_LoadInventoryFile(Path, Filename.."_Liquids.csv", lq, true)
+    self:_LoadInventoryFile(Path, Filename.."_Liquids.csv", "Liquids in Storage", inventory.liquids, true)
   end
 
   if self:IsLimitedAircraft() then
-    self:_LoadInventoryFile(Path, Filename.."_Aircraft.csv", ac)
+    self:_LoadInventoryFile(Path, Filename.."_Aircraft.csv", "Aircraft in Storage", inventory.aircraft)
   end
 
   if self:IsLimitedWeapons() then
-    self:_LoadInventoryFile(Path, Filename.."_Weapons.csv", wp)
+    self:_LoadInventoryFile(Path, Filename.."_Weapons.csv", "Weapons and Materiel in Storage", inventory.weapon)
   end
 
   return self
 end
 
 --- Load one category from a file written by @{#STORAGE.SaveToFile}.
--- Lines are "name=amount". A weapon name in the form "{a,b,c,d}" is read as wsType table. The header line contains "Storage".
--- A complete file (header with "(complete)") is validated first and then defines the whole category: entries of the given inventory that are not in the file are set to 0.
--- A file without this mark is a partial import of the listed entries.
+-- Data lines are "name=amount" with exactly one "=". A weapon name in the form "{a,b,c,d}" is read as wsType table.
+-- A complete file has the header line "<Title> (complete):" and ends with "End of Storage: N entries". It is validated as a whole and then defines the whole category:
+-- entries of the given inventory that are not in the file are set to 0.
+-- A file with the header line "<Title>:" (older versions) is a partial import of the valid data lines.
 -- @param #STORAGE self
 -- @param #string Path The path to use.
 -- @param #string Filename The name of the file.
--- @param #table Inventory Current amount per item name or liquid type of this category.
+-- @param #string Title Title of the category in the header line, e.g. "Aircraft in Storage".
+-- @param #table Inventory Current amount per item name or liquid type of this category. If `nil` (inventory query failed), a complete file is rejected.
 -- @param #boolean Liquids If `true`, the names are liquid types and read as numbers.
-function STORAGE:_LoadInventoryFile(Path, Filename, Inventory, Liquids)
+function STORAGE:_LoadInventoryFile(Path, Filename, Title, Inventory, Liquids)
+
+  local file = tostring(Path).."\\"..tostring(Filename)
 
   local Ok, Lines = UTILS.LoadFromFile(Path, Filename)
   if not Ok then
-    self:E("File could not be found: "..tostring(Path).."\\"..tostring(Filename))
+    self:E("File could not be found: "..file)
     return
   end
 
   if self.verbose and self.verbose > 0 then
-    self:I(self.lid.."Loading "..tostring(Path).."\\"..tostring(Filename))
+    self:I(self.lid.."Loading "..file)
   end
 
-  -- Read the amounts. Empty lines are ignored, malformed data lines are counted.
+  -- Read the lines. Trailing white space (e.g. CR of an edited file) and empty lines are ignored.
   local complete = false
+  local entries = nil
+  local count = 0
   local malformed = 0
   local amounts = {}
   for _, line in ipairs(Lines) do
-    if string.find(line, "Storage") then
-      complete = complete or string.find(line, "(complete)", 1, true) ~= nil
-    elseif string.find(line, "%S") then
-      local tbl = UTILS.Split(line, "=")
-      local name = tbl[1]
-      local amount = tonumber(tbl[2])
-      if name and amount and tbl[3] == nil then
+    line = string.gsub(line, "%s+$", "")
+    if line == Title.." (complete):" then
+      complete = true
+    elseif line == Title..":" then
+      -- Header of older versions.
+    elseif string.find(line, "^End of Storage: %d+ entries$") then
+      entries = tonumber(string.match(line, "%d+"))
+    elseif line ~= "" then
+      count = count + 1
+      local name, value = string.match(line, "^([^=]+)=([^=]+)$")
+      local amount = tonumber(value)
+      if name and amount then
         if Liquids then
           name = tonumber(name)
         elseif string.find(name, "{") == 1 then
           local wsType = {}
-          for _, value in ipairs(UTILS.Split(string.gsub(name, "[{}]", ""), ",")) do
-            wsType[#wsType+1] = tonumber(value) or value
+          for _, part in ipairs(UTILS.Split(string.gsub(name, "[{}]", ""), ",")) do
+            wsType[#wsType+1] = tonumber(part) or part
           end
           name = wsType
         end
@@ -824,22 +842,28 @@ function STORAGE:_LoadInventoryFile(Path, Filename, Inventory, Liquids)
   end
 
   -- A complete file must be valid as a whole, otherwise it could empty the category.
-  if complete and malformed > 0 then
-    self:E(self.lid..string.format("ERROR: File rejected, %d malformed lines. Nothing changed: %s\\%s", malformed, tostring(Path), tostring(Filename)))
-    return
-  end
-
-  if malformed > 0 then
-    self:E(self.lid..string.format("WARNING: %d malformed lines skipped in %s\\%s", malformed, tostring(Path), tostring(Filename)))
-  end
-
-  -- Complete file: set entries missing in the file to 0.
   if complete then
+    local reason = nil
+    if malformed > 0 then
+      reason = string.format("%d malformed lines", malformed)
+    elseif entries ~= count then
+      reason = string.format("end line expects %s entries, file has %d (truncated?)", tostring(entries), count)
+    elseif type(Inventory) ~= "table" then
+      reason = "inventory query failed"
+    end
+    if reason then
+      self:E(self.lid.."ERROR: File rejected, "..reason..". Nothing changed: "..file)
+      return
+    end
+
+    -- Set entries missing in the file to 0.
     for name in pairs(Inventory) do
       if amounts[name] == nil then
         self:SetAmount(name, 0)
       end
     end
+  elseif malformed > 0 then
+    self:E(self.lid..string.format("WARNING: %d malformed lines skipped in %s", malformed, file))
   end
 
   for name, amount in pairs(amounts) do
