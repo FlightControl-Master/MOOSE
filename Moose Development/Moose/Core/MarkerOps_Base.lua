@@ -11,7 +11,6 @@
 -- ### Author: **Applevangelist**
 -- 
 -- Date: 5 May 2021
--- Last Update: Mar 2023
 -- 
 -- ===
 ---
@@ -24,13 +23,13 @@
 
 --- MARKEROPS_BASE class.
 -- @type MARKEROPS_BASE
--- @field #string ClassName Name of the class.
+-- @field #string ClassName Runtime class name. Use `MARKEROPS_BASE` for string-based instance checks and trace filters.
 -- @field #string lid Class id string for output to DCS log file.
 -- @field #string Tag Tag to identify commands.
 -- @field #table Keywords Table of keywords to recognize.
 -- @field #string version Version of #MARKEROPS_BASE.
 -- @field #boolean debug If `true`, show a message to all for each added or changed marker with the tag.
--- @field #boolean Casesensitive Enforce case when identifying the Tag, i.e. tag ~= Tag. Default `true`.
+-- @field #boolean Casesensitive Whether tag matching distinguishes uppercase and lowercase letters. Default `true`.
 -- @extends Core.Fsm#FSM
 
 --- *Fiat lux.* -- Latin proverb.
@@ -39,11 +38,12 @@
 --
 -- # The MARKEROPS_BASE Concept
 --
--- This class enables scripting text-based actions from markers that players place on the F10 map.
+-- React to tagged F10 map markers placed by players or scripts.
 --
--- @{#MARKEROPS_BASE.New}() creates the object and starts it after one second. From then on, each marker that is added, changed or deleted
--- and whose text contains the tag triggers the FSM event @{#MARKEROPS_BASE.MarkAdded}, @{#MARKEROPS_BASE.MarkChanged} or @{#MARKEROPS_BASE.MarkDeleted}.
--- Markers without the tag are ignored. Implement the matching `OnAfter` functions to react to them.
+-- @{#MARKEROPS_BASE.New}() creates the listener in `Stopped` and schedules its start after one second.
+-- While it is running, added, changed and removed markers whose text contains the tag trigger
+-- @{#MARKEROPS_BASE.MarkAdded}, @{#MARKEROPS_BASE.MarkChanged} and @{#MARKEROPS_BASE.MarkDeleted}, respectively.
+-- Implement the corresponding `OnAfter` callbacks to act on those events.
 --
 -- ## Tag and keywords
 --
@@ -54,16 +54,27 @@
 -- ## Listen for your tag
 --
 --    local myMarker = MARKEROPS_BASE:New("TASK", {"Strike", "Recon"})
+--    myMarker:SwitchCaseSensitiveOff()
 --    function myMarker:OnAfterMarkChanged(From, Event, To, Text, Keywords, Coord, MarkerID, CoalitionNumber, PlayerName, EventData)
---      -- Keywords contains "Strike" and/or "Recon" if the text contains them.
+--      env.info(string.format("Marker %d from %s [%s] %s", MarkerID, PlayerName or "unknown", table.concat(Keywords, ", "), Text))
 --    end
 --
--- Use the "MarkChanged" event for markers that players place on the map. DCS triggers "MarkAdded" when the player places a blank marker,
--- so its text does not contain the tag yet. The text only arrives with "MarkChanged" after the player has entered it.
+-- Edit a marker to read `task recon` to try the example. For a marker placed blank, the tag becomes available
+-- when the player enters text and DCS sends the change event. A script can supply the text when creating a marker.
+-- [DCS marker change event](https://wiki.hoggitworld.com/view/DCS_event_mark_change) · [DCS marker creation](https://wiki.hoggitworld.com/view/DCS_func_markToCoalition)
+--
+-- ## Callback data
+--
+-- All three `OnAfter` callbacks receive the same marker arguments after `From`, `Event` and `To`.
+-- `PlayerName` comes from `EventData.IniPlayerName` and may be `nil`, for example when a script creates a marker.
+-- `CoalitionNumber` is the marker's coalition filter from `EventData.MarkCoalition`. DCS uses `-1` when there is no coalition filter.
+-- For a group-scoped marker, the group ID is available in `EventData.MarkGroupID`. [DCS marker event fields](https://wiki.hoggitworld.com/view/DCS_event_mark_added)
 --
 -- ## Stop and restart
 --
--- @{#MARKEROPS_BASE.Stop}() unsubscribes from the marker events. @{#MARKEROPS_BASE.Start}() subscribes again.
+-- @{#MARKEROPS_BASE.Stop}() moves a running listener to `Stopped` and unsubscribes from marker events.
+-- @{#MARKEROPS_BASE.Start}() moves a stopped listener to `Running` and subscribes again.
+-- Use @{#MARKEROPS_BASE.__Start}() and @{#MARKEROPS_BASE.__Stop}() to schedule those transitions.
 --
 -- @field #MARKEROPS_BASE
 MARKEROPS_BASE = {
@@ -75,11 +86,11 @@ MARKEROPS_BASE = {
   Casesensitive = true,
 }
 
---- Function to instantiate a new #MARKEROPS_BASE object. The object starts after one second.
+--- Create a marker listener and schedule it to start after one second.
 -- @param #MARKEROPS_BASE self
--- @param #string Tagname (Optional) Tag to identify our markers from the event text. Default "mytag".
--- @param #table Keywords (Optional) Table of keywords (#string) recognized from the event text. Default none.
--- @return #MARKEROPS_BASE self
+-- @param #string Tagname (optional) Text used to identify matching markers. Defaults to "mytag".
+-- @param #table Keywords (optional) List of keyword strings to find in matching markers. Defaults to an empty list.
+-- @return #MARKEROPS_BASE Listener The new marker listener.
 function MARKEROPS_BASE:New(Tagname,Keywords)
    -- Inherit FSM
   local self=BASE:Inherit(self, FSM:New()) -- #MARKEROPS_BASE
@@ -88,7 +99,7 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
   self.lid=string.format("MARKEROPS_BASE %s | ", tostring(self.version))
   
   self.Tag = Tagname or "mytag"-- #string
-  self.Keywords = Keywords or {} -- #table - might want to use lua regex here, too
+  self.Keywords = Keywords or {} -- #table
   self.debug = false
   self.Casesensitive = true
 
@@ -123,9 +134,9 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
    -- @param #table Keywords Table of the keywords contained in the marker text.
    -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
    -- @param #number MarkerID ID of the marker.
-   -- @param #number CoalitionNumber Coalition of the marker as given by the DCS event.
-   -- @param #string PlayerName Name of the player adding the marker. `nil` if the event has no player unit as initiator.
-   -- @param Core.Event#EVENTDATA EventData The event data table.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player adding the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
 
    --- On after "MarkAdded" event. Triggered when a marker with the tag is added to the F10 map.
    -- @function [parent=#MARKEROPS_BASE] OnAfterMarkAdded
@@ -137,9 +148,9 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
    -- @param #table Keywords Table of the keywords contained in the marker text.
    -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
    -- @param #number MarkerID ID of the marker.
-   -- @param #number CoalitionNumber Coalition of the marker as given by the DCS event.
-   -- @param #string PlayerName Name of the player adding the marker. `nil` if the event has no player unit as initiator.
-   -- @param Core.Event#EVENTDATA EventData The event data table.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player adding the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
 
    --- Triggers the FSM event "MarkChanged". Triggered when a marker with the tag is changed on the F10 map.
    -- @function [parent=#MARKEROPS_BASE] MarkChanged
@@ -148,9 +159,9 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
    -- @param #table Keywords Table of the keywords contained in the marker text.
    -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
    -- @param #number MarkerID ID of the marker.
-   -- @param #number CoalitionNumber Coalition of the marker as given by the DCS event.
-   -- @param #string PlayerName Name of the player changing the marker. `nil` if the event has no player unit as initiator.
-   -- @param Core.Event#EVENTDATA EventData The event data table.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player changing the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
 
    --- On after "MarkChanged" event. Triggered when a marker with the tag is changed on the F10 map.
    -- @function [parent=#MARKEROPS_BASE] OnAfterMarkChanged
@@ -162,9 +173,9 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
    -- @param #table Keywords Table of the keywords contained in the marker text.
    -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
    -- @param #number MarkerID ID of the marker.
-   -- @param #number CoalitionNumber Coalition of the marker as given by the DCS event.
-   -- @param #string PlayerName Name of the player changing the marker. `nil` if the event has no player unit as initiator.
-   -- @param Core.Event#EVENTDATA EventData The event data table.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player changing the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
 
    --- Triggers the FSM event "MarkDeleted". Triggered when a marker with the tag is deleted from the F10 map.
    -- @function [parent=#MARKEROPS_BASE] MarkDeleted
@@ -173,9 +184,9 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
    -- @param #table Keywords Table of the keywords contained in the marker text.
    -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
    -- @param #number MarkerID ID of the marker.
-   -- @param #number CoalitionNumber Coalition of the marker as given by the DCS event.
-   -- @param #string PlayerName Name of the player deleting the marker. `nil` if the event has no player unit as initiator.
-   -- @param Core.Event#EVENTDATA EventData The event data table.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player deleting the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
 
    --- On after "MarkDeleted" event. Triggered when a marker with the tag is deleted from the F10 map.
    -- @function [parent=#MARKEROPS_BASE] OnAfterMarkDeleted
@@ -187,34 +198,40 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
    -- @param #table Keywords Table of the keywords contained in the marker text.
    -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
    -- @param #number MarkerID ID of the marker.
-   -- @param #number CoalitionNumber Coalition of the marker as given by the DCS event.
-   -- @param #string PlayerName Name of the player deleting the marker. `nil` if the event has no player unit as initiator.
-   -- @param Core.Event#EVENTDATA EventData The event data table.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player deleting the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
 
-   --- Triggers the FSM event "Start". Subscribes to the marker events.
+   --- Start a stopped listener and subscribe to the marker events.
    -- @function [parent=#MARKEROPS_BASE] Start
    -- @param #MARKEROPS_BASE self
+   -- @param ... Optional arguments passed to the transition handlers.
+   -- @return #boolean False if the transition is cancelled, otherwise nil.
 
-   --- Triggers the FSM event "Start" after a delay. Subscribes to the marker events.
+   --- Schedule the Start event.
    -- @function [parent=#MARKEROPS_BASE] __Start
    -- @param #MARKEROPS_BASE self
-   -- @param #number delay Delay in seconds.
+   -- @param #number Delay Delay in seconds. A negative value allows one pending Start from a negative-delay call.
+   -- @param ... Optional arguments passed to the transition handlers.
 
-   --- Triggers the FSM event "Stop". Unsubscribes from the marker events.
+   --- Stop a running listener and unsubscribe from the marker events.
    -- @function [parent=#MARKEROPS_BASE] Stop
    -- @param #MARKEROPS_BASE self
+   -- @param ... Optional arguments passed to the transition handlers.
+   -- @return #boolean False if the transition is cancelled, otherwise nil.
 
-   --- Triggers the FSM event "Stop" after a delay. Unsubscribes from the marker events.
+   --- Schedule the Stop event.
    -- @function [parent=#MARKEROPS_BASE] __Stop
    -- @param #MARKEROPS_BASE self
-   -- @param #number delay Delay in seconds.
+   -- @param #number Delay Delay in seconds. A negative value allows one pending Stop from a negative-delay call.
+   -- @param ... Optional arguments passed to the transition handlers.
 
 end
 
 --- (Internal) Handle the marker events and trigger the matching FSM event for markers with the tag.
 -- @param #MARKEROPS_BASE self
 -- @param Core.Event#EVENTDATA Event The event data.
--- @return #boolean `true` if the event data has no marker ID, otherwise `nil`.
+-- @return #boolean `true` if the event or marker ID is missing, otherwise `nil`.
 function MARKEROPS_BASE:OnEventMark(Event)
   self:T({Event})
     if Event == nil or Event.idx == nil then
@@ -252,7 +269,7 @@ function MARKEROPS_BASE:OnEventMark(Event)
     end
 end
 
---- (Internal) Match tag. The tag is searched as plain text, not as Lua pattern.
+--- (Internal) Search for the tag as plain text using the configured case sensitivity.
 -- @param #MARKEROPS_BASE self
 -- @param #string Eventtext Text added to the marker.
 -- @return #boolean If `true`, the event text contains the tag.
@@ -266,7 +283,7 @@ function MARKEROPS_BASE:_MatchTag(Eventtext)
   return string.find(text,tag,1,true) ~= nil
 end
 
---- (Internal) Match keywords table. Keywords are searched case-insensitively as plain text, not as Lua patterns.
+--- (Internal) Search for keywords as case-insensitive plain text.
 -- @param #MARKEROPS_BASE self
 -- @param #string Eventtext Text added to the marker.
 -- @return #table Keywords contained in the event text.
@@ -290,7 +307,7 @@ end
  -- @param #table Keywords Table of the keywords contained in the marker text.
  -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
  -- @param #number MarkerID ID of the marker.
- -- @param #number CoalitionNumber Coalition of the marker as given by the DCS event.
+ -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
 function MARKEROPS_BASE:onbeforeMarkAdded(From,Event,To,Text,Keywords,Coord,MarkerID,CoalitionNumber)
   self:T({self.lid,From,Event,To,Text,Keywords,Coord:ToStringLLDDM()})
 end
@@ -304,7 +321,7 @@ end
  -- @param #table Keywords Table of the keywords contained in the marker text.
  -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
  -- @param #number MarkerID ID of the marker.
- -- @param #number CoalitionNumber Coalition of the marker as given by the DCS event.
+ -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
 function MARKEROPS_BASE:onbeforeMarkChanged(From,Event,To,Text,Keywords,Coord,MarkerID,CoalitionNumber)
   self:T({self.lid,From,Event,To,Text,Keywords,Coord:ToStringLLDDM()})
 end
