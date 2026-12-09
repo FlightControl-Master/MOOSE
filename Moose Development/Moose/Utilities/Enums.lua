@@ -16,7 +16,7 @@
 -- @module Utilities.Enums
 -- @image MOOSE.JPG
 
---- [DCS Enum world](https://wiki.hoggitworld.com/view/DCS_enum_world)
+--- Enumerators of MOOSE.
 -- @type ENUMS
 
 --- Because ENUMS are just better practice.
@@ -70,7 +70,12 @@ ENUMS.AlarmState = {
   Red=2,
 }
 
---- Weapon types. See the [Weapon Flag](https://wiki.hoggitworld.com/view/DCS_enum_weapon_flag) enumerotor on hoggit wiki.
+--- Weapon types. See the [Weapon Flag](https://wiki.hoggitworld.com/view/DCS_enum_weapon_flag) enumerator on hoggit wiki.
+-- 
+-- The values are bit masks and equal `Weapon.flag` of DCS (checked with DCS 2.9.33). Most keys have the DCS names.
+-- MOOSE keeps some own names: `SRAM` (DCS `SRAAM`), `GunPod` (DCS `GUN_POD`) and `TacticalASM` (DCS `TacticASM`). The DCS names are available as aliases.
+-- The general combinations `Auto`, `AutoDCS`, `AnyAG`, `AnyAA`, `AnyUnguided`, `AnyGuided` and `AnyASM2` are defined by MOOSE.
+-- Note that `AnyAA` only contains air-to-air missiles, while DCS `AnyAAWeapon` also contains guns, and that `AnyGuided` does not contain guided shells, while DCS `GuidedWeapon` does.
 -- @type ENUMS.WeaponFlag
 ENUMS.WeaponFlag={
   -- Bombs
@@ -101,6 +106,7 @@ ENUMS.WeaponFlag={
   AntiRadarMissile2    = 1073741824,
   -- Air-To-Air Missiles
   SRAM                 =    4194304,
+  SRAAM                =    4194304, -- DCS name of SRAM
   MRAAM                =    8388608,
   LRAAM                =   16777216,
   IR_AAM               =   33554432,
@@ -108,6 +114,7 @@ ENUMS.WeaponFlag={
   AR_AAM               =  134217728,
   --- Guns
   GunPod               =  268435456,
+  GUN_POD              =  268435456, -- DCS name of GunPod
   BuiltInCannon        =  536870912,
   ---
   -- Combinations
@@ -121,6 +128,7 @@ ENUMS.WeaponFlag={
   --- Air-To-Surface Missiles
   GuidedASM            =    1572864, -- (LaserASM + TeleASM)
   TacticalASM          =    1835008, -- (GuidedASM + FireAndForgetASM)
+  TacticASM            =    1835008, -- DCS name of TacticalASM
   AnyASM               =    4161536, -- (AntiRadarMissile + AntiShipMissile + AntiTankMissile + FireAndForgetASM + GuidedASM + CruiseMissile)
   AnyASM2              = 1077903360, -- 4161536+1073741824,
   --- Air-To-Air Missiles
@@ -131,10 +139,12 @@ ENUMS.WeaponFlag={
   Cannons              =  805306368, -- GUN_POD + BuiltInCannon
   --- Torpedo
   Torpedo              = 4294967296,
+  AnyTorpedo           = 4294967296, -- Torpedo
   --- Decoy
   Decoys               = 8589934592,
   --- Shell  
   SmokeShell                =  17179869184,
+  GuidedShell               = 137438953472,
   IlluminationShell         =  34359738368,
   MarkerShell               =  51539607552,
   MarkerWeapon              =  51539620864,
@@ -142,13 +152,23 @@ ENUMS.WeaponFlag={
   ConventionalShell         = 206963736576,
   ---
   -- Even More Genral
-  Auto                 = 265214230526, -- Any Weapon (AnyBomb + AnyRocket + AnyMissile + Cannons + Torpedos)
-  AutoDCS              =   1073741822, -- Something if often see
+  Auto                 = 265214230526, -- Any Weapon (AnyBomb + AnyRocket + AnyMissile + Torpedo + AnyShell)
+  AutoDCS              =   1073741822, -- All flags from LGB (bit 1) to BuiltInCannon (bit 29). Not a DCS value.
   AnyAG                =   2956984318, -- Any Air-To-Ground Weapon
   AnyAA                =    264241152, -- Any Air-To-Air Weapon
   AnyUnguided          =   2952822768, -- Any Unguided Weapon
   AnyGuided            =    268402702, -- Any Guided Weapon
   AnyShell             = 258503344128, -- Any Shell
+  ---
+  -- General combinations of DCS
+  NoWeapon             =            0, -- No weapon
+  AllWeapon            =           -1, -- All weapons
+  AnyWeapon            = 265214230526, -- AnyBomb + AnyRocket + AnyMissile + Torpedo + AnyShell, same as Auto
+  AnyAGWeapon          =   2956984318, -- Cannons + AnyBomb + AnyRocket + AnyASM, same as AnyAG
+  AnyAAWeapon          =   1069547520, -- Cannons + AnyAAM
+  UnguidedWeapon       =   2952822768, -- Cannons + AnyUnguidedBomb + AnyRocket, same as AnyUnguided
+  GuidedWeapon         = 137707356174, -- GuidedBomb + AnyASM + AnyAAM + GuidedShell
+  ArmWeapon            = 213674609662, -- AnyWeapon - MarkerWeapon
 }
 
 --- Weapon types by category. See the [Weapon Flag](https://wiki.hoggitworld.com/view/DCS_enum_weapon_flag) enumerator on hoggit wiki.
@@ -191,6 +211,7 @@ ENUMS.WeaponType.Rocket={
 ENUMS.WeaponType.Gun={
   -- Guns
   GunPod               =  268435456,
+  GUN_POD              =  268435456, -- DCS name of GunPod
   BuiltInCannon        =  536870912,
   -- Combinations
   Cannons              =  805306368, -- GUN_POD + BuiltInCannon
@@ -208,6 +229,7 @@ ENUMS.WeaponType.Missile={
   -- Combinations
   GuidedASM            =    1572864, -- (LaserASM + TeleASM)
   TacticalASM          =    1835008, -- (GuidedASM + FireAndForgetASM)
+  TacticASM            =    1835008, -- DCS name of TacticalASM
   AnyASM               =    4161536, -- (AntiRadarMissile + AntiShipMissile + AntiTankMissile + FireAndForgetASM + GuidedASM + CruiseMissile)
   AnyASM2              = 1077903360, -- 4161536+1073741824,
   AnyAutonomousMissile =   36012032, -- IR_AAM + AntiRadarMissile + AntiShipMissile + FireAndForgetASM + CruiseMissile
@@ -216,6 +238,7 @@ ENUMS.WeaponType.Missile={
 ENUMS.WeaponType.AAM={
   -- Air-To-Air Missiles
   SRAM                 =    4194304,
+  SRAAM                =    4194304, -- DCS name of SRAM
   MRAAM                =    8388608,
   LRAAM                =   16777216,
   IR_AAM               =   33554432,
@@ -230,7 +253,7 @@ ENUMS.WeaponType.Torpedo={
 }
 ENUMS.WeaponType.Any={
   -- General combinations
-  Weapon               = 265214230526, -- Any Weapon (AnyBomb + AnyRocket + AnyMissile + Cannons + Torpedos)
+  Weapon               = 265214230526, -- Any Weapon (AnyBomb + AnyRocket + AnyMissile + Torpedo + AnyShell)
   AG                   =   2956984318, -- Any Air-To-Ground Weapon
   AA                   =    264241152, -- Any Air-To-Air Weapon
   Unguided             =   2952822768, -- Any Unguided Weapon
@@ -1236,7 +1259,6 @@ ENUMS.Storage.weapons.containers.aispodt50 = 'weapons.containers.ais-pod-t50'
 ENUMS.Storage.weapons.shells.M485_155_IL = 'weapons.shells.M485_155_IL'
 ENUMS.Storage.weapons.bombs.RN24 = 'weapons.bombs.RN-24'
 ENUMS.Storage.weapons.shells._2A64_152 = 'weapons.shells.2A64_152'
-ENUMS.Storage.weapons.containers._ = 'weapons.containers.'
 ENUMS.Storage.weapons.shells.M61_20_HE = 'weapons.shells.M61_20_HE'
 ENUMS.Storage.weapons.gunmounts.CPG_M4 = 'weapons.gunmounts.CPG_M4'
 ENUMS.Storage.weapons.shells._57mm_Type_90_JAP = 'weapons.shells.57mm_Type_90_JAP'
@@ -1372,7 +1394,6 @@ ENUMS.Storage.weapons.containers.dlpod_akg = 'weapons.containers.dlpod_akg'
 ENUMS.Storage.weapons.droptanks.PTB600_MIG15 = 'weapons.droptanks.PTB600_MIG15'
 ENUMS.Storage.weapons.adapters.apu602_L = 'weapons.adapters.apu-60-2_L'
 ENUMS.Storage.weapons.missiles.SeaSparrow = 'weapons.missiles.SeaSparrow'
-ENUMS.Storage.weapons.droptanks._ = 'weapons.droptanks.'
 ENUMS.Storage.weapons.adapters.lau117 = 'weapons.adapters.lau-117'
 ENUMS.Storage.weapons.shells.M197_20 = 'weapons.shells.M197_20'
 ENUMS.Storage.weapons.shells.Br303_tr = 'weapons.shells.Br303_tr'
@@ -1557,7 +1578,6 @@ ENUMS.Storage.weapons.missiles.GB6SFW = 'weapons.missiles.GB-6-SFW'
 ENUMS.Storage.weapons.bombs.SAB_250_FLARE = 'weapons.bombs.SAB_250_FLARE'
 ENUMS.Storage.weapons.adapters.ao2_5rt_block1 = 'weapons.adapters.ao-2_5rt_block1'
 ENUMS.Storage.weapons.shells._7_62x51 = 'weapons.shells.7_62x51'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.AKAN_NO_TRC'
 ENUMS.Storage.weapons.bombs.LYSBOMB11088 = 'weapons.bombs.LYSBOMB 11088'
 ENUMS.Storage.weapons.shells.PKT_7_62_T = 'weapons.shells.PKT_7_62_T'
 ENUMS.Storage.weapons.gunmounts.BrowningM2 = 'weapons.gunmounts.BrowningM2'
@@ -1646,7 +1666,6 @@ ENUMS.Storage.weapons.bombs.BLG66 = 'weapons.bombs.BLG66'
 ENUMS.Storage.weapons.shells._2A33_152 = 'weapons.shells.2A33_152'
 ENUMS.Storage.weapons.nurs.MO_10104M = 'weapons.nurs.MO_10104M'
 ENUMS.Storage.weapons.shells.M825A1_155_SM = 'weapons.shells.M825A1_155_SM'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.AKAN'
 ENUMS.Storage.weapons.gunmounts.Browning303MkII = 'weapons.gunmounts.Browning303MkII'
 ENUMS.Storage.weapons.nurs.URAGAN_9M27F = 'weapons.nurs.URAGAN_9M27F'
 ENUMS.Storage.weapons.nurs.FFARMk5HEAT = 'weapons.nurs.FFAR Mk5 HEAT'
@@ -1805,8 +1824,6 @@ ENUMS.Storage.weapons.missiles.SA9M317 = 'weapons.missiles.SA9M317'
 ENUMS.Storage.weapons.missiles.SA9M82M = 'weapons.missiles.SA9M82M'
 ENUMS.Storage.weapons.missiles.SA9M82 = 'weapons.missiles.SA9M82'
 ENUMS.Storage.weapons.missiles.Igla_S = 'weapons.missiles.Igla_S'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.{AKAN_NO_TRC}'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.{AKAN}'
 ENUMS.Storage.weapons.shells.M882_9x19 = 'weapons.shells.9x19_m882'
 ENUMS.Storage.weapons.droptanks.fuel_tank_370gal = "weapons.droptanks.fuel_tank_370gal"
 ENUMS.Storage.weapons.droptanks.fuel_tank_300gal  = "weapons.droptanks.fuel_tank_300gal"
@@ -1893,18 +1910,12 @@ ENUMS.Storage.weapons.gunmounts.Ju88_Turret_ahead_MG_81 = 'weapons.gunmounts.Ju8
 ENUMS.Storage.weapons.gunmounts.AH6_M134R = 'weapons.gunmounts.{AH6_M134R}'
 ENUMS.Storage.weapons.gunmounts.Ju88_Turret_Top_Left_MG_81 = 'weapons.gunmounts.Ju88_Turret_Top_Left_MG_81'
 ENUMS.Storage.weapons.gunmounts.B17_TailTurret_M2_R = 'weapons.gunmounts.B17_TailTurret_M2_R'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.AKAN_NO_TRC'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.AKAN'
 ENUMS.Storage.weapons.gunmounts.B17_ChinTurret_M2_L = 'weapons.gunmounts.B17_ChinTurret_M2_L'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.AKAN'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.AKAN_NO_TRC'
 ENUMS.Storage.weapons.gunmounts.AH_6_Door = 'weapons.gunmounts.{AH-6_Door}'
 ENUMS.Storage.weapons.gunmounts.AH_6_FN_HMP400 = 'weapons.gunmounts.{AH-6_FN_HMP400}'
 ENUMS.Storage.weapons.gunmounts.AH_6_M134L = 'weapons.gunmounts.AH-6_M134L'
 ENUMS.Storage.weapons.gunmounts.AH_6_M134R = 'weapons.gunmounts.AH-6_M134R'
 ENUMS.Storage.weapons.gunmounts.AH_6_HMP400 = 'weapons.gunmounts.AH-6_HMP400'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.{AKAN_NO_TRC}'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.{AKAN}'
 ENUMS.Storage.weapons.gunmounts.CHAP_HMP400LC = 'weapons.gunmounts.{CHAP_HMP400LC}'
 ENUMS.Storage.weapons.gunmounts.HMP400LC = 'weapons.gunmounts.HMP400LC'
 ENUMS.Storage.weapons.gunmounts.SHVAK_GUN = 'weapons.gunmounts.SHVAK_GUN'
@@ -1925,7 +1936,6 @@ ENUMS.Storage.weapons.droptanks.PTB_2000 = 'weapons.droptanks.PTB-2000'
 ENUMS.Storage.weapons.droptanks.M2000_PTB = 'weapons.droptanks.M2000-PTB'
 ENUMS.Storage.weapons.droptanks.PTB_150 = 'weapons.droptanks.PTB-150'
 ENUMS.Storage.weapons.droptanks.PTB_1150 = 'weapons.droptanks.PTB-1150'
-ENUMS.Storage.weapons.droptanks.fuel_tank_300gal = 'weapons.droptanks.fuel_tank_300gal'
 ENUMS.Storage.weapons.droptanks.MIG_25_PTB = 'weapons.droptanks.MIG-25-PTB'
 ENUMS.Storage.weapons.droptanks.PTB_1500 = 'weapons.droptanks.PTB-1500'
 ENUMS.Storage.weapons.droptanks.MIG_23_PTB = 'weapons.droptanks.MIG-23-PTB'
@@ -1933,31 +1943,8 @@ ENUMS.Storage.weapons.droptanks.FT600 = 'weapons.droptanks.FT600'
 ENUMS.Storage.weapons.droptanks.F15_PTB = 'weapons.droptanks.F15-PTB'
 ENUMS.Storage.weapons.droptanks.ah6_auxtank = 'weapons.droptanks.ah6_auxtank'
 ENUMS.Storage.weapons.droptanks.T_PTB = 'weapons.droptanks.T-PTB'
-ENUMS.Storage.weapons.droptanks.fuel_tank_370gal = 'weapons.droptanks.fuel_tank_370gal'
 ENUMS.Storage.weapons.droptanks.F4_BAK_C = 'weapons.droptanks.F4-BAK-C'
 ENUMS.Storage.weapons.droptanks.F16_PTB_N2 = 'weapons.droptanks.F-16-PTB-N2'
-ENUMS.Storage.weapons.droptanks.PTB_800 = 'weapons.droptanks.PTB-800'
-ENUMS.Storage.weapons.droptanks.PTB_275 = 'weapons.droptanks.PTB-275'
-ENUMS.Storage.weapons.droptanks.T_PTB = 'weapons.droptanks.T-PTB'
-ENUMS.Storage.weapons.droptanks.F16_PTB_N2 = 'weapons.droptanks.F-16-PTB-N2'
-ENUMS.Storage.weapons.droptanks.F4_BAK_C = 'weapons.droptanks.F4-BAK-C'
-ENUMS.Storage.weapons.droptanks.PTB_1150_29 = 'weapons.droptanks.PTB-1150-29'
-ENUMS.Storage.weapons.droptanks.PTB_1150 = 'weapons.droptanks.PTB-1150'
-ENUMS.Storage.weapons.droptanks.fuel_tank_300gal = 'weapons.droptanks.fuel_tank_300gal'
-ENUMS.Storage.weapons.droptanks.MIG_25_PTB = 'weapons.droptanks.MIG-25-PTB'
-ENUMS.Storage.weapons.droptanks.PTB_1500 = 'weapons.droptanks.PTB-1500'
-ENUMS.Storage.weapons.droptanks.FT600 = 'weapons.droptanks.FT600'
-ENUMS.Storage.weapons.droptanks.Drop_tank_75gal = 'weapons.droptanks.Drop tank 75gal'
-ENUMS.Storage.weapons.droptanks.F15_PTB = 'weapons.droptanks.F15-PTB'
-ENUMS.Storage.weapons.droptanks.M2000_PTB = 'weapons.droptanks.M2000-PTB'
-ENUMS.Storage.weapons.droptanks.PTB_150 = 'weapons.droptanks.PTB-150'
-ENUMS.Storage.weapons.droptanks.F4_BAK_L = 'weapons.droptanks.F4-BAK-L'
-ENUMS.Storage.weapons.droptanks.PTB_3000 = 'weapons.droptanks.PTB-3000'
-ENUMS.Storage.weapons.droptanks.PTB_2000 = 'weapons.droptanks.PTB-2000'
-ENUMS.Storage.weapons.droptanks.S_3_PTB = 'weapons.droptanks.S-3-PTB'
-ENUMS.Storage.weapons.droptanks.fuel_tank_370gal = 'weapons.droptanks.fuel_tank_370gal'
-ENUMS.Storage.weapons.droptanks.MIG_23_PTB = 'weapons.droptanks.MIG-23-PTB'
-ENUMS.Storage.weapons.droptanks.f_18c_ptb = 'weapons.droptanks.f-18c-ptb'
 ENUMS.Storage.weapons.droptanks.CHAP_TigerUHT_fueltank = 'weapons.droptanks.CHAP_TigerUHT_fueltank'
 
 ENUMS.Storage.weapons.containers.FN_HMP400_100 = 'weapons.containers.{FN_HMP400_100}'
@@ -1990,59 +1977,32 @@ ENUMS.Storage.weapons.containers.OH58D_M3P_L100 = 'weapons.containers.OH58D_M3P_
 ENUMS.Storage.weapons.containers.MXU_648 = 'weapons.containers.MXU-648'
 ENUMS.Storage.weapons.containers.OH58D_M3P_L400 = 'weapons.containers.OH58D_M3P_L400'
 ENUMS.Storage.weapons.containers.FN_HMP400_200 = 'weapons.containers.{FN_HMP400_200}'
-ENUMS.Storage.weapons.containers.GIAT_M621_HE = 'weapons.containers.{GIAT_M621_HE}'
 ENUMS.Storage.weapons.containers.M134_L = 'weapons.containers.M134_L'
 ENUMS.Storage.weapons.containers.OH58D_M3P_L200 = 'weapons.containers.OH58D_M3P_L200'
 ENUMS.Storage.weapons.containers.GIAT_M621_AP = 'weapons.containers.{GIAT_M621_AP}'
-ENUMS.Storage.weapons.containers.CH47_STBD_M134D = 'weapons.containers.{CH47_STBD_M134D}'
-ENUMS.Storage.weapons.containers.PKT_7_62 = 'weapons.containers.PKT_7_62'
 ENUMS.Storage.weapons.containers.OH58D_M3P_L300 = 'weapons.containers.OH58D_M3P_L300'
-ENUMS.Storage.weapons.containers.GIAT_M621_SAPHEI = 'weapons.containers.{GIAT_M621_SAPHEI}'
-ENUMS.Storage.weapons.containers.M60_SIDE_L = 'weapons.containers.M60_SIDE_L'
 ENUMS.Storage.weapons.containers.CH47_PORT_M134D = 'weapons.containers.{CH47_PORT_M134D}'
 ENUMS.Storage.weapons.containers.CH47_PORT_M60D = 'weapons.containers.{CH47_PORT_M60D}'
-ENUMS.Storage.weapons.containers.ADEN_GUNPOD = 'weapons.containers.{ADEN_GUNPOD}'
 ENUMS.Storage.weapons.containers.C_101_DEFA553 = 'weapons.containers.{C-101-DEFA553}'
-ENUMS.Storage.weapons.containers.MB339_ANM3_R = 'weapons.containers.{MB339_ANM3_R}'
-ENUMS.Storage.weapons.containers.CH47_AFT_M60D = 'weapons.containers.{CH47_AFT_M60D}'
 ENUMS.Storage.weapons.containers.KORD_12_7 = 'weapons.containers.KORD_12_7'
 ENUMS.Storage.weapons.containers.GIAT_M621_HEAP = 'weapons.containers.{GIAT_M621_HEAP}'
 ENUMS.Storage.weapons.containers.CH47_AFT_M3M = 'weapons.containers.{CH47_AFT_M3M}'
 ENUMS.Storage.weapons.containers.GUV_YakB_GSHP = 'weapons.containers.GUV_YakB_GSHP'
 ENUMS.Storage.weapons.containers.R_73U = 'weapons.containers.R-73U'
-ENUMS.Storage.weapons.containers.GUV_VOG = 'weapons.containers.GUV_VOG'
-ENUMS.Storage.weapons.containers.KORD_12_7_MI24_L = 'weapons.containers.KORD_12_7_MI24_L'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L100 = 'weapons.containers.OH58D_M3P_L100'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L400 = 'weapons.containers.OH58D_M3P_L400'
-ENUMS.Storage.weapons.containers.CH47_STBD_M240H = 'weapons.containers.{CH47_STBD_M240H}'
 ENUMS.Storage.weapons.containers.CH47_PORT_M240H = 'weapons.containers.{CH47_PORT_M240H}'
 ENUMS.Storage.weapons.containers.CC420_GUN_POD = 'weapons.containers.{CC420_GUN_POD}'
-ENUMS.Storage.weapons.containers.FN_HMP400_100 = 'weapons.containers.{FN_HMP400_100}'
-ENUMS.Storage.weapons.containers.MB339_ANM3_L = 'weapons.containers.{MB339_ANM3_L}'
 ENUMS.Storage.weapons.containers.MB339_DEFA553_R = 'weapons.containers.{MB339_DEFA553_R}'
-ENUMS.Storage.weapons.containers.GAU_12_Equalizer_HE = 'weapons.containers.{GAU_12_Equalizer_HE}'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L500 = 'weapons.containers.OH58D_M3P_L500'
 ENUMS.Storage.weapons.containers.SUU_23_POD = 'weapons.containers.{SUU_23_POD}'
-ENUMS.Storage.weapons.containers.PK_3 = 'weapons.containers.{PK-3}'
 ENUMS.Storage.weapons.containers.AKAN = 'weapons.containers.{AKAN}'
 ENUMS.Storage.weapons.containers.CH47_STBD_M60D = 'weapons.containers.{CH47_STBD_M60D}'
-ENUMS.Storage.weapons.containers.SA342_M134_SIDE_R = 'weapons.containers.{SA342_M134_SIDE_R}'
 ENUMS.Storage.weapons.containers.M60_SIDE_R = 'weapons.containers.M60_SIDE_R'
 ENUMS.Storage.weapons.containers.GAU_12_Equalizer_AP = 'weapons.containers.{GAU_12_Equalizer_AP}'
-ENUMS.Storage.weapons.containers.GAU_12_Equalizer = 'weapons.containers.{GAU_12_Equalizer}'
-ENUMS.Storage.weapons.containers.KORD_12_7_MI24_R = 'weapons.containers.KORD_12_7_MI24_R'
 ENUMS.Storage.weapons.containers.M134_SIDE_R = 'weapons.containers.M134_SIDE_R'
 ENUMS.Storage.weapons.containers.AKAN_NO_TRC = 'weapons.containers.{AKAN_NO_TRC}'
 ENUMS.Storage.weapons.containers.oh_58_brauning = 'weapons.containers.oh-58-brauning'
-ENUMS.Storage.weapons.containers.MXU_648 = 'weapons.containers.MXU-648'
 ENUMS.Storage.weapons.containers.M134_R = 'weapons.containers.M134_R'
-ENUMS.Storage.weapons.containers.AN_M3 = 'weapons.containers.{AN-M3}'
-ENUMS.Storage.weapons.containers.GIAT_M621_APHE = 'weapons.containers.{GIAT_M621_APHE}'
 ENUMS.Storage.weapons.containers.AIM_9S = 'weapons.containers.AIM-9S'
-ENUMS.Storage.weapons.containers.CH47_AFT_M240H = 'weapons.containers.{CH47_AFT_M240H}'
-ENUMS.Storage.weapons.containers.FN_HMP400 = 'weapons.containers.{FN_HMP400}'
 ENUMS.Storage.weapons.containers.M134_SIDE_L = 'weapons.containers.M134_SIDE_L'
-ENUMS.Storage.weapons.containers.MB339_DEFA553_L = 'weapons.containers.{MB339_DEFA553_L}'
 ENUMS.Storage.weapons.containers.MISC_1 = 'weapons.containers.{05544F1A-C39C-466b-BC37-5BD1D52E57BB}'
 ENUMS.Storage.weapons.containers.MISC_2 = 'weapons.containers.{E92CBFE5-C153-11d8-9897-000476191836}'
 ENUMS.Storage.weapons.containers.hvar_SmokeGenerator = 'weapons.containers.hvar_SmokeGenerator'
@@ -2052,43 +2012,15 @@ ENUMS.Storage.weapons.containers.INV_SMOKE_BLUE = 'weapons.containers.{INV-SMOKE
 ENUMS.Storage.weapons.containers.INV_SMOKE_GREEN = 'weapons.containers.{INV-SMOKE-GREEN}'
 ENUMS.Storage.weapons.containers.INV_SMOKE_WHITE = 'weapons.containers.{INV-SMOKE-WHITE}'
 ENUMS.Storage.weapons.containers.INV_SMOKE_ORANGE = 'weapons.containers.{INV-SMOKE-ORANGE}'
-ENUMS.Storage.weapons.containers.GAU_12_Equalizer_AP = 'weapons.containers.{GAU_12_Equalizer_AP}'
 ENUMS.Storage.weapons.containers.AH_6_Gunners = 'weapons.containers.{AH-6_Gunners}'
 ENUMS.Storage.weapons.containers.AH_6_FN_HMP400 = 'weapons.containers.{AH-6_FN_HMP400}'
-ENUMS.Storage.weapons.containers.R_73U = 'weapons.containers.R-73U'
-ENUMS.Storage.weapons.containers.M60_SIDE_R = 'weapons.containers.M60_SIDE_R'
-ENUMS.Storage.weapons.containers.CH47_AFT_M3M = 'weapons.containers.{CH47_AFT_M3M}'
-ENUMS.Storage.weapons.containers.GUV_YakB_GSHP = 'weapons.containers.GUV_YakB_GSHP'
 ENUMS.Storage.weapons.containers.RKL609_L = 'weapons.containers.{RKL609_L}'
-ENUMS.Storage.weapons.containers.CH47_PORT_M134D = 'weapons.containers.{CH47_PORT_M134D}'
-ENUMS.Storage.weapons.containers.CH47_PORT_M60D = 'weapons.containers.{CH47_PORT_M60D}'
 ENUMS.Storage.weapons.containers.RKL609_R = 'weapons.containers.{RKL609_R}'
-ENUMS.Storage.weapons.containers.C_101_DEFA553 = 'weapons.containers.{C-101-DEFA553}'
 ENUMS.Storage.weapons.containers.AH6_M134L = 'weapons.containers.{AH6_M134L}'
-ENUMS.Storage.weapons.containers.KORD_12_7 = 'weapons.containers.KORD_12_7'
 ENUMS.Storage.weapons.containers.C130_M18_Sidearm = 'weapons.containers.{C130-M18-Sidearm}'
-ENUMS.Storage.weapons.containers.GIAT_M621_HEAP = 'weapons.containers.{GIAT_M621_HEAP}'
 ENUMS.Storage.weapons.containers.BRU_42_LS = 'weapons.containers.BRU-42_LS'
-ENUMS.Storage.weapons.containers.CH47_STBD_M60D = 'weapons.containers.{CH47_STBD_M60D}'
-ENUMS.Storage.weapons.containers.SUU_23_POD = 'weapons.containers.{SUU_23_POD}'
-ENUMS.Storage.weapons.containers.M134_SIDE_R = 'weapons.containers.M134_SIDE_R'
-ENUMS.Storage.weapons.containers.AKAN_NO_TRC = 'weapons.containers.{AKAN_NO_TRC}'
-ENUMS.Storage.weapons.containers.oh_58_brauning = 'weapons.containers.oh-58-brauning'
 ENUMS.Storage.weapons.containers.AH_6_DOORS = 'weapons.containers.{AH-6_DOORS}'
-ENUMS.Storage.weapons.containers.CC420_GUN_POD = 'weapons.containers.{CC420_GUN_POD}'
-ENUMS.Storage.weapons.containers.CH47_PORT_M240H = 'weapons.containers.{CH47_PORT_M240H}'
-ENUMS.Storage.weapons.containers.MB339_DEFA553_R = 'weapons.containers.{MB339_DEFA553_R}'
-ENUMS.Storage.weapons.containers.AIM_9S = 'weapons.containers.AIM-9S'
-ENUMS.Storage.weapons.containers.hvar_SmokeGenerator = 'weapons.containers.hvar_SmokeGenerator'
-ENUMS.Storage.weapons.containers.M134_L = 'weapons.containers.M134_L'
-ENUMS.Storage.weapons.containers.AKAN = 'weapons.containers.{AKAN}'
 ENUMS.Storage.weapons.containers.C130_Cargo_Bay_M4 = 'weapons.containers.{C130-Cargo-Bay-M4}'
-ENUMS.Storage.weapons.containers.M134_SIDE_L = 'weapons.containers.M134_SIDE_L'
-ENUMS.Storage.weapons.containers.FN_HMP400_200 = 'weapons.containers.{FN_HMP400_200}'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L200 = 'weapons.containers.OH58D_M3P_L200'
-ENUMS.Storage.weapons.containers.GIAT_M621_AP = 'weapons.containers.{GIAT_M621_AP}'
-ENUMS.Storage.weapons.containers.M134_R = 'weapons.containers.M134_R'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L300 = 'weapons.containers.OH58D_M3P_L300'
 ENUMS.Storage.weapons.containers.AH6_M134R = 'weapons.containers.{AH6_M134R}'
 ENUMS.Storage.weapons.containers.CHAP_HMP400LC = 'weapons.containers.{CHAP_HMP400LC}'
 
@@ -2159,8 +2091,6 @@ ENUMS.Storage.weapons.bombs.BLU_3_R_GROUP_R = 'weapons.bombs.BLU-3_R_GROUP_R'
 ENUMS.Storage.weapons.shells.F100_M39_20_HEI = 'weapons.shells.F100_M39_20_HEI'
 ENUMS.Storage.weapons.droptanks.GD_F100_TANK_200 = 'weapons.droptanks.GD_F100_TANK_200'
 ENUMS.Storage.weapons.adapters.apu_73 = 'weapons.adapters.apu-73'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.AKAN_NO_TRC'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.AKAN'
 ENUMS.Storage.weapons.shells.F100_M39_20_HEI_T = 'weapons.shells.F100_M39_20_HEI_T'
 ENUMS.Storage.weapons.shells.F100_M39_20_API_T = 'weapons.shells.F100_M39_20_API_T'
 ENUMS.Storage.weapons.containers.GD_F100_STRIKE_CAMERA = 'weapons.containers.GD_F100_STRIKE_CAMERA'
@@ -2168,13 +2098,30 @@ ENUMS.Storage.weapons.bombs.BLU_49_B = 'weapons.bombs.BLU-49/B'
 
 ENUMS.Storage.weapons.bombs.GBU_24E = 'weapons.bombs.GBU_24E'
 ENUMS.Storage.weapons.containers.GD_F100_SUU_13 = 'weapons.containers.GD_F100_SUU-13'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.{AKAN}'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.{AKAN_NO_TRC}'
 ENUMS.Storage.weapons.gunmounts.SUU_23_POD_Wing = 'weapons.gunmounts.{SUU_23_POD_Wing}'
 ENUMS.Storage.weapons.containers.SUU_23_POD_Wing = 'weapons.containers.{SUU_23_POD_Wing}'
 ENUMS.Storage.weapons.containers.SUU_23_POD_Centerline = 'weapons.containers.{SUU_23_POD_Centerline}'
 ENUMS.Storage.weapons.gunmounts.SUU_23_POD_Centerline = 'weapons.gunmounts.{SUU_23_POD_Centerline}'
 ENUMS.Storage.weapons.containers.HB_F_4E_BRU_42 = 'weapons.containers.HB_F-4E_BRU-42'
+
+-- Added after a check against the resource map of DCS 2.9.33.
+-- DCS knows the AKAN gun mounts with and without braces. AKAN and AKAN_NO_TRC keep the names with braces.
+ENUMS.Storage.weapons.gunmounts.AKAN_PLAIN = 'weapons.gunmounts.AKAN'
+ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC_PLAIN = 'weapons.gunmounts.AKAN_NO_TRC'
+ENUMS.Storage.weapons.containers.F_104_ZELL_ROCKET = 'weapons.containers.F-104_ZELL_ROCKET'
+ENUMS.Storage.weapons.containers.F104_ZeLLRocket = 'weapons.containers.F104_ZeLLRocket'
+ENUMS.Storage.weapons.containers.HB_F_4E_AIM_7E_Inert = 'weapons.containers.HB_F-4E_AIM-7E_Inert'
+ENUMS.Storage.weapons.containers.CH47_AFT_MG42_59 = 'weapons.containers.{CH47_AFT_MG42_59}'
+ENUMS.Storage.weapons.containers.CH47_STBD_MG42_59 = 'weapons.containers.{CH47_STBD_MG42_59}'
+ENUMS.Storage.weapons.droptanks.TIP_TANK_LEFT_F104 = 'weapons.droptanks.TIP_TANK_LEFT_F104'
+ENUMS.Storage.weapons.droptanks.TIP_TANK_RIGHT_F104 = 'weapons.droptanks.TIP_TANK_RIGHT_F104'
+ENUMS.Storage.weapons.droptanks.WING_TANK_F104 = 'weapons.droptanks.WING_TANK_F104'
+ENUMS.Storage.weapons.gunmounts.CH47_AFT_MG42_59 = 'weapons.gunmounts.{CH47_AFT_MG42_59}'
+ENUMS.Storage.weapons.gunmounts.CH47_STBD_MG42_59 = 'weapons.gunmounts.{CH47_STBD_MG42_59}'
+ENUMS.Storage.weapons.shells.CHAP_30_MK258_APFSDS_T = 'weapons.shells.CHAP_30_MK258_APFSDS_T'
+ENUMS.Storage.weapons.shells.CHAP_30_MK266_HEI_T = 'weapons.shells.CHAP_30_MK266_HEI_T'
+ENUMS.Storage.weapons.shells.Mauser7_92x57_S_m_K_L_spur_gelb_ = 'weapons.shells.Mauser7.92x57_S.m.K._L\'spur(gelb)'
+ENUMS.Storage.weapons.shells.Mauser7_92x57_S_m_K_L_spur_weiss_ = 'weapons.shells.Mauser7.92x57_S.m.K._L\'spur(weiss)'
 
 ---
 -- @type ENUMS.FARPType
