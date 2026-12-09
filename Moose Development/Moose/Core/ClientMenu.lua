@@ -1013,19 +1013,21 @@ function CLIENTMENUMANAGER:_DeleteF10EntryForPlayer(Entry, PlayerName, KeepEntry
 end
 
 --- Remove the entry and all entries below the given entry from the clients' F10 menus. The generic tree is not changed.
+-- Without a client, this is done for all clients the entry is installed for, also for clients which are no longer in the set.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry to remove
 -- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:DeleteF10Entry(Entry,Client)
   self:T(self.lid.."DeleteF10Entry")
-  local Set = self.clientset.Set
   if Client then
-    Set = {Client}
-  end
-  for _,_client in pairs(Set) do
-    if _client and _client:IsAlive() then
-      self:_DeleteF10EntryForPlayer(Entry, _client:GetPlayerName() or "none")
+    if Client:IsAlive() then
+      self:_DeleteF10EntryForPlayer(Entry, Client:GetPlayerName() or "none")
+    end
+  else
+    -- All installed menus, also of clients which are no longer in the set.
+    for _playername,_ in pairs(self.playertree) do
+      self:_DeleteF10EntryForPlayer(Entry, _playername)
     end
   end
   return self
@@ -1081,19 +1083,21 @@ function CLIENTMENUMANAGER:RemoveGenericSubEntries(Entry)
 end
 
 --- Remove all entries below the given entry from the clients' F10 menus. The generic tree is not changed.
+-- Without a client, this is done for all clients the entry is installed for, also for clients which are no longer in the set.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry where to start. This entry stays.
 -- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:RemoveF10SubEntries(Entry,Client)
   self:T(self.lid.."RemoveF10SubEntries")
-  local Set = self.clientset.Set
   if Client then
-    Set = {Client}
-  end
-  for _,_client in pairs(Set) do
-    if _client and _client:IsAlive() then
-      self:_DeleteF10EntryForPlayer(Entry, _client:GetPlayerName() or "none", true)
+    if Client:IsAlive() then
+      self:_DeleteF10EntryForPlayer(Entry, Client:GetPlayerName() or "none", true)
+    end
+  else
+    -- All installed menus, also of clients which are no longer in the set.
+    for _playername,_ in pairs(self.playertree) do
+      self:_DeleteF10EntryForPlayer(Entry, _playername, true)
     end
   end
   return self
