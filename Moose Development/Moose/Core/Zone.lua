@@ -927,7 +927,7 @@ end
 
 --- Mark the zone with markers on the F10 map.
 -- @param #ZONE_RADIUS self
--- @param #number Points (Optional) The amount of points in the circle. Default 360.
+-- @param #number Points (Optional) Number of equally spaced marks around the circle. Defaults to 360.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:MarkZone(Points)
 
@@ -936,12 +936,11 @@ function ZONE_RADIUS:MarkZone(Points)
 
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
 
-  for Angle = 0, 360, (360 / Points ) do
+  for PointID = 0, Points - 1 do
 
-    local Radial = Angle * RadialBase / 360
+    local Radial = PointID * RadialBase / Points
 
     Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
     Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
@@ -979,10 +978,11 @@ function ZONE_RADIUS:DrawZone(Coalition, Color, Alpha, FillColor, FillAlpha, Lin
 end
 
 --- Bounds the zone with tires.
+-- To remove tires from a previous call, use the same point count.
 -- @param #ZONE_RADIUS self
--- @param #number Points (optional) The amount of points in the circle. Default 360.
--- @param DCS#country.id CountryID The country id of the tire objects, e.g. country.id.USA for blue or country.id.RUSSIA for red.
--- @param #boolean UnBound (Optional) If true the tyres will be destroyed.
+-- @param #number Points (Optional) Number of equally spaced tires around the circle. Defaults to 360.
+-- @param DCS#country.id CountryID (Optional) Country ID of the tire objects. Defaults to country.id.USA.
+-- @param #boolean UnBound (Optional) If true, replace each matching static and immediately destroy the replacement.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:BoundZone( Points, CountryID, UnBound )
 
@@ -992,10 +992,10 @@ function ZONE_RADIUS:BoundZone( Points, CountryID, UnBound )
   
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
 
-  for Angle = 0, 360, (360 / Points ) do
+  for PointID = 0, Points - 1 do
+    local Angle = PointID * 360 / Points
     local Radial = Angle * RadialBase / 360
     Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
     Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
@@ -1027,9 +1027,9 @@ end
 --- Smokes the zone boundaries in a color.
 -- @param #ZONE_RADIUS self
 -- @param Utilities.Utils#SMOKECOLOR SmokeColor The smoke color.
--- @param #number Points (optional) The amount of points in the circle.
--- @param #number AddHeight (optional) The height to be added for the smoke.
--- @param #number AddOffSet (optional) The angle to be added for the smoking start position.
+-- @param #number Points (Optional) Number of equally spaced smoke markers around the circle. Defaults to 360.
+-- @param #number AddHeight (Optional) Height above the terrain at each point in meters. Defaults to 0.
+-- @param #number AngleOffset (Optional) Angle in degrees to rotate the circle of smoke markers. Defaults to 0.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:SmokeZone( SmokeColor, Points, AddHeight, AngleOffset )
   --self:F2( SmokeColor )
@@ -1042,14 +1042,13 @@ function ZONE_RADIUS:SmokeZone( SmokeColor, Points, AddHeight, AngleOffset )
 
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
 
-  for Angle = 0, 360, 360 / Points do
-    local Radial = ( Angle + AngleOffset ) * RadialBase / 360
+  for PointID = 0, Points - 1 do
+    local Radial = ( PointID * 360 / Points + AngleOffset ) * RadialBase / 360
     Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
     Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-    COORDINATE:New( Point.x, AddHeight, Point.y  ):Smoke( SmokeColor )
+    COORDINATE:NewFromVec2( Point, AddHeight ):Smoke( SmokeColor )
   end
 
   return self
@@ -1058,9 +1057,9 @@ end
 --- Flares the zone boundaries in a color.
 -- @param #ZONE_RADIUS self
 -- @param Utilities.Utils#FLARECOLOR FlareColor The flare color.
--- @param #number Points (optional) The amount of points in the circle.
--- @param DCS#Azimuth Azimuth (optional) Azimuth The azimuth of the flare.
--- @param #number AddHeight (optional) The height to be added for the smoke.
+-- @param #number Points (Optional) Number of equally spaced flares around the circle. Defaults to 360.
+-- @param DCS#Azimuth Azimuth (Optional) Direction of the flare in degrees. Defaults to 0.
+-- @param #number AddHeight (Optional) Height above the terrain at each point in meters. Defaults to 0.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:FlareZone( FlareColor, Points, Azimuth, AddHeight )
   --self:F2( { FlareColor, Azimuth } )
@@ -1072,14 +1071,13 @@ function ZONE_RADIUS:FlareZone( FlareColor, Points, Azimuth, AddHeight )
 
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
 
-  for Angle = 0, 360, 360 / Points do
-    local Radial = Angle * RadialBase / 360
+  for PointID = 0, Points - 1 do
+    local Radial = PointID * RadialBase / Points
     Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
     Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-    COORDINATE:New( Point.x, AddHeight, Point.y ):Flare( FlareColor, Azimuth )
+    COORDINATE:NewFromVec2( Point, AddHeight ):Flare( FlareColor, Azimuth )
   end
 
   return self

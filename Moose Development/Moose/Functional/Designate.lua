@@ -185,7 +185,7 @@
 do -- DESIGNATE
 
   -- @type DESIGNATE
-  -- @extends Core.Fsm#FSM_PROCESS
+  -- @extends Core.Fsm#FSM
 
   --- Manage the designation of detected targets.
   -- 

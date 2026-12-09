@@ -1043,7 +1043,7 @@ function ATIS:New(AirbaseName, Frequency, Modulation)
   self.airbase=AIRBASE:FindByName(AirbaseName)
 
   if self.airbase==nil then
-    self:E("ERROR: Airbase %s for ATIS could not be found!", tostring(AirbaseName))
+    self:E(string.format("ERROR: Airbase %s for ATIS could not be found!", tostring(AirbaseName)))
     return nil
   end
 
@@ -1178,12 +1178,12 @@ function ATIS:_InitLocalization()
   return self
 end
 
---- Set locale for localized text-to-sound output via SRS, defaults to "en".
+--- Select the language of ATIS report text, including text sent to SRS.
 -- @param #ATIS self
--- @param #string locale Locale for localized text-to-sound output via SRS, defaults to "en".
+-- @param #string locale (Optional) Case-insensitive locale code. Defaults to "en".
 -- @return #ATIS self
 function ATIS:SetLocale(locale)
-  self.locale = string.lower(locale)
+  self.locale = string.lower(locale or "en")
   return self
 end
 

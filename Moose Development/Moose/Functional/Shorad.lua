@@ -56,7 +56,7 @@
 -- @field #number SeekerHalfAngle Weapons without target data: seeker half-angle in degrees of the target corridor, default 10.
 -- @field #number CorridorMinWidth Weapons without target data: minimum half-width of the target corridor in meters, default 2000.
 -- @field #string version Version string.
--- @extends Core.Base#BASE
+-- @extends Core.Fsm#FSM
 
 
 --- *Good friends are worth defending.* Mr Tushman, Wonder (the Movie) 

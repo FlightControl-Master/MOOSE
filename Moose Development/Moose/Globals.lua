@@ -1,5 +1,8 @@
 --- GLOBALS: The order of the declarations is important here. Don't touch it.
 
+--- Suppress the DCS message box for Lua errors. The errors are still written to dcs.log.
+env.setErrorMessageBoxEnabled( false )
+
 --- Declare the event dispatcher based on the EVENT class
 _EVENTDISPATCHER = EVENT:New() -- Core.Event#EVENT
 
