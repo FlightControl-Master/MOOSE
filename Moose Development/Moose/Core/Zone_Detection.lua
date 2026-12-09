@@ -1,30 +1,92 @@
---- **Core** - The ZONE_DETECTION class, defined by a zone name, a detection object and a radius.
+--- **Core** - The ZONE_DETECTION class, a zone formed by circles around the current detections of a detection object.
+--
+-- ===
+--
+-- ## Features
+--
+--   * Zone that follows the detected locations of a @{Functional.Detection#DETECTION_BASE} or compatible object.
+--   * Check whether a location lies within the radius around any detection.
+--   * Mark the zone boundaries with smoke, flares or tires.
+--
+-- ===
+--
 -- @module Core.Zone_Detection
 -- @image MOOSE.JPG
 
 ---
 -- @type ZONE_DETECTION
--- @field DCS#Vec2 Vec2 The current location of the zone.
--- @field DCS#Distance Radius The radius of the zone.
--- @extends #ZONE_BASE
+-- @field #table Detection The detection object that provides the detected locations through `GetDetectedItemCoordinates()`.
+-- @field DCS#Distance Radius The radius around each detected location in meters.
+-- @extends Core.Zone#ZONE_BASE
 
---- The ZONE_DETECTION class defined by a zone name, a location and a radius.
--- This class implements the inherited functions from Core.Zone#ZONE_BASE taking into account the own zone format and properties.
--- 
+--- The ZONE_DETECTION class defines a zone by a zone name, a detection object and a radius.
+--
+-- The zone is the union of circles with the given radius around each detected location. The locations are taken from
+-- the detection object at each call, so the zone moves with the detections and is empty while nothing is detected.
+-- The detection object must provide `GetDetectedItemCoordinates()`, which returns a table of @{Core.Point#COORDINATE} objects.
+-- @{Functional.Detection#DETECTION_BASE} and @{Ops.Intelligence#INTEL_DLINK} provide this method.
+--
+-- The zone has no common center, so the inherited position methods like @{Core.Zone#ZONE_BASE.GetVec2}(), @{Core.Zone#ZONE_BASE.GetVec3}() or @{Core.Zone#ZONE_BASE.GetCoordinate}()
+-- cannot be used with this class.
+--
 -- ## ZONE_DETECTION constructor
--- 
+--
 --   * @{#ZONE_DETECTION.New}(): Constructor.
--- 
+--
+-- ## Radius
+--
+--   * @{#ZONE_DETECTION.GetRadius}(): Returns the radius around each detected location.
+--   * @{#ZONE_DETECTION.SetRadius}(): Sets the radius around each detected location.
+--
+-- ## Check if a location is within the zone
+--
+--   * @{#ZONE_DETECTION.IsVec2InZone}(): Checks if a 2D vector is within the radius around any detected location.
+--   * @{#ZONE_DETECTION.IsVec3InZone}(): Checks if a 3D vector is within the radius around any detected location.
+--
+-- ## Mark the zone boundaries
+--
+-- Each method draws one circle around each detected location at the time of the call.
+--
+--   * @{#ZONE_DETECTION.SmokeZone}(): Smokes the zone boundaries in a color.
+--   * @{#ZONE_DETECTION.FlareZone}(): Flares the zone boundaries in a color.
+--   * @{#ZONE_DETECTION.BoundZone}(): Places tires along the zone boundaries.
+--
+-- ## Example
+--
+-- Place an observer group with the prefix "Blue EWR" and a unit named "Player Unit" in the mission.
+-- The detection callback marks the zone the first time the unit is within range of a detected location.
+--
+--     local DetectionSet = SET_GROUP:New():FilterPrefixes( "Blue EWR" ):FilterStart()
+--     local Detection = DETECTION_AREAS:New( DetectionSet, 5000 )
+--     local ThreatZone = ZONE_DETECTION:New( "Threat Zone", Detection, 10000 )
+--     local Marked = false
+--
+--     function Detection:OnAfterDetectedItem()
+--       if Marked then
+--         return
+--       end
+--
+--       local PlayerUnit = UNIT:FindByName( "Player Unit" )
+--       local Vec2 = PlayerUnit and PlayerUnit:GetVec2()
+--       if Vec2 and ThreatZone:IsVec2InZone( Vec2 ) then
+--         ThreatZone:SmokeZone( SMOKECOLOR.Red, 12 )
+--         Marked = true
+--       end
+--     end
+--
+--     Detection:Start()
+--
 -- @field #ZONE_DETECTION
 ZONE_DETECTION = {
   ClassName="ZONE_DETECTION",
   }
 
---- Constructor of @{#ZONE_DETECTION}, taking the zone name, the zone location and a radius.
+--- Constructor of @{#ZONE_DETECTION}, taking the zone name, the detection object and a radius.
+-- The zone is not registered in the database.
 -- @param #ZONE_DETECTION self
 -- @param #string ZoneName Name of the zone.
--- @param Functional.Detection#DETECTION_BASE Detection The detection object defining the locations of the central detections.
--- @param DCS#Distance Radius The radius around the detections defining the combined zone.
+-- @param #table Detection A detection object whose `GetDetectedItemCoordinates()` method returns a table of coordinates.
+-- @param DCS#Distance Radius The radius around each detected location in meters.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:New( ZoneName, Detection, Radius )
   local self = BASE:Inherit( self, ZONE_BASE:New( ZoneName ) ) -- #ZONE_DETECTION
@@ -36,45 +98,46 @@ function ZONE_DETECTION:New( ZoneName, Detection, Radius )
   return self
 end
 
---- Bounds the zone with tires.
+--- Bounds the zone with tires. Each detection gets its own circle of tires.
+-- The tires are static objects named "<ZoneName>-Tire #<circle>-<point>", where the circles are numbered from 1 and the points from 0.
+-- To remove all tires from a previous call, use the same point count and number of detections.
 -- @param #ZONE_DETECTION self
--- @param #number Points (optional) The amount of points in the circle. Default 360.
+-- @param #number Points (Optional) Number of equally spaced points per circle. Defaults to 360.
 -- @param DCS#country.id CountryID The country id of the tire objects, e.g. country.id.USA for blue or country.id.RUSSIA for red.
--- @param #boolean UnBound (Optional) If true the tyres will be destroyed.
+-- @param #boolean UnBound (Optional) If true, replace each matching static and immediately destroy the replacement.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:BoundZone( Points, CountryID, UnBound )
 
-  local Point = {}
-  local Vec2 = self:GetVec2()
-
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
+  local CountryName = _DATABASE.COUNTRY_NAME[CountryID]
 
-  for Angle = 0, 360, (360 / Points ) do
-    local Radial = Angle * RadialBase / 360
-    Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-    Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
+  -- The zone has no single center, so draw a circle around each detection. The index keeps the tire names unique.
+  local CircleID = 0
+  for _, Coordinate in pairs( self.Detection:GetDetectedItemCoordinates() ) do
+    CircleID = CircleID + 1
+    local Vec2 = Coordinate:GetVec2()
 
-    local CountryName = _DATABASE.COUNTRY_NAME[CountryID]
+    for PointID = 0, Points - 1 do
+      local Radial = PointID * RadialBase / Points
 
-    local Tire = {
-        ["country"] = CountryName, 
-        ["category"] = "Fortifications",
-        ["canCargo"] = false,
-        ["shape_name"] = "H-tyre_B_WF",
-        ["type"] = "Black_Tyre_WF",
-        --["unitId"] = Angle + 10000,
-        ["y"] = Point.y,
-        ["x"] = Point.x,
-        ["name"] = string.format( "%s-Tire #%0d", self:GetName(), Angle ),
-        ["heading"] = 0,
-    } -- end of ["group"]
+      local Tire = {
+          ["country"] = CountryName,
+          ["category"] = "Fortifications",
+          ["canCargo"] = false,
+          ["shape_name"] = "H-tyre_B_WF",
+          ["type"] = "Black_Tyre_WF",
+          ["y"] = Vec2.y + math.sin( Radial ) * self:GetRadius(),
+          ["x"] = Vec2.x + math.cos( Radial ) * self:GetRadius(),
+          ["name"] = string.format( "%s-Tire #%d-%d", self:GetName(), CircleID, PointID ),
+          ["heading"] = 0,
+      }
 
-    local Group = coalition.addStaticObject( CountryID, Tire )
-    if UnBound and UnBound == true then
-      Group:destroy()
+      local Group = coalition.addStaticObject( CountryID, Tire )
+      if UnBound and UnBound == true then
+        Group:destroy()
+      end
     end
   end
 
@@ -82,71 +145,69 @@ function ZONE_DETECTION:BoundZone( Points, CountryID, UnBound )
 end
 
 
---- Smokes the zone boundaries in a color.
+--- Smokes the zone boundaries in a color. Each detection gets its own circle of smoke.
 -- @param #ZONE_DETECTION self
 -- @param Utilities.Utils#SMOKECOLOR SmokeColor The smoke color.
--- @param #number Points (optional) The amount of points in the circle.
--- @param #number AddHeight (optional) The height to be added for the smoke.
--- @param #number AddOffSet (optional) The angle to be added for the smoking start position.
+-- @param #number Points (Optional) Number of equally spaced points per circle. Defaults to 360.
+-- @param #number AddHeight (Optional) The height above the terrain at each point, in meters. Default 0.
+-- @param #number AngleOffset (Optional) The angle in degrees to be added for the smoking start position. Default 0.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:SmokeZone( SmokeColor, Points, AddHeight, AngleOffset )
   self:F2( SmokeColor )
 
-  local Point = {}
-  local Vec2 = self:GetVec2()
-  
   AddHeight = AddHeight or 0
   AngleOffset = AngleOffset or 0
 
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
-  
-  for Angle = 0, 360, 360 / Points do
-    local Radial = ( Angle + AngleOffset ) * RadialBase / 360
-    Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-    Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-    COORDINATE:New( Point.x, AddHeight, Point.y):Smoke( SmokeColor )
+
+  for _, Coordinate in pairs( self.Detection:GetDetectedItemCoordinates() ) do
+    local Vec2 = Coordinate:GetVec2()
+
+    for PointID = 0, Points - 1 do
+      local Radial = ( PointID * 360 / Points + AngleOffset ) * RadialBase / 360
+      local Point = { x = Vec2.x + math.cos( Radial ) * self:GetRadius(), y = Vec2.y + math.sin( Radial ) * self:GetRadius() }
+      COORDINATE:NewFromVec2( Point, AddHeight ):Smoke( SmokeColor )
+    end
   end
 
   return self
 end
 
 
---- Flares the zone boundaries in a color.
+--- Flares the zone boundaries in a color. Each detection gets its own circle of flares.
 -- @param #ZONE_DETECTION self
 -- @param Utilities.Utils#FLARECOLOR FlareColor The flare color.
--- @param #number Points (optional) The amount of points in the circle.
--- @param DCS#Azimuth Azimuth (optional) Azimuth The azimuth of the flare.
--- @param #number AddHeight (optional) The height to be added for the smoke.
+-- @param #number Points (Optional) Number of equally spaced points per circle. Defaults to 360.
+-- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction in degrees. Default 0.
+-- @param #number AddHeight (Optional) The height above the terrain at each point, in meters. Default 0.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:FlareZone( FlareColor, Points, Azimuth, AddHeight )
   self:F2( { FlareColor, Azimuth } )
 
-  local Point = {}
-  local Vec2 = self:GetVec2()
-  
   AddHeight = AddHeight or 0
-  
+
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
-  
-  for Angle = 0, 360, 360 / Points do
-    local Radial = Angle * RadialBase / 360
-    Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-    Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-    COORDINATE:New( Point.x, AddHeight, Point.y ):Flare( FlareColor, Azimuth )
+
+  for _, Coordinate in pairs( self.Detection:GetDetectedItemCoordinates() ) do
+    local Vec2 = Coordinate:GetVec2()
+
+    for PointID = 0, Points - 1 do
+      local Radial = PointID * RadialBase / Points
+      local Point = { x = Vec2.x + math.cos( Radial ) * self:GetRadius(), y = Vec2.y + math.sin( Radial ) * self:GetRadius() }
+      COORDINATE:NewFromVec2( Point, AddHeight ):Flare( FlareColor, Azimuth )
+    end
   end
 
   return self
 end
 
---- Returns the radius around the detected locations defining the combine zone.
+--- Returns the radius around each detected location.
 -- @param #ZONE_DETECTION self
--- @return DCS#Distance The radius.
+-- @return DCS#Distance The radius in meters.
 function ZONE_DETECTION:GetRadius()
   self:F2( self.ZoneName )
 
@@ -155,9 +216,9 @@ function ZONE_DETECTION:GetRadius()
   return self.Radius
 end
 
---- Sets the radius around the detected locations defining the combine zone.
+--- Sets the radius around each detected location.
 -- @param #ZONE_DETECTION self
--- @param DCS#Distance Radius The radius.
+-- @param DCS#Distance Radius The radius in meters.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:SetRadius( Radius )
   self:F2( self.ZoneName )
@@ -165,15 +226,15 @@ function ZONE_DETECTION:SetRadius( Radius )
   self.Radius = Radius
   self:T2( { self.Radius } )
 
-  return self.Radius
+  return self
 end
 
 
 
---- Returns if a location is within the zone.
+--- Returns if a location is within the zone, i.e. within the radius around any current detection.
 -- @param #ZONE_DETECTION self
 -- @param DCS#Vec2 Vec2 The location to test.
--- @return #boolean true if the location is within the zone.
+-- @return #boolean true if the location is within the zone, false otherwise or if nothing is detected.
 function ZONE_DETECTION:IsVec2InZone( Vec2 )
   self:F2( Vec2 )
 
@@ -191,10 +252,10 @@ function ZONE_DETECTION:IsVec2InZone( Vec2 )
   return false
 end
 
---- Returns if a point is within the zone.
+--- Returns if a point is within the zone, i.e. within the radius around any current detection. The altitude is ignored.
 -- @param #ZONE_DETECTION self
 -- @param DCS#Vec3 Vec3 The point to test.
--- @return #boolean true if the point is within the zone.
+-- @return #boolean true if the point is within the zone, false otherwise or if nothing is detected.
 function ZONE_DETECTION:IsVec3InZone( Vec3 )
   self:F2( Vec3 )
 
