@@ -67,10 +67,10 @@
 --
 -- @field #MARKEROPS_BASE
 MARKEROPS_BASE = {
-  ClassName = "MARKEROPS",
+  ClassName = "MARKEROPS_BASE",
   Tag = "mytag",
   Keywords = {},
-  version = "0.1.5",
+  version = "0.1.6",
   debug = false,
   Casesensitive = true,
 }
