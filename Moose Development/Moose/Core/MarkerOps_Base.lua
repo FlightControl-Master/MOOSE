@@ -87,10 +87,6 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
   self:AddTransition("*",       "MarkDeleted",  "*")        -- Start the FSM.
   self:AddTransition("Running", "Stop",         "Stopped")        -- Stop the FSM.
   
-  self:HandleEvent(EVENTS.MarkAdded, self.OnEventMark)
-  self:HandleEvent(EVENTS.MarkChange, self.OnEventMark)
-  self:HandleEvent(EVENTS.MarkRemoved, self.OnEventMark)
-  
   -- start
   self:I(self.lid..string.format("started for %s",self.Tag))
   self:__Start(1)
@@ -131,9 +127,16 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
    --- On after "MarkDeleted" event. Triggered when a Marker is deleted from the F10 map.
    -- @function [parent=#MARKEROPS_BASE] OnAfterMarkDeleted
    -- @param #MARKEROPS_BASE self
-   -- @param #string From The From state
-   -- @param #string Event The Event called
-   -- @param #string To The To state
+   -- @param #string From The From state.
+   -- @param #string Event The Event called.
+   -- @param #string To The To state.
+   -- @param #string Text The text on the marker.
+   -- @param #table Keywords Table of matching keywords found in the Event text.
+   -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
+   -- @param #number MarkerID Id of this marker.
+   -- @param #number CoalitionNumber Coalition of the marker creator.
+   -- @param #string PlayerName Name of the player deleting the mark. nil if it cannot be obtained.
+   -- @param Core.Event#EVENTDATA EventData the event data table.
    
    --- "Stop" trigger. Used to stop the function an unhandle events
    -- @function [parent=#MARKEROPS_BASE] Stop
@@ -150,83 +153,59 @@ function MARKEROPS_BASE:OnEventMark(Event)
       return true
     end
 
+    -- Only markers with our tag are handled.
+    local Eventtext = tostring(Event.text)
+    if not self:_MatchTag(Eventtext) then
+      return
+    end
+
+    local coord=COORDINATE:NewFromVec3({y=Event.pos.y, x=Event.pos.x, z=Event.pos.z})
+    local matchtable = self:_MatchKeywords(Eventtext)
     local coalition = Event.MarkCoalition
+    local playername = Event.IniPlayerName
+
     -- decision
     if Event.id==world.event.S_EVENT_MARK_ADDED then
       self:T({event="S_EVENT_MARK_ADDED", carrier=Event.IniGroupName, vec3=Event.pos})
-      -- Handle event
-      local Eventtext = tostring(Event.text)
-      if Eventtext~=nil then
-        if self:_MatchTag(Eventtext) then
-          local coord=COORDINATE:NewFromVec3({y=Event.pos.y, x=Event.pos.x, z=Event.pos.z})
-          if self.debug then
-            local coordtext = coord:ToStringLLDDM()
-            local text = tostring(Event.text)
-            local m = MESSAGE:New(string.format("Mark added at %s with text: %s",coordtext,text),10,"Info",false):ToAll()
-          end
-          local matchtable = self:_MatchKeywords(Eventtext)
-          self:MarkAdded(Eventtext,matchtable,coord,Event.idx,coalition,Event.PlayerName,Event)
-        end
+      if self.debug then
+        MESSAGE:New(string.format("Mark added at %s with text: %s",coord:ToStringLLDDM(),Eventtext),10,"Info",false):ToAll()
       end
+      self:MarkAdded(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
     elseif Event.id==world.event.S_EVENT_MARK_CHANGE then
       self:T({event="S_EVENT_MARK_CHANGE", carrier=Event.IniGroupName, vec3=Event.pos})
-      -- Handle event.
-      local Eventtext = tostring(Event.text)
-      if Eventtext~=nil then
-        if self:_MatchTag(Eventtext) then
-           local coord=COORDINATE:NewFromVec3({y=Event.pos.y, x=Event.pos.x, z=Event.pos.z})
-           if self.debug then
-              local coordtext = coord:ToStringLLDDM()
-              local text = tostring(Event.text)
-              local m = MESSAGE:New(string.format("Mark changed at %s with text: %s",coordtext,text),10,"Info",false):ToAll()
-           end
-           local matchtable = self:_MatchKeywords(Eventtext)
-           self:MarkChanged(Eventtext,matchtable,coord,Event.idx,coalition,Event.PlayerName,Event)
-        end
+      if self.debug then
+        MESSAGE:New(string.format("Mark changed at %s with text: %s",coord:ToStringLLDDM(),Eventtext),10,"Info",false):ToAll()
       end
+      self:MarkChanged(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
     elseif Event.id==world.event.S_EVENT_MARK_REMOVED then
       self:T({event="S_EVENT_MARK_REMOVED", carrier=Event.IniGroupName, vec3=Event.pos})
-      -- Hande event.
-      local Eventtext = tostring(Event.text)
-      if Eventtext~=nil then
-        if self:_MatchTag(Eventtext) then
-         self:MarkDeleted()
-        end
-      end
+      self:MarkDeleted(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
     end
 end
 
---- (Internal) Match tag.
+--- (Internal) Match tag. The tag is searched as plain text, not as Lua pattern.
 -- @param #MARKEROPS_BASE self
 -- @param #string Eventtext Text added to the marker.
--- @return #boolean
+-- @return #boolean If `true`, the event text contains the tag.
 function MARKEROPS_BASE:_MatchTag(Eventtext)
-  local matches = false
-  --self:I(self.lid .. "Casesensitive "..tostring(self.Casesensitive))
+  local text = Eventtext
+  local tag = self.Tag
   if self.Casesensitive == false then
-    --self:I(self.lid .. "Marker non-casesensitive "..Eventtext)
-    local type = string.lower(self.Tag) -- #string
-    if string.find(string.lower(Eventtext),type,1,true) then
-      matches = true --event text contains tag
-    end
-  else
-    local type = self.Tag -- #string
-    if string.find(Eventtext,type) then
-      matches = true --event text contains tag
-    end
+    text = string.lower(text)
+    tag = string.lower(tag)
   end
-  return matches
+  return string.find(text,tag,1,true) ~= nil
 end
 
---- (Internal) Match keywords table.
+--- (Internal) Match keywords table. Keywords are searched case-insensitively as plain text, not as Lua patterns.
 -- @param #MARKEROPS_BASE self
 -- @param #string Eventtext Text added to the marker.
--- @return #table
+-- @return #table Keywords contained in the event text.
 function MARKEROPS_BASE:_MatchKeywords(Eventtext)
   local matchtable = {}
-  local keytable = self.Keywords
-  for _index,_word in pairs (keytable) do
-    if string.find(string.lower(Eventtext),string.lower(_word))then
+  local text = string.lower(Eventtext)
+  for _index,_word in pairs (self.Keywords) do
+    if string.find(text,string.lower(_word),1,true) then
       table.insert(matchtable,_word)
     end
   end
@@ -268,6 +247,18 @@ end
  -- @param #string To The To state
 function MARKEROPS_BASE:onbeforeMarkDeleted(From,Event,To)
   self:T({self.lid,From,Event,To})
+end
+
+--- On enter "Running" state. Subscribe to the marker events.
+ -- @param #MARKEROPS_BASE self
+ -- @param #string From The From state
+ -- @param #string Event The Event called
+ -- @param #string To The To state
+function MARKEROPS_BASE:onenterRunning(From,Event,To)
+  self:T({self.lid,From,Event,To})
+  self:HandleEvent(EVENTS.MarkAdded, self.OnEventMark)
+  self:HandleEvent(EVENTS.MarkChange, self.OnEventMark)
+  self:HandleEvent(EVENTS.MarkRemoved, self.OnEventMark)
 end
 
 --- On enter "Stopped" event. Unsubscribe events.
