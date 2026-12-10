@@ -217,7 +217,7 @@ FLIGHTGROUP.Players={}
 
 --- FLIGHTGROUP class version.
 -- @field #string version
-FLIGHTGROUP.version="1.0.4"
+FLIGHTGROUP.version="1.0.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -3630,7 +3630,8 @@ function FLIGHTGROUP:onafterEngageTarget(From, Event, To, Target)
 
   elseif Target:IsInstanceOf("GROUP") then
 
-    DCStask=self:GetGroup():TaskAttackGroup(Target, nil, nil, nil, nil, nil, nil, true)
+    -- Fix: there was one nil too many so that parameter GroupAttack had no effect.
+    DCStask=self:GetGroup():TaskAttackGroup(Target, nil, nil, nil, nil, nil, true)
 
   elseif Target:IsInstanceOf("SET_UNIT") then
 
@@ -3638,8 +3639,11 @@ function FLIGHTGROUP:onafterEngageTarget(From, Event, To, Target)
 
     for _,_unit in pairs(Target:GetSet()) do --detected by =HRP= Zero
       local unit=_unit  --Wrapper.Unit#UNIT
-      local task=self:GetGroup():TaskAttackUnit(unit, true)
-      table.insert(DCSTasks)
+      if unit and unit:IsAlive() then
+        local task=self:GetGroup():TaskAttackUnit(unit, true)
+        -- Fix: the task was not passed to table.insert(), which raised an error.
+        table.insert(DCSTasks, task)
+      end
     end
 
     -- Task combo.
@@ -3649,10 +3653,13 @@ function FLIGHTGROUP:onafterEngageTarget(From, Event, To, Target)
 
     local DCSTasks={}
 
-    for _,_unit in pairs(Target:GetSet()) do --detected by =HRP= Zero
-      local unit=_unit  --Wrapper.Unit#UNIT
-      local task=self:GetGroup():TaskAttackGroup(Target, nil, nil, nil, nil, nil, nil, true)
-      table.insert(DCSTasks)
+    for _,_group in pairs(Target:GetSet()) do --detected by =HRP= Zero
+      local group=_group  --Wrapper.Group#GROUP
+      if group and group:IsAlive() then
+        -- Fix: the whole set was passed instead of the group. Also the task was not passed to table.insert(), which raised an error.
+        local task=self:GetGroup():TaskAttackGroup(group, nil, nil, nil, nil, nil, true)
+        table.insert(DCSTasks, task)
+      end
     end
 
     -- Task combo.
@@ -3660,6 +3667,13 @@ function FLIGHTGROUP:onafterEngageTarget(From, Event, To, Target)
 
   else
     self:T("ERROR: unknown Target in EngageTarget! Needs to be a UNIT, STATIC, GROUP, SET_UNIT or SET_GROUP")
+    return
+  end
+
+  -- Fix: nothing to attack if all units or groups of the set are dead.
+  if DCStask.id=="ComboTask" and #DCStask.params.tasks==0 then
+    self:T(self.lid.."WARNING: No target alive in EngageTarget ==> Disengage")
+    self:__Disengage(1)
     return
   end
 
