@@ -54,6 +54,11 @@
 -- @field Core.Set#SET_UNIT ScanUnitSet Set of scanned units.
 -- @field Core.Set#SET_GROUP ScanGroupSet Set of scanned groups.
 -- @field #number UpdateSeconds Run status every this many seconds.
+-- @field #table captureGroups Sets of groups (`Core.Set#SET_GROUP`), of which at least one must be in the zone to capture it. Key is the coalition.
+-- @field #table captureStatics Sets of statics (`Core.Set#SET_STATIC`), of which at least one must be in the zone to capture it. Key is the coalition.
+-- @field #function captureFunc User function that has to return `true` so that the zone can be captured.
+-- @field #table captureFuncArgs Arguments passed to the user function.
+-- @field #number captureCoalition Coalition that is currently capturing the zone, i.e. for which the capture time is running.
 -- @extends Core.Fsm#FSM 
 
 --- *Gentlemen, when the enemy is committed to a mistake we must not interrupt him too soon.* --- Horation Nelson
@@ -64,6 +69,48 @@
 --
 -- An OPSZONE is a strategically important area.
 --
+-- # Capture Conditions
+--
+-- By default, a zone is captured once no units of the owner are left inside and at least one unit of another coalition is present.
+-- The following functions define what is necessary to capture the zone. All of them have to be fulfilled:
+--
+-- * @{#OPSZONE.SetCaptureNunits}: Number of units in the zone.
+-- * @{#OPSZONE.SetCaptureThreatlevel}: Total threat level of the units in the zone.
+-- * @{#OPSZONE.SetCaptureTime}: Time the other conditions have to be fulfilled without interruption.
+-- * @{#OPSZONE.SetCaptureGroups}: At least one of these groups must be in the zone.
+-- * @{#OPSZONE.SetCaptureStatics}: At least one of these statics must be in the zone.
+-- * @{#OPSZONE.SetCaptureFunction}: Your own function must return `true`.
+--
+-- These conditions do not apply to zones of airbases, because DCS decides who owns an airbase.
+--
+-- ## Groups
+--
+-- After the zone is cleared, blue has to bring in a group with "Engineers" in its name. Red can capture the zone without one.
+--
+--     local opszone=OPSZONE:New(ZONE:FindByName("Alpha"), coalition.side.RED)
+--     opszone:SetCaptureGroups("Engineers", coalition.side.BLUE)
+--     opszone:Start()
+--
+-- ## Statics
+--
+-- Both sides have to build an outpost, *i.e.* a static object with "Outpost" in its name.
+--
+--     opszone:SetCaptureStatics("Outpost")
+--
+-- Note that by default a static object counts like a unit, so it also holds the zone for its owner until it is destroyed. If you do not want this, use
+--
+--     opszone:SetObjectCategories(Object.Category.UNIT)
+--
+-- ## Own Function
+--
+-- The function gets the OPSZONE and the coalition that is about to capture it. It is called at each status update while all other conditions are fulfilled.
+--
+--     -- The zone "Bravo" can only be captured by the owner of the zone "Alpha".
+--     local function NeedAlpha(OpsZone, Coalition)
+--       return OPSZONE:FindByName("Alpha"):GetOwner()==Coalition
+--     end
+--
+--     opszone:SetCaptureFunction(NeedAlpha)
 --
 -- @field #OPSZONE
 OPSZONE = {
@@ -99,7 +146,7 @@ OPSZONE.ZoneType={
 
 --- OPSZONE class version.
 -- @field #string version
-OPSZONE.version="0.6.2"
+OPSZONE.version="0.7.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -466,6 +513,62 @@ function OPSZONE:SetCaptureTime(Tcapture)
 
   self.TminCaptured=Tcapture or 0
   
+  return self
+end
+
+
+--- Set groups, of which at least one must be inside the zone to capture it. The group has to be alive and belong to the coalition that captures the zone.
+-- All other capture conditions still apply.
+-- @param #OPSZONE self
+-- @param Core.Set#SET_GROUP Groups Set of groups. Can also be a @{Wrapper.Group#GROUP}, or a #string or #table of strings, which have to be contained in the group names. Use `nil` to remove the condition.
+-- @param #number Coalition (Optional) Coalition this condition applies to. Default is all coalitions.
+-- @return #OPSZONE self
+-- @usage
+-- -- Blue needs a group with "Engineers" in its name.
+-- myopszone:SetCaptureGroups("Engineers", coalition.side.BLUE)
+-- -- If you have many zones, it is better that they share one set.
+-- local engineers=SET_GROUP:New():FilterPrefixes("Engineers"):FilterStart()
+-- myopszone:SetCaptureGroups(engineers)
+function OPSZONE:SetCaptureGroups(Groups, Coalition)
+
+  -- Fix: new. A specific group can be necessary to capture the zone. Before, any unit of the right category could capture it.
+  self.captureGroups=self:_SetCaptureSet(self.captureGroups, Groups, SET_GROUP, Coalition)
+
+  return self
+end
+
+--- Set static objects, of which at least one must be inside the zone to capture it. The static has to exist and belong to the coalition that captures the zone.
+-- All other capture conditions still apply.
+-- @param #OPSZONE self
+-- @param Core.Set#SET_STATIC Statics Set of statics. Can also be a @{Wrapper.Static#STATIC}, or a #string or #table of strings, which have to be contained in the names of the statics. Use `nil` to remove the condition.
+-- @param #number Coalition (Optional) Coalition this condition applies to. Default is all coalitions.
+-- @return #OPSZONE self
+-- @usage
+-- -- Both sides need a static with "Outpost" in its name.
+-- myopszone:SetCaptureStatics("Outpost")
+function OPSZONE:SetCaptureStatics(Statics, Coalition)
+
+  -- Fix: new. A static, e.g. an outpost, can be necessary to capture the zone.
+  self.captureStatics=self:_SetCaptureSet(self.captureStatics, Statics, SET_STATIC, Coalition)
+
+  return self
+end
+
+--- Set a function that decides if the zone can be captured. It is called at each status update while all other capture conditions are fulfilled.
+-- The zone is not captured as long as the function does not return `true`.
+-- @param #OPSZONE self
+-- @param #function Function The function with arguments `(OpsZone, Coalition, ...)`, where Coalition is the one that is about to capture the zone. Use `nil` to remove the condition.
+-- @param ... (Optional) Further arguments passed to the function.
+-- @return #OPSZONE self
+-- @usage
+-- -- The zone can only be captured if the user flag "Fuel" is set to the number of the coalition.
+-- myopszone:SetCaptureFunction(function(OpsZone, Coalition) return USERFLAG:New("Fuel"):Get()==Coalition end)
+function OPSZONE:SetCaptureFunction(Function, ...)
+
+  -- Fix: new. Mission designers can add their own condition.
+  self.captureFunc=Function
+  self.captureFuncArgs={n=select("#", ...), ...}
+
   return self
 end
 
@@ -1269,16 +1372,24 @@ function OPSZONE:EvaluateZone()
 
   local Tnow=timer.getAbsTime()
   
+  -- Coalition that fulfills all capture conditions now.
+  local capturing=nil
+
   --- Capture
   -- @param #number coal Coaltion capturing.
   local function captured(coal)
   
     -- Blue captured red zone.
-    if not self.airbase then
+    -- Fix: The conditions set by SetCaptureGroups(), SetCaptureStatics() and SetCaptureFunction() are checked as well.
+    if not self.airbase and self:_CheckCaptureConditions(coal) then
+      
+      capturing=coal
       
       -- Set time stamp if it does not exist.
-      if not self.Tcaptured then
+      -- Fix: The time stamp was also kept if another coalition took over. Now, the capture time starts again in this case.
+      if not self.Tcaptured or self.captureCoalition~=coal then
         self.Tcaptured=Tnow
+        self.captureCoalition=coal
       end
       
       -- Check if enough time elapsed.
@@ -1429,6 +1540,12 @@ function OPSZONE:EvaluateZone()
   end
 
       
+  -- Fix: The time stamp was not reset if the attacker left the zone or the owner returned before the capture time was over. The next attack then captured the zone immediately.
+  if not capturing then
+    self.Tcaptured=nil
+    self.captureCoalition=nil
+  end
+
   -- No units of any coalition in zone any more ==> Empty!
   if Nblu==0 and Nred==0 and Nnut==0 and (not self:IsEmpty()) then
     self:Empty()
@@ -1550,6 +1667,107 @@ function OPSZONE:SetZoneColor(Neutral, Blue, Red)
   self.ZoneOwnerRed = Red or {1, 0, 0}
 
   return self
+end
+
+--- Set the group or static set of a capture condition.
+-- @param #OPSZONE self
+-- @param #table Sets Current sets. Key is the coalition.
+-- @param #table Objects Set, group, static, or string(s) that have to be contained in the name.
+-- @param Core.Set#SET_BASE SetClass Class of the set, *i.e.* SET_GROUP or SET_STATIC.
+-- @param #number Coalition Coalition or `nil` for all coalitions.
+-- @return #table Updated sets.
+function OPSZONE:_SetCaptureSet(Sets, Objects, SetClass, Coalition)
+
+  -- Fix: new. Helper for SetCaptureGroups() and SetCaptureStatics().
+  local set=nil --Core.Set#SET_BASE
+
+  if type(Objects)=="string" or (type(Objects)=="table" and not Objects.ClassName) then
+    -- Part of the name(s). The set is updated if objects spawn or die.
+    set=SetClass:New():FilterPrefixes(Objects):FilterStart()
+  elseif type(Objects)=="table" and Objects:IsInstanceOf(SetClass.ClassName) then
+    set=Objects
+  elseif type(Objects)=="table" and Objects:IsInstanceOf("GROUP") and SetClass==SET_GROUP then
+    set=SET_GROUP:New()
+    set:AddGroup(Objects, true)
+  elseif type(Objects)=="table" and Objects:IsInstanceOf("STATIC") and SetClass==SET_STATIC then
+    set=SET_STATIC:New()
+    set:AddStatic(Objects)
+  elseif Objects~=nil then
+    self:E(self.lid..string.format("ERROR: Capture condition must be a %s, an object or a string! Condition is ignored", SetClass.ClassName))
+    return Sets
+  end
+
+  if set and self.airbase then
+    self:E(self.lid.."WARNING: Capture conditions have no effect because DCS decides who owns an airbase!")
+  end
+
+  Sets=Sets or {}
+
+  for _,side in pairs(coalition.side) do
+    if Coalition==nil or Coalition==side then
+      Sets[side]=set
+    end
+  end
+
+  return Sets
+end
+
+--- Check if the groups, statics and the user function allow a coalition to capture the zone.
+-- @param #OPSZONE self
+-- @param #number Coalition Coalition that is about to capture the zone.
+-- @return #boolean If `true`, the zone can be captured.
+function OPSZONE:_CheckCaptureConditions(Coalition)
+
+  -- Fix: new. Checks the conditions set by SetCaptureGroups(), SetCaptureStatics() and SetCaptureFunction().
+
+  -- Groups.
+  local groups=self.captureGroups and self.captureGroups[Coalition] --Core.Set#SET_GROUP
+  if groups then
+    local found=false
+    for _,_group in pairs(groups:GetSet()) do
+      local group=_group --Wrapper.Group#GROUP
+      if group:IsAlive() and group:GetCoalition()==Coalition and group:IsAnyInZone(self.zone) then
+        found=true
+        break
+      end
+    end
+    if not found then
+      self:T(self.lid..string.format("Cannot be captured by coalition=%d: group missing", Coalition))
+      return false
+    end
+  end
+
+  -- Statics.
+  local statics=self.captureStatics and self.captureStatics[Coalition] --Core.Set#SET_STATIC
+  if statics then
+    local found=false
+    for _,_static in pairs(statics:GetSet()) do
+      local static=_static --Wrapper.Static#STATIC
+      if static:IsAlive() and static:GetCoalition()==Coalition and static:IsInZone(self.zone) then
+        found=true
+        break
+      end
+    end
+    if not found then
+      self:T(self.lid..string.format("Cannot be captured by coalition=%d: static missing", Coalition))
+      return false
+    end
+  end
+
+  -- User function. An error must not break the status updates of the zone.
+  if self.captureFunc then
+    local args=self.captureFuncArgs
+    local ok, result=pcall(self.captureFunc, self, Coalition, unpack(args, 1, args.n))
+    if not ok then
+      self:E(self.lid..string.format("ERROR in capture function: %s", tostring(result)))
+      return false
+    elseif not result then
+      self:T(self.lid..string.format("Cannot be captured by coalition=%d: capture function not true", Coalition))
+      return false
+    end
+  end
+
+  return true
 end
 
 --- Update marker on the F10 map.
