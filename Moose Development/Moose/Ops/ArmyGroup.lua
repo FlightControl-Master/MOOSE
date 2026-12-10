@@ -34,11 +34,12 @@
 -- @field #boolean isMobile If true, group is mobile.
 -- @field #ARMYGROUP.Target engage Engage target.
 -- @field Core.Set#SET_ZONE retreatZones Set of retreat zones.
--- @field #boolean suppressOn Bla
--- @field #boolean isSuppressed Bla
--- @field #number TsuppressMin Bla
--- @field #number TsuppressMax Bla
--- @field #number TsuppressAve Bla
+-- @field #boolean suppressionOn If `true`, group is suppressed when it gets hit.
+-- @field #number suppressionROE ROE backup while the group is suppressed.
+-- @field #number TsuppressionOver Time when the suppression is over. This is `nil` if the group is not suppressed.
+-- @field #number TsuppressMin Minimum suppression time in seconds.
+-- @field #number TsuppressMax Maximum suppression time in seconds.
+-- @field #number TsuppressAve Average suppression time in seconds.
 -- @extends Ops.OpsGroup#OPSGROUP
 
 --- *Your soul may belong to Jesus, but your ass belongs to the marines.* -- Eugene B Sledge
@@ -68,7 +69,7 @@ ARMYGROUP = {
 
 --- Army Group version.
 -- @field #string version
-ARMYGROUP.version="1.0.4"
+ARMYGROUP.version="1.0.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -545,7 +546,8 @@ end
 -- @return Ops.OpsGroup#OPSGROUP.Task The task table.
 function ARMYGROUP:AddTaskAttackGroup(TargetGroup, WeaponExpend, WeaponType, Clock, Prio)
 
-  local DCStask=CONTROLLABLE.TaskAttackGroup(nil, TargetGroup, WeaponType, WeaponExpend, AttackQty, Direction, Altitude, AttackQtyLimit, GroupAttack)
+  -- Fix: removed parameters that were undefined global variables.
+  local DCStask=CONTROLLABLE.TaskAttackGroup(nil, TargetGroup, WeaponType, WeaponExpend)
 
   local task=self:AddTask(DCStask, Clock, nil, Prio)
 
@@ -592,16 +594,16 @@ end
 
 --- Set suppression on. average, minimum and maximum time a unit is suppressed each time it gets hit.
 -- @param #ARMYGROUP self
--- @param #number Tave (Optional) Average time [seconds] a group will be suppressed. Default is 15 seconds.
--- @param #number Tmin (Optional) Minimum time [seconds] a group will be suppressed. Default is 5 seconds.
--- @param #number Tmax (Optional) Maximum time a group will be suppressed. Default is 25 seconds.
+-- @param #number Tave (Optional) Average time [seconds] a group will be suppressed. Default is 10 seconds.
+-- @param #number Tmin (Optional) Minimum time [seconds] a group will be suppressed. Default is 1 second.
+-- @param #number Tmax (Optional) Maximum time [seconds] a group will be suppressed. Default is 15 seconds.
 -- @return #ARMYGROUP self
 function ARMYGROUP:SetSuppressionOn(Tave, Tmin, Tmax)
 
   -- Activate suppression.
   self.suppressionOn=true
 
-  -- Minimum suppression time is input or default 5 sec (but at least 1 second).
+  -- Minimum suppression time is input or default 1 sec (but at least 1 second).
   self.TsuppressMin=Tmin or 1
   self.TsuppressMin=math.max(self.TsuppressMin, 1)
 
@@ -611,8 +613,9 @@ function ARMYGROUP:SetSuppressionOn(Tave, Tmin, Tmax)
 
   -- Expected suppression time is input or default but at leat Tmin and at most Tmax.
   self.TsuppressAve=Tave or 10
-  self.TsuppressAve=math.max(self.TsuppressMin)
-  self.TsuppressAve=math.min(self.TsuppressMax)
+  -- Fix: parameter Tave was ignored and the average time was always the maximum time.
+  self.TsuppressAve=math.max(self.TsuppressAve, self.TsuppressMin)
+  self.TsuppressAve=math.min(self.TsuppressAve, self.TsuppressMax)
 
   -- Debug Info
   self:T(self.lid..string.format("Set ave suppression time to %d seconds.", self.TsuppressAve))
@@ -626,8 +629,10 @@ end
 -- @param #ARMYGROUP self
 -- @return #ARMYGROUP self
 function ARMYGROUP:SetSuppressionOff()
-  -- Activate suppression.
+  -- Deactivate suppression.
   self.suppressionOn=false
+  -- Fix: return value was missing.
+  return self
 end
 
 
@@ -652,13 +657,14 @@ function ARMYGROUP:IsOnDetour()
   return self:Is("OnDetour")
 end
 
---- Check if the group is ready for combat. I.e. not reaming, retreating, retreated, out of ammo or engaging.
+--- Check if the group is ready for combat. I.e. not rearming, retreating, retreated, out of ammo or engaging.
 -- @param #ARMYGROUP self
 -- @return #boolean If true, group is on a combat ready.
 function ARMYGROUP:IsCombatReady()
   local combatready=true
 
-  if self:IsRearming() or self:IsRetreating() or self:IsOutOfAmmo() or self:IsEngaging() or self:IsDead() or self:IsStopped() or self:IsInUtero() then
+  -- Fix: added check if group has retreated.
+  if self:IsRearming() or self:IsRetreating() or self:IsRetreated() or self:IsOutOfAmmo() or self:IsEngaging() or self:IsDead() or self:IsStopped() or self:IsInUtero() then
     combatready=false
   end
 
@@ -1112,10 +1118,12 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
   local coordRoad=coordinate:GetClosestPointToRoad()
 
   -- Road distance.
-  local roaddist=coordinate:Get2DDistance(coordRoad)
+  -- Fix: there might be no road at all, which raised an error.
+  local roaddist=coordRoad and coordinate:Get2DDistance(coordRoad) or math.huge
 
   -- Formation at the current position.
-  local formation0=wp.action
+  -- Fix: the permanent formation and the formation passed to this function were ignored for the current position.
+  local formation0=self.formationPerma or Formation or wp.action
   if formation0==ENUMS.Formation.Vehicle.OnRoad then
     -- Next waypoint is on road. Check if we are already on road.
     if roaddist>10 then
@@ -1178,20 +1186,30 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
       end
 
       -- Add waypoint in between because this waypoint is "On Road" but lies "Off Road".
-      if wp.action==ENUMS.Formation.Vehicle.OnRoad and wp0.roaddist>=0 then
+      -- Fix: there might be no road at all (no road coordinate), which raised an error.
+      if wp.action==ENUMS.Formation.Vehicle.OnRoad then
 
-        -- Add "On Road" waypoint in between.
-        local wproad=wp0.roadcoord:WaypointGround(UTILS.MpsToKmph(wp.speed), ENUMS.Formation.Vehicle.OnRoad) --Ops.OpsGroup#OPSGROUP.Waypoint
+        -- Fix: for the first leg, we take the road closest to the current position. Before, it was the road closest to the last passed waypoint and the group drove back.
+        local roadcoord=wp0.roadcoord
+        if j==n then
+          roadcoord=roaddist>10 and coordRoad or nil
+        end
 
-        -- Debug
-        --wp0.roadcoord:MarkToAll(self.lid.." Added road wp near "..tostring(wproad.action))
+        if roadcoord then
 
-        -- Insert road waypoint.
-        table.insert(waypoints, wproad)
+          -- Add "On Road" waypoint in between.
+          local wproad=roadcoord:WaypointGround(UTILS.MpsToKmph(wp.speed), ENUMS.Formation.Vehicle.OnRoad) --Ops.OpsGroup#OPSGROUP.Waypoint
+
+          -- Debug
+          --roadcoord:MarkToAll(self.lid.." Added road wp near "..tostring(wproad.action))
+
+          -- Insert road waypoint.
+          table.insert(waypoints, wproad)
+        end
       end
 
       -- Add waypoint in between because this waypoint is "On Road" but lies "Off Road".
-      if wp.action==ENUMS.Formation.Vehicle.OnRoad and wp.roaddist>=0 then
+      if wp.action==ENUMS.Formation.Vehicle.OnRoad and wp.roadcoord then
 
         -- The real waypoint is actually off road.
         wp.action=ENUMS.Formation.Vehicle.OffRoad
@@ -1224,7 +1242,10 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
     local wp=UTILS.DeepCopy(self.waypoints[n]) --Ops.OpsGroup#OPSGROUP.Waypoint
 
     -- Speed.
-    if wp.speed<0.1 then
+    -- Fix: parameter Speed was ignored for the last waypoint.
+    if Speed then
+      wp.speed=UTILS.KnotsToMps(tonumber(Speed))
+    elseif wp.speed<0.1 then
       wp.speed=UTILS.KmphToMps(self.speedCruise)
     end
 
@@ -1236,13 +1257,16 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
       formation=Formation
     end
 
+    -- Fix: formation was not applied to the last waypoint.
+    wp.action=formation
+
     -- Debug
     --env.info(self.lid..string.format("FF Formation %s", formation))
 
     -- Add road waypoint.
     if formation==ENUMS.Formation.Vehicle.OnRoad then
 
-      if roaddist>10 then
+      if roaddist>10 and coordRoad then
 
         -- Add "On Road" waypoint in between.
         local wproad=coordRoad:WaypointGround(UTILS.MpsToKmph(wp.speed), ENUMS.Formation.Vehicle.OnRoad) --Ops.OpsGroup#OPSGROUP.Waypoint
@@ -1255,7 +1279,7 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
 
       end
 
-      if wp.roaddist>10 then
+      if wp.roaddist>10 and wp.roadcoord then
 
         -- Add "On Road" waypoint in between.
         local wproad=wp.roadcoord:WaypointGround(UTILS.MpsToKmph(wp.speed), ENUMS.Formation.Vehicle.OnRoad) --Ops.OpsGroup#OPSGROUP.Waypoint
@@ -1283,13 +1307,17 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
 
   end
 
-  -- First (next wp).
+  -- Current position.
   local wp=waypoints[1] --Ops.OpsGroup#OPSGROUP.Waypoint
 
   -- Current set formation.
   self.option.Formation=wp.action
 
   -- Current set speed in m/s.
+  -- Fix: speed was taken from the current position, which is the previously set speed. So it never changed. Now we take the speed to the next waypoint.
+  if waypoints[2] then
+    wp.speed=waypoints[2].speed
+  end
   self.speedWp=wp.speed
   self:T(self.lid..string.format("Expected/waypoint speed=%.1f m/s", self.speedWp))
 
@@ -1363,12 +1391,16 @@ end
 -- @param #number ResumeRoute If true, resume route after detour point was reached. If false, the group will stop at the detour point and wait for futher commands.
 function ARMYGROUP:onafterDetour(From, Event, To, Coordinate, Speed, Formation, ResumeRoute)
 
-  for _,_wp in pairs(self.waypoints) do
-    local wp=_wp --Ops.OpsGroup#OPSGROUP.Waypoint
-    if wp.detour then
+  -- Fix: loop backwards as waypoints are removed from the table. So some were skipped.
+  for i=#self.waypoints,1,-1 do
+    local wp=self.waypoints[i] --Ops.OpsGroup#OPSGROUP.Waypoint
+    if wp and wp.detour then
       self:RemoveWaypointByID(wp.uid)
     end
   end
+
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
 
   -- Speed in knots.
   Speed=Speed or self:GetSpeedCruise()
@@ -1498,6 +1530,9 @@ function ARMYGROUP:onafterRearm(From, Event, To, Coordinate, Formation)
   -- Debug info.
   self:T(self.lid..string.format("Group send to rearm"))
 
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
+
   -- ID of current waypoint.
   local uid=self:GetWaypointCurrentUID()
 
@@ -1572,6 +1607,9 @@ end
 -- @param #number Formation Formation of the group.
 function ARMYGROUP:onafterRTZ(From, Event, To, Zone, Formation)
   self:T(self.lid.."onafterRTZ")
+
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
 
   -- Zone.
   local zone=Zone or self.homezone
@@ -1702,6 +1740,9 @@ function ARMYGROUP:onafterRetreat(From, Event, To, Zone, Formation)
   -- Debug info.
   self:T(self.lid..string.format("Retreating to zone %s", Zone:GetName()))
 
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
+
   -- Add waypoint after current.
   local wp=self:AddWaypoint(Coordinate, nil, uid, Formation, true)
 
@@ -1751,6 +1792,12 @@ function ARMYGROUP:onbeforeEngageTarget(From, Event, To, Target, Speed, Formatio
     return false
   end
 
+  -- Fix: new. Target might not exist any more, which raised an error.
+  if Target==nil or (Target.GetCoordinate and not Target:GetCoordinate()) then
+    self:T(self.lid.."WARNING: Cannot engage TARGET because it has no coordinate!")
+    return false
+  end
+
   -- Get current mission.
   local mission=self:GetMissionCurrent()
 
@@ -1765,7 +1812,8 @@ function ARMYGROUP:onbeforeEngageTarget(From, Event, To, Target, Speed, Formatio
   -- Try again...
   if dt then
     self:T(self.lid..string.format("Trying Engage again in %.2f sec", dt))
-    self:__EngageTarget(dt, Target)
+    -- Fix: pass speed and formation, which were lost.
+    self:__EngageTarget(dt, Target, Speed, Formation)
     allowed=false
   end
 
@@ -1782,6 +1830,9 @@ end
 -- @param #string Formation (Optional) Formation used in the engagement. Default `ENUMS.Formation.Vehicle.Vee`.
 function ARMYGROUP:onafterEngageTarget(From, Event, To, Target, Speed, Formation)
   self:T(self.lid.."Engaging Target")
+
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
 
   -- Make sure this is a target.
   if Target:IsInstanceOf("TARGET") then
@@ -1802,7 +1853,13 @@ function ARMYGROUP:onafterEngageTarget(From, Event, To, Target, Speed, Formation
 
   -- Switch ROE and alarm state.
   self:SwitchAlarmstate(ENUMS.AlarmState.Auto)
-  self:SwitchROE(ENUMS.ROE.OpenFire)
+  if self.TsuppressionOver then
+    -- Fix: group is suppressed. Before, weapon hold was the ROE backup and the group did not shoot any more after it disengaged.
+    self.engage.roe=self.suppressionROE
+    self.suppressionROE=ENUMS.ROE.OpenFire
+  else
+    self:SwitchROE(ENUMS.ROE.OpenFire)
+  end
 
   -- ID of current waypoint.
   local uid=self:GetWaypointCurrentUID()
@@ -1888,7 +1945,12 @@ function ARMYGROUP:onafterDisengage(From, Event, To)
   self:T(self.lid.."Disengage Target")
 
   -- Restore previous ROE and alarm state.
-  self:SwitchROE(self.engage.roe)
+  if self.TsuppressionOver then
+    -- Fix: group is suppressed. ROE is restored when this is over.
+    self.suppressionROE=self.engage.roe
+  else
+    self:SwitchROE(self.engage.roe)
+  end
   self:SwitchAlarmstate(self.engage.alarmstate)
 
   -- Get current task
@@ -1971,7 +2033,7 @@ function ARMYGROUP:onafterHit(From, Event, To, Enemy)
   self:T(self.lid..string.format("ArmyGroup hit by %s", Enemy and Enemy:GetName() or "unknown"))
 
   if self.suppressionOn then
-    env.info(self.lid.."FF suppress")
+    self:T(self.lid.."Suppress group")
     self:_Suppress()
   end
 end
@@ -2172,7 +2234,8 @@ function ARMYGROUP:SwitchFormation(Formation, Permanently, NoRouteUpdate)
       -- Update route with the new formation.
       if NoRouteUpdate then
       else
-        self:__UpdateRoute(-1, nil, nil, Formation)
+        -- Fix: formation was passed as speed, which raised an error.
+        self:__UpdateRoute(-1, nil, nil, nil, Formation)
       end
 
       -- Debug info.
@@ -2189,7 +2252,7 @@ end
 -- Misc Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Find the neares ammo supply group within a given radius.
+--- Find the nearest ammo supply group within a given radius.
 -- @param #ARMYGROUP self
 -- @param #number Radius (Optional) Search radius in NM. Default 30 NM.
 -- @return Wrapper.Group#GROUP Closest ammo supplying group or `nil` if no group is in the given radius.
@@ -2298,11 +2361,17 @@ function ARMYGROUP:onbeforeUnsuppressed(From, Event, To)
   -- Current time.
   local Tnow=timer.getTime()
 
+  -- Fix: group is not suppressed any more.
+  if not self.TsuppressionOver then
+    return false
+  end
+
   -- Debug info
   self:T(self.lid..string.format("onbeforeRecovered: Time now: %d  - Time over: %d", Tnow, self.TsuppressionOver))
 
   -- Recovery is only possible if enough time since the last hit has passed.
-  if Tnow >= self.TsuppressionOver then
+  -- Fix: added a small tolerance because of rounding errors. Otherwise, the group could stay suppressed.
+  if Tnow+0.1 >= self.TsuppressionOver then
     return true
   else
     return false
@@ -2317,16 +2386,22 @@ end
 -- @param #string To To state.
 function ARMYGROUP:onafterUnsuppressed(From, Event, To)
 
+  -- Fix: time was not reset. So the group could be suppressed only once.
+  self.TsuppressionOver=nil
+
   -- Debug message.
+  -- Fix: message was always sent to all players. Now only if verbosity is at least 1.
   local text=string.format("Group %s has recovered!", self:GetName())
-  MESSAGE:New(text, 10):ToAll()
+  if self.verbose>=1 then
+    MESSAGE:New(text, 10):ToAll()
+  end
   self:T(self.lid..text)
 
   -- Set ROE back to default.
   self:SwitchROE(self.suppressionROE)
 
   -- Flare unit green.
-  if true then
+  if self:IsAlive() then
     self.group:FlareGreen()
   end
 
@@ -2442,14 +2517,8 @@ function ARMYGROUP:_HuntingPatrolUpdate()
     return
   end
 
-  -- If we have a locked target, keep or drop it
-  if self.hp_target then
-    if not self.hp_target:IsAlive() then
-      self.hp_target = nil
-      self:Disengage()
-    end
-    return
-  end
+  -- Fix: if we get here, the group is combat ready again, i.e. the engagement is over or was denied. Before, a target that was still alive blocked all new targets.
+  self.hp_target = nil
 
   -- No target → scan for new enemies
   local enemy = self:_HuntingPatrolFindEnemyInZone(self.hp_zone)
@@ -2487,7 +2556,8 @@ function ARMYGROUP:_HuntingPatrolFindEnemyInZone(Zone)
   local enemies = {}
 
   self.HuntingEnemySet:ForEachUnitCompletelyInZone(Zone, function(unit)
-    if unit:GetCoalition() ~= myCoalition and unit:IsAlive() then
+    -- Fix: neutral units are no enemies.
+    if unit:IsAlive() and unit:GetCoalition() ~= myCoalition and unit:GetCoalition() ~= coalition.side.NEUTRAL then
       table.insert(enemies, unit)
     end
   end)
