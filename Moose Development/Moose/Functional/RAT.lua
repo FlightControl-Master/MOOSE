@@ -2456,9 +2456,9 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
     -- Set status    
     self:_SetStatus(group, wpstatus)
     
-    -- Fix: new. Radio calls at waypoints.
+    -- Fix: new. Radio calls at waypoints. Note: the global RATCHATTER must not be used in code above its definition. Otherwise, the class is missing in the online documentation.
     if chatter then
-      chatter:_FlightEvent(groupname, wpstatus and RATCHATTER.WaypointEvent[wpstatus])
+      chatter:_FlightEvent(groupname, wpstatus and chatter.WaypointEvent[wpstatus])
     end
 
     if waypoint.uid==3 then
@@ -2529,7 +2529,7 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
 
     -- Fix: new. Radio call when holding. After the registration at the ATC, which is needed for the number in the landing queue.
     if chatter then
-      chatter:_FlightEvent(groupname, RATCHATTER.Event.Holding)
+      chatter:_FlightEvent(groupname, chatter.Event.Holding)
     end
   end
 
@@ -2537,7 +2537,7 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
   function flightgroup.OnAfterAirborne(Flightgroup, From, Event, To)
     -- Fix: new. Radio call after takeoff.
     if chatter then
-      chatter:_FlightEvent(groupname, RATCHATTER.Event.Airborne)
+      chatter:_FlightEvent(groupname, chatter.Event.Airborne)
     end
   end
 
@@ -2545,7 +2545,7 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
   function flightgroup.OnAfterLanding(Flightgroup, From, Event, To)
     -- Fix: new. Radio call of the landing clearance.
     if chatter then
-      chatter:_FlightEvent(groupname, RATCHATTER.Event.Landing)
+      chatter:_FlightEvent(groupname, chatter.Event.Landing)
     end
   end
   
@@ -6603,7 +6603,7 @@ RATCHATTER={
 
 --- RATCHATTER class version.
 -- @field #string version
-RATCHATTER.version="0.1.2"
+RATCHATTER.version="0.1.3"
 
 --- Frequency data.
 -- @type RATCHATTER.Frequency
