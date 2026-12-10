@@ -514,7 +514,7 @@ OPSGROUP.CargoStatus={
 
 --- OpsGroup version.
 -- @field #string version
-OPSGROUP.version="1.0.9"
+OPSGROUP.version="1.0.10"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -5130,6 +5130,15 @@ function OPSGROUP:onafterTaskDone(From, Event, To, Task)
     self:SwitchROE(Task.backupROE)
   end
 
+  -- Fix: ground and naval groups kept on engaging if an attack mission was cancelled or paused while the target was still alive. So the next mission did not start.
+  if (self:IsArmygroup() or self:IsNavygroup()) and self:IsEngaging() then
+    local tid=Task.dcstask and Task.dcstask.id or "none"
+    if tid==AUFTRAG.SpecialTask.GROUNDATTACK or tid==AUFTRAG.SpecialTask.ARMORATTACK or tid==AUFTRAG.SpecialTask.NAVALENGAGEMENT or tid==AUFTRAG.SpecialTask.CAPTUREZONE then
+      self:T(self.lid.."Attack task done ==> Disengage!")
+      self:Disengage()
+    end
+  end
+
   -- Check if this task was the task of the current mission ==> Mission Done!
   local Mission=self:GetMissionByTaskID(Task.id)
 
@@ -6710,6 +6719,14 @@ function OPSGROUP:onafterWait(From, Event, To, Duration)
   -- Max waiting
   self.dTwait=Duration
 
+end
+
+--- Group does not wait any more, *e.g.* because it got a new order.
+-- @param #OPSGROUP self
+function OPSGROUP:_ClearWaiting()
+  -- Fix: new. Time stamp is set in OPSGROUP:onafterWait().
+  self.Twaiting=nil
+  self.dTwait=nil
 end
 
 
