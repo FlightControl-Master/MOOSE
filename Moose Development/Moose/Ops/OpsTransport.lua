@@ -244,7 +244,7 @@ _OPSTRANSPORTID=0
 
 --- Army Group version.
 -- @field #string version
-OPSTRANSPORT.version="0.9.0"
+OPSTRANSPORT.version="0.9.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -1530,7 +1530,8 @@ function OPSTRANSPORT:GetTZCofCargo(GroupName)
     local tzc=_tzc --#OPSTRANSPORT.TransportZoneCombo
     for _,_cargo in pairs(tzc.Cargos) do
       local cargo=_cargo --Ops.OpsGroup#OPSGROUP.CargoGroup
-      if cargo.opsgroup:GetName()==GroupName then
+      -- Fix: opsgroup is nil for storage cargo, which raised an error.
+      if cargo.opsgroup and cargo.opsgroup:GetName()==GroupName then
         return tzc
       end
     end
@@ -1835,7 +1836,8 @@ function OPSTRANSPORT:IsCargoDelivered(GroupName)
   for _,_cargo in pairs(self:GetCargos()) do
     local cargo=_cargo  --Ops.OpsGroup#OPSGROUP.CargoGroup
     
-    if cargo.opsgroup:GetName()==GroupName then
+    -- Fix: opsgroup is nil for storage cargo, which raised an error.
+    if cargo.opsgroup and cargo.opsgroup:GetName()==GroupName then
       return cargo.delivered
     end
     
@@ -2367,8 +2369,9 @@ function OPSTRANSPORT:_CountCargosInZone(Zone, Delivered, Carrier, TransportZone
       if mycarrier.cargoTZC and mycarrier.cargoTZC.Cargos then
         for _,_cargodata in pairs(mycarrier.cargoTZC.Cargos) do
           local cargodata=_cargodata --Ops.OpsGroup#OPSGROUP.CargoGroup
-          if cargo:GetName()==cargodata.opsgroup:GetName() then          
-            for _,_carrier in pairs(cargodata.disembarkCarriers) do
+          -- Fix: opsgroup is nil for storage cargo and disembarkCarriers is nil if not set. Both raised an error.
+          if cargodata.opsgroup and cargo:GetName()==cargodata.opsgroup:GetName() then
+            for _,_carrier in pairs(cargodata.disembarkCarriers or {}) do
               local carrier=_carrier --Ops.OpsGroup#OPSGROUP
               if Carrier:GetName()==carrier:GetName() then
                 return true

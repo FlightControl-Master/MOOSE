@@ -2819,11 +2819,14 @@ function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName, DoNotRegisterZone)
 
   local points={vec1, vec2, vec3, vec4}
 
+  -- Fix: get the class from _G. If the global ZONE_POLYGON is used in code above its definition, the class is missing in the online documentation.
+  local Class=_G["ZONE_POLYGON"] --#ZONE_POLYGON
+
   local zone=nil --#ZONE_POLYGON
   if ZoneName and not DoNotRegisterZone then
-    zone=ZONE_POLYGON:NewFromPointsArray(ZoneName, points)
+    zone=Class:NewFromPointsArray(ZoneName, points)
   else
-    zone=BASE:Inherit(ZONE_POLYGON, ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName, points))
+    zone=BASE:Inherit(Class, ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName, points))
   end
 
   return zone

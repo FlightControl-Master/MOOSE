@@ -1018,7 +1018,8 @@ function LEGION:onafterMissionRequest(From, Event, To, Mission, Assets)
               -- Get request.
               local request=currM:_GetRequest(self)
               
-              if request then
+              -- Fix: check that cargogroupset exists. A request that is still queued does not have it yet.
+              if request and request.cargogroupset then
                 self:T2(self.lid.."Removing group from cargoset")
                 request.cargogroupset:Remove(asset.spawngroupname, true)
               else
