@@ -217,7 +217,7 @@ FLIGHTGROUP.Players={}
 
 --- FLIGHTGROUP class version.
 -- @field #string version
-FLIGHTGROUP.version="1.0.5"
+FLIGHTGROUP.version="1.0.6"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -1947,6 +1947,11 @@ function FLIGHTGROUP:onafterElementSpawned(From, Event, To, Element)
       -- Trigger ElementParking event. Add a little delay because spawn is also delayed!
       self:__ElementParking(0.11, Element, spot)
 
+    elseif self.isHelo then
+
+      -- Fix: new. DCS reports inAir()=false at the moment a helo is spawned in air. The helo got status parking and kept it. Now we check again a bit later.
+      self:ScheduleOnce(1, FLIGHTGROUP._CheckElementSpawned, self, Element)
+
     else
       -- TODO: This can happen if spawned on deck of a carrier!
       self:T(self.lid..string.format("Element spawned not in air but not on any parking spot."))
@@ -1954,6 +1959,23 @@ function FLIGHTGROUP:onafterElementSpawned(From, Event, To, Element)
     end
   end
   
+end
+
+--- Fix: new. Check if a spawned element is in air or on ground and trigger the "ElementAirborne" or "ElementParking" event, respectively.
+-- @param #FLIGHTGROUP self
+-- @param Ops.OpsGroup#OPSGROUP.Element Element The flight group element.
+function FLIGHTGROUP:_CheckElementSpawned(Element)
+
+  -- Status might have changed already, e.g. if the element took off or is dead.
+  if Element.status==OPSGROUP.ElementStatus.SPAWNED and Element.unit and Element.unit:IsAlive() then
+    if Element.unit:InAir() then
+      self:ElementAirborne(Element)
+    else
+      self:T(self.lid..string.format("Element spawned not in air but not on any parking spot."))
+      self:ElementParking(Element)
+    end
+  end
+
 end
 
 --- On after "ElementParking" event.
