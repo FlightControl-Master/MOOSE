@@ -833,7 +833,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.3"
+AUFTRAG.version="1.4.4"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -6389,7 +6389,8 @@ function AUFTRAG:GetMissionWaypointCoord(group, randomradius, surfacetypes)
   -- Check if an ingress or holding coord has been explicitly set.
   if self.missionHoldingCoord then
     coord=self.missionHoldingCoord
-    if self.missionHoldingCoorddAlt then
+    -- Fix: typo in missionHoldingCoordAlt, so the holding altitude was not set.
+    if self.missionHoldingCoordAlt then
       coord:SetAltitude(self.missionHoldingCoordAlt, true)
     end
   end
@@ -7012,7 +7013,8 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
     param.heading=self.artyHeading
     param.angle=self.artyAngle
     param.shots=self.artyShots
-    param.weaponTypoe=self.engageWeaponType
+    -- Fix: typo in weaponType, so the weapon type was ignored.
+    param.weaponType=self.engageWeaponType
 
     DCStask.params=param
 
