@@ -5,6 +5,7 @@
 --    * Get radio frequencies of airbases
 --    * Find closest airbase radios
 --    * Mark radio frequencies on F10 map
+--    * Get the frequencies of a specific airbase
 -- 
 -- ===
 --
@@ -54,6 +55,17 @@
 -- 
 -- This will load the radios from the `<DCS_Install_Directory>` for the specific map and place markers on the F10 map. This is the first step you should do to ensure that the file
 -- you provided is correct and all relevant radios are present.
+--
+-- If `lfs` is available (desanitized), the file of the current map can be found automatically with the @{#RADIOS.NewFromMap}() function:
+--
+--     local radios=RADIOS:NewFromMap()
+--
+-- # Frequencies of an Airbase
+--
+-- The radio of an airbase is returned by @{#RADIOS.GetRadioByAirbase}() and its frequencies in MHz by @{#RADIOS.GetFrequencies}():
+--
+--     local radio=radios:GetRadioByAirbase("Kutaisi")
+--     local freqs, mods=radios:GetFrequencies(radio)   -- e.g. {264, 134}, {0, 0}
 -- 
 -- # User Functions
 -- 
@@ -93,7 +105,14 @@ RADIOS = {
 
 --- RADIOS class version.
 -- @field #string version
-RADIOS.version="0.1.1"
+RADIOS.version="0.1.2"
+
+--- Names of the terrain folders, which are different from the name of the map given by `env.mission.theatre`.
+-- @field #table MapFolder
+RADIOS.MapFolder={
+  ["SinaiMap"]="Sinai",
+  ["GermanyCW"]="GermanyColdWar",
+}
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -179,19 +198,77 @@ function RADIOS:NewFromFile(FileName)
     return nil
   end
   
-  -- Backup DCS radio table
-  local radiobak=UTILS.DeepCopy(radio)
+  -- Load the file.
+  local chunk, err=loadfile(FileName)
 
-  -- This will create a global table `radio`  
-  dofile(FileName)
+  if not chunk then
+    BASE:E(string.format("ERROR: could not load file with radios info! Error=%s", tostring(err)))
+    return nil
+  end
+
+  -- Fix: The file was executed in the global environment. It overwrote the DCS `radio` table (which stayed overwritten if the file had an error) and needed `require`.
+  -- Now it runs in its own environment: nothing global is changed, `require` (only used for the translation of names) is replaced and errors are caught.
+  local environment=setmetatable({}, {__index=_G})
+
+  -- Constants used in the file. Normally also set by the files that are included by the radio file.
+  for band,value in pairs(ENUMS.FrequencyBand) do
+    environment[band]=value
+  end
+  environment.MODULATIONTYPE_AM=0
+  environment.MODULATIONTYPE_FM=1
+
+  environment.require=function(name)
+    return {translate=function(text) return text end}
+  end
+
+  environment.dofile=function(filename)
+    local include=loadfile(filename)
+    if include then
+      setfenv(include, environment)
+      return include()
+    end
+  end
+
+  setfenv(chunk, environment)
+  local ok, errmsg=pcall(chunk)
+
+  -- Table with radios created by the file.
+  local radiotable=rawget(environment, "radio")
+
+  if not ok or type(radiotable)~="table" then
+    BASE:E(string.format("ERROR: file with radios info is invalid! File=%s, Error=%s", tostring(FileName), tostring(errmsg)))
+    return nil
+  end
 
   -- Get radios from table.
-  self=self:NewFromTable(radio)
-  
-  -- Restore DCS radio table
-  radio=UTILS.DeepCopy(radiobak)
-  
-  return self
+  return self:NewFromTable(radiotable)
+end
+
+--- Create a new RADIOS class instance for the current map. The file `Radio.lua` of the map is read from the DCS installation directory.
+-- **Note** that this needs `lfs` and `io` to be desanitized.
+-- @param #RADIOS self
+-- @return #RADIOS self or `nil` if the file could not be found.
+function RADIOS:NewFromMap()
+
+  -- Fix: new. Finds the Radio.lua file of the current map (before, the full path had to be given).
+  if not (lfs and lfs.currentdir) then
+    BASE:E("ERROR: cannot read radios of the map because lfs is not available (MissionScripting.lua not desanitized)!")
+    return nil
+  end
+
+  -- Name of the map.
+  local map=UTILS.GetDCSMap()
+
+  -- Directory of the terrains.
+  local path=lfs.currentdir():gsub("[\\/]+$", "").."\\Mods\\terrains\\"
+
+  -- Name of the folder can be different from the map name.
+  local filename=path..map.."\\Radio.lua"
+  if RADIOS.MapFolder[map] and not UTILS.FileExists(filename) then
+    filename=path..RADIOS.MapFolder[map].."\\Radio.lua"
+  end
+
+  return self:NewFromFile(filename)
 end
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -214,6 +291,50 @@ function RADIOS:GetCoordinate(radio)
   return radio.coordinate
 end
 
+
+--- Get radio of an airbase.
+-- @param #RADIOS self
+-- @param Wrapper.Airbase#AIRBASE Airbase The airbase. Can also be given as `#string` (name of the airbase).
+-- @return #RADIOS.Radio The radio or `nil` if this airbase has no radio.
+function RADIOS:GetRadioByAirbase(Airbase)
+
+  -- Fix: new. Radios could only be found by position.
+  local name=type(Airbase)=="table" and Airbase:GetName() or Airbase
+
+  for _,_radio in pairs(self.radios) do
+    local radio=_radio --#RADIOS.Radio
+    if radio.airbase and radio.name==name then
+      return radio
+    end
+  end
+
+  return nil
+end
+
+--- Get frequencies of a radio.
+-- @param #RADIOS self
+-- @param #RADIOS.Radio Radio The radio data structure.
+-- @param #table Bands (Optional) Frequency bands in order of preference. Default `{ENUMS.FrequencyBand.UHF, ENUMS.FrequencyBand.VHF_HI}`.
+-- @return #table Frequencies in MHz.
+-- @return #table Modulations: 0=AM, 1=FM.
+function RADIOS:GetFrequencies(Radio, Bands)
+
+  -- Fix: new. Returns the frequencies in a form that can be used directly for MSRS.
+  Bands=Bands or {ENUMS.FrequencyBand.UHF, ENUMS.FrequencyBand.VHF_HI}
+
+  local freqs={}
+  local mods={}
+
+  for _,band in ipairs(Bands) do
+    local frequency=Radio and Radio.frequency and Radio.frequency[band] --#RADIOS.Frequency
+    if frequency and frequency[2] then
+      table.insert(freqs, frequency[2]/1e6)
+      table.insert(mods, frequency[1]==radio.modulation.FM and radio.modulation.FM or radio.modulation.AM)
+    end
+  end
+
+  return freqs, mods
+end
 
 --- Find closest radio to a given coordinate.
 -- @param #RADIOS self
