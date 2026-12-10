@@ -1925,7 +1925,7 @@ function RAT:ATC_Delay(time)
 end
 
 --- Set radio chatter. Pilots of the flights talk to the towers of their departure and destination airbases. Use the same RATCHATTER object for all RAT objects.
--- The DCS radio of the flights is switched off, so that it does not interfere. Call @{#RAT.RadioON}() if you want to keep it.
+-- The flights are set to radio silence, so that DCS radio calls do not interfere. Call @{#RAT.RadioON}() if you do not want this.
 -- @param #RAT self
 -- @param #RATCHATTER Chatter The radio chatter object.
 -- @return #RAT RAT self object.
@@ -2432,9 +2432,9 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
 
   --- Function called when the group is spawned.
   function flightgroup.OnAfterSpawned(Flightgroup, From, Event, To)
-    -- Fix: new. Radio silence, otherwise DCS radio calls would interfere with the radio chatter. Done here because FLIGHTGROUP sets its options when spawned.
-    if self:_IsRadioSilent() then
-      Flightgroup:TurnOffRadio()
+    -- Fix: new. Radio silence, otherwise DCS radio calls would interfere with the radio chatter. Not if the radio was switched on explicitly.
+    if chatter and self.radio~=true then
+      group:SetOptionRadioSilence(true)
     end
   end
 
@@ -2576,13 +2576,6 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
   
 
   return self.SpawnIndex
-end
-
---- Check if the DCS radio of the flights is off. This is the case after @{#RAT.RadioOFF}() or if radio chatter is used (unless the radio is switched on explicitly with @{#RAT.RadioON}()).
--- @param #RAT self
--- @return #boolean `true` if flights do not use the DCS radio.
-function RAT:_IsRadioSilent()
-  return self.radio==false or (self.radio==nil and self.chatter~=nil)
 end
 
 --- Check if a given airbase has a FLIGHTCONTROL.
@@ -5603,11 +5596,8 @@ function RAT:_ModifySpawnTemplate(waypoints, livery, spawnplace, departure, take
 
       -- Enable/disable radio. Same as checking the COMM box in the ME
       -- Fix: RadioOFF() had no effect, because only the value true was applied. Now also false.
-      -- Also new: The DCS radio is off if the flight takes part in the radio chatter.
-      if self:_IsRadioSilent() then
-        SpawnTemplate.communication=false
-      elseif self.radio then
-        SpawnTemplate.communication=true
+      if self.radio~=nil then
+        SpawnTemplate.communication=self.radio
       end
 
       -- Set radio frequency and modulation.
@@ -6502,7 +6492,7 @@ end
 --
 -- **Note** that airbases with a @{Ops.FlightControl#FLIGHTCONTROL} stay silent, because the FLIGHTCONTROL does the radio traffic there.
 --
--- **Note** that the DCS radio of the flights is switched off (radio silence), so that DCS radio calls do not interfere with the chatter. Use @{#RAT.RadioON} to keep it.
+-- **Note** that the flights are set to radio silence, so that DCS radio calls do not interfere with the chatter. Use @{#RAT.RadioON} if you do not want this.
 --
 -- # Basic Setup
 --
@@ -6626,6 +6616,7 @@ RATCHATTER.version="0.1.0"
 -- @type RATCHATTER.Flight
 -- @field #string name Name of the group.
 -- @field Wrapper.Group#GROUP group The group.
+-- @field #string callsign Callsign of the lead aircraft, e.g. "Uzi11".
 -- @field #boolean heli If `true`, this is a helicopter.
 -- @field #RATCHATTER.Base departure Departure airbase. Is `nil` if the flight does not start there or the airbase is silent.
 -- @field #RATCHATTER.Base destination Destination airbase. Is `nil` if the flight does not land there or the airbase is silent.
@@ -7021,6 +7012,7 @@ function RATCHATTER:_AddFlight(rat, ratcraft)
   local flight={} --#RATCHATTER.Flight
   flight.name=ratcraft.group:GetName()
   flight.group=ratcraft.group
+  flight.callsign=self:_GetCallsign(ratcraft.group)
   flight.heli=rat.category==RAT.cat.heli
   flight.departurename=ratcraft.departure:GetName()
   flight.destinationname=ratcraft.destination:GetName()
@@ -7049,6 +7041,28 @@ function RATCHATTER:_AddFlight(rat, ratcraft)
     self.sid_Check=self:ScheduleRepeat(5, 3, nil, nil, RATCHATTER._Check, self)
   end
 
+end
+
+--- Get callsign of the lead aircraft of a group.
+-- @param #RATCHATTER self
+-- @param Wrapper.Group#GROUP group The group.
+-- @return #string Callsign, e.g. "Uzi11" or "104".
+function RATCHATTER:_GetCallsign(group)
+
+  -- Fix: DCS returns the unit name instead of the callsign in some cases, e.g. if the radio is switched off. Now taken from the template the group was spawned with.
+  local template=group:GetTemplate()
+  local callsign=template and template.units and template.units[1] and template.units[1].callsign
+
+  if type(callsign)=="table" then
+    callsign=callsign["name"]
+  end
+
+  -- Ask DCS as second choice.
+  if not callsign or callsign=="" then
+    callsign=group:GetCallsign()
+  end
+
+  return tostring(callsign or group:GetName())
 end
 
 --- Get data of an airbase.
@@ -7397,7 +7411,7 @@ function RATCHATTER:_Talk(flight, Event)
     local coordinate=line.tower and base.airbase:GetCoordinate() or unit:GetCoordinate()
 
     -- Label must not contain spaces.
-    local label=string.gsub(line.tower and base.tower or unit:GetCallsign() or "RAT", "%s", "_")
+    local label=string.gsub(line.tower and base.tower or flight.callsign, "%s", "_")
 
     self:T(self.lid..string.format("%s [%s]: %s", label, Event, line.text))
 
@@ -7445,11 +7459,7 @@ end
 function RATCHATTER:_GetPlaceholder(key, flight, base, unit)
 
   if key=="CALLSIGN" then
-    local callsign=unit:GetCallsign()
-    if not callsign or callsign=="" or callsign=="-1" then
-      callsign=unit:GetName()
-    end
-    return self:_Spell(callsign)
+    return self:_Spell(flight.callsign)
 
   elseif key=="TYPE" then
     return self:_GetTypeText(unit)
