@@ -244,7 +244,7 @@ _OPSTRANSPORTID=0
 
 --- Army Group version.
 -- @field #string version
-OPSTRANSPORT.version="0.9.1"
+OPSTRANSPORT.version="0.9.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -2109,7 +2109,8 @@ function OPSTRANSPORT:_CheckDelivered()
   
 end
 
---- Check if all required cargos are loaded.
+--- Check if all required cargos are loaded. If no required cargos were set by the user, these are all cargos, which are not delivered yet, except groups that are
+-- outside of the embark zone and not on their way to it.
 -- @param #OPSTRANSPORT self
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @param Ops.OpsGroup#OPSGROUP CarrierGroup The carrier group asking.
@@ -2119,23 +2120,41 @@ function OPSTRANSPORT:_CheckRequiredCargos(TransportZoneCombo, CarrierGroup)
   -- Use default TZC if no transport zone combo is provided.
   TransportZoneCombo=TransportZoneCombo or self.tzcDefault
   
-  -- Use input or take all cargos.
-  local requiredCargos=TransportZoneCombo.Cargos
-  
+  -- Required cargos.
+  local requiredCargos={}
+
   -- Check if required cargos was set by user.
   if TransportZoneCombo.RequiredCargos and #TransportZoneCombo.RequiredCargos>0 then
-    requiredCargos=TransportZoneCombo.RequiredCargos
-  else
-    requiredCargos={}
+
+    -- Fix: required cargos that are dead or were already delivered (by a previous trip) cannot be loaded. The carrier waited for them forever.
+    local delivered={}
     for _,_cargo in pairs(TransportZoneCombo.Cargos) do
       local cargo=_cargo --Ops.OpsGroup#OPSGROUP.CargoGroup
-      if not cargo.delivered then
+      if cargo.opsgroup and cargo.delivered then
+        delivered[cargo.opsgroup.groupname]=true
+      end
+    end
+
+    for _,_opsgroup in pairs(TransportZoneCombo.RequiredCargos) do
+      local opsgroup=_opsgroup --Ops.OpsGroup#OPSGROUP
+      if not (delivered[opsgroup.groupname] or opsgroup:IsDead()) then
+        table.insert(requiredCargos, opsgroup)
+      end
+    end
+
+  else
+
+    for _,_cargo in pairs(TransportZoneCombo.Cargos) do
+      local cargo=_cargo --Ops.OpsGroup#OPSGROUP.CargoGroup
+      -- Fix: the carrier waited forever for groups that cannot be loaded because they are dead or outside of the embark zone.
+      if cargo.opsgroup and not (cargo.delivered or cargo.opsgroup:IsDead() or self:_IsCargoAbsent(cargo.opsgroup, TransportZoneCombo)) then
         table.insert(requiredCargos, cargo.opsgroup)
       end
     end
-  end 
-  
-  if requiredCargos==nil or #requiredCargos==0 then
+
+  end
+
+  if #requiredCargos==0 then
     return true
   end
   
@@ -2180,6 +2199,37 @@ function OPSTRANSPORT:_CheckRequiredCargos(TransportZoneCombo, CarrierGroup)
   end
   
   -- No cargo left.
+  return true
+end
+
+--- Fix: new. Check if a cargo group is outside of the embark zone and not on its way to it. Carriers do not wait for such groups.
+-- @param #OPSTRANSPORT self
+-- @param Ops.OpsGroup#OPSGROUP CargoGroup The cargo group.
+-- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
+-- @return #boolean If `true`, the group is not in the embark zone and not expected to come.
+function OPSTRANSPORT:_IsCargoAbsent(CargoGroup, TransportZoneCombo)
+
+  -- Group is loaded, boarding or not spawned yet.
+  if CargoGroup:IsLoaded() or CargoGroup:IsBoarding() or CargoGroup:IsInUtero() then
+    return false
+  end
+
+  -- Group is in embark zone.
+  if CargoGroup:IsInZone(TransportZoneCombo.EmbarkZone) then
+    return false
+  end
+
+  -- Group is moving and might be on its way to the embark zone.
+  if (CargoGroup:GetVelocity() or 0)>1 then
+    return false
+  end
+
+  -- Group is on a mission that uses this transport, i.e. it will go to the pickup zone.
+  local mission=CargoGroup:GetMissionCurrent()
+  if mission and mission.opstransport and mission.opstransport.uid==self.uid then
+    return false
+  end
+
   return true
 end
 
