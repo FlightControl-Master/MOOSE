@@ -4,8 +4,8 @@
 --
 --    * Monitor flight status of elements and/or the entire group
 --    * Monitor fuel and ammo status
---    * Conveniently set radio freqencies, TACAN, ROE etc
---    * Order helos to land at specifc coordinates
+--    * Conveniently set radio frequencies, TACAN, ROE etc
+--    * Order helos to land at specific coordinates
 --    * Dynamically add and remove waypoints
 --    * Sophisticated task queueing system (know when DCS tasks start and end)
 --    * Convenient checks when the group enters or leaves a zone
@@ -60,6 +60,7 @@
 -- @field #boolean jettisonEmptyTanks Allow (true) or disallow (false) AI to jettison empty fuel tanks.
 -- @field #boolean jettisonWeapons Allow (true) or disallow (false) AI to jettison weapons if in danger.
 -- @field #number holdtime Time [s] flight is holding before going on final. Set to nil for indefinitely.
+-- @field #boolean waitOrdered If `true`, flight was ordered to wait for a certain duration.
 --
 -- @extends Ops.OpsGroup#OPSGROUP
 
@@ -69,55 +70,113 @@
 --
 -- # The FLIGHTGROUP Concept
 --
+-- A FLIGHTGROUP adds a lot of functionality to a group of airplanes or helicopters. The group can be late activated, uncontrolled or already alive:
+--
+--     local flightgroup=FLIGHTGROUP:New("Aerial-1")
+--
+-- The flight then works through its waypoints, tasks, missions (@{Ops.Auftrag#AUFTRAG}) and transports (@{Ops.OpsTransport#OPSTRANSPORT}).
+-- If nothing is left to do, it returns to its destination base, which is the base of the landing waypoint, the base set by @{#FLIGHTGROUP.SetDestinationbase} or the homebase.
+--
+-- Many functions are inherited from the @{Ops.OpsGroup#OPSGROUP} class.
+--
 -- # Events
 --
 -- This class introduces a lot of additional events that will be handy in many situations.
 -- Certain events like landing, takeoff etc. are triggered for each element and also have a corresponding event when the whole group reaches this state.
 --
--- ## Spawning
+-- Each event can be captured by the mission designer with an `OnAfter` function, for example
 --
--- ## Parking
+--     function flightgroup:OnAfterHolding(From, Event, To)
+--       env.info("Flight reached the holding point")
+--     end
 --
--- ## Taxiing
+-- ## Status of the flight
 --
--- ## Takeoff
---
--- ## Airborne
---
--- ## Landed
---
--- ## Arrived
---
--- ## Dead
+-- | Event of an element        | Event of the whole flight  | Description                                                             |
+-- |----------------------------|----------------------------|-------------------------------------------------------------------------|
+-- | "ElementSpawned"           | "Spawned"                  | Spawned into the mission.                                               |
+-- | "ElementParking"           | "Parking"                  | Parking at an airbase.                                                  |
+-- | "ElementEngineOn"          |                            | Engines were started.                                                   |
+-- | "ElementTaxiing"           | "Taxiing"                  | Taxiing to the runway.                                                  |
+-- | "ElementTakeoff"           | "Takeoff"                  | Took off.                                                               |
+-- | "ElementAirborne"          | "Airborne" and "Cruise"    | In the air.                                                             |
+-- |                            | "RTB" or "LandAtAirbase"   | Ordered to land at an airbase.                                          |
+-- |                            | "Holding"                  | Reached the holding point and waits for the landing clearance.          |
+-- |                            | "Landing"                  | Was cleared to land.                                                    |
+-- | "ElementLanded"            | "Landed"                   | Landed at an airbase.                                                   |
+-- |                            | "LandedAt"                 | Helicopter landed at a coordinate after it was ordered to by "LandAt".  |
+-- | "ElementArrived"           | "Arrived"                  | Reached the final parking spot.                                         |
+-- | "ElementDestroyed"         | "Destroyed"                | Was destroyed.                                                          |
+-- | "ElementDead"              | "Dead"                     | Is dead, i.e. destroyed or despawned.                                   |
 --
 -- ## Fuel
 --
+-- The "FuelLow" and "FuelCritical" events are triggered if the fuel of at least one element drops below the thresholds set by @{#FLIGHTGROUP.SetFuelLowThreshold} (default 25%)
+-- and @{#FLIGHTGROUP.SetFuelCriticalThreshold} (default 10%).
+--
+-- By default, the flight returns to its base in both cases. See @{#FLIGHTGROUP.SetFuelLowRTB} and @{#FLIGHTGROUP.SetFuelCriticalRTB}.
+-- With @{#FLIGHTGROUP.SetFuelLowRefuel}, the flight first tries to find a tanker within 50 NM.
+--
 -- ## Ammo
+--
+-- Events like "OutOfAmmo", "OutOfMissilesAA" and "OutOfMissilesAG" are triggered if the flight runs out of certain ammunition.
+-- With @{#FLIGHTGROUP.SetOutOfAAMRTB} and @{#FLIGHTGROUP.SetOutOfAGMRTB}, the flight returns to its base if it is out of missiles.
 --
 -- ## Detected Units
 --
+-- If detection is turned on via @{Ops.OpsGroup#OPSGROUP.SetDetection}, the events "DetectedUnitNew", "DetectedUnitKnown" and "DetectedUnitLost" are triggered.
+-- Detected targets are attacked automatically if this is enabled by @{Ops.OpsGroup#OPSGROUP.SetEngageDetectedOn}.
+--
 -- ## Check In Zone
+--
+-- The events "EnterZone" and "LeaveZone" are triggered for zones added via @{Ops.OpsGroup#OPSGROUP.AddCheckZone} or @{Ops.OpsGroup#OPSGROUP.SetCheckZones}.
 --
 -- ## Passing Waypoint
 --
+-- The "PassingWaypoint" event is triggered for each waypoint. Waypoints are added by @{#FLIGHTGROUP.AddWaypoint}.
+--
+-- # Orders
+--
+-- FSM events are also used to give orders to the flight. Put `__` in front of the event and pass the delay in seconds as first parameter to trigger it later.
+--
+-- * `RTB(Airbase)`: Return to the given airbase and land. Current missions are cancelled.
+-- * `LandAtAirbase(Airbase)`: Land at the given airbase.
+-- * `Wait(Duration, Altitude, Speed)`: Orbit at the current position.
+-- * `Refuel(Coordinate)`: Fly to the coordinate and refuel at the nearest tanker.
+-- * `EngageTarget(Target)`: Attack a target. The current mission is paused. Only possible if the flight is cruising.
+-- * `LandAt(Coordinate, Duration)`: Land at a coordinate (only helicopters).
 --
 -- # Tasking
 --
 -- The FLIGHTGROUP class significantly simplifies the monitoring of DCS tasks. Two types of tasks can be set
 --
---     * **Scheduled Tasks**
---     * **Waypoint Tasks**
+--   * **Scheduled Tasks** are executed at a given time. See @{Ops.OpsGroup#OPSGROUP.AddTask}.
+--   * **Waypoint Tasks** are executed when the flight passes a given waypoint. See @{Ops.OpsGroup#OPSGROUP.AddTaskWaypoint}.
 --
--- ## Scheduled Tasks
---
--- ## Waypoint Tasks
+-- The events "TaskExecute", "TaskDone" and "TaskCancel" are triggered accordingly. For most cases, however, it is easier to assign a mission (@{Ops.Auftrag#AUFTRAG}).
 --
 -- # Examples
 --
 -- Here are some examples to show how things are done.
 --
--- ## 1. Spawn
+-- ## 1. Patrol with a late activated group
 --
+--     -- Create a flight group, use only this group for the mission and activate it.
+--     local flightgroup=FLIGHTGROUP:New("F-16 Alpha")
+--     flightgroup:SetFuelLowThreshold(30)
+--     flightgroup:SetDetection(true)
+--     flightgroup:SetEngageDetectedOn(30, {"Air"})
+--
+--     local mission=AUFTRAG:NewCAP(ZONE:New("Zone CAP"), 20000, 350)
+--     flightgroup:AddMission(mission)
+--
+-- ## 2. Helicopter landing in a zone
+--
+--     local helo=FLIGHTGROUP:New("UH-1H Alpha")
+--
+--     -- In one minute, the helo flies to the zone and lands there for five minutes.
+--     local Coordinate=ZONE:New("Zone Alpha"):GetCoordinate()
+--     helo:__LandAt(60, Coordinate, 5*60)
 --
 --
 -- @field #FLIGHTGROUP
@@ -188,7 +247,8 @@ FLIGHTGROUP.Attribute = {
 -- @field #FLIGHTGROUP.RadioText AIRBORNE
 -- @field #FLIGHTGROUP.RadioText TAXIING
 FLIGHTGROUP.RadioMessage = {
-  AIRBORNE={normal="Airborn", enhanced="Airborn"},
+  -- Fix: typo "Airborn".
+  AIRBORNE={normal="Airborne", enhanced="Airborne"},
   TAXIING={normal="Taxiing", enhanced="Taxiing"},
 }
 
@@ -209,6 +269,7 @@ FLIGHTGROUP.PlayerSkill = {
 -- @type FLIGHTGROUP.PlayerData
 -- @field #string name Player name.
 -- @field #boolean subtitles Display subtitles.
+-- @field #boolean myvoice Transmit the player's radio messages.
 -- @field #string skill Skill level.
 
 --- FLIGHTGROUP players.
@@ -217,7 +278,7 @@ FLIGHTGROUP.Players={}
 
 --- FLIGHTGROUP class version.
 -- @field #string version
-FLIGHTGROUP.version="1.0.6"
+FLIGHTGROUP.version="1.0.8"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -320,6 +381,7 @@ function FLIGHTGROUP:New(group)
   ------------------------
 
   --- Triggers the FSM event "Stop". Stops the FLIGHTGROUP and all its event handlers.
+  -- @function [parent=#FLIGHTGROUP] Stop
   -- @param #FLIGHTGROUP self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the FLIGHTGROUP and all its event handlers.
@@ -497,7 +559,7 @@ function FLIGHTGROUP:New(group)
   -- @param #string Event Event.
   -- @param #string To To state.
   -- @param #number n Next waypoint index. Default is the one coming after that one that has been passed last.
-  -- @param #number N Waypoint  Max waypoint index to be included in the route. Default is the final waypoint.
+  -- @param #number N Max waypoint index to be included in the route. Default is the final waypoint.
 
   --- FSM Function OnAfterOutOfMissilesAA.
   -- @function [parent=#FLIGHTGROUP] OnAfterOutOfMissilesAA
@@ -520,9 +582,9 @@ function FLIGHTGROUP:New(group)
   -- @param #string Event Event.
   -- @param #string To To state.
   -- @param Wrapper.Airbase#AIRBASE airbase The airbase to hold at.
-  -- @param #number SpeedTo Speed used for traveling from current position to holding point in knots. Default 75% of max speed.
-  -- @param #number SpeedHold Holding speed in knots. Default 250 kts.
-  -- @param #number SpeedLand Landing speed in knots. Default 170 kts.
+  -- @param #number SpeedTo Speed used for traveling from current position to holding point in knots. Default is cruise speed.
+  -- @param #number SpeedHold Holding speed in knots. Default 250 kts for airplanes and 80 kts for helos.
+  -- @param #number SpeedLand Landing speed in knots. Default 170 kts for airplanes and 40 kts for helos.
 
   --- FSM Function OnAfterLandAtAirbase.
   -- @function [parent=#FLIGHTGROUP] OnAfterLandAtAirbase
@@ -539,7 +601,7 @@ function FLIGHTGROUP:New(group)
   -- @param #string Event Event.
   -- @param #string To To state.
   -- @param #number Duration Duration how long the group will be waiting in seconds. Default `nil` (=forever).
-  -- @param #number Altitude Altitude in feet. Default 10,000 ft for airplanes and 1,000 feet for helos.
+  -- @param #number Altitude Altitude in feet. Default is the cruise altitude, i.e. 10,000 ft for airplanes and 1,500 feet for helos if not changed.
   -- @param #number Speed Speed in knots. Default 250 kts for airplanes and 20 kts for helos.
 
   --- FSM Function OnAfterRefuel.
@@ -563,7 +625,6 @@ function FLIGHTGROUP:New(group)
   -- @param #string From From state.
   -- @param #string Event Event.
   -- @param #string To To state.
-  -- @param Core.Set#SET_UNIT TargetUnitSet
 
   --- FSM Function OnAfterEngageTarget.
   -- @function [parent=#FLIGHTGROUP] OnAfterEngageTarget
@@ -579,7 +640,8 @@ function FLIGHTGROUP:New(group)
   -- @param #string From From state.
   -- @param #string Event Event.
   -- @param #string To To state.
-  -- @param Core.Set#SET_UNIT TargetUnitSet
+  -- @param Core.Point#COORDINATE Coordinate The coordinate where to land. Default is current position.
+  -- @param #number Duration The duration in seconds to remain on ground. Default `nil` = forever.
 
   --- FSM Function OnAfterFuelLow.
   -- @function [parent=#FLIGHTGROUP] OnAfterFuelLow
@@ -602,8 +664,8 @@ function FLIGHTGROUP:New(group)
   -- @param #string Event Event.
   -- @param #string To To state.
   -- @param #number n Next waypoint index. Default is the one coming after that one that has been passed last.
-  -- @param #number N Waypoint  Max waypoint index to be included in the route. Default is the final waypoint.
-  -- @return #boolean Transision allowed?
+  -- @param #number N Max waypoint index to be included in the route. Default is the final waypoint.
+  -- @return #boolean Transition allowed?
 
   --- FSM Function OnBeforeRTB.
   -- @function [parent=#FLIGHTGROUP] OnBeforeRTB
@@ -630,7 +692,7 @@ function FLIGHTGROUP:New(group)
   -- @param #string Event Event.
   -- @param #string To To state.
   -- @param #number Duration Duration how long the group will be waiting in seconds. Default `nil` (=forever).
-  -- @param #number Altitude Altitude in feet. Default 10,000 ft for airplanes and 1,000 feet for helos.
+  -- @param #number Altitude Altitude in feet. Default is the cruise altitude, i.e. 10,000 ft for airplanes and 1,500 feet for helos if not changed.
   -- @param #number Speed Speed in knots. Default 250 kts for airplanes and 20 kts for helos.
 
   --- FSM Function OnBeforeLandAt.
@@ -640,7 +702,7 @@ function FLIGHTGROUP:New(group)
   -- @param #string Event Event.
   -- @param #string To To state.
   -- @param Core.Point#COORDINATE Coordinate The coordinate where to land. Default is current position.
-  -- @param #number Duration The duration in seconds to remain on ground. Default 600 sec (10 min).
+  -- @param #number Duration The duration in seconds to remain on ground. Default `nil` = forever.
 
   -- TODO: Add pseudo functions ? Normally done, but should be double check
 
@@ -697,7 +759,7 @@ end
 
 --- Get airwing the flight group belongs to.
 -- @param #FLIGHTGROUP self
--- @return Ops.Airwing#AIRWING The AIRWING object (if any).
+-- @return Ops.AirWing#AIRWING The AIRWING object (if any).
 function FLIGHTGROUP:GetAirwing()
   return self.legion
 end
@@ -719,7 +781,7 @@ end
 
 --- Get squadron name the flight group belongs to.
 -- @param #FLIGHTGROUP self
--- @return #string The squadron name or "None" if the flightgroup does not belon to any squadron.
+-- @return #string The squadron name or "None" if the flightgroup does not belong to any squadron.
 function FLIGHTGROUP:GetSquadronName()
   local name=self.cohort and self.cohort:GetName() or "None"
   return name
@@ -857,9 +919,10 @@ function FLIGHTGROUP:SetFlightControl(flightcontrol)
 
   -- Check if there is already a FC.
   if self.flightcontrol then
-    if self.flightcontrol:IsControlling(self) then
+    -- Fix: IsControlling() of its own flightcontrol is always true. So a flight could never change to the flightcontrol of another airbase. Also return self instead of nil.
+    if self.flightcontrol.airbasename==flightcontrol.airbasename then
       -- Flight control is already controlling this flight!
-      return
+      return self
     else
       -- Remove flight from previous FC.
       self.flightcontrol:_RemoveFlight(self)
@@ -968,7 +1031,7 @@ function FLIGHTGROUP:SetOutOfAGMRTB(switch)
   return self
 end
 
---- Set if low fuel threshold is reached, flight tries to refuel at the neares tanker.
+--- Set if low fuel threshold is reached, flight tries to refuel at the nearest tanker.
 -- @param #FLIGHTGROUP self
 -- @param #boolean switch If true or nil, flight goes for refuelling. If false, turn this off.
 -- @return #FLIGHTGROUP self
@@ -1057,9 +1120,9 @@ function FLIGHTGROUP:IsAirborne(Element)
   return is 
 end
 
---- Check if flight is airborne or cruising.
+--- Check if flight is cruising.
 -- @param #FLIGHTGROUP self
--- @return #boolean If true, flight is airborne.
+-- @return #boolean If true, flight is cruising.
 function FLIGHTGROUP:IsCruising()
   local is=self:Is("Cruising")
   return is
@@ -1103,7 +1166,7 @@ end
 
 --- Check if flight is inbound and traveling to holding pattern.
 -- @param #FLIGHTGROUP self
--- @return #boolean If true, flight is holding.
+-- @return #boolean If true, flight is inbound.
 function FLIGHTGROUP:IsInbound()
   local is=self:Is("Inbound")
   return is
@@ -1164,30 +1227,33 @@ function FLIGHTGROUP:IsFuelGood()
 end
 
 
---- Check if flight can do air-to-ground tasks.
+--- Check if flight can do air-to-ground (or anti-ship) tasks.
 -- @param #FLIGHTGROUP self
--- @param #boolean ExcludeGuns If true, exclude gun
+-- @param #boolean ExcludeGuns (Optional) If `true`, exclude guns and cannons.
 -- @return #boolean *true* if has air-to-ground weapons.
 function FLIGHTGROUP:CanAirToGround(ExcludeGuns)
   local ammo=self:GetAmmoTot()
-  if ExcludeGuns then
-    return ammo.MissilesAG+ammo.Rockets+ammo.Bombs>0
-  else
-    return ammo.MissilesAG+ammo.Rockets+ammo.Bombs+ammo.Guns>0
+  -- Fix: anti-ship and cruise missiles were not counted, e.g. a flight with Harpoons only could not do ANTISHIP missions.
+  local n=ammo.MissilesAG+ammo.MissilesAS+ammo.MissilesCR+ammo.Rockets+ammo.Bombs
+  if not ExcludeGuns then
+    -- Fix: shells with a caliber of 25 mm and above count as cannons and were ignored, e.g. A-10 (30 mm).
+    n=n+ammo.Guns+ammo.Cannons
   end
+  return n>0
 end
 
 --- Check if flight can do air-to-air attacks.
 -- @param #FLIGHTGROUP self
--- @param #boolean ExcludeGuns If true, exclude available gun shells.
--- @return #boolean *true* if has air-to-ground weapons.
+-- @param #boolean ExcludeGuns (Optional) If `true`, exclude guns and cannons.
+-- @return #boolean *true* if has air-to-air weapons.
 function FLIGHTGROUP:CanAirToAir(ExcludeGuns)
   local ammo=self:GetAmmoTot()
-  if ExcludeGuns then
-    return ammo.MissilesAA>0
-  else
-    return ammo.MissilesAA+ammo.Guns>0
+  local n=ammo.MissilesAA
+  if not ExcludeGuns then
+    -- Fix: shells with a caliber of 25 mm and above count as cannons and were ignored, e.g. Su-27 and MiG-29 (30 mm).
+    n=n+ammo.Guns+ammo.Cannons
   end
+  return n>0
 end
 
 
@@ -1257,7 +1323,7 @@ end
 
 --- Get min fuel of group. This returns the relative fuel amount of the element lowest fuel in the group.
 -- @param #FLIGHTGROUP self
--- @return #number Relative fuel in percent.
+-- @return #number Relative fuel in percent or `math.huge` if no element is alive.
 function FLIGHTGROUP:GetFuelMin()
 
   local fuelmin=math.huge
@@ -1266,11 +1332,10 @@ function FLIGHTGROUP:GetFuelMin()
 
     local unit=element.unit
 
-    local life=unit:GetLife()
-
-    if unit and unit:IsAlive() and life>1 then
+    -- Fix: unit was used before it was checked. Also fuel can be nil, which raised an error.
+    if unit and unit:IsAlive() and unit:GetLife()>1 then
       local fuel=unit:GetFuel()
-      if fuel<fuelmin then
+      if fuel and fuel<fuelmin then
         fuelmin=fuel
       end
     end
@@ -1321,15 +1386,9 @@ function FLIGHTGROUP:Status()
     -- Get current mission (if any).
     local mission=self:GetMissionCurrent()
     
-     -- TODO: Check if group is waiting?
-    if self:IsWaiting() then
-      if self.Twaiting and self.dTwait then
-        if timer.getAbsTime()>self.Twaiting+self.dTwait then
-          --self.Twaiting=nil
-          --self.dTwait=nil
-          --self:_CheckGroupDone()
-        end
-      end
+    -- Fix: new. A mission, task or transport ends an ordered wait.
+    if mission or self.taskcurrent>0 or self.cargoTransport then
+      self.waitOrdered=nil
     end
     
     --- check if we need to end holding
@@ -1426,13 +1485,16 @@ function FLIGHTGROUP:Status()
         -- Check for parking spot.
         if element.parking then
   
+          -- Fix: coordinate is nil if the unit does not exist any more, which raised an error.
+          local coord=element.unit and element.unit:GetCoord()
+
           -- Get distance to assigned parking spot.
-          local dist=self:_GetDistToParking(element.parking, element.unit:GetCoord())
-          
+          local dist=coord and self:_GetDistToParking(element.parking, coord) or 0
+
           -- Debug info.
           self:T(self.lid..string.format("Distance to parking spot %d = %.1f meters", element.parking.TerminalID, dist))
-                      
-          -- If distance >10 meters, we consider the unit as taxiing. At least for fighters, the initial distance seems to be around 1.8 meters.
+
+          -- If distance >12 meters, we consider the unit as taxiing. At least for fighters, the initial distance seems to be around 1.8 meters.
           if dist>12 and element.engineOn then
             self:ElementTaxiing(element)
           end
@@ -1704,12 +1766,19 @@ function FLIGHTGROUP:Status()
   -- Get current mission (if any).
   local mission=self:GetMissionCurrent()
   if not mission then
-    self.Twaiting=nil
-    self.dTwait=nil
-    
-    -- Check if group is done.
-    -- TODO: Not sure why I introduced this here.
-    self:_CheckGroupDone()
+
+    -- Fix: the wait duration was ignored because each status update (every 30 sec) ended the wait. Now an ordered wait lasts until its duration is over.
+    local waiting=self.waitOrdered and self.Twaiting and self.dTwait and timer.getAbsTime()<self.Twaiting+self.dTwait
+
+    if not waiting then
+      self.waitOrdered=nil
+      self.Twaiting=nil
+      self.dTwait=nil
+
+      -- Check if group is done.
+      self:_CheckGroupDone()
+    end
+
   end
 
 end
@@ -1718,7 +1787,7 @@ end
 -- DCS Events ==> See also OPSGROUP
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Flightgroup event function handling the crash of a unit.
+--- Flightgroup event function handling the engine startup of a unit.
 -- @param #FLIGHTGROUP self
 -- @param Core.Event#EVENTDATA EventData Event data.
 function FLIGHTGROUP:OnEventEngineStartup(EventData)
@@ -1766,7 +1835,7 @@ function FLIGHTGROUP:OnEventEngineStartup(EventData)
 
 end
 
---- Flightgroup event function handling the crash of a unit.
+--- Flightgroup event function handling the takeoff of a unit.
 -- @param #FLIGHTGROUP self
 -- @param Core.Event#EVENTDATA EventData Event data.
 function FLIGHTGROUP:OnEventTakeOff(EventData)
@@ -1790,7 +1859,7 @@ function FLIGHTGROUP:OnEventTakeOff(EventData)
 
 end
 
---- Flightgroup event function handling the crash of a unit.
+--- Flightgroup event function handling the landing of a unit.
 -- @param #FLIGHTGROUP self
 -- @param Core.Event#EVENTDATA EventData Event data.
 function FLIGHTGROUP:OnEventLanding(EventData)
@@ -1820,7 +1889,7 @@ function FLIGHTGROUP:OnEventLanding(EventData)
 
 end
 
---- Flightgroup event function handling the crash of a unit.
+--- Flightgroup event function handling the engine shutdown of a unit.
 -- @param #FLIGHTGROUP self
 -- @param Core.Event#EVENTDATA EventData Event data.
 function FLIGHTGROUP:OnEventEngineShutdown(EventData)
@@ -1885,7 +1954,7 @@ function FLIGHTGROUP:OnEventCrash(EventData)
 
 end
 
---- Flightgroup event function handling the crash of a unit.
+--- Flightgroup event function handling the loss of a unit.
 -- @param #FLIGHTGROUP self
 -- @param Core.Event#EVENTDATA EventData Event data.
 function FLIGHTGROUP:OnEventUnitLost(EventData)
@@ -1967,12 +2036,19 @@ end
 function FLIGHTGROUP:_CheckElementSpawned(Element)
 
   -- Status might have changed already, e.g. if the element took off or is dead.
-  if Element.status==OPSGROUP.ElementStatus.SPAWNED and Element.unit and Element.unit:IsAlive() then
+  -- Fix: DCS also triggers the engine startup event for helos spawned in air. The status changed to "Engine On" and the check was skipped. So the group kept status "Spawned".
+  local check=Element.status==OPSGROUP.ElementStatus.SPAWNED or Element.status==OPSGROUP.ElementStatus.ENGINEON
+
+  if check and Element.unit and Element.unit:IsAlive() then
     if Element.unit:InAir() then
       self:ElementAirborne(Element)
     else
       self:T(self.lid..string.format("Element spawned not in air but not on any parking spot."))
       self:ElementParking(Element)
+      -- Engines are already running.
+      if Element.engineOn then
+        self:ElementEngineOn(Element)
+      end
     end
   end
 
@@ -2182,16 +2258,11 @@ end
 -- @param Ops.OpsGroup#OPSGROUP.Element Element The flight group element.
 function FLIGHTGROUP:onafterElementDead(From, Event, To, Element)
 
-  -- Check for flight control.
-  if self.flightcontrol and Element.parking then
-    self.flightcontrol:SetParkingFree(Element.parking)
-  end
-  
-  -- Call OPSGROUP function. This will remove the flightcontrol. Therefore, has to be after setting parking free.
-  self:GetParent(self).onafterElementDead(self, From, Event, To, Element)  
+  -- Fix: the parking spot was set free at the flightcontrol of the flight, which can be the one of another airbase.
+  self:_SetElementParkingFree(Element)
 
-  -- Not parking any more.
-  Element.parking=nil
+  -- Call OPSGROUP function. This will remove the flightcontrol. Therefore, has to be after setting parking free.
+  self:GetParent(self).onafterElementDead(self, From, Event, To, Element)
 
 end
 
@@ -2291,6 +2362,23 @@ function FLIGHTGROUP:onafterSpawned(From, Event, To)
     self:GetGroup():SetOption(AI.Option.Air.id.PROHIBIT_AB,   self.prohibitAB)   -- Does not seem to work. AI still used the after burner.
     self:GetGroup():SetOption(AI.Option.Air.id.RTB_ON_BINGO, false)
     self:GetGroup():SetOption(AI.Option.Air.id.JETT_TANKS_IF_EMPTY, self.jettisonEmptyTanks)
+
+    -- Fix: landing options had no effect if they were set before the group was spawned (e.g. late activated) and were lost after a respawn.
+    if self.OptionLandingStraightIn then
+      self:SetOptionLandingStraightIn()
+    end
+    if self.OptionLandingForcePair then
+      self:SetOptionLandingForcePair()
+    end
+    if self.OptionLandingRestrictPair then
+      self:SetOptionLandingRestrictPair()
+    end
+    if self.OptionLandingOverheadBreak then
+      self:SetOptionLandingOverheadBreak()
+    end
+    if self.OptionPreferVertical then
+      self:SetOptionPreferVertical()
+    end
     --self.group:SetOption(AI.Option.Air.id.RADAR_USING, AI.Option.Air.val.RADAR_USING.FOR_CONTINUOUS_SEARCH)
 
     -- Update route.
@@ -2324,7 +2412,8 @@ function FLIGHTGROUP:onafterParking(From, Event, To)
 
   -- Get closest airbase
   local airbase=self:GetClosestAirbase()
-  local airbasename=airbase:GetName() or "unknown"
+  -- Fix: no airbase is found if the group is not alive, which raised an error.
+  local airbasename=airbase and airbase:GetName() or "unknown"
   
   -- Debug info
   self:T(self.lid..string.format("Flight is parking at airbase %s", airbasename))  
@@ -2392,7 +2481,7 @@ end
 -- @param #string From From state.
 -- @param #string Event Event.
 -- @param #string To To state.
--- @param Wrapper.Airbase#AIRBASE airbase The airbase the flight landed.
+-- @param Wrapper.Airbase#AIRBASE airbase The airbase the flight took off from.
 function FLIGHTGROUP:onafterTakeoff(From, Event, To, airbase)
   self:T(self.lid..string.format("Flight takeoff from %s", airbase and airbase:GetName() or "unknown airbase"))
 
@@ -2420,7 +2509,7 @@ function FLIGHTGROUP:onafterAirborne(From, Event, To)
 
 end
 
---- On after "Cruising" event.
+--- On after "Cruise" event.
 -- @param #FLIGHTGROUP self
 -- @param #string From From state.
 -- @param #string Event Event.
@@ -2654,8 +2743,8 @@ end
 -- @param #string Event Event.
 -- @param #string To To state.
 -- @param #number n (Optional) Next waypoint index. Default is the one coming after that one that has been passed last.
--- @param #number N(Optional)  Waypoint  Max waypoint index to be included in the route. Default is the final waypoint.
--- @return #boolean Transision allowed?
+-- @param #number N (Optional) Max waypoint index to be included in the route. Default is the final waypoint.
+-- @return #boolean Transition allowed?
 function FLIGHTGROUP:onbeforeUpdateRoute(From, Event, To, n, N)
 
   -- Is transition allowed? We assume yes until proven otherwise.
@@ -2765,7 +2854,8 @@ function FLIGHTGROUP:onbeforeUpdateRoute(From, Event, To, n, N)
 
   -- Try again?
   if trepeat then
-    self:__UpdateRoute(trepeat, n)
+    -- Fix: parameter N was lost when the update is repeated.
+    self:__UpdateRoute(trepeat, n, N)
   end
 
   return allowed
@@ -2777,7 +2867,7 @@ end
 -- @param #string Event Event.
 -- @param #string To To state.
 -- @param #number n (Optional) Next waypoint index. Default is the one coming after that one that has been passed last.
--- @param #number N (Optional) Waypoint  Max waypoint index to be included in the route. Default is the final waypoint.
+-- @param #number N (Optional) Max waypoint index to be included in the route. Default is the final waypoint.
 function FLIGHTGROUP:onafterUpdateRoute(From, Event, To, n, N)
 
   -- Update route from this waypoint number onwards.
@@ -2822,6 +2912,9 @@ function FLIGHTGROUP:onafterUpdateRoute(From, Event, To, n, N)
   self:T(self.lid..string.format("Updating route for WP #%d-%d [%s], homebase=%s destination=%s", n, #wp, self:GetState(), hb, db))
 
   if #wp>1 then
+
+    -- Route replaces the orbit task of an ordered wait.
+    self.waitOrdered=nil
 
     -- Route group to all defined waypoints remaining.
     self:Route(wp)
@@ -2894,7 +2987,8 @@ function FLIGHTGROUP:_CheckGroupDone(delay, waittime)
       self:T(self.lid..string.format("Check FLIGHTGROUP [state=%s] done in %.3f seconds... (t=%.4f)", fsmstate, delay, timer.getTime()))
     
       -- Delayed call.
-      self:ScheduleOnce(delay, FLIGHTGROUP._CheckGroupDone, self)
+      -- Fix: parameter waittime was lost in the delayed call.
+      self:ScheduleOnce(delay, FLIGHTGROUP._CheckGroupDone, self, 0, waittime)
     else
 
       -- Debug info.
@@ -3022,9 +3116,10 @@ end
 -- @param #string Event Event.
 -- @param #string To To state.
 -- @param Wrapper.Airbase#AIRBASE airbase The airbase to hold at.
--- @param #number SpeedTo Speed used for travelling from current position to holding point in knots.
--- @param #number SpeedHold Holding speed in knots.
-function FLIGHTGROUP:onbeforeRTB(From, Event, To, airbase, SpeedTo, SpeedHold)
+-- @param #number SpeedTo (Optional) Speed used for travelling from current position to holding point in knots.
+-- @param #number SpeedHold (Optional) Holding speed in knots.
+-- @param #number SpeedLand (Optional) Landing speed in knots.
+function FLIGHTGROUP:onbeforeRTB(From, Event, To, airbase, SpeedTo, SpeedHold, SpeedLand)
 
   -- Debug info.
   self:T(self.lid..string.format("RTB: before event=%s: %s --> %s to %s", Event, From, To, airbase and airbase:GetName() or "None"))
@@ -3036,7 +3131,8 @@ function FLIGHTGROUP:onbeforeRTB(From, Event, To, airbase, SpeedTo, SpeedHold)
 
     if airbase==nil then
       self:T(self.lid.."ERROR: Airbase is nil in RTB() call!")
-      allowed=false
+      -- Fix: the function was not left here, which raised an error or repeated the RTB call forever.
+      return false
     end
 
     -- Check that coaliton is okay. We allow same (blue=blue, red=red) or landing on neutral bases.
@@ -3069,7 +3165,8 @@ function FLIGHTGROUP:onbeforeRTB(From, Event, To, airbase, SpeedTo, SpeedHold)
         self:T(self.lid..string.format("WARNING: Group [%s] is not moving and was called RTB %d times. Assuming a problem and despawning!", self:GetState(), self.RTBRecallCount))
         self.RTBRecallCount=0
         self:Despawn(5)
-        return
+        -- Fix: returned nil, which does not deny the transition.
+        return false
       end
     end
 
@@ -3106,7 +3203,8 @@ function FLIGHTGROUP:onbeforeRTB(From, Event, To, airbase, SpeedTo, SpeedHold)
 
     if Tsuspend and not allowed then
       self:T(self.lid.."Calling RTB in onbeforeRTB")
-      self:__RTB(Tsuspend, airbase, SpeedTo, SpeedHold)
+      -- Fix: parameter SpeedLand was lost when the call is suspended.
+      self:__RTB(Tsuspend, airbase, SpeedTo, SpeedHold, SpeedLand)
     end
 
     return allowed
@@ -3124,9 +3222,9 @@ end
 -- @param #string Event Event.
 -- @param #string To To state.
 -- @param Wrapper.Airbase#AIRBASE airbase The airbase to hold at.
--- @param #number SpeedTo (Optional) Speed used for traveling from current position to holding point in knots. Default 75% of max speed.
--- @param #number SpeedHold (Optional) Holding speed in knots. Default 250 kts.
--- @param #number SpeedLand (Optional) Landing speed in knots. Default 170 kts.
+-- @param #number SpeedTo (Optional) Speed used for traveling from current position to holding point in knots. Default is cruise speed.
+-- @param #number SpeedHold (Optional) Holding speed in knots. Default 250 kts for airplanes and 80 kts for helos.
+-- @param #number SpeedLand (Optional) Landing speed in knots. Default 170 kts for airplanes and 40 kts for helos.
 function FLIGHTGROUP:onafterRTB(From, Event, To, airbase, SpeedTo, SpeedHold, SpeedLand)
 
   -- Debug info.
@@ -3134,7 +3232,10 @@ function FLIGHTGROUP:onafterRTB(From, Event, To, airbase, SpeedTo, SpeedHold, Sp
 
   -- Set the destination base.
   self.destbase=airbase
-  
+
+  -- Fix: new. Reset the counter of denied RTB calls. They were summed up over the whole mission until the group was despawned.
+  self.RTBRecallCount=0
+
   -- Cancel all missions.
   self:CancelAllMissions()
 
@@ -3159,7 +3260,8 @@ function FLIGHTGROUP:onbeforeLandAtAirbase(From, Event, To, airbase)
 
     if airbase==nil then
       self:T(self.lid.."ERROR: Airbase is nil in LandAtAirbase() call!")
-      allowed=false
+      -- Fix: the function was not left here, which raised an error.
+      return false
     end
 
     -- Check that coaliton is okay. We allow same (blue=blue, red=red) or landing on neutral bases.
@@ -3186,7 +3288,7 @@ function FLIGHTGROUP:onbeforeLandAtAirbase(From, Event, To, airbase)
     elseif self:IsTaxiing() then
       allowed=false
       Tsuspend=-1
-      self:T(self.lid.."WARNING: Flight is parking. LandAtAirbase call delayed by 1 sec")
+      self:T(self.lid.."WARNING: Flight is taxiing. LandAtAirbase call delayed by 1 sec")
     end
     
     if Tsuspend and not allowed then
@@ -3219,9 +3321,9 @@ end
 --- Land at an airbase.
 -- @param #FLIGHTGROUP self
 -- @param Wrapper.Airbase#AIRBASE airbase Airbase where the group shall land.
--- @param #number (Optional) SpeedTo Speed used for travelling from current position to holding point in knots. Defaults to speedCruise.
--- @param #number (Optional) SpeedHold Holding speed in knots. Defaults to 250kts.
--- @param #number (Optional) SpeedLand Landing speed in knots. Default 170 kts.
+-- @param #number SpeedTo (Optional) Speed used for travelling from current position to holding point in knots. Default is cruise speed.
+-- @param #number SpeedHold (Optional) Holding speed in knots. Default 250 kts for airplanes and 80 kts for helos.
+-- @param #number SpeedLand (Optional) Landing speed in knots. Default 170 kts for airplanes and 40 kts for helos.
 function FLIGHTGROUP:_LandAtAirbase(airbase, SpeedTo, SpeedHold, SpeedLand)
 
   -- Set current airbase.
@@ -3298,7 +3400,13 @@ function FLIGHTGROUP:_LandAtAirbase(airbase, SpeedTo, SpeedHold, SpeedLand)
     fc:TransmissionPilot(text, self)
     
     -- Message text.
-    local text=string.format("%s, %s, roger, hold at angels %d. Report entering the pattern.", callsign, fc.alias, stack.angels)
+    -- Fix: stack is nil if all holding stacks are occupied, which raised an error and the flight did not get its route to the airbase.
+    local text=nil
+    if stack then
+      text=string.format("%s, %s, roger, hold at angels %d. Report entering the pattern.", callsign, fc.alias, stack.angels)
+    else
+      text=string.format("%s, %s, roger, hold near the airbase. Report entering the pattern.", callsign, fc.alias)
+    end
           
     -- Send message.
     fc:TransmissionTower(text, self, 10)
@@ -3362,7 +3470,8 @@ function FLIGHTGROUP:_LandAtAirbase(airbase, SpeedTo, SpeedHold, SpeedLand)
     else
       -- AB HeloBase w/o runway eg Naqoura
       local wind = airbase:GetCoordinate():GetWind()
-      rheading = -wind
+      -- Fix: -wind is only right for wind from east or west. E.g. with wind from north, the approach was from north with tail wind.
+      rheading = wind-180
     end
     
     local papp=airbase:GetCoordinate():Translate(x1, rheading):SetAltitude(h1)
@@ -3406,7 +3515,7 @@ end
 -- @param #string Event Event.
 -- @param #string To To state.
 -- @param #number Duration (Optional) Duration how long the group will be waiting in seconds. Default `nil` (=forever).
--- @param #number Altitude (Optional) Altitude in feet. Default 10,000 ft for airplanes and 1,000 feet for helos.
+-- @param #number Altitude (Optional) Altitude in feet. Default is the cruise altitude, i.e. 10,000 ft for airplanes and 1,500 feet for helos if not changed.
 -- @param #number Speed (Optional) Speed in knots. Default 250 kts for airplanes and 20 kts for helos.
 function FLIGHTGROUP:onbeforeWait(From, Event, To, Duration, Altitude, Speed)
 
@@ -3442,14 +3551,14 @@ end
 -- @param #string Event Event.
 -- @param #string To To state.
 -- @param #number Duration (Optional) Duration how long the group will be waiting in seconds. Default `nil` (=forever).
--- @param #number Altitude (Optional) Altitude in feet. Default 10,000 ft for airplanes and 1,000 feet for helos.
+-- @param #number Altitude (Optional) Altitude in feet. Default is the cruise altitude, i.e. 10,000 ft for airplanes and 1,500 feet for helos if not changed.
 -- @param #number Speed (Optional) Speed in knots. Default 250 kts for airplanes and 20 kts for helos.
 function FLIGHTGROUP:onafterWait(From, Event, To, Duration, Altitude, Speed)
 
   -- Group will orbit at its current position.
   local Coord=self:GetCoordinate()
   
-  -- Set altitude: 1000 ft for helos and 10,000 ft for panes.
+  -- Set altitude. Default is cruise altitude.
   if Altitude then
     Altitude=UTILS.FeetToMeters(Altitude)
   else
@@ -3460,26 +3569,20 @@ function FLIGHTGROUP:onafterWait(From, Event, To, Duration, Altitude, Speed)
   Speed=Speed or (self.isHelo and 20 or 250)
 
   -- Debug message.
-  local text=string.format("Group set to wait/orbit at altitude %d m and speed %.1f km/h for %s seconds", Altitude, Speed, tostring(Duration))
+  local text=string.format("Group set to wait/orbit at altitude %d m and speed %.1f knots for %s seconds", Altitude, Speed, tostring(Duration))
   self:T(self.lid..text)
 
   --TODO: set ROE passive. introduce roe event/state/variable.
 
-  -- Orbit until flaghold=1 (true) but max 5 min if no FC is giving the landing clearance.
+  -- Orbit until flaghold=1 (true) or the duration is over.
   self.flaghold:Set(0)
   local TaskOrbit = self.group:TaskOrbit(Coord, Altitude, UTILS.KnotsToMps(Speed))
   local TaskStop  = self.group:TaskCondition(nil, self.flaghold.UserFlagName, 1, nil, Duration)
   local TaskCntr  = self.group:TaskControlled(TaskOrbit, TaskStop)
   local TaskOver  = self.group:TaskFunction("FLIGHTGROUP._FinishedWaiting", self)
   
-  local DCSTasks
-  if Duration or true then
-    DCSTasks=self.group:TaskCombo({TaskCntr, TaskOver})
-  else
-    DCSTasks=self.group:TaskCombo({TaskOrbit, TaskOver})
-  end
+  local DCSTasks=self.group:TaskCombo({TaskCntr, TaskOver})
 
-  
   -- Set task.
   self:PushTask(DCSTasks)
   
@@ -3488,6 +3591,9 @@ function FLIGHTGROUP:onafterWait(From, Event, To, Duration, Altitude, Speed)
 
   -- Max waiting time in seconds.
   self.dTwait=Duration
+
+  -- Fix: new. Remember that a wait with a duration was ordered. It is not ended by the status update any more.
+  self.waitOrdered=Duration~=nil
 
 end
 
@@ -3600,7 +3706,13 @@ function FLIGHTGROUP:onafterHolding(From, Event, To)
       self.flightcontrol:TransmissionPilot(text, self)
 
       -- Message to flight
-      local text=string.format("%s, roger, fly heading %d and wait for landing clearance", callsign, self.stack.heading)
+      -- Fix: stack is nil if all holding stacks are occupied, which raised an error.
+      local text=nil
+      if self.stack then
+        text=string.format("%s, roger, fly heading %d and wait for landing clearance", callsign, self.stack.heading)
+      else
+        text=string.format("%s, roger, wait for landing clearance", callsign)
+      end
       
       -- Radio message from tower.
       self.flightcontrol:TransmissionTower(text, self, 10)
@@ -3619,15 +3731,17 @@ function FLIGHTGROUP:onafterHolding(From, Event, To)
       local altitude=math.random(12, 25)*100
       local oc=carrierpos:Translate(Distance,Angle):SetAltitude(altitude, true)
 
-      -- Orbit until flaghold=1 (true) but max 5 min if no FC is giving the landing clearance.
+      -- Orbit until flaghold=1 (true).
       local TaskOrbit=self.group:TaskOrbit(oc, nil, UTILS.KnotsToMps(50))
       local TaskLand=self.group:TaskCondition(nil, self.flaghold.UserFlagName, 1)
       local TaskHold=self.group:TaskControlled(TaskOrbit, TaskLand)
       local TaskKlar=self.group:TaskFunction("FLIGHTGROUP._ClearedToLand", self)  -- Once the holding flag becomes true, set trigger FLIGHTLANDING, i.e. set flight STATUS to LANDING.
 
-      local DCSTask=self.group:TaskCombo({TaskOrbit, TaskHold, TaskKlar})
+      -- Fix: the first task was an orbit without stop condition. So the helo never got to the next task and never landed.
+      local DCSTask=self.group:TaskCombo({TaskHold, TaskKlar})
 
-      self:SetTask(DCSTask)
+      -- Fix: the task is pushed because SetTask deleted the route with the landing waypoint.
+      self:PushTask(DCSTask)
     end
 
   end
@@ -3724,7 +3838,6 @@ end
 -- @param #string From From state.
 -- @param #string Event Event.
 -- @param #string To To state.
--- @param Core.Set#SET_UNIT TargetUnitSet
 function FLIGHTGROUP:onafterDisengage(From, Event, To)
   self:T(self.lid.."Disengage target")
 end
@@ -3734,8 +3847,8 @@ end
 -- @param #string From From state.
 -- @param #string Event Event.
 -- @param #string To To state.
--- @param Core.Point#COORDINATE (Optional) Coordinate The coordinate where to land. Default is current position.
--- @param #number Duration (Optional) The duration in seconds to remain on ground. Default 600 sec (10 min).
+-- @param Core.Point#COORDINATE Coordinate (Optional) The coordinate where to land. Default is current position.
+-- @param #number Duration (Optional) The duration in seconds to remain on ground. Default `nil` = forever.
 function FLIGHTGROUP:onbeforeLandAt(From, Event, To, Coordinate, Duration)
   return self.isHelo
 end
@@ -3745,7 +3858,7 @@ end
 -- @param #string From From state.
 -- @param #string Event Event.
 -- @param #string To To state.
--- @param Core.Point#COORDINATE (Optional) Coordinate The coordinate where to land. Default is current position.
+-- @param Core.Point#COORDINATE Coordinate (Optional) The coordinate where to land. Default is current position.
 -- @param #number Duration (Optional) The duration in seconds to remain on ground. Default `nil` = forever.
 function FLIGHTGROUP:onafterLandAt(From, Event, To, Coordinate, Duration)
 
@@ -3863,7 +3976,7 @@ function FLIGHTGROUP._ReachedHolding(group, flightgroup)
   flightgroup:__Holding(-1)
 end
 
---- Function called when flight has reached the holding point.
+--- Function called when flight was cleared to land.
 -- @param Wrapper.Group#GROUP group Group object.
 -- @param #FLIGHTGROUP flightgroup Flight group object.
 function FLIGHTGROUP._ClearedToLand(group, flightgroup)
@@ -3893,7 +4006,7 @@ end
 function FLIGHTGROUP._FinishedRefuelling(group, flightgroup)
   flightgroup:T2(flightgroup.lid..string.format("Group finished refueling"))
 
-  -- Trigger Holding event.
+  -- Trigger Refueled event.
   flightgroup:__Refueled(-1)
 end
 
@@ -3984,10 +4097,13 @@ function FLIGHTGROUP:_InitGroup(Template, Delay)
         callsign[2]=cs:sub(2,2)
         callsign[3]=cs:sub(3,3)
       end
-      self.callsign.NumberSquad=tonumber(callsign[1])
-      self.callsign.NumberGroup=tonumber(callsign[2])
-      self.callsign.NameSquad=UTILS.GetCallsignName(self.callsign.NumberSquad)
-      
+      -- Fix: callsign can be missing in the template, which raised an error.
+      if type(callsign)=="table" then
+        self.callsign.NumberSquad=tonumber(callsign[1])
+        self.callsign.NumberGroup=tonumber(callsign[2])
+        self.callsign.NameSquad=UTILS.GetCallsignName(self.callsign.NumberSquad)
+      end
+
     end
   
     -- Set default formation.
@@ -4041,9 +4157,39 @@ function FLIGHTGROUP:_InitGroup(Template, Delay)
 end
 
 
---- Check if a unit is and element of the flightgroup.
+--- Get the airbase of a takeoff or landing waypoint.
 -- @param #FLIGHTGROUP self
--- @return Wrapper.Airbase#AIRBASE Final destination airbase or #nil.
+-- @param #table wp Waypoint of the mission editor.
+-- @return Wrapper.Airbase#AIRBASE Airbase, helipad or ship or `nil`.
+function FLIGHTGROUP:_GetAirbaseFromWaypoint(wp)
+
+  -- Airdromes have an airdrome ID, FARPs and ships have a helipad ID.
+  local airbaseID=wp.airdromeId or wp.helipadId or wp.linkUnit
+
+  if airbaseID==nil then
+    return nil
+  end
+
+  -- Fix: new. The ID of a FARP or ship can be the same as the ID of an airdrome. So we also check the category.
+  local isAirdrome=wp.airdromeId~=nil
+
+  local found=nil
+  for _,_airbase in pairs(_DATABASE.AIRBASES) do
+    local airbase=_airbase --Wrapper.Airbase#AIRBASE
+    if airbase:GetID()==airbaseID then
+      if isAirdrome==(airbase:IsAirdrome()==true) then
+        return airbase
+      end
+      found=found or airbase
+    end
+  end
+
+  return found
+end
+
+--- Get the home airbase from the first waypoint if this is a takeoff waypoint.
+-- @param #FLIGHTGROUP self
+-- @return Wrapper.Airbase#AIRBASE Home airbase or #nil.
 function FLIGHTGROUP:GetHomebaseFromWaypoints()
 
   local wp=self.waypoints0 and self.waypoints0[1] or nil --self:GetWaypoint(1)
@@ -4054,18 +4200,8 @@ function FLIGHTGROUP:GetHomebaseFromWaypoints()
                          or wp.action==COORDINATE.WaypointAction.FromParkingAreaHot
                          or wp.action==COORDINATE.WaypointAction.FromRunway  then
 
-      -- Get airbase ID depending on airbase category.
-      local airbaseID=nil
-
-      if wp.airdromeId then
-        airbaseID=wp.airdromeId
-      else
-        airbaseID=-wp.helipadId
-      end
-
-      local airbase=AIRBASE:FindByID(airbaseID)
-
-      return airbase
+      -- Fix: FARPs and ships were not found, because we looked for a negative ID. Also a missing helipad ID raised an error.
+      return self:_GetAirbaseFromWaypoint(wp)
     end
 
     --TODO: Handle case where e.g. only one WP but that is not landing.
@@ -4079,12 +4215,13 @@ end
 --- Find the nearest friendly airbase (same or neutral coalition).
 -- @param #FLIGHTGROUP self
 -- @param #number Radius (Optional) Search radius in NM. Default 50 NM.
--- @return Wrapper.Airbase#AIRBASE Closest tanker group #nil.
+-- @return Wrapper.Airbase#AIRBASE Closest airbase or `nil` if there is no airbase in the given radius.
 function FLIGHTGROUP:FindNearestAirbase(Radius)
 
   local coord=self:GetCoordinate()
 
-  local dmin=math.huge
+  -- Fix: the function always returned nil. Also the radius was ignored.
+  local dmin=UTILS.NMToMeters(Radius or 50)
   local airbase=nil --Wrapper.Airbase#AIRBASE
   for _,_airbase in pairs(AIRBASE.GetAllAirbases()) do
     local ab=_airbase --Wrapper.Airbase#AIRBASE
@@ -4093,18 +4230,20 @@ function FLIGHTGROUP:FindNearestAirbase(Radius)
 
     if coalitionAB==self:GetCoalition() or coalitionAB==coalition.side.NEUTRAL then
 
-      if airbase then
-        local d=ab:GetCoordinate():Get2DDistance(coord)
+      local abcoord=ab:GetCoordinate()
 
-        if d<dmin then
-          d=dmin
+      if coord and abcoord then
+
+        local d=abcoord:Get2DDistance(coord)
+
+        if d<=dmin then
+          dmin=d
           airbase=ab
         end
 
       end
 
     end
-
 
   end
 
@@ -4155,7 +4294,7 @@ function FLIGHTGROUP:FindNearestTanker(Radius)
   return nil
 end
 
---- Check if a unit is and element of the flightgroup.
+--- Get the destination airbase from the last waypoint if this is a landing waypoint.
 -- @param #FLIGHTGROUP self
 -- @return Wrapper.Airbase#AIRBASE Final destination airbase or #nil.
 function FLIGHTGROUP:GetDestinationFromWaypoints()
@@ -4166,12 +4305,8 @@ function FLIGHTGROUP:GetDestinationFromWaypoints()
 
     if wp and wp.action and wp.action==COORDINATE.WaypointAction.Landing then
 
-      -- Get airbase ID depending on airbase category.
-      local airbaseID=wp.airdromeId or wp.helipadId
-
-      local airbase=AIRBASE:FindByID(airbaseID)
-
-      return airbase
+      -- Fix: an airdrome with the same ID as the FARP or ship could be returned.
+      return self:_GetAirbaseFromWaypoint(wp)
     end
 
     --TODO: Handle case where e.g. only one WP but that is not landing.
@@ -4310,7 +4445,7 @@ end
 -- @param Core.Point#COORDINATE Coordinate The coordinate of the waypoint. Use COORDINATE:SetAltitude(altitude) to define the altitude.
 -- @param #number Speed (Optional) Speed in knots. Default is cruise speed.
 -- @param #number AfterWaypointWithID (Optional) Insert waypoint after waypoint given ID. Default is to insert as last waypoint.
--- @param #number Altitude (Optional) Altitude in feet. Default is y-component of Coordinate. Note that these altitudes are wrt to sea level (barometric altitude).
+-- @param #number Altitude (Optional) Altitude in feet. Default is y-component of Coordinate. For airplanes, the altitude is above sea level (barometric). For helicopters, it is above ground level.
 -- @param #boolean Updateroute (Optional) If true or nil, call UpdateRoute. If false, no call.
 -- @return Ops.OpsGroup#OPSGROUP.Waypoint Waypoint table.
 function FLIGHTGROUP:AddWaypoint(Coordinate, Speed, AfterWaypointWithID, Altitude, Updateroute)
@@ -4358,10 +4493,10 @@ function FLIGHTGROUP:AddWaypoint(Coordinate, Speed, AfterWaypointWithID, Altitud
   return waypoint
 end
 
---- Add an LANDING waypoint to the flight plan.
+--- Add a LANDING waypoint to the flight plan.
 -- @param #FLIGHTGROUP self
 -- @param Wrapper.Airbase#AIRBASE Airbase The airbase where the group should land.
--- @param #number Speed (Optional) Speed in knots. Default 350 kts.
+-- @param #number Speed (Optional) Speed in knots. Default is cruise speed.
 -- @param #number AfterWaypointWithID (Optional) Insert waypoint after waypoint given ID. Default is to insert as last waypoint.
 -- @param #number Altitude (Optional) Altitude in feet. Default is y-component of Coordinate. Note that these altitudes are wrt to sea level (barometric altitude).
 -- @param #boolean Updateroute (Optional) If true or nil, call UpdateRoute. If false, no call.
@@ -4375,14 +4510,14 @@ function FLIGHTGROUP:AddWaypointLanding(Airbase, Speed, AfterWaypointWithID, Alt
     self:_PassedFinalWaypoint(false, "AddWaypointLanding")
   end
 
-  -- Speed in knots.
-  Speed=Speed or self.speedCruise
+  -- Fix: speed in knots was used as speed in km/h.
+  Speed=Speed or self:GetSpeedCruise()
 
   -- Get coordinate of airbase.
   local Coordinate=Airbase:GetCoordinate()
 
   -- Create air waypoint.
-  local wp=Coordinate:WaypointAir(COORDINATE.WaypointAltType.BARO, COORDINATE.WaypointType.Land, COORDINATE.WaypointAction.Landing, Speed, nil, Airbase, {}, "Landing Temp", nil)
+  local wp=Coordinate:WaypointAir(COORDINATE.WaypointAltType.BARO, COORDINATE.WaypointType.Land, COORDINATE.WaypointAction.Landing, UTILS.KnotsToKmph(Speed), nil, Airbase, {}, "Landing Temp", nil)
 
   -- Create waypoint data table.
   local waypoint=self:_CreateWaypoint(wp)
@@ -4421,7 +4556,7 @@ function FLIGHTGROUP:GetPlayerElement()
   return nil
 end
 
---- Get player element.
+--- Get player name.
 -- @param #FLIGHTGROUP self
 -- @return #string Player name or `nil`.
 function FLIGHTGROUP:GetPlayerName()
@@ -4456,10 +4591,11 @@ function FLIGHTGROUP:_SetElementParkingAt(Element, Spot)
       self:SetFlightControl(fc)
     end
 
-    if self.flightcontrol then
+    -- Fix: the flightcontrol of the flight can be the one of another airbase. So the wrong spot was set to occupied. Now we use the one of the spot.
+    if fc then
 
       -- Set parking spot to OCCUPIED.
-      self.flightcontrol:SetParkingOccupied(Element.parking, Element.name)
+      fc:SetParkingOccupied(Element.parking, Element.name)
     end
 
   end
@@ -4474,8 +4610,10 @@ function FLIGHTGROUP:_SetElementParkingFree(Element)
   if Element.parking then
 
     -- Set parking to FREE.
-    if self.flightcontrol then
-      self.flightcontrol:SetParkingFree(Element.parking)
+    -- Fix: the flightcontrol of the flight can be the one of another airbase. Now we use the one of the spot.
+    local fc=_DATABASE:GetFlightControl(Element.parking.AirbaseName)
+    if fc then
+      fc:SetParkingFree(Element.parking)
     end
 
     -- Not parking any more.
@@ -4587,6 +4725,15 @@ function FLIGHTGROUP:GetParkingSpot(element, maxdist, airbase)
   -- Coordinate of unit landed
   local coord=element.unit:GetCoordinate()
 
+  -- Fix: coordinate is nil if the unit does not exist any more, which raised an error.
+  if coord==nil then
+    self:T(self.lid.."No coordinate found for element "..element.name)
+    return nil
+  end
+
+  -- Fix: the documented default was missing, which raised an error.
+  maxdist=maxdist or 5
+
   -- Airbase.
   airbase=airbase or self:GetClosestAirbase()
 
@@ -4596,7 +4743,7 @@ function FLIGHTGROUP:GetParkingSpot(element, maxdist, airbase)
   end
 
   -- Parking table of airbase.
-  local parking=airbase.parking --:GetParkingSpotsTable()
+  local parking=airbase.parking or {} --:GetParkingSpotsTable()
 
   -- If airbase is ship, translate parking coords. Alternatively, we just move the coordinate of the unit to the origin of the map, which is way more efficient.
   if airbase and airbase:IsShip() then
@@ -4645,7 +4792,7 @@ end
 
 --- Get parking time.
 -- @param #FLIGHTGROUP self
--- @return #number Holding time in seconds or -1 if flight is not holding.
+-- @return #number Parking time in seconds or -1 if flight is not parking.
 function FLIGHTGROUP:GetParkingTime()
   if self.Tparking then
     return timer.getAbsTime()-self.Tparking
@@ -4654,9 +4801,9 @@ function FLIGHTGROUP:GetParkingTime()
   return -1
 end
 
---- Search unoccupied parking spots at the airbase for all flight elements.
+--- Get the airbase closest to the flight. Airbases of all coalitions are considered.
 -- @param #FLIGHTGROUP self
--- @return Wrapper.Airbase#AIRBASE Closest airbase
+-- @return Wrapper.Airbase#AIRBASE Closest airbase or `nil` if the group is not alive.
 function FLIGHTGROUP:GetClosestAirbase()
 
   local group=self.group --Wrapper.Group#GROUP
@@ -4682,7 +4829,7 @@ end
 --- Search unoccupied parking spots at the airbase for all flight elements.
 -- @param #FLIGHTGROUP self
 -- @param Wrapper.Airbase#AIRBASE airbase The airbase where we search for parking spots.
--- @return #table Table of coordinates and terminal IDs of free parking spots.
+-- @return #table Table of free parking spots or `nil` if there is not a free spot for each (alive) element.
 function FLIGHTGROUP:GetParking(airbase)
 
   -- Init default
@@ -4694,7 +4841,7 @@ function FLIGHTGROUP:GetParking(airbase)
 
   -- Function calculating the overlap of two (square) objects.
   local function _overlap(l1,l2,dist)
-    local safedist=(l1/2+l2/2)*1.05  -- 5% safety margine added to safe distance!
+    local safedist=(l1/2+l2/2)*1.05  -- 5% safety margin added to safe distance!
     local safe = (dist > safedist)
     return safe
   end
@@ -4731,7 +4878,7 @@ function FLIGHTGROUP:GetParking(airbase)
   for _,_parkingspot in pairs(parkingdata) do
     local parkingspot=_parkingspot --Wrapper.Airbase#AIRBASE.ParkingSpot
 
-    -- Scan a radius of 100 meters around the spot.
+    -- Scan a radius of 50 meters around the spot.
     local _,_,_,_units,_statics,_sceneries=parkingspot.Coordinate:ScanObjects(scanradius, scanunits, scanstatics, scanscenery)
 
     -- Check all units.
@@ -4741,12 +4888,6 @@ function FLIGHTGROUP:GetParking(airbase)
       local _size=self:_GetObjectSize(unit:GetDCSObject())
       local _name=unit:GetName()
       table.insert(obstacles, {coord=_coord, size=_size, name=_name, type="unit"})
-    end
-
-    -- Check all clients.
-    local clientcoords=_clients()
-    for clientname,_coord in pairs(clientcoords) do
-      table.insert(obstacles, {coord=_coord, size=15, name=clientname, type="client"})
     end
 
     -- Check all statics.
@@ -4769,14 +4910,30 @@ function FLIGHTGROUP:GetParking(airbase)
 
   end
 
+  -- Check all clients.
+  -- Fix: all clients were added again for each parking spot, i.e. on a large airbase many thousand obstacles had to be checked.
+  local clientcoords=_clients()
+  for clientname,_coord in pairs(clientcoords) do
+    table.insert(obstacles, {coord=_coord, size=15, name=clientname, type="client"})
+  end
+
   -- Parking data for all assets.
   local parking={}
 
   -- Get terminal type.
   local terminaltype=self:_GetTerminal(self.attribute, airbase:GetAirbaseCategory())
 
+  -- Fix: new. Dead elements do not need a parking spot.
+  local elements={}
+  for _,_element in pairs(self.elements) do
+    local element=_element --Ops.OpsGroup#OPSGROUP.Element
+    if element.status~=OPSGROUP.ElementStatus.DEAD then
+      table.insert(elements, element)
+    end
+  end
+
   -- Loop over all units - each one needs a spot.
-  for i,_element in pairs(self.elements) do
+  for i,_element in pairs(elements) do
     local element=_element --Ops.OpsGroup#OPSGROUP.Element
 
     -- Loop over all parking spots.
@@ -4877,68 +5034,36 @@ end
 
 --- Get the generalized attribute of a group.
 -- @param #FLIGHTGROUP self
--- @return #string Generalized attribute of the group.
+-- @return Wrapper.Group#GROUP.Attribute Generalized attribute of the group.
 function FLIGHTGROUP:_GetAttribute()
 
-  -- Default
-  local attribute=FLIGHTGROUP.Attribute.OTHER
-
-  local group=self.group  --Wrapper.Group#GROUP
-
-  if group then
-
-    --- Planes
-    local transportplane=group:HasAttribute("Transports") and group:HasAttribute("Planes")
-    local awacs=group:HasAttribute("AWACS")
-    local fighter=group:HasAttribute("Fighters") or group:HasAttribute("Interceptors") or group:HasAttribute("Multirole fighters") or (group:HasAttribute("Bombers") and not group:HasAttribute("Strategic bombers"))
-    local bomber=group:HasAttribute("Strategic bombers")
-    local tanker=group:HasAttribute("Tankers")
-    local uav=group:HasAttribute("UAVs")
-    --- Helicopters
-    local transporthelo=group:HasAttribute("Transport helicopters")
-    local attackhelicopter=group:HasAttribute("Attack helicopters")
-
-    -- Define attribute. Order is important.
-    if transportplane then
-      attribute=FLIGHTGROUP.Attribute.AIR_TRANSPORTPLANE
-    elseif awacs then
-      attribute=FLIGHTGROUP.Attribute.AIR_AWACS
-    elseif fighter then
-      attribute=FLIGHTGROUP.Attribute.AIR_FIGHTER
-    elseif bomber then
-      attribute=FLIGHTGROUP.Attribute.AIR_BOMBER
-    elseif tanker then
-      attribute=FLIGHTGROUP.Attribute.AIR_TANKER
-    elseif transporthelo then
-      attribute=FLIGHTGROUP.Attribute.AIR_TRANSPORTHELO
-    elseif attackhelicopter then
-      attribute=FLIGHTGROUP.Attribute.AIR_ATTACKHELO
-    elseif uav then
-      attribute=FLIGHTGROUP.Attribute.AIR_UAV
-    end
-
+  -- Fix: the function used keys (e.g. AIR_FIGHTER) which do not exist in FLIGHTGROUP.Attribute and returned nil for most groups. Now we use the attribute of the group.
+  if self.group then
+    return self.group:GetAttribute()
   end
 
-  return attribute
+  return GROUP.Attribute.OTHER_UNKNOWN
 end
 
 --- Get the proper terminal type based on generalized attribute of the group.
---@param #FLIGHTGROUP self
---@param #FLIGHTGROUP.Attribute _attribute Generlized attibute of unit.
---@param #number _category Airbase category.
---@return Wrapper.Airbase#AIRBASE.TerminalType Terminal type for this group.
+-- @param #FLIGHTGROUP self
+-- @param Wrapper.Group#GROUP.Attribute _attribute Generalized attribute of the group.
+-- @param #number _category Airbase category.
+-- @return Wrapper.Airbase#AIRBASE.TerminalType Terminal type for this group.
 function FLIGHTGROUP:_GetTerminal(_attribute, _category)
+
+  -- Fix: the keys (e.g. AIR_FIGHTER) do not exist in FLIGHTGROUP.Attribute. So all flights, also helos, only got spots for big aircraft. Now we use GROUP.Attribute.
 
   -- Default terminal is "large".
   local _terminal=AIRBASE.TerminalType.OpenBig
 
-  if _attribute==FLIGHTGROUP.Attribute.AIR_FIGHTER or _attribute==FLIGHTGROUP.Attribute.AIR_UAV then
+  if _attribute==GROUP.Attribute.AIR_FIGHTER or _attribute==GROUP.Attribute.AIR_UAV then
     -- Fighter ==> small.
     _terminal=AIRBASE.TerminalType.FighterAircraft
-  elseif _attribute==FLIGHTGROUP.Attribute.AIR_BOMBER or _attribute==FLIGHTGROUP.Attribute.AIR_TRANSPORTPLANE or _attribute==FLIGHTGROUP.Attribute.AIR_TANKER or _attribute==FLIGHTGROUP.Attribute.AIR_AWACS then
+  elseif _attribute==GROUP.Attribute.AIR_BOMBER or _attribute==GROUP.Attribute.AIR_TRANSPORTPLANE or _attribute==GROUP.Attribute.AIR_TANKER or _attribute==GROUP.Attribute.AIR_AWACS then
     -- Bigger aircraft.
     _terminal=AIRBASE.TerminalType.OpenBig
-  elseif _attribute==FLIGHTGROUP.Attribute.AIR_TRANSPORTHELO or _attribute==FLIGHTGROUP.Attribute.AIR_ATTACKHELO then
+  elseif _attribute==GROUP.Attribute.AIR_TRANSPORTHELO or _attribute==GROUP.Attribute.AIR_ATTACKHELO then
     -- Helicopter.
     _terminal=AIRBASE.TerminalType.HelicopterUsable
   else
@@ -4947,7 +5072,7 @@ function FLIGHTGROUP:_GetTerminal(_attribute, _category)
 
   -- For ships, we allow medium spots for all fixed wing aircraft. There are smaller tankers and AWACS aircraft that can use a carrier.
   if _category==Airbase.Category.SHIP then
-    if not (_attribute==FLIGHTGROUP.Attribute.AIR_TRANSPORTHELO or _attribute==FLIGHTGROUP.Attribute.AIR_ATTACKHELO) then
+    if not (_attribute==GROUP.Attribute.AIR_TRANSPORTHELO or _attribute==GROUP.Attribute.AIR_ATTACKHELO) then
       _terminal=AIRBASE.TerminalType.OpenMedOrBig
     end
   end
@@ -4958,12 +5083,13 @@ end
 --- Check if group got stuck. This overwrites the OPSGROUP function.
 -- Here we only check if stuck whilst taxiing.
 -- @param #FLIGHTGROUP self
--- @param #boolean Despawn If `true`, despawn group if stuck.
 -- @return #number Time in seconds the group got stuck or nil if not stuck.
-function FLIGHTGROUP:_CheckStuck(Despawn)
+function FLIGHTGROUP:_CheckStuck()
 
   -- Cases we are not stuck.
   if not self:IsTaxiing() then
+    -- Fix: the time stamp was kept, e.g. after takeoff. The first stop on the next taxi was counted from there, so that the group could be despawned at once.
+    self.stuckTimestamp=nil
     return nil
   end
 
@@ -5046,8 +5172,8 @@ end
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 --- Update menu.
---@param #FLIGHTGROUP self
---@param #number delay Delay in seconds.
+-- @param #FLIGHTGROUP self
+-- @param #number delay (Optional) Delay in seconds.
 function FLIGHTGROUP:_UpdateMenu(delay)
 
   if delay and delay>0 then
@@ -5072,6 +5198,11 @@ function FLIGHTGROUP:_UpdateMenu(delay)
     
       -- Get current position of player.
       local position=self:GetCoordinate(nil, player.name)
+
+      -- Fix: position is nil if the player unit does not exist any more, which raised an error.
+      if position==nil then
+        return
+      end
   
       -- Get all FLIGHTCONTROLS
       local fc={}
@@ -5127,7 +5258,7 @@ function FLIGHTGROUP:_UpdateMenu(delay)
   end
 end
 
---- Create player menu.
+--- Create ATC help menu.
 -- @param #FLIGHTGROUP self
 -- @param #table rootmenu ATC root menu table.
 function FLIGHTGROUP:_CreateMenuAtcHelp(rootmenu)
@@ -5188,6 +5319,11 @@ function FLIGHTGROUP:_PlayerMyStatus()
   
   -- Player element.
   local playerElement=self:GetPlayerElement()
+
+  -- Fix: data is nil if there is no player (any more), which raised an error.
+  if playerdata==nil or playerElement==nil then
+    return
+  end
 
   -- Status text.
   local text=string.format("My Status:")
@@ -5266,7 +5402,8 @@ function FLIGHTGROUP:_MarkParking()
     end
     
     -- Text message to group.
-    MESSAGE:New(string.format(message, playerName), 10):ToGroup(self.group)
+    -- Fix: the ready text was used as format string, which raised an error if the player name contains a percent sign.
+    MESSAGE:New(message, 10):ToGroup(self.group)
     
   end
     
@@ -5305,11 +5442,12 @@ function FLIGHTGROUP:_InitPlayerData(PlayerName)
   
     -- Check if data is already there.
     local playerData=FLIGHTGROUP.Players[PlayerName] --#FLIGHTGROUP.PlayerData
-  
+
     if not playerData then
-    
-      local playerData={} --#FLIGHTGROUP.PlayerData
-      playerData.name=PlayerName  
+
+      -- Fix: a second local variable was used. So nil was returned for new players.
+      playerData={} --#FLIGHTGROUP.PlayerData
+      playerData.name=PlayerName
       playerData.skill=FLIGHTGROUP.PlayerSkill.STUDENT
       playerData.subtitles=true
       playerData.myvoice=true
