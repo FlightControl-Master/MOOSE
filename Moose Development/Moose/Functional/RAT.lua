@@ -6465,6 +6465,8 @@ end
 -- @field #table dialogues Dialogues for each event.
 -- @field #table pilotvoices Voices of the pilots.
 -- @field #table towervoices Voices of the towers.
+-- @field #number pilotspeed Speed of speech of the pilots. Default 1.0.
+-- @field #number towerspeed Speed of speech of the towers. Default 1.2.
 -- @field #number maxflights Max number of flights that talk at the same time.
 -- @field #number maxqueue Max number of waiting transmissions per frequency.
 -- @field #number playerrange Max distance in meters of a player to the speaking station. Default 18520 m (10 NM).
@@ -6571,6 +6573,8 @@ end
 -- Each pilot gets a random voice, each tower keeps its voice. Own voices can be set with @{#RATCHATTER.SetPilotVoices} and @{#RATCHATTER.SetTowerVoices}.
 -- By default, voices of Google are used if this is the provider of the MSRS object. For all other providers only gender and culture are set.
 --
+-- The speed of speech is set with @{#RATCHATTER.SetPilotSpeed} (default 1.0) and @{#RATCHATTER.SetTowerSpeed} (default 1.2).
+--
 -- # Other Radio Traffic
 --
 -- If your mission already transmits on the frequencies of the airbases, the calls would overlap. Pass the radio queue of your script in this case with @{#RATCHATTER.SetRadioQueue}.
@@ -6587,6 +6591,8 @@ RATCHATTER={
   dialogues={},
   pilotvoices={},
   towervoices={},
+  pilotspeed=1.0,
+  towerspeed=1.2,
   maxqueue=6,
   playerrange=18520,
   budgetUsed=0,
@@ -6597,7 +6603,7 @@ RATCHATTER={
 
 --- RATCHATTER class version.
 -- @field #string version
-RATCHATTER.version="0.1.0"
+RATCHATTER.version="0.1.2"
 
 --- Frequency data.
 -- @type RATCHATTER.Frequency
@@ -6633,7 +6639,7 @@ RATCHATTER.version="0.1.0"
 -- @field #string gender Gender, "male" or "female".
 -- @field #string culture Culture, e.g. "en-US".
 -- @field #string voice Name of the voice. Depends on the provider.
--- @field #number speed Speed of speech. Default 1.
+-- @field #number speed Speed of speech. Default is the speed set for all pilots or towers.
 
 --- Events, which trigger a dialogue.
 -- @type RATCHATTER.Event
@@ -6730,46 +6736,46 @@ function RATCHATTER:New(Msrs)
   local E=RATCHATTER.Event
 
   self:SetDialogue(E.Taxi,
-    "P: $TOWER, $CALLSIGN, $FLIGHT, request taxi.",
-    "T: $CALLSIGN, $TOWER, taxi to $RUNWAY, $WIND, $ALTIMETER.",
-    "P: Taxi to $RUNWAY, $CALLSIGN.")
+    "P: $TOWER, $CALLSIGN, request taxi.",
+    "T: $CALLSIGN, taxi to $RUNWAY, $WIND.",
+    "P: $RUNWAY, $CALLSIGN.")
 
   self:SetDialogue(E.Lineup,
-    "P: $TOWER, $CALLSIGN, $RUNWAY, ready for departure.",
-    "T: $CALLSIGN, $TOWER, $WIND, $RUNWAY, cleared for takeoff.",
-    "P: Cleared for takeoff, $RUNWAY, $CALLSIGN.")
+    "P: $CALLSIGN, ready, $RUNWAY.",
+    "T: $CALLSIGN, cleared for takeoff.",
+    "P: Cleared for takeoff, $CALLSIGN.")
 
   self:SetDialogue(E.Airborne,
-    "P: $TOWER, $CALLSIGN, airborne.")
+    "P: $CALLSIGN, airborne.")
 
   self:SetDialogue(E.Climb,
-    "P: $TOWER, $CALLSIGN, passing $ALT, leaving your frequency.",
-    "T: $CALLSIGN, $TOWER, frequency change approved, good day.")
+    "P: $CALLSIGN, leaving frequency.",
+    "T: $CALLSIGN, good day.")
 
   self:SetDialogue(E.Cruise,
-    "P: All stations, $CALLSIGN, $FLIGHT, $ALT, enroute to $DESTINATION.")
+    "P: $CALLSIGN, $ALT, enroute $DESTINATION.")
 
   self:SetDialogue(E.Uturn,
-    "P: All stations, $CALLSIGN, $ALT, returning to $DEPARTURE.")
+    "P: $CALLSIGN, $ALT, returning to $DEPARTURE.")
 
   self:SetDialogue(E.Descent,
-    "P: $TOWER, $CALLSIGN, $FLIGHT, $DIST $DIR, $ALT, inbound for landing.",
-    "T: $CALLSIGN, $TOWER, expect $RUNWAY, $ALTIMETER, report holding.")
+    "P: $TOWER, $CALLSIGN, $DIST $DIR, inbound.",
+    "T: $CALLSIGN, $RUNWAY, $ALTIMETER.")
 
   self:SetDialogue(E.Holding,
-    "P: $TOWER, $CALLSIGN, holding, $ALT.",
-    "T: $CALLSIGN, $TOWER, roger, you are number $NUMBER.")
+    "P: $CALLSIGN, holding.",
+    "T: $CALLSIGN, number $NUMBER.")
 
   self:SetDialogue(E.Landing,
-    "T: $CALLSIGN, $TOWER, $WIND, $RUNWAY, cleared to land.",
-    "P: Cleared to land, $RUNWAY, $CALLSIGN.")
+    "T: $CALLSIGN, $WIND, cleared to land.",
+    "P: Cleared to land, $CALLSIGN.")
 
   self:SetDialogue(E.Final,
-    "P: $TOWER, $CALLSIGN, final, $RUNWAY.")
+    "P: $CALLSIGN, final, $RUNWAY.")
 
   self:SetDialogue(E.Vacated,
-    "P: $TOWER, $CALLSIGN, $RUNWAY vacated.",
-    "T: $CALLSIGN, $TOWER, welcome to $AIRBASE, taxi to parking.")
+    "P: $CALLSIGN, runway vacated.",
+    "T: $CALLSIGN, taxi to parking.")
 
   return self
 end
@@ -6955,6 +6961,26 @@ end
 function RATCHATTER:SetTowerVoices(Voices)
   self.towervoices=Voices
   self.bases={}
+  return self
+end
+
+--- Set speed of speech of the pilots. Voices with their own speed, see @{#RATCHATTER.SetPilotVoices}, keep it.
+-- @param #RATCHATTER self
+-- @param #number Speed (Optional) Speed. Default 1.0.
+-- @return #RATCHATTER self
+function RATCHATTER:SetPilotSpeed(Speed)
+  -- Fix: new. Speed could only be set for each voice.
+  self.pilotspeed=Speed or 1.0
+  return self
+end
+
+--- Set speed of speech of the towers. Voices with their own speed, see @{#RATCHATTER.SetTowerVoices}, keep it.
+-- @param #RATCHATTER self
+-- @param #number Speed (Optional) Speed. Default 1.2.
+-- @return #RATCHATTER self
+function RATCHATTER:SetTowerSpeed(Speed)
+  -- Fix: new. Speed could only be set for each voice.
+  self.towerspeed=Speed or 1.2
   return self
 end
 
@@ -7415,11 +7441,14 @@ function RATCHATTER:_Talk(flight, Event)
 
     self:T(self.lid..string.format("%s [%s]: %s", label, Event, line.text))
 
+    -- Fix: Towers speak faster by default. Speed was always 1 if not set for the voice.
+    local speed=voice.speed or (line.tower and self.towerspeed or self.pilotspeed)
+
     -- Duration of the transmission.
-    local duration=MSRS.getSpeechTime(line.text, voice.speed or 1, self.google, self.msrs:GetBackend())
+    local duration=MSRS.getSpeechTime(line.text, speed, self.google, self.msrs:GetBackend())
 
     queue:NewTransmission(line.text, duration, self.msrs, nil, 1, nil, nil, nil, frequency.freqs, frequency.mods,
-    voice.gender, voice.culture, voice.voice, nil, label, coordinate, voice.speed, nil, self.priority)
+    voice.gender, voice.culture, voice.voice, nil, label, coordinate, speed, nil, self.priority)
 
   end
 
@@ -7445,6 +7474,7 @@ function RATCHATTER:_GetText(text, flight, base, unit)
   text=string.gsub(text, ",[,%s]*,", ",")
   text=string.gsub(text, "expect,", "continue,")
   text=string.gsub(text, ",+%.", ".")
+  text=string.gsub(text, "^[,%s]+", "")
 
   return text
 end
