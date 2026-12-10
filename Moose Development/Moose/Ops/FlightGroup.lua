@@ -278,7 +278,7 @@ FLIGHTGROUP.Players={}
 
 --- FLIGHTGROUP class version.
 -- @field #string version
-FLIGHTGROUP.version="1.0.7"
+FLIGHTGROUP.version="1.0.8"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -2036,12 +2036,19 @@ end
 function FLIGHTGROUP:_CheckElementSpawned(Element)
 
   -- Status might have changed already, e.g. if the element took off or is dead.
-  if Element.status==OPSGROUP.ElementStatus.SPAWNED and Element.unit and Element.unit:IsAlive() then
+  -- Fix: DCS also triggers the engine startup event for helos spawned in air. The status changed to "Engine On" and the check was skipped. So the group kept status "Spawned".
+  local check=Element.status==OPSGROUP.ElementStatus.SPAWNED or Element.status==OPSGROUP.ElementStatus.ENGINEON
+
+  if check and Element.unit and Element.unit:IsAlive() then
     if Element.unit:InAir() then
       self:ElementAirborne(Element)
     else
       self:T(self.lid..string.format("Element spawned not in air but not on any parking spot."))
       self:ElementParking(Element)
+      -- Engines are already running.
+      if Element.engineOn then
+        self:ElementEngineOn(Element)
+      end
     end
   end
 
