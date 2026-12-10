@@ -93,7 +93,7 @@ NAVYGROUP = {
 
 --- NavyGroup version.
 -- @field #string version
-NAVYGROUP.version="1.0.4"
+NAVYGROUP.version="1.0.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -397,7 +397,9 @@ function NAVYGROUP:New(group)
   self:HandleEvent(EVENTS.Birth,      self.OnEventBirth)
   self:HandleEvent(EVENTS.Dead,       self.OnEventDead)
   self:HandleEvent(EVENTS.RemoveUnit, self.OnEventRemoveUnit)
-  self:HandleEvent(EVENTS.UnitLost,   self.OnEventRemoveUnit)  
+  self:HandleEvent(EVENTS.UnitLost,   self.OnEventRemoveUnit)
+  -- Fix: new. Hit events were not handled, i.e. OnAfterHit and OnAfterElementHit were never called.
+  self:HandleEvent(EVENTS.Hit,        self.OnEventHit)
   
   -- Start the status monitoring.
   self.timerStatus=TIMER:New(self.Status, self):Start(1, 30)
@@ -522,7 +524,8 @@ end
 -- @return Ops.OpsGroup#OPSGROUP.Task The task data.
 function NAVYGROUP:AddTaskAttackGroup(TargetGroup, WeaponExpend, WeaponType, Clock, Prio)
 
-  local DCStask=CONTROLLABLE.TaskAttackGroup(nil, TargetGroup, WeaponType, WeaponExpend, AttackQty, Direction, Altitude, AttackQtyLimit, GroupAttack)
+  -- Fix: removed parameters that were undefined global variables.
+  local DCStask=CONTROLLABLE.TaskAttackGroup(nil, TargetGroup, WeaponType, WeaponExpend)
 
   local task=self:AddTask(DCStask, Clock, nil, Prio)
   
@@ -536,7 +539,7 @@ end
 -- @param #number speed (Optional) Speed in knots during turn into wind leg. Defaults to 20.
 -- @param #boolean uturn (Optional) If true (or nil), carrier wil perform a U-turn and go back to where it came from before resuming its route to the next waypoint. If false, it will go directly to the next waypoint.
 -- @param #number offset (Optional) Offset angle in degrees, e.g. to account for an angled runway. Default 0 deg.
--- @return #NAVYGROUP.IntoWind Recovery window.
+-- @return #NAVYGROUP.IntoWind Recovery window or `nil` if start and stop time are not valid.
 function NAVYGROUP:_CreateTurnIntoWind(starttime, stoptime, speed, uturn, offset)
 
   -- Absolute mission time in seconds.
@@ -571,12 +574,13 @@ function NAVYGROUP:_CreateTurnIntoWind(starttime, stoptime, speed, uturn, offset
 
   -- Consistancy check for timing.
   if Tstart>Tstop then
-    self:E(string.format("ERROR:Into wind stop time %s lies before start time %s. Input rejected!", UTILS.SecondsToClock(Tstart), UTILS.SecondsToClock(Tstop)))
-    return self
+    -- Fix: start and stop time were swapped in the message. Return nil instead of self, which was added to the queue and raised an error.
+    self:E(string.format("ERROR:Into wind stop time %s lies before start time %s. Input rejected!", UTILS.SecondsToClock(Tstop), UTILS.SecondsToClock(Tstart)))
+    return nil
   end
   if Tstop<=Tnow then
     self:E(string.format("WARNING: Into wind stop time %s already over. Tnow=%s! Input rejected.", UTILS.SecondsToClock(Tstop), UTILS.SecondsToClock(Tnow)))
-    return self
+    return nil
   end
 
   -- Increase counter.
@@ -603,7 +607,7 @@ end
 -- @param #number speed (Optional) Wind speed on deck in knots during turn into wind leg. Default 20 knots.
 -- @param #boolean uturn (Optional) If `true` (or `nil`), carrier wil perform a U-turn and go back to where it came from before resuming its route to the next waypoint. If false, it will go directly to the next waypoint.
 -- @param #number offset (Optional) Offset angle clock-wise in degrees, *e.g.* to account for an angled runway. Default 0 deg. Use around -9.1° for US carriers.
--- @return #NAVYGROUP.IntoWind Turn into window data table.
+-- @return #NAVYGROUP.IntoWind Turn into window data table or `nil` if start and stop time are not valid.
 function NAVYGROUP:AddTurnIntoWind(starttime, stoptime, speed, uturn, offset)
 
   local recovery=self:_CreateTurnIntoWind(starttime, stoptime, speed, uturn, offset)
@@ -611,7 +615,9 @@ function NAVYGROUP:AddTurnIntoWind(starttime, stoptime, speed, uturn, offset)
   --TODO: check if window is overlapping with an other and if extend the window.
   
   -- Add to table
-  table.insert(self.Qintowind, recovery)
+  if recovery then
+    table.insert(self.Qintowind, recovery)
+  end
 
   return recovery
 end
@@ -677,8 +683,9 @@ function NAVYGROUP:RemoveTurnIntoWind(IntoWindData)
   -- Check if this is a window currently open.
   if self.intowind and self.intowind.Id==IntoWindData.Id then
     self:TurnIntoWindStop()
-    return
-  end  
+    -- Fix: self was not returned.
+    return self
+  end
 
   for i,_tiw in pairs(self.Qintowind) do
     local tiw=_tiw --#NAVYGROUP.IntoWind
@@ -719,7 +726,8 @@ end
 -- @param #NAVYGROUP self
 -- @return #boolean If true, group is currently diving.
 function NAVYGROUP:IsDiving()
-  return self:Is("Diving")
+  -- Fix: there is no state "Diving", so this was always false. Now we check the ordered depth.
+  return self.depth~=nil and self.depth>0
 end
 
 --- Check if the group is currently turning.
@@ -820,11 +828,22 @@ function NAVYGROUP:Status()
         if self.pathfindingOn and not self.ispathfinding then
           self.ispathfinding=self:_FindPathToNextWaypoint()
         end
-        
+
+      elseif self.collisionwarning then
+
+        -- Fix: event was never triggered.
+        self:ClearAhead()
+
       end
       
     end
     
+    -- Update engagement.
+    -- Fix: this function was never called. So the group stayed in state "Engaging" even if the target was dead and did not follow moving targets.
+    if self:IsEngaging() then
+      self:_UpdateEngageTarget()
+    end
+
     -- Check into wind queue.
     self:_CheckTurnsIntoWind()
 
@@ -1151,7 +1170,8 @@ end
 -- @param #number N Waypoint  Max waypoint index to be included in the route. Default is the final waypoint.
 -- @param #number Speed Speed in knots to the next waypoint.
 -- @param #number Depth Depth in meters to the next waypoint.
-function NAVYGROUP:onbeforeUpdateRoute(From, Event, To, n, Speed, Depth)
+function NAVYGROUP:onbeforeUpdateRoute(From, Event, To, n, N, Speed, Depth)
+  -- Fix: added missing parameter N.
 
   -- Is transition allowed? We assume yes until proven otherwise.
   local allowed=true
@@ -1336,6 +1356,9 @@ end
 -- @param #number ResumeRoute If true, resume route after detour point was reached. If false, the group will stop at the detour point and wait for futher commands.
 function NAVYGROUP:onafterDetour(From, Event, To, Coordinate, Speed, Depth, ResumeRoute)
     
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
+
   -- Depth for submarines.
   Depth=Depth or 0
 
@@ -1346,7 +1369,8 @@ function NAVYGROUP:onafterDetour(From, Event, To, Coordinate, Speed, Depth, Resu
   local uid=self:GetWaypointCurrent().uid
   
   -- Add waypoint after current.
-  local wp=self:AddWaypoint(Coordinate, Speed, uid, Depth, true)
+  -- Fix: depth is in meters but AddWaypoint() needs feet.
+  local wp=self:AddWaypoint(Coordinate, Speed, uid, UTILS.MetersToFeet(Depth), true)
   
   -- Set if we want to resume route after reaching the detour waypoint.
   if ResumeRoute then
@@ -1599,6 +1623,53 @@ function NAVYGROUP:onafterCollisionWarning(From, Event, To, Distance)
   self.collisionwarning=true
 end
 
+--- On after "ClearAhead" event.
+-- @param #NAVYGROUP self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+function NAVYGROUP:onafterClearAhead(From, Event, To)
+  -- Fix: new. Collision warning was only reset when the group stopped turning.
+  self:T(self.lid.."Clear ahead!")
+  self.collisionwarning=false
+end
+
+--- On before "EngageTarget" event.
+-- @param #NAVYGROUP self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+-- @param Ops.Target#TARGET Target The target to be engaged. Can also be a GROUP or UNIT object.
+-- @param #number Speed Attack speed in knots.
+-- @param #number Depth The depth in meters. Only for submarines.
+function NAVYGROUP:onbeforeEngageTarget(From, Event, To, Target, Speed, Depth)
+  -- Fix: new. Same checks as for ARMYGROUP.
+
+  -- Check ammo.
+  local ammo=self:GetAmmoTot()
+  if ammo.Total==0 then
+    self:T(self.lid.."WARNING: Cannot engage TARGET because no ammo left!")
+    return false
+  end
+
+  -- Target might not exist any more.
+  if Target==nil or (Target.GetCoordinate and not Target:GetCoordinate()) then
+    self:T(self.lid.."WARNING: Cannot engage TARGET because it has no coordinate!")
+    return false
+  end
+
+  -- Pause current mission unless it uses the EngageTarget command.
+  local mission=self:GetMissionCurrent()
+  if mission and mission.type~=AUFTRAG.Type.NAVALENGAGEMENT and mission.type~=AUFTRAG.Type.GROUNDATTACK and mission.type~=AUFTRAG.Type.CAPTUREZONE then
+    self:T(self.lid.."Engage command but have current mission ==> Pausing mission and trying again!")
+    self:PauseMission()
+    self:__EngageTarget(-0.1, Target, Speed, Depth)
+    return false
+  end
+
+  return true
+end
+
 --- On after "EngageTarget" event.
 -- @param #NAVYGROUP self
 -- @param #string From From state.
@@ -1609,6 +1680,9 @@ end
 -- @param #number Depth The depth in meters. Only for submarins.
 function NAVYGROUP:onafterEngageTarget(From, Event, To, Target, Speed, Depth)
   self:T(self.lid.."Engaging Target")
+
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
 
   if Target:IsInstanceOf("TARGET") then
     self.engage.Target=Target
@@ -1640,7 +1714,8 @@ function NAVYGROUP:onafterEngageTarget(From, Event, To, Target, Speed, Depth)
   self.engage.Speed=Speed  
   
   -- Add waypoint after current.
-  self.engage.Waypoint=self:AddWaypoint(intercoord, Speed, uid, Depth, true)
+  -- Fix: depth is in meters but AddWaypoint() needs feet.
+  self.engage.Waypoint=self:AddWaypoint(intercoord, Speed, uid, UTILS.MetersToFeet(self.engage.Depth), true)
     
   -- Set if we want to resume route after reaching the detour waypoint.
   self.engage.Waypoint.detour=1
@@ -1676,7 +1751,8 @@ function NAVYGROUP:_UpdateEngageTarget()
         local intercoord=self:GetCoordinate():GetIntermediateCoordinate(self.engage.Coordinate, 0.8)
     
           -- Add waypoint after current.
-        self.engage.Waypoint=self:AddWaypoint(intercoord, self.engage.Speed, uid, self.engage.Depth, true)
+        -- Fix: depth is in meters but AddWaypoint() needs feet.
+        self.engage.Waypoint=self:AddWaypoint(intercoord, self.engage.Speed, uid, UTILS.MetersToFeet(self.engage.Depth), true)
       
         -- Set if we want to resume route after reaching the detour waypoint.
         self.engage.Waypoint.detour=1
@@ -1737,14 +1813,8 @@ end
 function NAVYGROUP:onafterOutOfAmmo(From, Event, To)
   self:T(self.lid..string.format("Group is out of ammo at t=%.3f", timer.getTime()))
   
-  -- Check if we want to retreat once out of ammo.
-  if self.retreatOnOutOfAmmo then
-    self:__Retreat(-1)
-    return
-  end
-  
-  -- Third, check if we want to RTZ once out of ammo.
-  if self.rtzOnOutOfAmmo then
+  -- Fix: naval groups cannot retreat. Before, the group was stuck in state "Retreating" without doing anything. Now we try to return to the home zone.
+  if self.rtzOnOutOfAmmo or self.retreatOnOutOfAmmo then
     self:__RTZ(-1)
   end
 
@@ -1760,14 +1830,32 @@ function NAVYGROUP:onafterOutOfAmmo(From, Event, To)
     
 end
 
+--- On before "RTZ" event.
+-- @param #NAVYGROUP self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+-- @param Core.Zone#ZONE Zone The zone to return to.
+function NAVYGROUP:onbeforeRTZ(From, Event, To, Zone)
+  -- Fix: new. Without a zone, the group was stuck in state "Returning".
+  if not (Zone or self.homezone) then
+    self:T(self.lid.."ERROR: No RTZ zone given!")
+    return false
+  end
+  return true
+end
+
 --- On after "RTZ" event.
 -- @param #NAVYGROUP self
 -- @param #string From From state.
 -- @param #string Event Event.
 -- @param #string To To state.
 -- @param Core.Zone#ZONE Zone The zone to return to.
--- @param #number Formation Formation of the group.
+-- @param #number Formation Formation of the group (not used).
 function NAVYGROUP:onafterRTZ(From, Event, To, Zone, Formation)
+
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
   
   -- Zone.
   local zone=Zone or self.homezone
@@ -1790,7 +1878,8 @@ function NAVYGROUP:onafterRTZ(From, Event, To, Zone, Formation)
       local uid=self:GetWaypointCurrentUID()
       
       -- Add waypoint after current.
-      local wp=self:AddWaypoint(Coordinate, nil, uid, Formation, true)
+      -- Fix: formation was passed as depth, which raised an error.
+      local wp=self:AddWaypoint(Coordinate, nil, uid, nil, true)
       
       -- Set if we want to resume route after reaching the detour waypoint.
       wp.detour=0
@@ -1834,7 +1923,7 @@ end
 -- @param Core.Point#COORDINATE Coordinate The coordinate of the waypoint. Use `COORDINATE:SetAltitude()` to define the altitude.
 -- @param #number Speed (Optional) Speed in knots. Default is default cruise speed or 70% of max speed.
 -- @param #number AfterWaypointWithID (Optional) Insert waypoint after waypoint given ID. Default is to insert as last waypoint.
--- @param #number Depth (Optional) Depth at waypoint in feet. Only for submarines.
+-- @param #number Depth (Optional) Depth at waypoint in feet (positive value). Only for submarines.
 -- @param #boolean Updateroute (Optional) If true or nil, call UpdateRoute. If false, no call.
 -- @return Ops.OpsGroup#OPSGROUP.Waypoint Waypoint table.
 function NAVYGROUP:AddWaypoint(Coordinate, Speed, AfterWaypointWithID, Depth, Updateroute)
@@ -1857,6 +1946,10 @@ function NAVYGROUP:AddWaypoint(Coordinate, Speed, AfterWaypointWithID, Depth, Up
   -- Set altitude.
   if Depth then
     waypoint.alt=UTILS.FeetToMeters(Depth)
+    -- Fix: altitude must be negative or the submarine does not dive.
+    if self.isSubmarine then
+      waypoint.alt=-math.abs(waypoint.alt)
+    end
   end
 
   -- Add waypoint to table.
@@ -1922,8 +2015,9 @@ function NAVYGROUP:_InitGroup(Template, Delay)
     
     -- Radio parameters from template. Default is set on spawn if not modified by the user.
     self.radio.On=true  -- Radio is always on for ships.
-    self.radio.Freq=tonumber(template.units[1].frequency)/1000000
-    self.radio.Modu=tonumber(template.units[1].modulation)
+    -- Fix: frequency and modulation might not be defined, e.g. in templates created by script. This raised an error.
+    self.radio.Freq=(tonumber(template.units[1].frequency) or 127500000)/1000000
+    self.radio.Modu=tonumber(template.units[1].modulation) or radio.modulation.AM
     
     -- Set default formation. No really applicable for ships.
     self.optionDefault.Formation="Off Road"
@@ -1986,7 +2080,9 @@ end
 -- @return #number Free distance in meters.
 function NAVYGROUP:_CheckFreePath(DistanceMax, dx)
 
-  local distance=DistanceMax or 5000
+  -- Fix: default distance was not used below, which raised an error.
+  DistanceMax=DistanceMax or 5000
+  local distance=DistanceMax
   local dx=dx or 100
 
   -- If the group is turning, we cannot really tell anything about a possible collision.
@@ -2273,11 +2369,20 @@ function NAVYGROUP:GetHeadingIntoWind_new(Offset, vdeck)
   
   -- Ships min/max speed.
   local Vmin=4
-  local Vmax=UTILS.KmphToKnots(self.speedMax)
-  
-  -- Constant.
-  local C = math.sqrt(math.cos(alpha)^2 / math.sin(alpha)^2 + 1)
-  
+  local Vmax=math.max(UTILS.KmphToKnots(self.speedMax), Vmin)
+
+  -- Fix: no wind gave an invalid heading (NaN) or a heading into any direction. Now the current heading is kept.
+  if vwind<0.2 then
+    return self:GetHeading(), math.min(math.max(vdeck, Vmin), Vmax)
+  end
+
+  -- Fix: new. Angle between ship and wind for a given ship speed. Argument of asin is limited as it could be larger than one for low wind, which gave an invalid heading (NaN).
+  -- For offset zero, we also do not divide by zero any more.
+  local function getTheta(speed)
+    local arg=speed*math.sin(alpha)/vwind
+    local angle=alpha+math.asin(math.min(math.max(arg, -1), 1))
+    return math.min(math.max(angle, -math.pi/2), math.pi/2)
+  end
 
   -- Upper limit of desired speed due to max boat speed.
   local vdeckMax=vwind + math.cos(alpha) * Vmax
@@ -2299,7 +2404,7 @@ function NAVYGROUP:GetHeadingIntoWind_new(Offset, vdeck)
     v=Vmax
     
     -- Calculate theta.
-    theta = math.asin(v/(vwind*C)) - math.asin(-1/C)
+    theta = getTheta(v)
   
   elseif vdeck<vdeckMin then
     -- Boat cannot go slow enought
@@ -2308,13 +2413,14 @@ function NAVYGROUP:GetHeadingIntoWind_new(Offset, vdeck)
     v=Vmin
     
     -- Calculatge theta.
-    theta = math.asin(v/(vwind*C)) - math.asin(-1/C)
+    theta = getTheta(v)
   
-  elseif vdeck*math.sin(alpha)>vwind then
+  -- Fix: offset can be positive or negative.
+  elseif math.abs(vdeck*math.sin(alpha))>vwind then
     -- Too little wind
     
     -- Set theta to 90°
-    theta=math.pi/2
+    theta=alpha>0 and math.pi/2 or -math.pi/2
     
     -- Set speed.
     v = math.sqrt(vdeck^2 - vwind^2)
@@ -2324,6 +2430,9 @@ function NAVYGROUP:GetHeadingIntoWind_new(Offset, vdeck)
     theta = math.asin(vdeck * math.sin(alpha) / vwind)
     v = vdeck * math.cos(alpha) - vwind * math.cos(theta)
   end
+
+  -- Fix: new. Make sure the ship can do this speed.
+  v=math.min(math.max(v, Vmin), Vmax)
   
   
   -- Ship heading so cross wind is min for the given wind.
