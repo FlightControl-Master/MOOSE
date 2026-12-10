@@ -17,6 +17,7 @@
 --   * Aircraft will be removed when they arrive at their destination (or get stuck on the ground).
 --   * When a unit is removed a new unit with a different flight plan is respawned.
 --   * Aircraft can report their status during the route.
+--   * Radio chatter between pilots and towers via SRS.
 --   * All of the above can be customized by the user if necessary.
 --   * All current (Caucasus, Nevada, Normandy, Persian Gulf) and future maps are supported.
 --
@@ -147,6 +148,7 @@
 -- @field #boolean despawnair If true, aircraft are despawned when they reach their destination zone. Default.
 -- @field #boolean eplrs If true, turn on EPLSR datalink for the RAT group.
 -- @field #number NspawnMax Max number of spawns.
+-- @field #RATCHATTER chatter Radio chatter of the flights.
 -- @extends Core.Spawn#SPAWN
 
 --- Implements an easy to use way to randomly fill your map with AI aircraft.
@@ -327,6 +329,10 @@
 -- * @{#RAT.SetFLmin}(100) restricts the cruising alt such that no plane will fly below FL100. Note that this automatically changes the minimum distance from departure to destination.
 -- That means that only destinations are possible for which the aircraft has had enough time to reach that flight level and descent again.
 -- * @{#RAT.SetFLmax}(200) will restrict the cruise alt to maximum FL200, i.e. no aircraft will travel above this height.
+--
+-- ## Radio Chatter
+--
+-- Pilots of RAT flights and the towers of their airbases can talk to each other via SRS. This is done by the @{#RATCHATTER} class and enabled with @{#RAT.SetRadioChatter}().
 --
 --
 -- @field #RAT
@@ -576,7 +582,7 @@ RAT.id="RAT | "
 --- RAT version.
 -- @list version
 RAT.version={
-  version = "3.0.0",
+  version = "3.1.0",
   print = true,
 }
 
@@ -1918,6 +1924,21 @@ function RAT:ATC_Delay(time)
   return self
 end
 
+--- Set radio chatter. Pilots of the flights talk to the towers of their departure and destination airbases. Use the same RATCHATTER object for all RAT objects.
+-- The flights are set to radio silence, so that DCS radio calls do not interfere. Call @{#RAT.RadioON}() if you do not want this.
+-- @param #RAT self
+-- @param #RATCHATTER Chatter The radio chatter object.
+-- @return #RAT RAT self object.
+-- @usage
+-- local chatter=RATCHATTER:New()
+-- chatter:SetMapFrequencies()
+-- yak:SetRadioChatter(chatter)
+function RAT:SetRadioChatter(Chatter)
+  -- Fix: new. Radio chatter of the RAT flights.
+  self.chatter=Chatter
+  return self
+end
+
 --- Set minimum distance between departure and destination. Default is 5 km.
 -- Minimum distance should not be smaller than maybe ~100 meters to ensure that departure and destination are different.
 -- @param #RAT self
@@ -2382,6 +2403,12 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
   -- Add ratcaft to table.
   self.ratcraft[self.SpawnIndex]=ratcraft
 
+  -- Fix: new. Flight takes part in the radio chatter.
+  local chatter=self.chatter
+  if chatter then
+    chatter:_AddFlight(self, ratcraft)
+  end
+
   -- Create submenu for this group.
   if self.f10menu then
     local name=self.aircraft.type.." ID "..tostring(self.SpawnIndex)
@@ -2403,6 +2430,14 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
     MENU_MISSION_COMMAND:New("Status report",  self.Menu[self.SubMenuName].groups[self.SpawnIndex], self.Status, self, true, self.SpawnIndex)
   end
 
+  --- Function called when the group is spawned.
+  function flightgroup.OnAfterSpawned(Flightgroup, From, Event, To)
+    -- Fix: new. Radio silence, otherwise DCS radio calls would interfere with the radio chatter. Not if the radio was switched on explicitly.
+    if chatter and self.radio~=true then
+      group:SetOptionRadioSilence(true)
+    end
+  end
+
   --- Function called when passing a waypoint.
   function flightgroup.OnAfterPassingWaypoint(Flightgroup, From, Event, To, Waypoint)
     local waypoint=Waypoint --Ops.OpsGroup#OPSGROUP.Waypoint
@@ -2421,6 +2456,11 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
     -- Set status    
     self:_SetStatus(group, wpstatus)
     
+    -- Fix: new. Radio calls at waypoints.
+    if chatter then
+      chatter:_FlightEvent(groupname, wpstatus and RATCHATTER.WaypointEvent[wpstatus])
+    end
+
     if waypoint.uid==3 then
       --flightgroup:SelfDestruction(Delay,ExplosionPower,ElementName)    
     end
@@ -2486,11 +2526,37 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
       -- Register at ATC
       RAT._ATCRegisterFlight(groupname, timer.getTime())
     end
+
+    -- Fix: new. Radio call when holding. After the registration at the ATC, which is needed for the number in the landing queue.
+    if chatter then
+      chatter:_FlightEvent(groupname, RATCHATTER.Event.Holding)
+    end
+  end
+
+  --- Function called when the group is airborne.
+  function flightgroup.OnAfterAirborne(Flightgroup, From, Event, To)
+    -- Fix: new. Radio call after takeoff.
+    if chatter then
+      chatter:_FlightEvent(groupname, RATCHATTER.Event.Airborne)
+    end
+  end
+
+  --- Function called when the group got its landing clearance.
+  function flightgroup.OnAfterLanding(Flightgroup, From, Event, To)
+    -- Fix: new. Radio call of the landing clearance.
+    if chatter then
+      chatter:_FlightEvent(groupname, RATCHATTER.Event.Landing)
+    end
   end
   
   --- Function called when the group landed at an airbase.
   function flightgroup.OnAfterLanded(Flightgroup, From, Event, To, Airport)
     self:T(self.lid..string.format("RAT group landed at airbase"))
+
+    -- Fix: new. Radio call when the runway is vacated.
+    if chatter then
+      chatter:_FlightLanded(groupname)
+    end
   end
   
   --- Function called when the group arrived at their parking positions.
@@ -5529,7 +5595,8 @@ function RAT:_ModifySpawnTemplate(waypoints, livery, spawnplace, departure, take
       SpawnTemplate.y = PointVec3.z
 
       -- Enable/disable radio. Same as checking the COMM box in the ME
-      if self.radio then
+      -- Fix: RadioOFF() had no effect, because only the value true was applied. Now also false.
+      if self.radio~=nil then
         SpawnTemplate.communication=self.radio
       end
 
@@ -5640,6 +5707,29 @@ function RAT._ATCDelFlight(t,entry)
   end
 end
 
+--- Removes a flight from the ATC, *e.g.* because it landed or does not exist any more.
+-- @param #string name Group name of the flight.
+function RAT._ATCRemoveFlight(name)
+
+  local flight=RAT.ATC.flight[name] --#RAT.AtcFlight
+
+  if flight then
+
+    local airport=RAT.ATC.airport[flight.destination] --#RAT.AtcAirport
+
+    -- Decrease number of aircraft on final.
+    -- Fix: The number was also decreased for flights that landed without clearance, i.e. were never counted. It could become negative. Now only if flight is on final.
+    if airport and airport.onfinal[name] then
+      airport.onfinal[name]=nil
+      airport.Nonfinal=airport.Nonfinal-1
+    end
+
+    -- Remove this flight from list of flights.
+    RAT._ATCDelFlight(RAT.ATC.flight, name)
+
+  end
+end
+
 --- Registers a flight once it is near its holding point at the final destination.
 -- @param #RAT self
 -- @param #string name Group name of the flight.
@@ -5708,6 +5798,16 @@ end
 
 --- Main ATC function. Updates the landing queue of all airports and inceases holding time for all flights.
 function RAT._ATCCheck()
+
+  -- Fix: Flights that crashed or were despawned stayed at the ATC forever. Those on final blocked the airport: after two of them, no flight got landing clearance any more.
+  -- Now, flights that do not exist any more are removed.
+  for name,_ in pairs(RAT.ATC.flight) do
+    local DCSgroup=Group.getByName(name)
+    if not (DCSgroup and DCSgroup:isExist()) then
+      BASE:T(RAT.id..string.format("Flight %s does not exist any more", name))
+      RAT._ATCRemoveFlight(name)
+    end
+  end
 
   -- Init queue of flights at all airports.
   RAT._ATCQueue()
@@ -5840,14 +5940,8 @@ function RAT._ATCFlightLanded(name)
     -- Airport is not busy any more.
     airport.busy=false
 
-    -- No aircraft on final any more.
-    airport.onfinal[name]=nil
-
-    -- Decrease number of aircraft on final.
-    airport.Nonfinal=airport.Nonfinal-1
-
-    -- Remove this flight from list of flights.
-    RAT._ATCDelFlight(RAT.ATC.flight, name)
+    -- Remove this flight from the ATC.
+    RAT._ATCRemoveFlight(name)
 
     -- Increase landing counter to monitor traffic.
     airport.traffic=airport.traffic+1
@@ -5928,6 +6022,7 @@ end
 -- @field #number dTspawn Time interval in seconds between spawns of groups.
 -- @field Core.Scheduler#SCHEDULER manager Scheduler managing the RAT objects.
 -- @field #number managerid Managing scheduler id.
+-- @field #RATCHATTER chatter Radio chatter of the flights.
 -- @extends Core.Base#BASE
 
 ---# RATMANAGER class, extends @{Core.Base#BASE}
@@ -6022,6 +6117,11 @@ function RATMANAGER:Add(ratobject,min)
   -- Increase RAT object counter.
   self.nrat=self.nrat+1
 
+  -- Fix: new. Radio chatter of the manager is used for all its RAT objects.
+  if self.chatter then
+    ratobject:SetRadioChatter(self.chatter)
+  end
+
   self.rat[self.nrat]=ratobject
   self.alive[self.nrat]=0
   self.planned[self.nrat]=0
@@ -6033,6 +6133,22 @@ function RATMANAGER:Add(ratobject,min)
 
   -- Call spawn to initialize RAT parameters.
   ratobject:Spawn(0)
+
+  return self
+end
+
+--- Set radio chatter for all RAT objects of this manager. Can be called before or after the RAT objects were added.
+-- @param #RATMANAGER self
+-- @param #RATCHATTER Chatter The radio chatter object.
+-- @return #RATMANAGER RATMANAGER self object.
+function RATMANAGER:SetRadioChatter(Chatter)
+
+  -- Fix: new. Radio chatter of the RAT flights.
+  self.chatter=Chatter
+
+  for i=1,self.nrat do
+    self.rat[i]:SetRadioChatter(Chatter)
+  end
 
   return self
 end
@@ -6326,4 +6442,1321 @@ function RATMANAGER:_RollDice(nrat,ntot,min,alive)
 
   -- Return number of groups to be spawned.
   return N
+end
+
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+-- Fix: new. RATCHATTER class: RAT flights and the towers of their airbases talk on the radio (via SRS). Before, RAT flights were silent.
+
+--- RATCHATTER class
+-- @type RATCHATTER
+-- @field #string ClassName Name of the class.
+-- @field #string lid Log identifier.
+-- @field Sound.SRS#MSRS msrs MSRS object used for the transmissions.
+-- @field Navigation.Radios#RADIOS radios Radios of the map. Only if @{#RATCHATTER.SetMapFrequencies} is used.
+-- @field #table bands Frequency bands, which are read from the radios of the map.
+-- @field #table frequencies User defined frequencies of airbases.
+-- @field #RATCHATTER.Frequency defaultfreq Frequency of airbases without any other frequency.
+-- @field #RATCHATTER.Frequency enroutefreq Frequency used enroute.
+-- @field #table towernames User defined names of towers.
+-- @field #table airbasefilter Only towers of these airbases are active. If `nil`, all are active.
+-- @field #table bases Data of the airbases.
+-- @field #table flights Flights that take part in the radio traffic.
+-- @field #table queues Radio queues by frequency.
+-- @field #table dialogues Dialogues for each event.
+-- @field #table pilotvoices Voices of the pilots.
+-- @field #table towervoices Voices of the towers.
+-- @field #number pilotspeed Speed of speech of the pilots. Default 1.0.
+-- @field #number towerspeed Speed of speech of the towers. Default 1.2.
+-- @field #number maxflights Max number of flights that talk at the same time.
+-- @field #number maxqueue Max number of waiting transmissions per frequency.
+-- @field #number playerrange Max distance in meters of a player to the speaking station. Default 18520 m (10 NM).
+-- @field #number budget Max number of characters per hour.
+-- @field #number budgetUsed Number of characters used in the current hour.
+-- @field #number budgetT0 Time stamp when the current hour started.
+-- @field #number priority Priority of the transmissions in the radio queue.
+-- @field #boolean google If `true`, provider is Google.
+-- @field #boolean metric If `true`, QNH in hPa is used instead of inHg.
+-- @field #string sid_Check Scheduler ID.
+-- @extends Core.Base#BASE
+
+--- Radio chatter of @{#RAT} flights.
+--
+-- ===
+--
+-- # The RATCHATTER Concept
+--
+-- Pilots of RAT flights talk to the towers of their departure and destination airbases. The towers answer. Everything is transmitted via SRS (see @{Sound.SRS#MSRS}).
+-- The calls are triggered by what the flight is doing, e.g. taxiing, taking off, passing a waypoint, holding or landing.
+--
+-- Only flights of @{#RAT} objects talk and nothing is transmitted if there are no players close to the airbase (default 10 NM).
+--
+-- One RATCHATTER object should be used for **all** RAT objects. This ensures that calls on the same frequency do not overlap.
+--
+-- **Note** that airbases with a @{Ops.FlightControl#FLIGHTCONTROL} stay silent, because the FLIGHTCONTROL does the radio traffic there.
+--
+-- **Note** that the flights are set to radio silence, so that DCS radio calls do not interfere with the chatter. Use @{#RAT.RadioON} if you do not want this.
+--
+-- # Basic Setup
+--
+--     -- Radio chatter. Frequencies of the airbases are read from the map.
+--     local chatter=RATCHATTER:New()
+--     chatter:SetMapFrequencies()
+--
+--     -- RAT object.
+--     local yak=RAT:New("RAT_YAK")
+--     yak:SetRadioChatter(chatter)
+--     yak:Spawn(3)
+--
+-- If you use the RATMANAGER, the chatter can be set for all its RAT objects with @{#RATMANAGER.SetRadioChatter}.
+--
+-- The SRS settings are taken from the MSRS config file. If you do not use one, pass your own MSRS object via @{#RATCHATTER.New}(*Msrs*).
+--
+-- # Frequencies
+--
+-- An airbase can only talk if its frequency is known. There are three ways, the first one found is used:
+--
+-- * @{#RATCHATTER.SetAirbaseFrequency}("Kutaisi", {264, 134}) sets the frequencies of one airbase.
+-- * @{#RATCHATTER.SetMapFrequencies}() reads the frequencies of all airbases from the DCS installation. This needs `lfs` and `io` to be desanitized.
+-- By default, the UHF and VHF frequencies are used. All calls are transmitted on both.
+-- * @{#RATCHATTER.SetDefaultFrequency}(251) is used for all other airbases.
+--
+-- Calls enroute, e.g. at the begin of the cruise, are only made if a frequency is set with @{#RATCHATTER.SetEnrouteFrequency}.
+--
+-- # Limits
+--
+-- * @{#RATCHATTER.SetMaxFlights} Max number of flights that talk at the same time.
+-- * @{#RATCHATTER.SetAirbases} Only the towers of these airbases are active.
+-- * @{#RATCHATTER.SetPlayerRange} Only transmit if a player is close to the airbase. Default 10 NM.
+-- * @{#RATCHATTER.SetBudget} Max number of characters per hour, e.g. if you use a text-to-speech service that is not free.
+-- * @{#RATCHATTER.SetMaxQueue} Max number of transmissions waiting on a frequency.
+--
+-- # Dialogues
+--
+-- What is said can be changed with @{#RATCHATTER.SetDialogue} for each event. Each line starts with "P:" for the pilot or "T:" for the tower.
+--
+--     chatter:SetDialogue(RATCHATTER.Event.Taxi,
+--       "P: $TOWER, $CALLSIGN, request taxi",
+--       "T: $CALLSIGN, $TOWER, taxi to $RUNWAY, $WIND",
+--       "P: taxi to $RUNWAY, $CALLSIGN")
+--
+--     -- A second variant. One of them is chosen randomly.
+--     chatter:AddDialogue(RATCHATTER.Event.Taxi, "P: $TOWER, $CALLSIGN, ready to taxi", "T: $CALLSIGN, $TOWER, taxi to $RUNWAY")
+--
+--     -- No calls for this event.
+--     chatter:SetDialogue(RATCHATTER.Event.Final)
+--
+-- ## Events
+--
+-- * **Departure airbase**: `Taxi`, `Lineup`, `Airborne` and waypoint `Climb`.
+-- * **Enroute**: waypoints `Cruise` and `Uturn` (return zone).
+-- * **Destination airbase**: waypoints `Descent` (end of cruise) and `DescentHolding` (descent to the holding point), `Holding`, `Landing` (cleared to land), `Final` and `Vacated`.
+--
+-- There is no default dialogue for `DescentHolding`.
+--
+-- ## Placeholders
+--
+-- * `$CALLSIGN`: Callsign of the flight, e.g. "Uzi one one".
+-- * `$FLIGHT`: Number and type of aircraft, e.g. "flight of two, F one six C".
+-- * `$TYPE`: Type of aircraft.
+-- * `$TOWER`: Name of the tower, e.g. "Kutaisi Tower". See @{#RATCHATTER.SetTowerName}.
+-- * `$AIRBASE`: Name of the airbase.
+-- * `$DEPARTURE` and `$DESTINATION`: Names of the departure and destination.
+-- * `$RUNWAY`: Runway, e.g. "runway two five". Empty for helicopters and ships.
+-- * `$WIND`: Wind at the airbase, e.g. "wind two four zero at eight knots".
+-- * `$ALTIMETER`: "altimeter two niner niner two" or "QNH one zero one three". See @{#RATCHATTER.SetMetric}.
+-- * `$ALT`: Altitude of the flight, e.g. "flight level one two zero" or "four thousand five hundred feet".
+-- * `$DIST` and `$DIR`: Distance and direction from the airbase, e.g. "two five miles" and "north west".
+-- * `$NUMBER`: Number in the landing sequence.
+--
+-- # Voices
+--
+-- Each pilot gets a random voice, each tower keeps its voice. Own voices can be set with @{#RATCHATTER.SetPilotVoices} and @{#RATCHATTER.SetTowerVoices}.
+-- By default, voices of Google are used if this is the provider of the MSRS object. For all other providers only gender and culture are set.
+--
+-- The speed of speech is set with @{#RATCHATTER.SetPilotSpeed} (default 1.0) and @{#RATCHATTER.SetTowerSpeed} (default 1.2).
+--
+-- # Other Radio Traffic
+--
+-- If your mission already transmits on the frequencies of the airbases, the calls would overlap. Pass the radio queue of your script in this case with @{#RATCHATTER.SetRadioQueue}.
+--
+-- @field #RATCHATTER
+RATCHATTER={
+  ClassName="RATCHATTER",
+  bands=nil,
+  frequencies={},
+  towernames={},
+  bases={},
+  flights={},
+  queues={},
+  dialogues={},
+  pilotvoices={},
+  towervoices={},
+  pilotspeed=1.0,
+  towerspeed=1.2,
+  maxqueue=6,
+  playerrange=18520,
+  budgetUsed=0,
+  budgetT0=0,
+  priority=30,
+  metric=false,
+}
+
+--- RATCHATTER class version.
+-- @field #string version
+RATCHATTER.version="0.1.2"
+
+--- Frequency data.
+-- @type RATCHATTER.Frequency
+-- @field #table freqs Frequencies in MHz.
+-- @field #table mods Modulations.
+
+--- Airbase data.
+-- @type RATCHATTER.Base
+-- @field #string name Name of the airbase.
+-- @field Wrapper.Airbase#AIRBASE airbase The airbase.
+-- @field #RATCHATTER.Frequency frequency Frequencies.
+-- @field #string tower Name of the tower.
+-- @field #RATCHATTER.Voice voice Voice of the tower.
+
+--- Flight data.
+-- @type RATCHATTER.Flight
+-- @field #string name Name of the group.
+-- @field Wrapper.Group#GROUP group The group.
+-- @field #string callsign Callsign of the lead aircraft, e.g. "Uzi11".
+-- @field #boolean heli If `true`, this is a helicopter.
+-- @field #RATCHATTER.Base departure Departure airbase. Is `nil` if the flight does not start there or the airbase is silent.
+-- @field #RATCHATTER.Base destination Destination airbase. Is `nil` if the flight does not land there or the airbase is silent.
+-- @field #string departurename Name of the departure.
+-- @field #string destinationname Name of the destination.
+-- @field #string state Current state.
+-- @field #table done Events that already happened.
+-- @field #boolean talking If `true`, flight is counted as talking.
+-- @field #RATCHATTER.Voice voice Voice of the pilot.
+-- @field Wrapper.Airbase#AIRBASE.Runway runway Runway used by the flight.
+
+--- Voice data.
+-- @type RATCHATTER.Voice
+-- @field #string gender Gender, "male" or "female".
+-- @field #string culture Culture, e.g. "en-US".
+-- @field #string voice Name of the voice. Depends on the provider.
+-- @field #number speed Speed of speech. Default is the speed set for all pilots or towers.
+
+--- Events, which trigger a dialogue.
+-- @type RATCHATTER.Event
+-- @field #string Taxi Flight starts to taxi.
+-- @field #string Lineup Flight reaches the runway for takeoff.
+-- @field #string Airborne Flight is airborne.
+-- @field #string Climb Flight passed the climb waypoint.
+-- @field #string Cruise Flight passed the begin of cruise waypoint.
+-- @field #string Uturn Flight passed the return zone waypoint.
+-- @field #string Descent Flight passed the end of cruise waypoint.
+-- @field #string DescentHolding Flight passed the descent waypoint.
+-- @field #string Holding Flight reached the holding point.
+-- @field #string Landing Flight got landing clearance.
+-- @field #string Final Flight is on final.
+-- @field #string Vacated Flight left the runway after landing.
+RATCHATTER.Event={
+  Taxi="Taxi",
+  Lineup="Lineup",
+  Airborne="Airborne",
+  Climb="Climb",
+  Cruise="Cruise",
+  Uturn="Uturn",
+  Descent="Descent",
+  DescentHolding="DescentHolding",
+  Holding="Holding",
+  Landing="Landing",
+  Final="Final",
+  Vacated="Vacated",
+}
+
+--- Events triggered by waypoints. Key is the status of the RAT waypoint.
+-- @field #table WaypointEvent
+RATCHATTER.WaypointEvent={
+  [RAT.status.Climb]=RATCHATTER.Event.Climb,
+  [RAT.status.Cruise]=RATCHATTER.Event.Cruise,
+  [RAT.status.Uturn]=RATCHATTER.Event.Uturn,
+  [RAT.status.Descent]=RATCHATTER.Event.Descent,
+  [RAT.status.DescentHolding]=RATCHATTER.Event.DescentHolding,
+}
+
+--- State of the flight after an event.
+-- @field #table EventState
+RATCHATTER.EventState={
+  Airborne="enroute",
+  Climb="enroute",
+  Cruise="enroute",
+  Uturn="enroute",
+  Descent="arrival",
+  DescentHolding="arrival",
+  Holding="arrival",
+  Landing="arrival",
+  Final="arrival",
+}
+
+--- Spoken digits.
+-- @field #table Digits
+RATCHATTER.Digits={["0"]="zero", ["1"]="one", ["2"]="two", ["3"]="three", ["4"]="four", ["5"]="five", ["6"]="six", ["7"]="seven", ["8"]="eight", ["9"]="niner"}
+
+--- Spoken directions.
+-- @field #table Directions
+RATCHATTER.Directions={"north", "north east", "east", "south east", "south", "south west", "west", "north west"}
+
+--- Create a new RATCHATTER object.
+-- @param #RATCHATTER self
+-- @param Sound.SRS#MSRS Msrs (Optional) The MSRS object used for all transmissions. Default is a new MSRS object with the settings of the MSRS config file.
+-- @return #RATCHATTER self
+function RATCHATTER:New(Msrs)
+
+  -- Inherit everything from BASE class.
+  local self=BASE:Inherit(self, BASE:New()) -- #RATCHATTER
+
+  -- Log id.
+  self.lid="RATCHATTER | "
+
+  -- SRS.
+  self.msrs=Msrs or MSRS:New()
+
+  -- Default voices. The names are only valid for Google.
+  local google=self.msrs:GetProvider()==MSRS.Provider.GOOGLE
+  self.google=google
+
+  local function voices(culture, names)
+    local list={}
+    for name,gender in pairs(names) do
+      table.insert(list, {gender=gender, culture=culture, voice=google and string.format("%s-Standard-%s", culture, name) or nil})
+    end
+    return list
+  end
+
+  self:SetPilotVoices(voices("en-US", {B="male", C="female", D="male", E="female", F="female", H="female", I="male", J="male"}))
+  self:SetTowerVoices(voices("en-GB", {A="female", B="male", C="female", D="male"}))
+
+  -- Default dialogues. In the following, "P:" is the pilot and "T:" the tower.
+  local E=RATCHATTER.Event
+
+  self:SetDialogue(E.Taxi,
+    "P: $TOWER, $CALLSIGN, request taxi.",
+    "T: $CALLSIGN, taxi to $RUNWAY, $WIND.",
+    "P: $RUNWAY, $CALLSIGN.")
+
+  self:SetDialogue(E.Lineup,
+    "P: $CALLSIGN, ready, $RUNWAY.",
+    "T: $CALLSIGN, cleared for takeoff.",
+    "P: Cleared for takeoff, $CALLSIGN.")
+
+  self:SetDialogue(E.Airborne,
+    "P: $CALLSIGN, airborne.")
+
+  self:SetDialogue(E.Climb,
+    "P: $CALLSIGN, leaving frequency.",
+    "T: $CALLSIGN, good day.")
+
+  self:SetDialogue(E.Cruise,
+    "P: $CALLSIGN, $ALT, enroute $DESTINATION.")
+
+  self:SetDialogue(E.Uturn,
+    "P: $CALLSIGN, $ALT, returning to $DEPARTURE.")
+
+  self:SetDialogue(E.Descent,
+    "P: $TOWER, $CALLSIGN, $DIST $DIR, inbound.",
+    "T: $CALLSIGN, $RUNWAY, $ALTIMETER.")
+
+  self:SetDialogue(E.Holding,
+    "P: $CALLSIGN, holding.",
+    "T: $CALLSIGN, number $NUMBER.")
+
+  self:SetDialogue(E.Landing,
+    "T: $CALLSIGN, $WIND, cleared to land.",
+    "P: Cleared to land, $CALLSIGN.")
+
+  self:SetDialogue(E.Final,
+    "P: $CALLSIGN, final, $RUNWAY.")
+
+  self:SetDialogue(E.Vacated,
+    "P: $CALLSIGN, runway vacated.",
+    "T: $CALLSIGN, taxi to parking.")
+
+  return self
+end
+
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+-- RATCHATTER user functions
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+--- Read the frequencies of the airbases from the DCS installation (file `Radio.lua` of the map).
+-- **Note** that `lfs` and `io` need to be desanitized.
+-- @param #RATCHATTER self
+-- @param #boolean Switch (Optional) If `false`, the frequencies of the map are not used. Default `true`.
+-- @param #table Bands (Optional) Frequency bands. Default `{ENUMS.FrequencyBand.UHF, ENUMS.FrequencyBand.VHF_HI}`.
+-- @return #RATCHATTER self
+function RATCHATTER:SetMapFrequencies(Switch, Bands)
+
+  self.radios=nil
+  self.bands=Bands
+  self.bases={}
+
+  if Switch~=false then
+
+    local ok, radios=pcall(RADIOS.NewFromMap, RADIOS)
+
+    if ok and radios then
+      self.radios=radios
+    else
+      self:E(self.lid..string.format("ERROR: Could not read frequencies of the map! %s", tostring(radios)))
+    end
+
+  end
+
+  return self
+end
+
+--- Set frequencies of an airbase. All calls are transmitted on all frequencies.
+-- @param #RATCHATTER self
+-- @param #string AirbaseName Name of the airbase.
+-- @param #number Frequency Frequency in MHz. Can also be given as `#table` of frequencies.
+-- @param #number Modulation (Optional) Modulation. Default `radio.modulation.AM`. Can also be given as `#table` with one value per frequency.
+-- @return #RATCHATTER self
+function RATCHATTER:SetAirbaseFrequency(AirbaseName, Frequency, Modulation)
+
+  self.frequencies[AirbaseName]=self:_NewFrequency(Frequency, Modulation)
+
+  -- Airbase data needs to be updated.
+  self.bases[AirbaseName]=nil
+
+  return self
+end
+
+--- Set frequencies of all airbases, for which no other frequency is known.
+-- @param #RATCHATTER self
+-- @param #number Frequency Frequency in MHz. Can also be given as `#table` of frequencies.
+-- @param #number Modulation (Optional) Modulation. Default `radio.modulation.AM`. Can also be given as `#table` with one value per frequency.
+-- @return #RATCHATTER self
+function RATCHATTER:SetDefaultFrequency(Frequency, Modulation)
+  self.defaultfreq=self:_NewFrequency(Frequency, Modulation)
+  self.bases={}
+  return self
+end
+
+--- Set frequencies used enroute. If not set, flights do not talk enroute.
+-- @param #RATCHATTER self
+-- @param #number Frequency Frequency in MHz. Can also be given as `#table` of frequencies.
+-- @param #number Modulation (Optional) Modulation. Default `radio.modulation.AM`. Can also be given as `#table` with one value per frequency.
+-- @return #RATCHATTER self
+function RATCHATTER:SetEnrouteFrequency(Frequency, Modulation)
+  self.enroutefreq=self:_NewFrequency(Frequency, Modulation)
+  return self
+end
+
+--- Set the spoken name of a tower. Default is "<Airbase Name> Tower".
+-- @param #RATCHATTER self
+-- @param #string AirbaseName Name of the airbase.
+-- @param #string TowerName Spoken name of the tower, *e.g.* "Kutaisi Ground".
+-- @return #RATCHATTER self
+function RATCHATTER:SetTowerName(AirbaseName, TowerName)
+  self.towernames[AirbaseName]=TowerName
+  self.bases[AirbaseName]=nil
+  return self
+end
+
+--- Set airbases that take part in the radio traffic. All others are silent. Default are all airbases.
+-- @param #RATCHATTER self
+-- @param #table AirbaseNames Names of the airbases. If `nil`, all airbases are used.
+-- @return #RATCHATTER self
+function RATCHATTER:SetAirbases(AirbaseNames)
+
+  self.airbasefilter=nil
+  self.bases={}
+
+  if AirbaseNames then
+    self.airbasefilter={}
+    for _,name in pairs(UTILS.EnsureTable(AirbaseNames)) do
+      self.airbasefilter[name]=true
+    end
+  end
+
+  return self
+end
+
+--- Set max number of flights that talk at the same time. A flight stops talking when it has left its departure airbase or arrived at its destination.
+-- @param #RATCHATTER self
+-- @param #number Nmax (Optional) Max number of flights. Default `nil` is no limit.
+-- @return #RATCHATTER self
+function RATCHATTER:SetMaxFlights(Nmax)
+  self.maxflights=Nmax
+  return self
+end
+
+--- Set max distance of players. Calls are only made, if a player is closer than this to the airbase (or to the aircraft if enroute).
+-- @param #RATCHATTER self
+-- @param #number Range (Optional) Range in NM. Default 10 NM. Use 0 for no limit, i.e. it is sufficient if there is any player.
+-- @return #RATCHATTER self
+function RATCHATTER:SetPlayerRange(Range)
+  Range=Range or 10
+  self.playerrange=Range>0 and UTILS.NMToMeters(Range) or math.huge
+  return self
+end
+
+--- Set max number of characters that are transmitted per hour.
+-- @param #RATCHATTER self
+-- @param #number Nchars (Optional) Number of characters. Default `nil` is no limit.
+-- @return #RATCHATTER self
+function RATCHATTER:SetBudget(Nchars)
+  self.budget=Nchars
+  return self
+end
+
+--- Set max number of transmissions waiting on a frequency. If there are more, new calls are skipped.
+-- @param #RATCHATTER self
+-- @param #number Nmax (Optional) Max number of waiting transmissions. Default 6.
+-- @return #RATCHATTER self
+function RATCHATTER:SetMaxQueue(Nmax)
+  self.maxqueue=Nmax or 6
+  return self
+end
+
+--- Set priority of the transmissions in the radio queue. Only relevant if the queue is also used by something else, see @{#RATCHATTER.SetRadioQueue}.
+-- @param #RATCHATTER self
+-- @param #number Priority (Optional) Priority from 1 (low) to 100 (high). Default 30, which is lower than the default 50 of MSRSQUEUE.
+-- @return #RATCHATTER self
+function RATCHATTER:SetPriority(Priority)
+  self.priority=Priority or 30
+  return self
+end
+
+--- Use an already existing radio queue for a frequency. This avoids that calls overlap with other transmissions of your mission on that frequency.
+-- @param #RATCHATTER self
+-- @param #number Frequency Frequency in MHz. Can also be given as `#table` of frequencies.
+-- @param Sound.SRS#MSRSQUEUE Queue The radio queue.
+-- @return #RATCHATTER self
+function RATCHATTER:SetRadioQueue(Frequency, Queue)
+  for _,freq in pairs(UTILS.EnsureTable(Frequency)) do
+    self.queues[string.format("%.3f", freq)]=Queue
+  end
+  return self
+end
+
+--- Report pressure as QNH in hPa instead of inHg.
+-- @param #RATCHATTER self
+-- @param #boolean Switch (Optional) If `true` or `nil`, use hPa. If `false`, use inHg.
+-- @return #RATCHATTER self
+function RATCHATTER:SetMetric(Switch)
+  self.metric=Switch~=false
+  return self
+end
+
+--- Set voices of the pilots. Each flight gets a random one.
+-- @param #RATCHATTER self
+-- @param #table Voices List of voices, e.g. `{ {gender="male", culture="en-US", voice="en-US-Standard-B", speed=1.05}, ...}`.
+-- @return #RATCHATTER self
+function RATCHATTER:SetPilotVoices(Voices)
+  self.pilotvoices=Voices
+  return self
+end
+
+--- Set voices of the towers. Each tower gets a random one.
+-- @param #RATCHATTER self
+-- @param #table Voices List of voices, e.g. `{ {gender="male", culture="en-GB", voice="en-GB-Standard-B", speed=1.05}, ...}`.
+-- @return #RATCHATTER self
+function RATCHATTER:SetTowerVoices(Voices)
+  self.towervoices=Voices
+  self.bases={}
+  return self
+end
+
+--- Set speed of speech of the pilots. Voices with their own speed, see @{#RATCHATTER.SetPilotVoices}, keep it.
+-- @param #RATCHATTER self
+-- @param #number Speed (Optional) Speed. Default 1.0.
+-- @return #RATCHATTER self
+function RATCHATTER:SetPilotSpeed(Speed)
+  -- Fix: new. Speed could only be set for each voice.
+  self.pilotspeed=Speed or 1.0
+  return self
+end
+
+--- Set speed of speech of the towers. Voices with their own speed, see @{#RATCHATTER.SetTowerVoices}, keep it.
+-- @param #RATCHATTER self
+-- @param #number Speed (Optional) Speed. Default 1.2.
+-- @return #RATCHATTER self
+function RATCHATTER:SetTowerSpeed(Speed)
+  -- Fix: new. Speed could only be set for each voice.
+  self.towerspeed=Speed or 1.2
+  return self
+end
+
+--- Set dialogue of an event. This replaces all dialogues of this event.
+-- @param #RATCHATTER self
+-- @param #string Event The event, see `RATCHATTER.Event`.
+-- @param #string ... Lines of the dialogue. Each line starts with "P:" for the pilot or "T:" for the tower. If there are no lines, nothing is said.
+-- @return #RATCHATTER self
+function RATCHATTER:SetDialogue(Event, ...)
+  self.dialogues[Event]={}
+  return self:AddDialogue(Event, ...)
+end
+
+--- Add another dialogue for an event. A random one is used each time.
+-- @param #RATCHATTER self
+-- @param #string Event The event, see `RATCHATTER.Event`.
+-- @param #string ... Lines of the dialogue. Each line starts with "P:" for the pilot or "T:" for the tower.
+-- @return #RATCHATTER self
+function RATCHATTER:AddDialogue(Event, ...)
+
+  if not RATCHATTER.Event[Event] then
+    self:E(self.lid..string.format("ERROR: Unknown event %s!", tostring(Event)))
+    return self
+  end
+
+  local dialogue={}
+
+  for _,line in ipairs({...}) do
+    local who, text=string.match(line, "^%s*([PT]):%s*(.+)$")
+    if who then
+      table.insert(dialogue, {tower=who=="T", text=text})
+    else
+      self:E(self.lid..string.format("ERROR: Line of dialogue %s must start with P: or T:! Line=%s", Event, tostring(line)))
+    end
+  end
+
+  if #dialogue>0 then
+    self.dialogues[Event]=self.dialogues[Event] or {}
+    table.insert(self.dialogues[Event], dialogue)
+  end
+
+  return self
+end
+
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+-- RATCHATTER flights and events
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+--- Add a flight after it was spawned.
+-- @param #RATCHATTER self
+-- @param #RAT rat The RAT object.
+-- @param #RAT.RatCraft ratcraft The flight.
+function RATCHATTER:_AddFlight(rat, ratcraft)
+
+  local flight={} --#RATCHATTER.Flight
+  flight.name=ratcraft.group:GetName()
+  flight.group=ratcraft.group
+  flight.callsign=self:_GetCallsign(ratcraft.group)
+  flight.heli=rat.category==RAT.cat.heli
+  flight.departurename=ratcraft.departure:GetName()
+  flight.destinationname=ratcraft.destination:GetName()
+  flight.voice=self:_GetRandomVoice(self.pilotvoices)
+  flight.talking=false
+  flight.done={}
+
+  -- Flight can also be in air because there was no free parking spot.
+  if ratcraft.takeoff==RAT.wp.air or ratcraft.airborne then
+    flight.state="enroute"
+    flight.done[RATCHATTER.Event.Airborne]=true
+  else
+    flight.state="ground"
+    flight.departure=self:_GetBase(rat, flight.departurename)
+  end
+
+  if ratcraft.landing==RAT.wp.landing then
+    -- In case of a return zone, the flight lands where it started.
+    flight.destination=self:_GetBase(rat, rat.returnzone and flight.departurename or flight.destinationname)
+  end
+
+  self.flights[flight.name]=flight
+
+  -- Start checking positions of flights.
+  if not self.sid_Check then
+    self.sid_Check=self:ScheduleRepeat(5, 3, nil, nil, RATCHATTER._Check, self)
+  end
+
+end
+
+--- Get callsign of the lead aircraft of a group.
+-- @param #RATCHATTER self
+-- @param Wrapper.Group#GROUP group The group.
+-- @return #string Callsign, e.g. "Uzi11" or "104".
+function RATCHATTER:_GetCallsign(group)
+
+  -- Fix: DCS returns the unit name instead of the callsign in some cases, e.g. if the radio is switched off. Now taken from the template the group was spawned with.
+  local template=group:GetTemplate()
+  local callsign=template and template.units and template.units[1] and template.units[1].callsign
+
+  if type(callsign)=="table" then
+    callsign=callsign["name"]
+  end
+
+  -- Ask DCS as second choice.
+  if not callsign or callsign=="" then
+    callsign=group:GetCallsign()
+  end
+
+  return tostring(callsign or group:GetName())
+end
+
+--- Get data of an airbase.
+-- @param #RATCHATTER self
+-- @param #RAT rat The RAT object.
+-- @param #string name Name of the airbase.
+-- @return #RATCHATTER.Base Airbase data or `nil` if the airbase is silent.
+function RATCHATTER:_GetBase(rat, name)
+
+  -- A FLIGHTCONTROL does its own radio traffic.
+  if rat:_IsFlightControlAirbase(name) then
+    return nil
+  end
+
+  if self.bases[name]==nil then
+
+    -- Airbase is silent.
+    self.bases[name]=false
+
+    local airbase=AIRBASE:FindByName(name)
+
+    if airbase and (self.airbasefilter==nil or self.airbasefilter[name]) then
+
+      -- Frequency set by user.
+      local frequency=self.frequencies[name]
+
+      -- Frequency from the map.
+      if not frequency and self.radios then
+        local freqs, mods=self.radios:GetFrequencies(self.radios:GetRadioByAirbase(name), self.bands)
+        if #freqs>0 then
+          frequency={freqs=freqs, mods=mods}
+        end
+      end
+
+      -- Default frequency.
+      frequency=frequency or self.defaultfreq
+
+      if frequency then
+
+        local base={} --#RATCHATTER.Base
+        base.name=string.gsub(name, "[%-_]", " ")
+        base.airbase=airbase
+        base.frequency=frequency
+        base.tower=self.towernames[name] or (airbase:IsShip() and base.name or base.name.." Tower")
+        base.voice=self:_GetRandomVoice(self.towervoices)
+
+        self.bases[name]=base
+
+        self:T(self.lid..string.format("%s: %s MHz", base.tower, table.concat(frequency.freqs, ", ")))
+      else
+        self:I(self.lid..string.format("No frequency for airbase %s known. Tower will be silent", name))
+      end
+
+    end
+  end
+
+  return self.bases[name] or nil
+end
+
+--- Something happened to a flight.
+-- @param #RATCHATTER self
+-- @param #string groupname Name of the group.
+-- @param #string Event The event, see `RATCHATTER.Event`.
+function RATCHATTER:_FlightEvent(groupname, Event)
+
+  local flight=self.flights[groupname] --#RATCHATTER.Flight
+
+  -- Each event happens only once per flight.
+  if not flight or not Event or flight.done[Event] then
+    return
+  end
+  flight.done[Event]=true
+
+  -- Set new state.
+  local state=RATCHATTER.EventState[Event]
+  if state and state~=flight.state then
+    flight.state=state
+    -- The runway used so far is the one of the departure airbase.
+    if state=="arrival" and Event~=RATCHATTER.Event.Final then
+      flight.runway=nil
+    end
+  end
+
+  self:_Talk(flight, Event)
+
+  -- Flight left the departure airbase or arrived at its destination. Another one can talk now.
+  if Event==RATCHATTER.Event.Climb or Event==RATCHATTER.Event.Cruise or Event==RATCHATTER.Event.Uturn or Event==RATCHATTER.Event.Vacated then
+    flight.talking=false
+  end
+
+end
+
+--- Flight landed.
+-- @param #RATCHATTER self
+-- @param #string groupname Name of the group.
+function RATCHATTER:_FlightLanded(groupname)
+  local flight=self.flights[groupname] --#RATCHATTER.Flight
+  if flight then
+    flight.state="landed"
+  end
+end
+
+--- Check positions of all flights. This is used for everything, for which there is no event: taxi, line up, final and runway vacated.
+-- @param #RATCHATTER self
+function RATCHATTER:_Check()
+
+  for groupname,_flight in pairs(self.flights) do
+    local flight=_flight --#RATCHATTER.Flight
+
+    local unit=flight.group:IsAlive() and flight.group:GetUnit(1)
+
+    if unit and unit:IsAlive() then
+
+      local vec3=unit:GetVec3()
+      local velo=unit:GetVelocityVec3()
+
+      if vec3 and velo then
+
+        local speed=UTILS.VecNorm(velo)
+
+        if flight.state=="ground" and flight.departure and not flight.heli and speed>1 then
+
+          -- Larger area around the runway so that we talk a little earlier.
+          local runway=self:_GetRunwayAt(flight.departure.airbase, vec3, 50)
+
+          if runway then
+            flight.runway=runway
+            -- Flight can spawn on the runway.
+            flight.done[RATCHATTER.Event.Taxi]=true
+            self:_FlightEvent(groupname, RATCHATTER.Event.Lineup)
+          else
+            self:_FlightEvent(groupname, RATCHATTER.Event.Taxi)
+          end
+
+        elseif flight.state=="arrival" and flight.destination and not flight.heli and not flight.done[RATCHATTER.Event.Final] then
+
+          local runway=self:_GetRunwayFinal(flight.destination.airbase, vec3, velo)
+
+          if runway then
+            flight.runway=runway
+            self:_FlightEvent(groupname, RATCHATTER.Event.Final)
+          end
+
+        elseif flight.state=="landed" and speed<15 and (flight.destination==nil or not self:_GetRunwayAt(flight.destination.airbase, vec3, 5)) then
+
+          flight.state="done"
+          self:_FlightEvent(groupname, RATCHATTER.Event.Vacated)
+
+        end
+
+      end
+
+    else
+      -- Flight is gone.
+      self.flights[groupname]=nil
+    end
+
+  end
+
+end
+
+--- Get runway at a given position. Of both directions of a runway, the one with the longer remaining distance is returned.
+-- @param #RATCHATTER self
+-- @param Wrapper.Airbase#AIRBASE airbase The airbase.
+-- @param DCS#Vec3 vec3 Position.
+-- @param #number margin Additional distance from the edge of the runway in meters.
+-- @return Wrapper.Airbase#AIRBASE.Runway The runway or `nil` if position is not on a runway.
+function RATCHATTER:_GetRunwayAt(airbase, vec3, margin)
+
+  local best=nil --Wrapper.Airbase#AIRBASE.Runway
+  local bestscore=nil
+
+  for _,_runway in pairs(airbase:GetRunways()) do
+    local runway=_runway --Wrapper.Airbase#AIRBASE.Runway
+
+    local along, cross=self:_GetRunwayOffset(runway, vec3)
+
+    if math.abs(along)<=runway.length/2+margin and cross<=runway.width/2+margin then
+
+      -- Closest runway. Opposite direction only as second choice.
+      local score=cross+(along>0 and 10000 or 0)
+
+      if bestscore==nil or score<bestscore then
+        best=runway
+        bestscore=score
+      end
+    end
+
+  end
+
+  return best
+end
+
+--- Get runway an aircraft is approaching.
+-- @param #RATCHATTER self
+-- @param Wrapper.Airbase#AIRBASE airbase The airbase.
+-- @param DCS#Vec3 vec3 Position.
+-- @param DCS#Vec3 velo Velocity.
+-- @return Wrapper.Airbase#AIRBASE.Runway The runway or `nil` if aircraft is not on final.
+function RATCHATTER:_GetRunwayFinal(airbase, vec3, velo)
+
+  -- Too high or climbing.
+  if vec3.y-airbase:GetVec3().y>700 or velo.y>2 then
+    return nil
+  end
+
+  local best=nil --Wrapper.Airbase#AIRBASE.Runway
+  local bestcross=nil
+
+  for _,_runway in pairs(airbase:GetRunways()) do
+    local runway=_runway --Wrapper.Airbase#AIRBASE.Runway
+
+    local along, cross=self:_GetRunwayOffset(runway, vec3)
+
+    -- Distance to threshold.
+    local dist=-along-runway.length/2
+
+    if dist>0 and dist<UTILS.NMToMeters(4) and cross<600 and (bestcross==nil or cross<bestcross) then
+
+      -- Velocity along and perpendicular to the runway.
+      local h=math.rad(runway.heading)
+      local vl=velo.x*math.cos(h)+velo.z*math.sin(h)
+      local vt=-velo.x*math.sin(h)+velo.z*math.cos(h)
+
+      if vl>1 and math.abs(vt)<0.4*vl then
+        best=runway
+        bestcross=cross
+      end
+    end
+
+  end
+
+  return best
+end
+
+--- Get position relative to the center of a runway.
+-- @param #RATCHATTER self
+-- @param Wrapper.Airbase#AIRBASE.Runway runway The runway.
+-- @param DCS#Vec3 vec3 Position.
+-- @return #number Distance along the runway direction in meters. Negative values are before the center.
+-- @return #number Distance from the center line in meters.
+function RATCHATTER:_GetRunwayOffset(runway, vec3)
+
+  local c=runway.center:GetVec3()
+  local h=math.rad(runway.heading)
+
+  local dx=vec3.x-c.x
+  local dz=vec3.z-c.z
+
+  return dx*math.cos(h)+dz*math.sin(h), math.abs(-dx*math.sin(h)+dz*math.cos(h))
+end
+
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+-- RATCHATTER transmissions
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+--- Transmit the dialogue of an event.
+-- @param #RATCHATTER self
+-- @param #RATCHATTER.Flight flight The flight.
+-- @param #string Event The event.
+function RATCHATTER:_Talk(flight, Event)
+
+  -- Dialogues of this event.
+  local dialogues=self.dialogues[Event]
+  if not dialogues or #dialogues==0 then
+    return
+  end
+
+  -- Who are we talking to?
+  local base=nil --#RATCHATTER.Base
+  local frequency=nil --#RATCHATTER.Frequency
+  if Event==RATCHATTER.Event.Cruise or Event==RATCHATTER.Event.Uturn then
+    frequency=self.enroutefreq
+  else
+    if Event==RATCHATTER.Event.Taxi or Event==RATCHATTER.Event.Lineup or Event==RATCHATTER.Event.Airborne or Event==RATCHATTER.Event.Climb then
+      base=flight.departure
+    else
+      base=flight.destination
+    end
+    frequency=base and base.frequency
+  end
+
+  if not frequency then
+    return
+  end
+
+  -- Lead aircraft.
+  local unit=flight.group:GetUnit(1)
+  if not unit or not unit:IsAlive() then
+    return
+  end
+
+  -- Check if anyone is listening.
+  if not self:_IsPlayerListening(base and base.airbase:GetVec3() or unit:GetVec3()) then
+    return
+  end
+
+  -- Check number of talking flights.
+  if self.maxflights and not flight.talking and self:_CountTalking()>=self.maxflights then
+    self:T(self.lid..string.format("Max number of talking flights reached. Flight %s is silent", flight.name))
+    return
+  end
+
+  -- Check if the frequency is too busy.
+  local queue=self:_GetQueue(frequency)
+  if #queue.queue>self.maxqueue then
+    self:T(self.lid..string.format("Frequency too busy. No %s call of flight %s", Event, flight.name))
+    return
+  end
+
+  -- Random dialogue.
+  local dialogue=dialogues[math.random(#dialogues)]
+
+  -- Get text.
+  local lines={}
+  local nchars=0
+  for _,line in ipairs(dialogue) do
+    -- No tower enroute.
+    if base or not line.tower then
+      local text=self:_GetText(line.text, flight, base, unit)
+      nchars=nchars+#text
+      table.insert(lines, {tower=line.tower, text=text})
+    end
+  end
+
+  -- Check budget.
+  if self.budget then
+    local Tnow=timer.getTime()
+    if Tnow-self.budgetT0>=3600 then
+      self.budgetT0=Tnow
+      self.budgetUsed=0
+    end
+    if self.budgetUsed+nchars>self.budget then
+      self:T(self.lid..string.format("Budget of %d characters per hour used up", self.budget))
+      return
+    end
+    self.budgetUsed=self.budgetUsed+nchars
+  end
+
+  flight.talking=true
+
+  -- Add transmissions to queue.
+  for _,line in ipairs(lines) do
+
+    local voice=line.tower and base.voice or flight.voice --#RATCHATTER.Voice
+    local coordinate=line.tower and base.airbase:GetCoordinate() or unit:GetCoordinate()
+
+    -- Label must not contain spaces.
+    local label=string.gsub(line.tower and base.tower or flight.callsign, "%s", "_")
+
+    self:T(self.lid..string.format("%s [%s]: %s", label, Event, line.text))
+
+    -- Fix: Towers speak faster by default. Speed was always 1 if not set for the voice.
+    local speed=voice.speed or (line.tower and self.towerspeed or self.pilotspeed)
+
+    -- Duration of the transmission.
+    local duration=MSRS.getSpeechTime(line.text, speed, self.google, self.msrs:GetBackend())
+
+    queue:NewTransmission(line.text, duration, self.msrs, nil, 1, nil, nil, nil, frequency.freqs, frequency.mods,
+    voice.gender, voice.culture, voice.voice, nil, label, coordinate, speed, nil, self.priority)
+
+  end
+
+end
+
+--- Get text with all placeholders replaced.
+-- @param #RATCHATTER self
+-- @param #string text The text.
+-- @param #RATCHATTER.Flight flight The flight.
+-- @param #RATCHATTER.Base base The airbase. Can be `nil`.
+-- @param Wrapper.Unit#UNIT unit Lead aircraft.
+-- @return #string Text.
+function RATCHATTER:_GetText(text, flight, base, unit)
+
+  text=string.gsub(text, "%$(%u+)", function(key)
+    return self:_GetPlaceholder(key, flight, base, unit) or ""
+  end)
+
+  -- Remove what is left from empty placeholders, e.g. ", ," or "taxi to ,".
+  text=string.gsub(text, "%s+", " ")
+  text=string.gsub(text, "[Tt]axi to ,", "taxi approved,")
+  text=string.gsub(text, "%s+([,%.])", "%1")
+  text=string.gsub(text, ",[,%s]*,", ",")
+  text=string.gsub(text, "expect,", "continue,")
+  text=string.gsub(text, ",+%.", ".")
+  text=string.gsub(text, "^[,%s]+", "")
+
+  return text
+end
+
+--- Get value of a placeholder.
+-- @param #RATCHATTER self
+-- @param #string key Name of the placeholder.
+-- @param #RATCHATTER.Flight flight The flight.
+-- @param #RATCHATTER.Base base The airbase. Can be `nil`.
+-- @param Wrapper.Unit#UNIT unit Lead aircraft.
+-- @return #string Value or `nil`.
+function RATCHATTER:_GetPlaceholder(key, flight, base, unit)
+
+  if key=="CALLSIGN" then
+    return self:_Spell(flight.callsign)
+
+  elseif key=="TYPE" then
+    return self:_GetTypeText(unit)
+
+  elseif key=="FLIGHT" then
+    local n=flight.group:CountAliveUnits()
+    return string.format("%s, %s", n>1 and "flight of "..self:_Spell(n) or "single ship", self:_GetTypeText(unit))
+
+  elseif key=="DEPARTURE" then
+    return self:_GetName(flight.departurename)
+
+  elseif key=="DESTINATION" then
+    return self:_GetName(flight.destinationname)
+
+  elseif key=="ALT" then
+    return self:_GetAltitudeText(unit:GetVec3().y)
+
+  elseif base==nil then
+    -- Everything else needs an airbase.
+    return nil
+
+  elseif key=="TOWER" then
+    return base.tower
+
+  elseif key=="AIRBASE" then
+    return base.name
+
+  elseif key=="RUNWAY" then
+    local runway=flight.runway
+    if not runway and not flight.heli then
+      runway=flight.state=="ground" and base.airbase:GetActiveRunwayTakeoff() or base.airbase:GetActiveRunwayLanding()
+    end
+    return runway and "runway "..self:_Spell(base.airbase:GetRunwayName(runway, true)) or nil
+
+  elseif key=="WIND" then
+    return self:_GetWindText(base.airbase:GetCoordinate())
+
+  elseif key=="ALTIMETER" then
+    local pressure=base.airbase:GetCoordinate():GetPressure(0)
+    if self.metric then
+      return "QNH "..self:_Spell(string.format("%.0f", pressure))
+    else
+      return "altimeter "..self:_Spell(string.format("%.0f", pressure*2.953))
+    end
+
+  elseif key=="DIST" or key=="DIR" then
+    local a=base.airbase:GetVec3()
+    local u=unit:GetVec3()
+    local dx=u.x-a.x
+    local dz=u.z-a.z
+    if key=="DIST" then
+      local dist=math.max(1, UTILS.Round(UTILS.MetersToNM(math.sqrt(dx*dx+dz*dz))))
+      return string.format("%s mile%s", self:_Spell(dist), dist>1 and "s" or "")
+    else
+      return RATCHATTER.Directions[math.floor(((math.deg(math.atan2(dz, dx))+22.5)%360)/45)+1]
+    end
+
+  elseif key=="NUMBER" then
+    return self:_Spell(self:_GetLandingNumber(flight))
+
+  end
+
+  self:E(self.lid..string.format("ERROR: Unknown placeholder $%s!", key))
+
+  return nil
+end
+
+--- Get number in the landing sequence of the RAT ATC.
+-- @param #RATCHATTER self
+-- @param #RATCHATTER.Flight flight The flight.
+-- @return #number Number in the landing sequence.
+function RATCHATTER:_GetLandingNumber(flight)
+
+  local number=1
+
+  local atcflight=RAT.ATC.flight[flight.name] --#RAT.AtcFlight
+
+  if atcflight then
+    for name,_other in pairs(RAT.ATC.flight) do
+      local other=_other --#RAT.AtcFlight
+      -- Flights on final or holding longer than this one.
+      if name~=flight.name and other.destination==atcflight.destination and
+        (other.holding==RAT.ATC.onfinal or (other.holding>=0 and other.Tarrive<atcflight.Tarrive)) then
+        number=number+1
+      end
+    end
+  end
+
+  return number
+end
+
+--- Get text for altitude.
+-- @param #RATCHATTER self
+-- @param #number alt Altitude ASL in meters.
+-- @return #string Text.
+function RATCHATTER:_GetAltitudeText(alt)
+
+  local feet=UTILS.MetersToFeet(alt)
+
+  if feet>=9950 then
+    return string.format("flight level %s", self:_Spell(string.format("%03d", UTILS.Round(feet/100))))
+  end
+
+  -- Hundreds of feet.
+  local hundreds=math.max(1, UTILS.Round(feet/100))
+  local thousands=math.floor(hundreds/10)
+  hundreds=hundreds%10
+
+  local text=""
+  if thousands>0 then
+    text=self:_Spell(thousands).." thousand "
+  end
+  if hundreds>0 then
+    text=text..self:_Spell(hundreds).." hundred "
+  end
+
+  return text.."feet"
+end
+
+--- Get text for wind.
+-- @param #RATCHATTER self
+-- @param Core.Point#COORDINATE coordinate Coordinate of the airbase.
+-- @return #string Text.
+function RATCHATTER:_GetWindText(coordinate)
+
+  -- Wind 10 meters above ground.
+  local direction, speed=coordinate:GetWind(coordinate:GetLandHeight()+10)
+
+  speed=UTILS.Round(UTILS.MpsToKnots(speed))
+
+  if speed<2 then
+    return "wind calm"
+  end
+
+  -- Magnetic direction, rounded to 10 degrees.
+  direction=UTILS.Round((direction-UTILS.GetMagneticDeclination())/10)*10%360
+  if direction==0 then
+    direction=360
+  end
+
+  return string.format("wind %s at %s", self:_Spell(string.format("%03d", direction)), self:_Spell(speed))
+end
+
+--- Get text for the type of an aircraft.
+-- @param #RATCHATTER self
+-- @param Wrapper.Unit#UNIT unit The unit.
+-- @return #string Text.
+function RATCHATTER:_GetTypeText(unit)
+  -- Remove variants, e.g. F-16C_50 ==> F-16C.
+  local typename=string.gsub(unit:GetTypeName(), "_.*$", "")
+  return self:_Spell(typename)
+end
+
+--- Get spoken name of an airbase or zone.
+-- @param #RATCHATTER self
+-- @param #string name Name.
+-- @return #string Name.
+function RATCHATTER:_GetName(name)
+  name=string.gsub(name, "[%-_]", " ")
+  return name
+end
+
+--- Spell digits, e.g. "Uzi11" ==> "Uzi one one".
+-- @param #RATCHATTER self
+-- @param #string text Text or number.
+-- @return #string Text.
+function RATCHATTER:_Spell(text)
+  text=string.gsub(tostring(text), "[%-_]", " ")
+  text=string.gsub(text, "%d", function(digit) return " "..RATCHATTER.Digits[digit].." " end)
+  text=string.gsub(text, "%s+", " ")
+  text=string.gsub(text, "^%s+", "")
+  text=string.gsub(text, "%s+$", "")
+  return text
+end
+
+--- Check if there is a player, who can listen.
+-- @param #RATCHATTER self
+-- @param DCS#Vec3 vec3 Position of the speaker.
+-- @return #boolean If `true`, there is a player.
+function RATCHATTER:_IsPlayerListening(vec3)
+
+  for _,side in pairs({coalition.side.NEUTRAL, coalition.side.RED, coalition.side.BLUE}) do
+    for _,player in pairs(coalition.getPlayers(side) or {}) do
+      if player:isExist() then
+
+        local point=player:getPoint()
+        local dx=point.x-vec3.x
+        local dz=point.z-vec3.z
+
+        if math.sqrt(dx*dx+dz*dz)<=self.playerrange then
+          return true
+        end
+      end
+    end
+  end
+
+  return false
+end
+
+--- Count flights that are talking.
+-- @param #RATCHATTER self
+-- @return #number Number of flights.
+function RATCHATTER:_CountTalking()
+  local n=0
+  for _,_flight in pairs(self.flights) do
+    local flight=_flight --#RATCHATTER.Flight
+    if flight.talking then
+      n=n+1
+    end
+  end
+  return n
+end
+
+--- Get radio queue. Airbases that share a frequency also share the queue.
+-- @param #RATCHATTER self
+-- @param #RATCHATTER.Frequency frequency The frequencies.
+-- @return Sound.SRS#MSRSQUEUE The radio queue.
+function RATCHATTER:_GetQueue(frequency)
+
+  local queue=nil --Sound.SRS#MSRSQUEUE
+
+  for _,freq in ipairs(frequency.freqs) do
+    queue=queue or self.queues[string.format("%.3f", freq)]
+  end
+
+  queue=queue or MSRSQUEUE:New("RATCHATTER "..table.concat(frequency.freqs, " "))
+
+  for _,freq in ipairs(frequency.freqs) do
+    local key=string.format("%.3f", freq)
+    self.queues[key]=self.queues[key] or queue
+  end
+
+  return queue
+end
+
+--- Create frequency data.
+-- @param #RATCHATTER self
+-- @param #number Frequency Frequency in MHz or table of frequencies.
+-- @param #number Modulation (Optional) Modulation or table of modulations. Default AM.
+-- @return #RATCHATTER.Frequency Frequency data or `nil` if no frequency is given.
+function RATCHATTER:_NewFrequency(Frequency, Modulation)
+
+  if not Frequency then
+    return nil
+  end
+
+  local frequency={freqs={}, mods={}} --#RATCHATTER.Frequency
+
+  for i,freq in ipairs(UTILS.EnsureTable(Frequency)) do
+    table.insert(frequency.freqs, freq)
+    local mod=Modulation
+    if type(Modulation)=="table" then
+      mod=Modulation[i]
+    end
+    table.insert(frequency.mods, mod or radio.modulation.AM)
+  end
+
+  return frequency
+end
+
+--- Get a random voice.
+-- @param #RATCHATTER self
+-- @param #table Voices List of voices.
+-- @return #RATCHATTER.Voice The voice.
+function RATCHATTER:_GetRandomVoice(Voices)
+  if Voices and #Voices>0 then
+    return Voices[math.random(#Voices)]
+  end
+  return {}
 end
