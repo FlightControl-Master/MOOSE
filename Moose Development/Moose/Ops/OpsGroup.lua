@@ -514,7 +514,7 @@ OPSGROUP.CargoStatus={
 
 --- OpsGroup version.
 -- @field #string version
-OPSGROUP.version="1.0.6"
+OPSGROUP.version="1.0.7"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -4604,8 +4604,10 @@ function OPSGROUP:_UpdateTask(Task, Mission)
       local alt = Task.dcstask.params.hoverAltitude
       local time =Task.dcstask.params.hoverTime
       local mSpeed = Task.dcstask.params.missionSpeed or self.speedCruise or 150
-      local Speed = UTILS.KmphToKnots(mSpeed)
-      local CruiseAlt = UTILS.FeetToMeters(Task.dcstask.params.missionAltitude or 1000)
+      -- Fix: SetSpeed() needs m/s but speed was converted to knots.
+      local Speed = UTILS.KmphToMps(mSpeed)
+      -- Fix: missionAltitude is already in meters but was converted from feet again. Only the default is in feet.
+      local CruiseAlt = Task.dcstask.params.missionAltitude or UTILS.FeetToMeters(1000)
       local helo = self:GetGroup()
       helo:SetSpeed(0.01,true)
       helo:SetAltitude(alt,true,"BARO")
@@ -4613,7 +4615,8 @@ function OPSGROUP:_UpdateTask(Task, Mission)
       local function FlyOn(Helo,Speed,CruiseAlt,Task)
         if Helo then
           Helo:SetSpeed(Speed,true)
-          Helo:SetAltitude(CruiseAlt,true,"BARO")
+          -- Fix: was BARO but the mission altitude of helos is AGL (as for the waypoints).
+          Helo:SetAltitude(CruiseAlt,true,"RADIO")
           self:T("We are Special Auftrag HOVER, end of hovering now ...")
           self:TaskDone(Task)
           self:HoverEnd()

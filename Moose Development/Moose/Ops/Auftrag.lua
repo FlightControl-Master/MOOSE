@@ -4,18 +4,18 @@
 -- ## Main Features:
 --
 --    * Simplifies defining and executing DCS tasks
---    * Additional useful events
---    * Set mission start/stop times
---    * Set mission priority and urgency (can cancel running missions)
+--    * Start and stop times, as well as conditions for start, push, success and failure
+--    * Priority and urgency (can cancel running missions)
 --    * Specific mission options for ROE, ROT, formation, etc.
---    * Compatible with OPS classes like FLIGHTGROUP, NAVYGROUP, ARMYGROUP, AIRWING, etc.
+--    * Evaluation of the result and automatic repetition
+--    * Compatible with OPS classes like FLIGHTGROUP, ARMYGROUP, NAVYGROUP, AIRWING, BRIGADE, FLEET, COMMANDER and CHIEF
 --    * FSM events when a mission is done, successful or failed
 --
 -- ===
 --
 -- ## Example Missions:
 --
--- Demo missions can be found on [github](https://github.com/FlightControl-Master/MOOSE_MISSIONS/tree/develop/OPS%20-%20Auftrag).
+-- Demo missions can be found on [github](https://github.com/FlightControl-Master/MOOSE_MISSIONS/tree/develop/Ops/Auftrag).
 --
 -- ===
 --
@@ -53,22 +53,23 @@
 -- @field #number Tstarted Time stamp (abs) when mission is started.
 -- @field Wrapper.Marker#MARKER marker F10 map marker.
 -- @field #boolean markerOn If true, display marker on F10 map with the AUFTRAG status.
--- @field #number markerCoaliton Coalition to which the marker is dispayed.
+-- @field #number markerCoaliton Coalition to which the marker is displayed.
 -- @field #table DCStask DCS task structure.
+-- @field #table DCStaskParams Additional parameters, which are added to the DCS task each time it is created.
 -- @field #number Ncasualties Number of own casualties during mission.
 -- @field #number Nkills Number of (enemy) units killed by assets of this mission.
 -- @field #number Ndead Number of assigned groups that are dead.
 -- @field #number Nassigned Number of assigned groups.
 -- @field #number Nelements Number of elements (units) assigned to mission.
--- @field #number dTevaluate Time interval in seconds before the mission result is evaluated after mission is over.
+-- @field #number dTevaluate Time interval in seconds between the mission being over and the evaluation of its result.
 -- @field #number Tover Mission abs. time stamp, when mission was over.
 -- @field #boolean updateDCSTask If `true`, DCS task is updated at every status update of the assigned groups.
 -- @field #table conditionStart Condition(s) that have to be true, before the mission will be started.
--- @field #table conditionSuccess If all conditions are true, the mission is cancelled.
--- @field #table conditionFailure If all conditions are true, the mission is cancelled.
+-- @field #table conditionSuccess If any of these conditions is true, the mission is cancelled and evaluated as success.
+-- @field #table conditionFailure If any of these conditions is true, the mission is cancelled and evaluated as failure.
 -- @field #table conditionPush If all conditions are true, the mission is executed. Before, the group(s) wait at the mission execution waypoint.
--- @field #boolean conditionSuccessSet
--- @field #boolean conditionFailureSet
+-- @field #boolean conditionSuccessSet If `true`, at least one success condition was added.
+-- @field #boolean conditionFailureSet If `true`, at least one failure condition was added.
 --
 -- @field #number orbitSpeed Orbit speed in m/s.
 -- @field #number orbitAltitude Orbit altitude in meters.
@@ -109,14 +110,14 @@
 -- @field Core.Set#SET_GROUP transportGroupSet Groups to be transported.
 -- @field Core.Point#COORDINATE transportPickup Coordinate where to pickup the cargo.
 -- @field Core.Point#COORDINATE transportDropoff Coordinate where to drop off the cargo.
--- @field #number transportPickupRadius Radius in meters for pickup zone. Default 500 m.
+-- @field #number transportPickupRadius Radius in meters for pickup zone. Default 100 m.
 --
 -- @field Ops.OpsTransport#OPSTRANSPORT opstransport OPS transport assignment.
 -- @field #number NcarriersMin Min number of required carrier assets.
 -- @field #number NcarriersMax Max number of required carrier assets.
 -- @field Core.Zone#ZONE transportDeployZone Deploy zone of an OPSTRANSPORT.
 -- @field Core.Zone#ZONE transportDisembarkZone Disembark zone of an OPSTRANSPORT.
--- @param #table carrierCategories Transport group categories.
+-- @field #table carrierCategories Transport group categories.
 -- @field #table carrierAttributes Generalized attribute(s) of transport assets.
 -- @field #table carrierProperties DCS attribute(s) of transport assets.
 --
@@ -142,8 +143,8 @@
 -- @field #table escortTargetTypes Target types that will be engaged.
 -- @field #number escortEngageRange Engage range in nautical miles (NM).
 -- @field #number Nassets Number of requested warehouse assets.
--- @field #table NassetsLegMin Number of required warehouse assets for each assigned legion.
--- @field #table NassetsLegMax Number of required warehouse assets for each assigned legion.
+-- @field #table NassetsLegMin Min. number of required warehouse assets for each assigned legion.
+-- @field #table NassetsLegMax Max. number of required warehouse assets for each assigned legion.
 -- @field #table requestID The ID of the queued warehouse request. Necessary to cancel the request if the mission was cancelled before the request is processed.
 -- @field #table payloads User specified airwing payloads for this mission. Only these will be considered for the job!
 -- @field Ops.Airwing#AIRWING.PatrolData patroldata Patrol data.
@@ -158,11 +159,13 @@
 -- @field #string missionTask Mission task. See `ENUMS.MissionTask`.
 -- @field #number missionAltitude Mission altitude in meters.
 -- @field #number missionSpeed Mission speed in km/h.
--- @field #number missionFraction Mission coordiante fraction. Default is 0.5.
--- @field #number missionRange Mission range in meters. Used by LEGION classes (AIRWING, BRIGADE, ...).
+-- @field #number missionFraction Fraction of the way from the group to the target, where the mission waypoint is placed. Default 0.5, *i.e.* half way. Depends on mission type.
+-- @field #number engageRange Max. mission range in meters. Used by LEGION classes (AIRWING, BRIGADE, ...).
 -- @field Core.Point#COORDINATE missionWaypointCoord Mission waypoint coordinate.
 -- @field Core.Point#COORDINATE missionEgressCoord Mission egress waypoint coordinate.
--- @field Core.Point#COORDINATE missionIngressCoord Mission Ingress waypoint coordinate.
+-- @field Core.Point#COORDINATE missionIngressCoord Mission ingress waypoint coordinate.
+-- @field Core.Point#COORDINATE missionHoldingCoord Mission holding waypoint coordinate.
+-- @field #number missionHoldingDuration Max. time in seconds the group waits at the holding waypoint.
 -- @field #number missionWaypointRadius Random radius in meters.
 -- @field #boolean legionReturn If `true`, assets return to their legion (default). If `false`, they will stay alive. 
 --
@@ -174,6 +177,8 @@
 -- @field #number Nrepeat Number of times the mission is repeated.
 -- @field #number NrepeatFailure Number of times mission is repeated if failed.
 -- @field #number NrepeatSuccess Number of times mission is repeated if successful.
+-- @field #number repeatDelay Delay in seconds before the mission is repeated. Default 1.
+-- @field #number reinforce Max. number of asset groups used to reinforce the mission.
 --
 -- @field Ops.OpsGroup#OPSGROUP.Radio radio Radio freq and modulation.
 -- @field Ops.OpsGroup#OPSGROUP.Beacon tacan TACAN setting.
@@ -202,179 +207,330 @@
 --
 -- The AUFTRAG class significantly simplifies the workflow of using DCS tasks.
 --
--- You can think of an AUFTRAG as document, which contains the mission briefing, i.e. information about the target location, mission altitude, speed and various other parameters.
--- This document can be handed over directly to a pilot (or multiple pilots) via the @{Ops.FlightGroup#FLIGHTGROUP} class. The pilots will then execute the mission.
+-- You can think of an AUFTRAG as a document, which contains the mission briefing, *i.e.* information about the target, mission altitude, speed and various other parameters.
+-- This document can be handed over
 --
--- The AUFTRAG document can also be given to an AIRWING. The airwing will then determine the best assets (pilots and payloads) available for the job.
+-- * directly to a group, *i.e.* a @{Ops.FlightGroup#FLIGHTGROUP}, @{Ops.ArmyGroup#ARMYGROUP} or @{Ops.NavyGroup#NAVYGROUP}, which will then execute the mission,
+-- * to a legion, *i.e.* an @{Ops.Airwing#AIRWING}, @{Ops.Brigade#BRIGADE} or @{Ops.Fleet#FLEET}, which selects the best assets (and payloads) it has available for the job,
+-- * to a @{Ops.Commander#COMMANDER}, who selects the best assets from all legions under his or her command,
+-- * to a @{Ops.Chief#CHIEF}, who passes it on to the commander.
 --
--- Similarly, an AUFTRAG can be given to ground or navel groups via the @{Ops.ArmyGroup#ARMYGROUP} or @{Ops.NavyGroup#NAVYGROUP} classes, respectively. These classes have also
--- AIRWING analouges, which are called BRIGADE and FLEET. Brigades and fleets will likewise select the best assets they have available and pass on the AUFTRAG to them.
+-- # Quick Start
 --
+-- It takes three steps: create the mission, set its options (if any) and assign it.
 --
--- One more up the food chain, an AUFTRAG can be passed to a COMMANDER. The commander will recruit the best assets of AIRWINGs, BRIGADEs and/or FLEETs and pass the job over to it.
+--     -- Create a BAI mission. Attack altitude is 10,000 ft.
+--     local auftrag=AUFTRAG:NewBAI(GROUP:FindByName("Red Convoy"), 10000)
 --
+--     -- Start at 8 o'clock.
+--     auftrag:SetTime("08:00")
 --
--- # Airborne Missions
+--     -- Assign it to a group from the Mission Editor. The group is activated if it is late activated.
+--     local flightgroup=FLIGHTGROUP:New("Hornet Flight")
+--     flightgroup:AddMission(auftrag)
 --
--- Several mission types are supported by this class.
+-- # Mission Types
 --
--- ## Anti-Ship
+-- Each mission type has its own function. All parameters that are marked as optional have a default value.
 --
--- An anti-ship mission can be created with the @{#AUFTRAG.NewANTISHIP}() function.
+-- **Note** that altitudes are given in feet, speeds in knots and distances in nautical miles unless stated otherwise.
 --
--- ## AWACS
+-- ## Airplanes and Helicopters
 --
--- An AWACS mission can be created with the @{#AUFTRAG.NewAWACS}() function.
+-- Air-to-Air:
 --
--- ## BAI
+-- * @{#AUFTRAG.NewCAP}: Combat air patrol. Detected targets inside a zone are engaged.
+-- * @{#AUFTRAG.NewCAPGROUP}: Combat air patrol over a moving group, *e.g.* a carrier strike group.
+-- * @{#AUFTRAG.NewESCORT}: Escort another group and engage threats. Can also be used to simply follow the group.
+-- * @{#AUFTRAG.NewGCICAP}: Ground controlled CAP. Does not engage on its own but waits until a CHIEF assigns a target.
+-- * @{#AUFTRAG.NewINTERCEPT}: Intercept a specific group or unit.
 --
--- A BAI mission can be created with the @{#AUFTRAG.NewBAI}() function.
+-- Air-to-Ground and Air-to-Sea:
 --
--- ## Bombing
+-- * @{#AUFTRAG.NewANTISHIP}: Attack ships.
+-- * @{#AUFTRAG.NewBAI}: Battlefield air interdiction. Attack a specific group, unit or static.
+-- * @{#AUFTRAG.NewBOMBING}: Drop bombs on a coordinate.
+-- * @{#AUFTRAG.NewBOMBCARPET}: Carpet bombing.
+-- * @{#AUFTRAG.NewBOMBRUNWAY}: Bomb the runway of an airbase.
+-- * @{#AUFTRAG.NewCAS}: Close air support. Orbits and engages detected targets inside a zone.
+-- * @{#AUFTRAG.NewCASENHANCED}: Patrols a zone randomly and engages detected targets.
+-- * @{#AUFTRAG.NewSEAD}: Attack air defenses.
+-- * @{#AUFTRAG.NewSEADInZone}: Attack all air defenses inside a zone.
+-- * @{#AUFTRAG.NewSTRAFING}: Strafing run with guns and rockets.
+-- * @{#AUFTRAG.NewSTRIKE}: Attack the map object closest to a coordinate.
 --
--- A bombing mission can be created with the @{#AUFTRAG.NewBOMBING}() function.
+-- Support:
 --
--- ## Bombing Runway
+-- * @{#AUFTRAG.NewALERT5}: Aircraft are spawned uncontrolled and wait for an assignment.
+-- * @{#AUFTRAG.NewAWACS}: Airborne early warning and control.
+-- * @{#AUFTRAG.NewFAC}: Forward air controller patrolling a zone. Also for ground groups.
+-- * @{#AUFTRAG.NewFACA}: Airborne forward air controller for a specific target group.
+-- * @{#AUFTRAG.NewORBIT}, @{#AUFTRAG.NewORBIT_CIRCLE}, @{#AUFTRAG.NewORBIT_RACETRACK}: Orbit at a given position.
+-- * @{#AUFTRAG.NewORBIT_GROUP}: Orbit over a moving group or unit.
+-- * @{#AUFTRAG.NewPATROL_RACETRACK}: Racetrack, where aircraft keep closer to the track.
+-- * @{#AUFTRAG.NewRECOVERYTANKER}: Tanker that follows a carrier.
+-- * @{#AUFTRAG.NewTANKER}: Tanker.
 --
--- A bombing runway mission can be created with the @{#AUFTRAG.NewBOMBRUNWAY}() function.
+-- Helicopters and transport:
 --
--- ## Bombing Carpet
+-- * @{#AUFTRAG.NewCARGOTRANSPORT}: Transport a static as slingload (helicopters).
+-- * @{#AUFTRAG.NewFREIGHTTRANSPORT}: Transport statics internally (airplanes and helicopters).
+-- * @{#AUFTRAG.NewGROUNDESCORT}: Escort a ground group (helicopters).
+-- * @{#AUFTRAG.NewHOVER}: Hover at a coordinate (helicopters).
+-- * @{#AUFTRAG.NewLANDATCOORDINATE}: Land at a coordinate (helicopters).
+-- * @{#AUFTRAG.NewRESCUEHELO}: Fly in formation with a carrier (helicopters).
+-- * @{#AUFTRAG.NewTROOPTRANSPORT}: Transport infantry (helicopters).
 --
--- A carpet bombing mission can be created with the @{#AUFTRAG.NewBOMBCARPET}() function.
--- 
--- ## Strafing
+-- ## Ground and Naval Groups
 --
--- A strafing mission can be created with the @{#AUFTRAG.NewSTRAFING}() function.
+-- * @{#AUFTRAG.NewAIRDEFENSE}: Station air defenses in a zone (ground, naval).
+-- * @{#AUFTRAG.NewAMMOSUPPLY}: Station ammo trucks in a zone (ground).
+-- * @{#AUFTRAG.NewARMOREDGUARD}: Stand guard with armored groups (ground).
+-- * @{#AUFTRAG.NewARTY}: Fire at a point (ground, naval).
+-- * @{#AUFTRAG.NewBARRAGE}: Fire into the air (ground, naval).
+-- * @{#AUFTRAG.NewEWR}: Station early warning radars in a zone (ground).
+-- * @{#AUFTRAG.NewFUELSUPPLY}: Station fuel trucks in a zone (ground).
+-- * @{#AUFTRAG.NewGROUNDATTACK}: Attack a target (ground).
+-- * @{#AUFTRAG.NewNAVALENGAGEMENT}: Attack a target (naval).
+-- * @{#AUFTRAG.NewNOTHING}: Do nothing (ground, naval).
+-- * @{#AUFTRAG.NewONGUARD}: Stand guard (ground, naval).
+-- * @{#AUFTRAG.NewREARMING}: Go to a zone and rearm (ground).
 --
--- ## CAP
+-- ## All Groups
 --
--- A CAP mission can be created with the @{#AUFTRAG.NewCAP}() function.
+-- * @{#AUFTRAG.NewCAPTUREZONE}: Capture an @{Ops.OpsZone#OPSZONE}.
+-- * @{#AUFTRAG.NewPATROLZONE}: Patrol a zone randomly.
+-- * @{#AUFTRAG.NewRECON}: Visit one or more zones.
 --
--- ## CAS
+-- ## Automatic Selection
 --
--- A CAS mission can be created with the @{#AUFTRAG.NewCAS}() function.
---
--- ## Escort
---
--- An escort mission can be created with the @{#AUFTRAG.NewESCORT}() function.
---
--- ## FACA
---
--- An FACA mission can be created with the @{#AUFTRAG.NewFACA}() function.
---
--- ## Ferry
---
--- Not implemented yet.
---
--- ## Ground Escort
---
--- An escort mission can be created with the @{#AUFTRAG.NewGROUNDESCORT}() function.
--- 
--- ## Intercept
---
--- An intercept mission can be created with the @{#AUFTRAG.NewINTERCEPT}() function.
---
--- ## Orbit
---
--- An orbit mission can be created with the @{#AUFTRAG.NewORBIT}() function.
---
--- ## GCICAP
---
--- An patrol mission can be created with the @{#AUFTRAG.NewGCICAP}() function.
---
--- ## RECON
---
--- An reconnaissance mission can be created with the @{#AUFTRAG.NewRECON}() function.
---
--- ## RESCUE HELO
---
--- An rescue helo mission can be created with the @{#AUFTRAG.NewRESCUEHELO}() function.
---
--- ## SEAD
---
--- An SEAD mission can be created with the @{#AUFTRAG.NewSEAD}() function.
---
--- ## STRIKE
---
--- An strike mission can be created with the @{#AUFTRAG.NewSTRIKE}() function.
---
--- ## Tanker
---
--- A refueling tanker mission can be created with the @{#AUFTRAG.NewTANKER}() function.
---
--- ## TROOPTRANSPORT
---
--- A troop transport mission can be created with the @{#AUFTRAG.NewTROOPTRANSPORT}() function.
--- 
--- ## CARGOTRANSPORT
--- 
--- A cargo transport mission can be created with the @{#AUFTRAG.NewCARGOTRANSPORT}() function.
---
--- ## HOVER
---
--- A mission for a helicoptre or VSTOL plane to Hover at a point for a certain amount of time can be created with the @{#AUFTRAG.NewHOVER}() function.
---
--- # Ground Missions
---
--- ## ARTY
---
--- An arty mission can be created with the @{#AUFTRAG.NewARTY}() function.
---
--- ## GROUNDATTACK
---
--- A ground attack mission can be created with the @{#AUFTRAG.NewGROUNDATTACK}() function.
---
--- ## NAVALENGAGEMENT
---
--- A naval engagement mission can be created with the @{#AUFTRAG.NewNAVALENGAGEMENT}() function.
+-- * @{#AUFTRAG.NewAUTO}: The mission type is chosen from the category of the group that should be engaged.
+-- * @{#AUFTRAG.NewFromTarget}: Mission of a given type against a @{Ops.Target#TARGET} object.
 --
 -- # Assigning Missions
 --
--- An AUFTRAG can be assigned to groups (FLIGHTGROUP, ARMYGROUP, NAVYGROUP), legions (AIRWING, BRIGADE, FLEET) or to a COMMANDER.
---
 -- ## Group Level
 --
--- ### Flight Group
---
--- Assigning an AUFTRAG to a flight group is done via the @{Ops.FlightGroup#FLIGHTGROUP.AddMission} function. See FLIGHTGROUP docs for details.
---
--- ### Army Group
---
--- Assigning an AUFTRAG to an army group is done via the @{Ops.ArmyGroup#ARMYGROUP.AddMission} function. See ARMYGROUP docs for details.
---
--- ### Navy Group
---
--- Assigning an AUFTRAG to a navy group is done via the @{Ops.NavyGroup#NAVYGROUP.AddMission} function. See NAVYGROUP docs for details.
+-- Flight, army and navy groups get a mission via the @{Ops.OpsGroup#OPSGROUP.AddMission} function. A group can have several missions in its queue, which are carried out
+-- one after another.
 --
 -- ## Legion Level
 --
--- Adding an AUFTRAG to an airwing is done via the @{Ops.Airwing#AIRWING.AddMission} function. See AIRWING docs for further details.
--- Similarly, an AUFTRAG can be added to a brigade via the @{Ops.Brigade#BRIGADE.AddMission} function.
+-- Airwings, brigades and fleets get a mission via the @{Ops.Legion#LEGION.AddMission} function.
 --
 -- ## Commander Level
 --
--- Assigning an AUFTRAG to a commander is done via the @{Ops.Commander#COMMANDER.AddMission} function.
--- The commander will select the best assets available from all the legions under his command. See COMMANDER docs for details.
--- 
--- ## Chief Level
--- 
---  Assigning an AUFTRAG to a commander is done via the @{Ops.Chief#CHIEF.AddMission} function. The chief will simply pass on the mission to his/her commander.
---  
--- # Transportation
--- 
--- TODO
+-- A mission is given to a commander via the @{Ops.Commander#COMMANDER.AddMission} function.
 --
+-- ## Chief Level
+--
+-- A mission is given to a chief via the @{Ops.Chief#CHIEF.AddMission} function. Note that a CHIEF also creates missions on its own.
+--
+-- # Life Cycle
+--
+-- A mission passes through the following states:
+--
+--     PLANNED ==> (QUEUED ==> REQUESTED) ==> SCHEDULED ==> STARTED ==> EXECUTING ==> DONE ==> SUCCESS or FAILED
+--
+-- * **PLANNED**: The mission was created.
+-- * **QUEUED**: The mission is in the queue of a legion. Skipped if the mission is directly assigned to a group.
+-- * **REQUESTED**: The legion requested the assets from its warehouse. Skipped if the mission is directly assigned to a group.
+-- * **SCHEDULED**: The mission is in the queue of the first group.
+-- * **STARTED**: The first group is on its way to the mission waypoint.
+-- * **EXECUTING**: The first group reached the mission waypoint and carries out its task.
+-- * **DONE**: All groups are done, the mission was cancelled or all targets are gone.
+-- * **SUCCESS** or **FAILED**: The result was evaluated.
+--
+-- # Time and Conditions
+--
+-- ## Start and Stop
+--
+-- * @{#AUFTRAG.SetTime}: Time when the mission is started and stopped.
+-- * @{#AUFTRAG.SetDuration}: Time how long the mission is executed. The clock starts when the first group reaches the mission waypoint.
+-- * @{#AUFTRAG.AddConditionStart}: Your own function(s) that must return `true` before the mission is started.
+--
+-- ## Push
+--
+-- Groups wait at the mission waypoint until the push time is reached and all push conditions are fulfilled. This can be used to coordinate several groups or missions.
+--
+-- * @{#AUFTRAG.SetPushTime}: Time when the task is executed.
+-- * @{#AUFTRAG.AddConditionPush}: Your own function(s) that must return `true` before the task is executed.
+--
+-- For example, the strike waits until the SAM site is destroyed:
+--
+--     local sead=AUFTRAG:NewSEAD(GROUP:FindByName("Red SA-6"))
+--     local strike=AUFTRAG:NewSTRIKE(STATIC:FindByName("Bunker"), 15000)
+--
+--     strike:AddConditionPush(function() return sead:IsSuccess() end)
+--
+-- ## Priority
+--
+-- @{#AUFTRAG.SetPriority} sets the priority, the urgency and the importance of the mission. Missions with a **lower** number are carried out first.
+--
+-- # Success and Failure
+--
+-- Once the mission is over and the evaluation time has passed, it is evaluated whether it was a success or a failure. The evaluation time depends on the mission type and can be
+-- set with @{#AUFTRAG.SetEvaluationTime}. Cancelled missions are evaluated without this delay.
+--
+-- By default, a mission is a success if
+--
+-- * all targets are destroyed,
+-- * all transported or escorted units survived (TROOPTRANSPORT, ESCORT),
+-- * the cargo is inside the drop zone (CARGOTRANSPORT) or at least one item is at the destination airbase (FREIGHTTRANSPORT),
+-- * not all helicopters were lost (RESCUEHELO),
+-- * the zone is owned by the right coalition (CAPTUREZONE).
+--
+-- **Note** that there is nothing to destroy if the target is a coordinate or a zone, *e.g.* for orbit, CAP, patrol or recon missions. These missions count as success, even if all groups were lost.
+--
+-- You can add your own conditions. The mission is cancelled as soon as **one** of them is true. If both kinds are true, the mission is a failure.
+--
+-- * @{#AUFTRAG.AddConditionSuccess}: Mission is a success if the function returns `true`.
+-- * @{#AUFTRAG.AddConditionFailure}: Mission is a failure if the function returns `true`.
+--
+-- For example, a CAP mission shall fail if more than one aircraft was lost:
+--
+--     auftrag:AddConditionFailure(function() return auftrag:GetCasualties()>1 end)
+--
+-- # Repeat Missions
+--
+-- Missions that are handled by a legion, a commander or a chief can be repeated:
+--
+-- * @{#AUFTRAG.SetRepeat}: Repeat in any case.
+-- * @{#AUFTRAG.SetRepeatOnFailure}: Repeat if the mission failed.
+-- * @{#AUFTRAG.SetRepeatOnSuccess}: Repeat if the mission was successful.
+-- * @{#AUFTRAG.SetRepeatDelay}: Delay before the mission is repeated.
+--
+-- **Note** that missions which are cancelled, *e.g.* because the stop time passed or a success or failure condition is true, are not repeated. The only exception is when the time set by @{#AUFTRAG.SetDuration} is over.
+--
+-- # Waypoints
+--
+-- By default, the mission waypoint lies somewhere between the group and the target. How far depends on the mission type. This can be customized with
+--
+-- * @{#AUFTRAG.SetMissionWaypointCoord}: Coordinate where the mission is executed.
+-- * @{#AUFTRAG.SetMissionWaypointRandomization}: Random radius around this coordinate.
+-- * @{#AUFTRAG.SetMissionIngressCoord}: Waypoint before the mission waypoint (aircraft).
+-- * @{#AUFTRAG.SetMissionHoldingCoord}: Waypoint where aircraft hold until the push conditions are fulfilled.
+-- * @{#AUFTRAG.SetMissionEgressCoord}: Waypoint after the mission is done.
+-- * @{#AUFTRAG.SetMissionAltitude} and @{#AUFTRAG.SetMissionSpeed}: Altitude and speed on the way to the mission waypoint.
+-- * @{#AUFTRAG.SetTeleport}: Groups are teleported to the mission waypoint.
+--
+-- # Attack Options
+--
+-- * @{#AUFTRAG.SetWeaponType}: Type of the weapon.
+-- * @{#AUFTRAG.SetWeaponExpend}: How many weapons are used.
+-- * @{#AUFTRAG.SetEngageAltitude}: Altitude of the attack.
+-- * @{#AUFTRAG.SetEngageQuantity}: Number of attacks.
+-- * @{#AUFTRAG.SetEngageAsGroup}: Attack as group or individually.
+-- * @{#AUFTRAG.SetEngageDetected}: Engage other targets that are detected.
+--
+-- # Group Options
+--
+-- These options are set when a group starts the mission:
+-- @{#AUFTRAG.SetROE}, @{#AUFTRAG.SetROT}, @{#AUFTRAG.SetAlarmstate}, @{#AUFTRAG.SetFormation}, @{#AUFTRAG.SetEPLRS}, @{#AUFTRAG.SetEmission}, @{#AUFTRAG.SetInvisible},
+-- @{#AUFTRAG.SetImmortal}, @{#AUFTRAG.SetRadio}, @{#AUFTRAG.SetTACAN}, @{#AUFTRAG.SetICLS}, @{#AUFTRAG.SetProhibitAfterburner}.
+--
+-- # Assets
+--
+-- The following functions are for missions that are handled by a legion, a commander or a chief.
+--
+-- ## Number and Type
+--
+-- * @{#AUFTRAG.SetRequiredAssets}: Number of groups.
+-- * @{#AUFTRAG.SetReinforce}: Replace lost groups.
+-- * @{#AUFTRAG.SetRequiredAttribute} and @{#AUFTRAG.SetRequiredProperty}: Attributes the groups must have.
+-- * @{#AUFTRAG.AddRequiredPayload}: Specific payload(s).
+-- * @{#AUFTRAG.AssignLegion}, @{#AUFTRAG.AssignCohort} and @{#AUFTRAG.AssignSquadrons}: Only these legions, cohorts or squadrons are considered.
+-- * @{#AUFTRAG.SetMissionRange}: Max. distance to the target.
+-- * @{#AUFTRAG.SetReturnToLegion}: Whether ground and naval groups return once the mission is over.
+--
+-- ## Escorts
+--
+-- @{#AUFTRAG.SetRequiredEscorts} requests escorts for each group of the mission. For example, two bombers that are escorted by at least one and up to two groups:
+--
+--     local auftrag=AUFTRAG:NewBOMBING(COORDINATE:NewFromVec2(ZONE:FindByName("Factory"):GetVec2()), 25000)
+--     auftrag:SetRequiredAssets(2)
+--     auftrag:SetRequiredEscorts(1, 2)
+--     airwing:AddMission(auftrag)
+--
+-- By default, the escorts are taken from the same legion(s). Others can be specified with @{#AUFTRAG.AssignEscortLegion} and @{#AUFTRAG.AssignEscortCohort}.
+--
+-- ## Transportation
+--
+-- Ground groups can be transported before they start the mission:
+--
+-- * @{#AUFTRAG.SetRequiredTransport}: The legion also selects the carriers. Others can be specified with @{#AUFTRAG.AssignTransportLegion} and @{#AUFTRAG.AssignTransportCohort}.
+-- * @{#AUFTRAG.SetOpsTransport}: Use an existing @{Ops.OpsTransport#OPSTRANSPORT} assignment.
+--
+-- For example, the infantry is dropped off in a zone by (at least) one carrier and then guards a coordinate:
+--
+--     local auftrag=AUFTRAG:NewONGUARD(ZONE:FindByName("Outpost"):GetCoordinate())
+--     auftrag:SetRequiredTransport(ZONE:FindByName("Landing Zone"), 1)
+--     brigade:AddMission(auftrag)
 --
 -- # Events
 --
--- The AUFTRAG class creates many useful (FSM) events, which can be used in the mission designers script.
+-- Each event triggers a function that you can define in your script, *e.g.*
 --
--- TODO
+--     function auftrag:OnAfterSuccess(From, Event, To)
+--       MESSAGE:New("Target destroyed!", 60):ToAll()
+--     end
 --
+-- The most useful ones are
+--
+-- * @{#AUFTRAG.OnAfterScheduled}: The mission was added to the queue of the first group.
+-- * @{#AUFTRAG.OnAfterStarted}: The first group is on its way.
+-- * @{#AUFTRAG.OnAfterExecuting}: The first group executes the mission.
+-- * @{#AUFTRAG.OnAfterElementDestroyed}: A unit of an assigned group was destroyed.
+-- * @{#AUFTRAG.OnAfterGroupDead}: An assigned group is dead.
+-- * @{#AUFTRAG.OnAfterCancel}: The mission is cancelled.
+-- * @{#AUFTRAG.OnAfterDone}: The mission is over but was not evaluated yet.
+-- * @{#AUFTRAG.OnAfterSuccess}: The mission was a success.
+-- * @{#AUFTRAG.OnAfterFailed}: The mission failed.
+-- * @{#AUFTRAG.OnAfterRepeat}: The mission is repeated.
 --
 -- # Examples
 --
--- TODO
+-- ## CAP by an Airwing
+--
+-- Two flights patrol a (circular) zone at 20,000 ft from 6 to 9 o'clock.
+--
+--     local zone=ZONE:FindByName("CAP Zone")
+--
+--     local auftrag=AUFTRAG:NewCAP(zone, 20000, 350, nil, 90, 20)
+--     auftrag:SetTime("06:00", "09:00")
+--     auftrag:SetRequiredAssets(2)
+--
+--     airwing:AddMission(auftrag)
+--
+-- ## Artillery
+--
+-- A group fires 20 shots at a coordinate. Once it is done, it moves on to the next position and fires again.
+--
+--     local armygroup=ARMYGROUP:New("Paladin Battery")
+--
+--     local arty1=AUFTRAG:NewARTY(ZONE:FindByName("Target 1"):GetCoordinate(), 20)
+--     local arty2=AUFTRAG:NewARTY(ZONE:FindByName("Target 2"):GetCoordinate(), 20)
+--
+--     armygroup:AddMission(arty1)
+--     armygroup:AddMission(arty2)
+--
+-- ## Tanker
+--
+-- A tanker flies a racetrack. Its radio and TACAN are set, when it starts the mission.
+--
+--     local auftrag=AUFTRAG:NewTANKER(ZONE:FindByName("Texaco"):GetCoordinate(), 20000, 320, 90, 30, 1)
+--     auftrag:SetRadio(251)
+--     auftrag:SetTACAN(38, "TEX")
+--     auftrag:SetRepeat(99)
+--
+--     airwing:AddMission(auftrag)
+--
+-- ## Status on the F10 Map
+--
+-- For testing, markers show the status of the mission and additional information is written to the DCS log file:
+--
+--     auftrag:SetEnableMarkers()
+--     auftrag:SetVerbosity(2)
 --
 --
 -- @field #AUFTRAG
@@ -419,15 +575,14 @@ _AUFTRAGSNR=0
 -- @field #string CAP Combat Air Patrol.
 -- @field #string CAS Close Air Support.
 -- @field #string ESCORT Escort mission.
--- @field #string FAC Forward AirController mission.
--- @field #string FACA Forward AirController airborne mission.
--- @field #string FERRY Ferry mission.
+-- @field #string FAC Forward Air Controller mission.
+-- @field #string FACA Forward Air Controller airborne mission.
+-- @field #string FERRY Ferry mission. Not implemented yet.
 -- @field #string GROUNDESCORT Ground escort mission.
 -- @field #string INTERCEPT Intercept mission.
 -- @field #string ORBIT Orbit mission.
 -- @field #string GCICAP Similar to CAP but no auto engage targets.
 -- @field #string RECON Recon mission.
--- @field #string RECOVERYTANKER Recovery tanker mission. Not implemented yet.
 -- @field #string RESCUEHELO Rescue helo.
 -- @field #string SEAD Suppression/destruction of enemy air defences.
 -- @field #string STRIKE Strike mission.
@@ -435,14 +590,14 @@ _AUFTRAGSNR=0
 -- @field #string TROOPTRANSPORT Troop transport mission.
 -- @field #string ARTY Fire at point.
 -- @field #string PATROLZONE Patrol a zone.
--- @field #string OPSTRANSPORT Ops transport.
+-- @field #string OPSTRANSPORT Ops transport. Not implemented yet. Use @{Ops.OpsTransport#OPSTRANSPORT} instead.
 -- @field #string AMMOSUPPLY Ammo supply.
 -- @field #string FUELSUPPLY Fuel supply.
 -- @field #string ALERT5 Alert 5.
 -- @field #string ONGUARD On guard.
 -- @field #string ARMOREDGUARD On guard - with armored groups.
 -- @field #string BARRAGE Barrage.
--- @field #string ARMORATTACK Armor attack.
+-- @field #string ARMORATTACK Armor attack. Obsolete, use GROUNDATTACK instead.
 -- @field #string CASENHANCED Enhanced CAS.
 -- @field #string HOVER Hover.
 -- @field #string LANDATCOORDINATE Land at coordinate.
@@ -521,6 +676,7 @@ AUFTRAG.Type={
 -- @field #string ONGUARD On guard.
 -- @field #string ARMOREDGUARD On guard with armor.
 -- @field #string BARRAGE Barrage.
+-- @field #string ARMORATTACK Armor attack.
 -- @field #string HOVER Hover.
 -- @field #string GROUNDATTACK Ground attack.
 -- @field #string NAVALENGAGEMENT Naval engagement.
@@ -585,7 +741,7 @@ AUFTRAG.Status={
 
 --- Mission status of an assigned group.
 -- @type AUFTRAG.GroupStatus
--- @field #string SCHEDULED Mission is scheduled in a FLIGHGROUP queue waiting to be started.
+-- @field #string SCHEDULED Mission is scheduled in an OPSGROUP queue waiting to be started.
 -- @field #string STARTED Ops group started this mission but it is not executed yet.
 -- @field #string EXECUTING Ops group is executing this mission.
 -- @field #string PAUSED Ops group has paused this mission, e.g. for refuelling.
@@ -621,11 +777,12 @@ AUFTRAG.TargetType={
 
 --- Mission category.
 -- @type AUFTRAG.Category
+-- @field #string ALL All categories.
 -- @field #string AIRCRAFT Airplanes and helicopters.
 -- @field #string AIRPLANE Airplanes.
 -- @field #string HELICOPTER Helicopter.
 -- @field #string GROUND Ground troops.
--- @field #string NAVAL Naval grous.
+-- @field #string NAVAL Naval groups.
 AUFTRAG.Category={
   ALL="All",
   AIRCRAFT="Aircraft",
@@ -640,9 +797,9 @@ AUFTRAG.Category={
 -- @field Wrapper.Positionable#POSITIONABLE Target Target Object.
 -- @field #string Type Target type: "Group", "Unit", "Static", "Coordinate", "Airbase", "SetGroup", "SetUnit".
 -- @field #string Name Target name.
--- @field #number Ninital Number of initial targets.
+-- @field #number Ninital Number of targets in the beginning.
 -- @field #number Lifepoints Total life points.
--- @field #number Lifepoints0 Inital life points.
+-- @field #number Lifepoints0 Initial life points.
 
 --- Mission capability.
 -- @type AUFTRAG.Capability
@@ -676,7 +833,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.2"
+AUFTRAG.version="1.4.3"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -995,6 +1152,49 @@ function AUFTRAG:New(Type)
   -- @param #string Event Event.
   -- @param #string To To state.
 
+  --- Triggers the FSM event "ElementDestroyed".
+  -- @function [parent=#AUFTRAG] ElementDestroyed
+  -- @param #AUFTRAG self
+  -- @param Ops.OpsGroup#OPSGROUP OpsGroup The ops group to which the element belongs.
+  -- @param Ops.OpsGroup#OPSGROUP.Element Element The element that got destroyed.
+
+  --- On after "ElementDestroyed" event.
+  -- @function [parent=#AUFTRAG] OnAfterElementDestroyed
+  -- @param #AUFTRAG self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Ops.OpsGroup#OPSGROUP OpsGroup The ops group to which the element belongs.
+  -- @param Ops.OpsGroup#OPSGROUP.Element Element The element that got destroyed.
+
+
+  --- Triggers the FSM event "GroupDead".
+  -- @function [parent=#AUFTRAG] GroupDead
+  -- @param #AUFTRAG self
+  -- @param Ops.OpsGroup#OPSGROUP OpsGroup The ops group that is dead.
+
+  --- On after "GroupDead" event.
+  -- @function [parent=#AUFTRAG] OnAfterGroupDead
+  -- @param #AUFTRAG self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Ops.OpsGroup#OPSGROUP OpsGroup The ops group that is dead.
+
+
+  --- Triggers the FSM event "AssetDead".
+  -- @function [parent=#AUFTRAG] AssetDead
+  -- @param #AUFTRAG self
+  -- @param Functional.Warehouse#WAREHOUSE.Assetitem Asset The asset that is dead.
+
+  --- On after "AssetDead" event.
+  -- @function [parent=#AUFTRAG] OnAfterAssetDead
+  -- @param #AUFTRAG self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Functional.Warehouse#WAREHOUSE.Assetitem Asset The asset that is dead.
+
   -- Init status update.
   self:__Status(-1)
 
@@ -1007,7 +1207,7 @@ end
 
 --- **[AIR]** Create an ANTI-SHIP mission.
 -- @param #AUFTRAG self
--- @param Wrapper.Positionable#POSITIONABLE Target The target to attack. Can be passed as a @{Wrapper.Group#GROUP} or @{Wrapper.Unit#UNIT} object.
+-- @param Wrapper.Positionable#POSITIONABLE Target The target to attack. Can be passed as a @{Wrapper.Group#GROUP}, @{Wrapper.Unit#UNIT} or @{Ops.Target#TARGET} object.
 -- @param #number Altitude (Optional) Engage altitude in feet. Default 2000 ft.
 -- @return #AUFTRAG self
 function AUFTRAG:NewANTISHIP(Target, Altitude)
@@ -1035,7 +1235,7 @@ function AUFTRAG:NewANTISHIP(Target, Altitude)
   return mission
 end
 
---- **[AIR ROTARY]** Create an HOVER mission.
+--- **[AIR ROTARY]** Create a HOVER mission. The helicopter flies to the coordinate, hovers there for a given time and then carries on.
 -- @param #AUFTRAG self
 -- @param Core.Point#COORDINATE Coordinate Where to hover.
 -- @param #number Altitude (Optional) Hover altitude in feet AGL. Default is 50 feet above ground.
@@ -1058,8 +1258,9 @@ function AUFTRAG:NewHOVER(Coordinate, Altitude, Time, Speed, MissionAlt)
 
   mission.hoverSpeed = 0.1 -- the DCS Task itself will shortly be build with this so MPS
   mission.hoverTime = Time or 300
-  self:SetMissionSpeed(Speed or 150)
-  self:SetMissionAltitude(MissionAlt or 1000)
+  -- Fix: was self:SetMission..., which wrote into the AUFTRAG class table. This mission did not get the values but all later missions did.
+  mission:SetMissionSpeed(Speed or 150)
+  mission:SetMissionAltitude(MissionAlt or 1000)
   
   -- Mission options:
   mission.missionFraction=0.9
@@ -1073,14 +1274,14 @@ function AUFTRAG:NewHOVER(Coordinate, Altitude, Time, Speed, MissionAlt)
   return mission
 end
 
---- **[AIR ROTARY]** Create an LANDATCOORDINATE mission.
+--- **[AIR ROTARY]** Create a LANDATCOORDINATE mission. The helicopter lands at the coordinate, stays there for a given time and then takes off again.
 -- @param #AUFTRAG self
 -- @param Core.Point#COORDINATE Coordinate Where to land.
--- @param #number OuterRadius (Optional) Vary the coordinate by this many feet, e.g. get a new random coordinate between OuterRadius and (optionally) avoiding InnerRadius of the coordinate.
--- @param #number InnerRadius (Optional) Vary the coordinate by this many feet, e.g. get a new random coordinate between OuterRadius and (optionally) avoiding InnerRadius of the coordinate.
+-- @param #number OuterRadius (Optional) Land at a random coordinate, which is not further away from the given coordinate than this many feet. Default is to land at the given coordinate.
+-- @param #number InnerRadius (Optional) The random coordinate is at least this many feet away from the given coordinate. Only used if `OuterRadius` is given. Default 0 feet.
 -- @param #number Time (Optional) Time in seconds to stay. Default 300 seconds.
 -- @param #number Speed (Optional) Speed in knots to fly to the target coordinate. Default 150kn.
--- @param #number MissionAlt A(Optional) ltitude to fly towards the mission in feet AGL. Default 1000ft.
+-- @param #number MissionAlt (Optional) Altitude to fly towards the mission in feet AGL. Default 1000ft.
 -- @param #boolean CombatLanding (Optional) If true, set the Combat Landing option.
 -- @param #number DirectionAfterLand (Optional) Heading after landing in degrees.
 -- @return #AUFTRAG self
@@ -1094,8 +1295,9 @@ function AUFTRAG:NewLANDATCOORDINATE(Coordinate, OuterRadius, InnerRadius, Time,
   mission.stayAt = Coordinate
   mission.combatLand = CombatLanding
   mission.directionAfter = DirectionAfterLand
-  self:SetMissionSpeed(Speed or 150)
-  self:SetMissionAltitude(MissionAlt or 1000)
+  -- Fix: was self:SetMission..., which wrote into the AUFTRAG class table. This mission did not get the values but all later missions did.
+  mission:SetMissionSpeed(Speed or 150)
+  mission:SetMissionAltitude(MissionAlt or 1000)
   
   if OuterRadius then
     mission.stayAt = Coordinate:GetRandomCoordinateInRadius(UTILS.FeetToMeters(OuterRadius),UTILS.FeetToMeters(InnerRadius or 0))  
@@ -1116,10 +1318,10 @@ end
 --- **[AIR]** Create an enhanced orbit race track mission. Planes will keep closer to the track.
 -- @param #AUFTRAG self
 -- @param Core.Point#COORDINATE Coordinate Where to start the race track.
--- @param #number Altitude (Optional) Altitude in feet. Defaults to 20,000ft ASL.
--- @param #number Speed (Optional) Speed in knots. Defaults to 300kn TAS.
+-- @param #number Altitude (Optional) Altitude in feet ASL. Default 20,000 ft.
+-- @param #number Speed (Optional) Indicated airspeed in knots at the set altitude. Default 300 KIAS.
 -- @param #number Heading (Optional) Heading in degrees, 0 to 360. Defaults to 90 degree (East).
--- @param #number Leg (Optional) Leg of the race track in NM. Defaults to 10nm.
+-- @param #number Leg (Optional) Length of the race track in NM. Default 10 NM.
 -- @param #number Formation (Optional) Formation to take, e.g. ENUMS.Formation.FixedWing.Trail.Close, also see [Hoggit Wiki](https://wiki.hoggitworld.com/view/DCS_option_formation).
 -- @return #AUFTRAG self
 function AUFTRAG:NewPATROL_RACETRACK(Coordinate,Altitude,Speed,Heading,Leg,Formation)
@@ -1139,7 +1341,8 @@ function AUFTRAG:NewPATROL_RACETRACK(Coordinate,Altitude,Speed,Heading,Leg,Forma
   -- Points
   mission.TrackPoint1 = Coordinate
   
-  local leg = UTILS.NMToMeters(Leg) or UTILS.NMToMeters(10)
+  -- Fix: the default was applied after the conversion, which crashed if Leg was not given.
+  local leg = UTILS.NMToMeters(Leg or 10)
   
   local heading = Heading or 90
   
@@ -1170,7 +1373,7 @@ end
 -- @param Core.Point#COORDINATE Coordinate Where to orbit.
 -- @param #number Altitude (Optional) Orbit altitude in feet above sea level. Default is y component of `Coordinate`.
 -- @param #number Speed (Optional) Orbit indicated airspeed in knots at the set altitude ASL. Default 350 KIAS.
--- @param #number Heading (Optional) Heading of race-track pattern in degrees. If not specified, a circular orbit is performed.
+-- @param #number Heading (Optional) Heading of race-track pattern in degrees. Only used if `Leg` is given. Default is the heading of the target, or North if it has none.
 -- @param #number Leg (Optional) Length of race-track in NM. If not specified, a circular orbit is performed.
 -- @return #AUFTRAG self
 function AUFTRAG:NewORBIT(Coordinate, Altitude, Speed, Heading, Leg)
@@ -1222,7 +1425,7 @@ end
 --- **[AIR]** Create an ORBIT mission, where the aircraft will go in a circle around the specified coordinate.
 -- @param #AUFTRAG self
 -- @param Core.Point#COORDINATE Coordinate Position where to orbit around.
--- @param #number Altitude (Optional) Orbit altitude in feet. Default is y component of `Coordinate`.
+-- @param #number Altitude (Optional) Orbit altitude in feet above sea level. Default is y component of `Coordinate`.
 -- @param #number Speed (Optional) Orbit indicated airspeed in knots at the set altitude ASL. Default 350 KIAS.
 -- @return #AUFTRAG self
 function AUFTRAG:NewORBIT_CIRCLE(Coordinate, Altitude, Speed)
@@ -1235,7 +1438,7 @@ end
 --- **[AIR]** Create an ORBIT mission, where the aircraft will fly a race-track pattern.
 -- @param #AUFTRAG self
 -- @param Core.Point#COORDINATE Coordinate Where to orbit.
--- @param #number Altitude (Optional) Orbit altitude in feet. Default is y component of `Coordinate`.
+-- @param #number Altitude (Optional) Orbit altitude in feet above sea level. Default is y component of `Coordinate`.
 -- @param #number Speed (Optional) Orbit indicated airspeed in knots at the set altitude ASL. Default 350 KIAS.
 -- @param #number Heading (Optional) Heading of race-track pattern in degrees. Default random in [0, 360) degrees.
 -- @param #number Leg (Optional) Length of race-track in NM. Default 10 NM.
@@ -1250,13 +1453,13 @@ function AUFTRAG:NewORBIT_RACETRACK(Coordinate, Altitude, Speed, Heading, Leg)
   return mission
 end
 
---- **[AIR]** Create an ORBIT mission, where the aircraft will fly a circular or race-track pattern over a given group or unit.
+--- **[AIR]** Create an ORBIT mission, where the aircraft will fly a circular or race-track pattern over a given group or unit. The pattern moves with the group.
 -- @param #AUFTRAG self
 -- @param Wrapper.Group#GROUP Group Group where to orbit around. Can also be a UNIT object.
 -- @param #number Altitude (Optional) Orbit altitude in feet. Default is 6,000 ft.
 -- @param #number Speed (Optional) Orbit indicated airspeed in knots at the set altitude ASL. Default 350 KIAS.
--- @param #number Leg (Optional) Length of race-track in NM. Default nil.
--- @param #number Heading (Optional) Heading of race-track pattern in degrees. Default is heading of the group.
+-- @param #number Leg (Optional) Length of race-track in NM. If not specified, a circular orbit is performed.
+-- @param #number Heading (Optional) Heading of race-track pattern in degrees. A negative value is taken relative to the heading of the group. Default is heading of the group.
 -- @param DCS#Vec2 OffsetVec2 (Optional) Offset 2D-vector {x=0, y=0} in NM with respect to the group. Default directly overhead. Can also be given in polar coordinates `{r=5, phi=45}`.
 -- @param #number Distance (Optional) Threshold distance in NM before orbit pattern is updated. Default 5 NM.
 -- @return #AUFTRAG self
@@ -1298,7 +1501,7 @@ end
 
 
 --- **[AIR]** Create a Ground Controlled CAP (GCICAP) mission. Flights with this task are considered for A2A INTERCEPT missions by the CHIEF class. They will perform a combat air patrol but not engage by
--- themselfs. They wait for the CHIEF to tell them whom to engage.
+-- themselves. They wait for the CHIEF to tell them whom to engage.
 -- @param #AUFTRAG self
 -- @param Core.Point#COORDINATE Coordinate Where to orbit.
 -- @param #number Altitude (Optional) Orbit altitude in feet. Default is y component of `Coordinate`.
@@ -1330,9 +1533,9 @@ end
 -- @param Core.Point#COORDINATE Coordinate Where to orbit.
 -- @param #number Altitude (Optional) Orbit altitude in feet. Default is y component of `Coordinate`.
 -- @param #number Speed (Optional) Orbit indicated airspeed in knots at the set altitude ASL. Default 350 KIAS.
--- @param #number Heading (Optional) Heading of race-track pattern in degrees. Default 270 (East to West).
+-- @param #number Heading (Optional) Heading of race-track pattern in degrees. Default random in [0, 360) degrees.
 -- @param #number Leg (Optional) Length of race-track in NM. Default 10 NM. Set to 0 for a simple circular orbit.
--- @param #number RefuelSystem Refueling system (0=boom, 1=probe). This info is *only* for AIRWINGs so they launch the right tanker type.
+-- @param #number RefuelSystem (Optional) Refueling system (0=boom, 1=probe). This info is *only* for AIRWINGs so they launch the right tanker type.
 -- @return #AUFTRAG self
 function AUFTRAG:NewTANKER(Coordinate, Altitude, Speed, Heading, Leg, RefuelSystem)
   
@@ -1364,13 +1567,13 @@ function AUFTRAG:NewTANKER(Coordinate, Altitude, Speed, Heading, Leg, RefuelSyst
   return mission
 end
 
---- **[AIR]** Create a AWACS mission.
+--- **[AIR]** Create an AWACS mission.
 -- @param #AUFTRAG self
--- @param Core.Point#COORDINATE Coordinate Where to orbit. Altitude is also taken from the coordinate. Can also be a UNIT object, *e.g.* a carrier.
--- @param #number Altitude (Optional) Orbit altitude in feet. Default is y component of `Coordinate`.
--- @param #number Speed (Optional) Orbit speed in knots. Default 350 kts.
--- @param #number Heading (Optional) Heading of race-track pattern in degrees. Default 270 (East to West).
--- @param #number Leg (Optional) Length of race-track in NM. Default 10 NM.
+-- @param Core.Point#COORDINATE Coordinate Where to orbit. Can also be a UNIT object, *e.g.* a carrier. In this case the orbit is 6 NM astern and moves with the unit.
+-- @param #number Altitude (Optional) Orbit altitude in feet. Default is y component of `Coordinate` or 6,000 ft if a UNIT is given.
+-- @param #number Speed (Optional) Orbit indicated airspeed in knots at the set altitude ASL. Default 350 KIAS.
+-- @param #number Heading (Optional) Heading of race-track pattern in degrees. Default random in [0, 360) degrees or the heading of the unit if a UNIT is given.
+-- @param #number Leg (Optional) Length of race-track in NM. Default 10 NM or a circular orbit if a UNIT is given.
 -- @return #AUFTRAG self
 function AUFTRAG:NewAWACS(Coordinate, Altitude, Speed, Heading, Leg)
 
@@ -1407,15 +1610,15 @@ function AUFTRAG:NewAWACS(Coordinate, Altitude, Speed, Heading, Leg)
   return mission
 end
 
---- **[AIRPANE]** Create a RECOVERY TANKER mission.
+--- **[AIRPLANE]** Create a RECOVERY TANKER mission. The race-track moves with the carrier.
 -- @param #AUFTRAG self
 -- @param Wrapper.Unit#UNIT Carrier The carrier unit.
 -- @param #number Altitude (Optional) Orbit altitude in feet. Default is 6,000 ft.
 -- @param #number Speed (Optional) Orbit speed in knots. Default 250 KIAS.
 -- @param #number Leg (Optional) Length of race-track in NM. Default 14 NM.
 -- @param #number RelHeading (Optional) Relative heading [0, 360) of race-track pattern in degrees wrt heading of the carrier. Default is heading of the carrier.
--- @param #number OffsetDist (Optional) Relative distance of the first race-track point wrt to the carrier. Default 6 NM.
--- @param #number OffsetAngle (Optional) Relative angle of the first race-track point wrt. to the carrier. Default 180 (behind the boat).
+-- @param #number OffsetDist (Optional) Distance in NM of the first race-track point from the carrier. Default 6 NM.
+-- @param #number OffsetAngle (Optional) Angle in degrees of the first race-track point relative to the heading of the carrier. Default 180 (behind the boat).
 -- @param #number UpdateDistance (Optional) Threshold distance in NM before orbit pattern is updated. Default 5 NM.
 -- @return #AUFTRAG self
 function AUFTRAG:NewRECOVERYTANKER(Carrier, Altitude, Speed, Leg, RelHeading, OffsetDist, OffsetAngle, UpdateDistance)
@@ -1455,7 +1658,7 @@ end
 
 --- **[AIR]** Create an INTERCEPT mission.
 -- @param #AUFTRAG self
--- @param Wrapper.Positionable#POSITIONABLE Target The target to intercept. Can also be passed as simple @{Wrapper.Group#GROUP} or @{Wrapper.Unit#UNIT} object.
+-- @param Wrapper.Positionable#POSITIONABLE Target The target to intercept. Can be passed as a @{Wrapper.Group#GROUP}, @{Wrapper.Unit#UNIT} or @{Ops.Target#TARGET} object.
 -- @return #AUFTRAG self
 function AUFTRAG:NewINTERCEPT(Target)
 
@@ -1476,13 +1679,13 @@ function AUFTRAG:NewINTERCEPT(Target)
   return mission
 end
 
---- **[AIR]** Create a CAP mission.
+--- **[AIR]** Create a CAP mission. The aircraft orbit and engage detected targets inside the CAP zone.
 -- @param #AUFTRAG self
--- @param Core.Zone#ZONE_RADIUS ZoneCAP Circular CAP zone. Detected targets in this zone will be engaged.
+-- @param Core.Zone#ZONE_RADIUS ZoneCAP Circular CAP zone. Detected targets in this zone will be engaged. If `nil`, targets within 20 NM of `Coordinate` are engaged.
 -- @param #number Altitude (Optional) Altitude at which to orbit in feet. Default is 10,000 ft.
--- @param #number Speed (Optional) Orbit speed in knots. Default 350 kts.
+-- @param #number Speed (Optional) Orbit indicated airspeed in knots at the set altitude ASL. Default 350 KIAS.
 -- @param Core.Point#COORDINATE Coordinate (Optional) Where to orbit. Default is the center of the CAP zone.
--- @param #number Heading (Optional) Heading of race-track pattern in degrees. If not specified, a simple circular orbit is performed.
+-- @param #number Heading (Optional) Heading of race-track pattern in degrees. Only used if `Leg` is given. Default North.
 -- @param #number Leg (Optional) Length of race-track in NM. If not specified, a simple circular orbit is performed.
 -- @param #table TargetTypes (Optional) Table of target types. Default {"Air"}.
 -- @return #AUFTRAG self
@@ -1520,16 +1723,16 @@ end
 
 --- **[AIR]** Create a CAP mission over a (moving) group.
 -- @param #AUFTRAG self
--- @param Wrapper.Group#GROUP Grp The grp to perform the CAP over.
+-- @param Wrapper.Group#GROUP Grp The group to perform the CAP over, *e.g.* a carrier group.
 -- @param #number Altitude (Optional) Orbit altitude in feet. Default is 6,000 ft.
--- @param #number Speed (Optional) Orbit speed in knots. Default 250 KIAS.
--- @param #number RelHeading (Optional) Relative heading [0, 360) of race-track pattern in degrees wrt heading of the carrier. Default is heading of the carrier.
+-- @param #number Speed (Optional) Orbit indicated airspeed in knots at the set altitude ASL. Default 350 KIAS.
+-- @param #number RelHeading (Optional) Relative heading [0, 360) of race-track pattern in degrees wrt heading of the group. Default is heading of the group.
 -- @param #number Leg (Optional) Length of race-track in NM. Default 14 NM.
--- @param #number OffsetDist (Optional) Relative distance of the first race-track point wrt to the carrier. Default 6 NM.
--- @param #number OffsetAngle (Optional) Relative angle of the first race-track point wrt. to the carrier. Default 180 (behind the boat).
+-- @param #number OffsetDist (Optional) Distance in NM of the first race-track point from the group. Default 6 NM.
+-- @param #number OffsetAngle (Optional) Angle in degrees of the first race-track point relative to the heading of the group. Default 180 (behind the group).
 -- @param #number UpdateDistance (Optional) Threshold distance in NM before orbit pattern is updated. Default 5 NM.
 -- @param #table TargetTypes (Optional) Table of target types. Default `{"Air"}`.
--- @param #number EngageRange (Optional) Max range in nautical miles that the escort group(s) will engage enemies. Default 32 NM (60 km).
+-- @param #number EngageRange (Optional) Targets within this range in NM around the group are engaged. Default 32 NM (60 km).
 -- @return #AUFTRAG self
 function AUFTRAG:NewCAPGROUP(Grp, Altitude, Speed, RelHeading, Leg, OffsetDist, OffsetAngle, UpdateDistance, TargetTypes, EngageRange)
 
@@ -1571,13 +1774,13 @@ function AUFTRAG:NewCAPGROUP(Grp, Altitude, Speed, RelHeading, Leg, OffsetDist, 
  return mission
 end
 
---- **[AIR]** Create a CAS mission.
+--- **[AIR]** Create a CAS mission. The aircraft orbit and engage detected targets inside the CAS zone.
 -- @param #AUFTRAG self
 -- @param Core.Zone#ZONE_RADIUS ZoneCAS Circular CAS zone. Detected targets in this zone will be engaged.
--- @param #number Altitude (Optional) Altitude at which to orbit. Default is 10,000 ft.
--- @param #number Speed (Optional) Orbit speed in knots. Default 350 KIAS.
+-- @param #number Altitude (Optional) Altitude at which to orbit in feet. Default is 10,000 ft.
+-- @param #number Speed (Optional) Orbit indicated airspeed in knots at the set altitude ASL. Default 350 KIAS.
 -- @param Core.Point#COORDINATE Coordinate (Optional) Where to orbit. Default is the center of the CAS zone.
--- @param #number Heading (Optional) Heading of race-track pattern in degrees. If not specified, a simple circular orbit is performed.
+-- @param #number Heading (Optional) Heading of race-track pattern in degrees. Only used if `Leg` is given. Default North.
 -- @param #number Leg (Optional) Length of race-track in NM. If not specified, a simple circular orbit is performed.
 -- @param #table TargetTypes (Optional) Table of target types. Default `{"Helicopters", "Ground Units", "Light armed ships"}`.
 -- @return #AUFTRAG self
@@ -1609,11 +1812,11 @@ function AUFTRAG:NewCAS(ZoneCAS, Altitude, Speed, Coordinate, Heading, Leg, Targ
   return mission
 end
 
---- **[AIR]** Create a CASENHANCED mission. Group(s) will go to the zone and patrol it randomly.
+--- **[AIR]** Create a CASENHANCED mission. Group(s) will go to the zone, patrol it randomly and engage detected targets inside the zone.
 -- @param #AUFTRAG self
--- @param Core.Zone#ZONE CasZone The CAS zone.
--- @param #number Altitude (Optional) Altitude in feet. Only for airborne units. Default 2000 feet ASL.
--- @param #number Speed (Optional) Speed in knots.
+-- @param Core.Zone#ZONE CasZone The CAS zone (or name of the zone).
+-- @param #number Altitude (Optional) Altitude in feet ASL. Default is the cruise altitude of the group.
+-- @param #number Speed (Optional) Speed in knots. Default is the cruise speed of the group.
 -- @param #number RangeMax (Optional) Max range in NM. Only detected targets within this radius from the group will be engaged. Default is 25 NM.
 -- @param Core.Set#SET_ZONE NoEngageZoneSet (Optional) Set of zones in which targets are *not* engaged. Default is nowhere.
 -- @param #table TargetTypes (Optional) Types of target attributes that will be engaged. See [DCS enum attributes](https://wiki.hoggitworld.com/view/DCS_enum_attributes). Default `{"Helicopters", "Ground Units", "Light armed ships"}`.
@@ -1654,10 +1857,11 @@ end
 --- **[AIR, GROUND]** Create a FAC mission. Group(s) will go to the zone and patrol it randomly and act as FAC for detected units.
 -- @param #AUFTRAG self
 -- @param Core.Zone#ZONE FacZone The FAC zone (or name of zone) where to patrol.
--- @param #number Speed (Optional) Speed in knots.
--- @param #number Altitude (Optional) Altitude in feet. Only for airborne units. Default 2000 feet ASL. 
--- @param #number Frequency (Optional) Frequency in MHz. Defaults to 133Mhz.
--- @param #number Modulation (Optional) Modulation. Defaults to radio.modulation.AM
+-- @param #number Speed (Optional) Speed in knots. Default is the cruise speed of the group.
+-- @param #number Altitude (Optional) Altitude in feet ASL. Only for airborne units. Default is the cruise altitude of the group.
+-- @param #number Frequency (Optional) Frequency in MHz. Default 133 MHz.
+-- @param #number Modulation (Optional) Modulation. Default `radio.modulation.AM`.
+-- @return #AUFTRAG self
 function AUFTRAG:NewFAC(FacZone, Speed, Altitude, Frequency, Modulation)
 
   local mission=AUFTRAG:New(AUFTRAG.Type.FAC)
@@ -1691,13 +1895,13 @@ function AUFTRAG:NewFAC(FacZone, Speed, Altitude, Frequency, Modulation)
 end
 
 
---- **[AIR]** Create a FACA mission.
+--- **[AIR]** Create a FACA mission, *i.e.* an airborne forward air controller that designates a specific target group.
 -- @param #AUFTRAG self
 -- @param Wrapper.Group#GROUP Target Target group. Must be a GROUP object.
 -- @param #string Designation (Optional) Designation of target. See `AI.Task.Designation`. Default `AI.Task.Designation.AUTO`.
 -- @param #boolean DataLink (Optional) Enable data link. Default `true`.
 -- @param #number Frequency (Optional) Radio frequency in MHz the FAC uses for communication. Default is 133 MHz.
--- @param #number Modulation (Optional) Radio modulation band. Default 0=AM. Use 1 for FM. See radio.modulation.AM or radio.modulaton.FM.
+-- @param #number Modulation (Optional) Radio modulation. Default `radio.modulation.AM`. Use `radio.modulation.FM` for FM.
 -- @return #AUFTRAG self
 function AUFTRAG:NewFACA(Target, Designation, DataLink, Frequency, Modulation)
 
@@ -1728,9 +1932,9 @@ function AUFTRAG:NewFACA(Target, Designation, DataLink, Frequency, Modulation)
 end
 
 
---- **[AIR]** Create a BAI mission.
+--- **[AIR]** Create a BAI (battlefield air interdiction) mission.
 -- @param #AUFTRAG self
--- @param Wrapper.Positionable#POSITIONABLE Target The target to attack. Can be a GROUP, UNIT or STATIC object.
+-- @param Wrapper.Positionable#POSITIONABLE Target The target to attack. Can be a GROUP, UNIT, STATIC, SET_GROUP, SET_UNIT, SET_STATIC or TARGET object.
 -- @param #number Altitude (Optional) Engage altitude in feet. Default 5000 ft.
 -- @return #AUFTRAG self
 function AUFTRAG:NewBAI(Target, Altitude)
@@ -1760,7 +1964,7 @@ end
 
 --- **[AIR]** Create a SEAD mission.
 -- @param #AUFTRAG self
--- @param Wrapper.Positionable#POSITIONABLE Target The target to attack. Can be a GROUP or UNIT object.
+-- @param Wrapper.Positionable#POSITIONABLE Target The target to attack. Can be a GROUP, UNIT, SET_GROUP, SET_UNIT or TARGET object.
 -- @param #number Altitude (Optional) Engage altitude in feet. Default 25000 ft.
 -- @return #AUFTRAG self
 function AUFTRAG:NewSEAD(Target, Altitude)
@@ -1788,12 +1992,14 @@ function AUFTRAG:NewSEAD(Target, Altitude)
   return mission
 end
 
---- **[AIR]** Create a SEAD in Zone mission.
+--- **[AIR]** Create a SEAD mission against all air defenses inside a zone.
+-- 
+-- **Note** that the zone is scanned for targets when the mission is created (and again if it is repeated). Units that enter the zone later are not attacked.
 -- @param #AUFTRAG self
--- @param Core.Zone#ZONE TargetZone The target zone to attack.
+-- @param Core.Zone#ZONE TargetZone The target zone to attack. Must be a circular or polygon zone.
 -- @param #number Altitude (Optional) Engage altitude in feet. Default 25000 ft.
--- @param #table TargetTypes (Optional) Table of string of DCS known target types, defaults to {"Air Defence"}. See [DCS Target Attributes](https://wiki.hoggitworld.com/view/DCS_enum_attributes)
--- @param #number Duration (Optional) Engage this much time when the AUFTRAG starts executing. Default is 1800.
+-- @param #table TargetTypes (Optional) Table of target types. Currently not used, *i.e.* all ground units with SEAD attributes are attacked.
+-- @param #number Duration (Optional) Duration in seconds after which the mission is cancelled, see @{#AUFTRAG.SetDuration}. Default 1800 seconds.
 -- @return #AUFTRAG self
 function AUFTRAG:NewSEADInZone(TargetZone, Altitude, TargetTypes, Duration)
 
@@ -1825,10 +2031,11 @@ function AUFTRAG:NewSEADInZone(TargetZone, Altitude, TargetTypes, Duration)
 end
 
 --- **[AIR]** Create a STRIKE mission. Flight will attack the closest map object to the specified coordinate.
+-- See [DCS task attackMapObject](https://wiki.hoggitworld.com/view/DCS_task_attackMapObject).
 -- @param #AUFTRAG self
 -- @param Core.Point#COORDINATE Target The target coordinate. Can also be given as a GROUP, UNIT, STATIC, SET_GROUP, SET_UNIT, SET_STATIC or TARGET object.
 -- @param #number Altitude (Optional) Engage altitude in feet. Default 2000 ft.
--- @param #number EngageWeaponType (Optional) Which weapon to use. Defaults to auto, ie ENUMS.WeaponFlag.Auto. See ENUMS.WeaponFlag for options.
+-- @param #number EngageWeaponType (Optional) Weapon type to use, see `ENUMS.WeaponFlag`. Default `ENUMS.WeaponFlag.Auto`.
 -- @return #AUFTRAG self
 function AUFTRAG:NewSTRIKE(Target, Altitude, EngageWeaponType)
 
@@ -1855,12 +2062,12 @@ function AUFTRAG:NewSTRIKE(Target, Altitude, EngageWeaponType)
   return mission
 end
 
---- **[AIR]** Create a BOMBING mission. Flight will drop bombs a specified coordinate.
+--- **[AIR]** Create a BOMBING mission. Flight will drop bombs on a specified coordinate.
 -- See [DCS task bombing](https://wiki.hoggitworld.com/view/DCS_task_bombing).
 -- @param #AUFTRAG self
 -- @param Core.Point#COORDINATE Target Target coordinate. Can also be specified as a GROUP, UNIT, STATIC, SET_GROUP, SET_UNIT, SET_STATIC or TARGET object.
--- @param #number Altitude Engage (Optional) altitude in feet. Default 25000 ft.
--- @param #number EngageWeaponType (Optional) Which weapon to use. Defaults to auto, ie ENUMS.WeaponFlag.Auto. See ENUMS.WeaponFlag for options.
+-- @param #number Altitude (Optional) Engage altitude in feet. Default 25000 ft.
+-- @param #number EngageWeaponType (Optional) Weapon type to use, see `ENUMS.WeaponFlag`. Default `ENUMS.WeaponFlag.Auto`.
 -- @param #boolean Divebomb (Optional) If true, use a dive bombing attack approach.
 -- @return #AUFTRAG self
 function AUFTRAG:NewBOMBING(Target, Altitude, EngageWeaponType, Divebomb)
@@ -1931,9 +2138,9 @@ function AUFTRAG:NewSTRAFING(Target, Altitude, Length)
 end
 
 
---- **[AIR]** Create a BOMBRUNWAY mission.
+--- **[AIR]** Create a BOMBRUNWAY mission, which targets the runway of an airbase.
 -- @param #AUFTRAG self
--- @param Wrapper.Airbase#AIRBASE Airdrome The airbase to bomb. This must be an airdrome (not a FARP or ship) as these do not have a runway.
+-- @param Wrapper.Airbase#AIRBASE Airdrome The airbase to bomb. This must be an airdrome (not a FARP or ship) as these do not have a runway. Can also be given by its name.
 -- @param #number Altitude (Optional) Engage altitude in feet. Default 25000 ft.
 -- @return #AUFTRAG self
 function AUFTRAG:NewBOMBRUNWAY(Airdrome, Altitude)
@@ -2009,9 +2216,9 @@ end
 
 --- **[AIR/HELO]** Create a GROUNDESCORT (or FOLLOW) mission. Helo will escort a **ground** group and automatically engage certain target types.
 -- @param #AUFTRAG self
--- @param Wrapper.Group#GROUP EscortGroup The ground group to escort.
--- @param #number OrbitDistance(Optional)  Orbit to/from the lead unit this many NM. Defaults to 1.5 NM.
--- @param #table TargetTypes (Optional) Types of targets to engage automatically. Default is {"Ground vehicles"}, i.e. all enemy ground units. Use an empty set {} for a simple "FOLLOW" mission.
+-- @param Wrapper.Group#GROUP EscortGroup The ground group to escort. Can also be given by its name, if the group is not alive yet.
+-- @param #number OrbitDistance (Optional) Orbit to/from the lead unit this many NM. Defaults to 1.5 NM.
+-- @param #table TargetTypes (Optional) Types of targets to engage automatically. Default is `{"Ground vehicles"}`, i.e. all enemy ground units. Use an empty set {} for a simple "FOLLOW" mission.
 -- @return #AUFTRAG self
 function AUFTRAG:NewGROUNDESCORT(EscortGroup, OrbitDistance, TargetTypes)
 
@@ -2047,9 +2254,9 @@ end
 
 --- **[AIR]** Create an ESCORT (or FOLLOW) mission. Flight will escort another group and automatically engage certain target types.
 -- @param #AUFTRAG self
--- @param Wrapper.Group#GROUP EscortGroup The group to escort.
--- @param DCS#Vec3 OffsetVector (Optional) A table with x, y and z components specifying the offset of the flight to the escorted group. Default {x=-100, y=0, z=200} for z=200 meters to the right, same alitude (y=0), x=-100 meters behind.
--- @param #number EngageMaxDistance (Optional) Max engage distance of targets in nautical miles. Default auto 32 NM.
+-- @param Wrapper.Group#GROUP EscortGroup The group to escort. Can also be given by its name, if the group is not alive yet.
+-- @param DCS#Vec3 OffsetVector (Optional) A table with x, y and z components specifying the offset of the flight to the escorted group. Default {x=-100, y=0, z=200} for z=200 meters to the right, same altitude (y=0), x=-100 meters behind.
+-- @param #number EngageMaxDistance (Optional) Max engage distance of targets in nautical miles. Default 32 NM.
 -- @param #table TargetTypes (Optional) Types of targets to engage automatically. Default is {"Air"}, i.e. all enemy airborne units. Use an empty set {} for a simple "FOLLOW" mission.
 -- @return #AUFTRAG self
 function AUFTRAG:NewESCORT(EscortGroup, OffsetVector, EngageMaxDistance, TargetTypes)
@@ -2083,7 +2290,7 @@ function AUFTRAG:NewESCORT(EscortGroup, OffsetVector, EngageMaxDistance, TargetT
   return mission
 end
 
---- **[AIR ROTARY]** Create a RESCUE HELO mission.
+--- **[AIR ROTARY]** Create a RESCUE HELO mission. The helicopter flies next to the carrier. The mission fails only if all helicopters are lost.
 -- @param #AUFTRAG self
 -- @param Wrapper.Unit#UNIT Carrier The carrier unit.
 -- @return #AUFTRAG self
@@ -2108,9 +2315,9 @@ end
 
 --- **[AIR ROTARY, GROUND]** Create a TROOP TRANSPORT mission.
 -- @param #AUFTRAG self
--- @param Core.Set#SET_GROUP TransportGroupSet The set group(s) to be transported.
--- @param Core.Point#COORDINATE DropoffCoordinate Coordinate where the helo will land drop off the the troops.
--- @param Core.Point#COORDINATE PickupCoordinate(Optional)  Coordinate where the helo will land to pick up the the cargo. Default is the first transport group.
+-- @param Core.Set#SET_GROUP TransportGroupSet The set of group(s) to be transported. Can also be a single GROUP.
+-- @param Core.Point#COORDINATE DropoffCoordinate Coordinate where the helo will land to drop off the troops.
+-- @param Core.Point#COORDINATE PickupCoordinate (Optional) Coordinate where the helo will land to pick up the troops. Default is the position of the transport group(s).
 -- @param #number PickupRadius (Optional) Radius around the pickup coordinate in meters. Default 100 m.
 -- @return #AUFTRAG self
 function AUFTRAG:NewTROOPTRANSPORT(TransportGroupSet, DropoffCoordinate, PickupCoordinate, PickupRadius)
@@ -2153,6 +2360,7 @@ end
 
 --- **[AIR ROTARY]** Create a CARGO TRANSPORT mission.
 -- This mission is for helicopters only, which transport cargo externally via slingload.
+-- 
 -- **Important Note:**
 -- The dropoff zone has to be a zone defined in the Mission Editor. This is due to a restriction in the used DCS task, which takes the zone ID as input.
 -- Only ME zones have an ID that can be referenced.
@@ -2174,12 +2382,10 @@ function AUFTRAG:NewCARGOTRANSPORT(StaticCargo, DropZone)
 
   mission.categories={AUFTRAG.Category.HELICOPTER}
 
+  -- Fix: set before the DCS task is created so the parameters are not lost, when the task is created again (e.g. on repeat).
+  mission.DCStaskParams={groupId=StaticCargo:GetID(), zoneId=DropZone.ZoneID, zone=DropZone, cargo=StaticCargo}
+
   mission.DCStask=mission:GetDCSMissionTask()
-  
-  mission.DCStask.params.groupId=StaticCargo:GetID()
-  mission.DCStask.params.zoneId=DropZone.ZoneID
-  mission.DCStask.params.zone=DropZone
-  mission.DCStask.params.cargo=StaticCargo
   
   return mission
 end
@@ -2193,34 +2399,41 @@ end
 -- 
 -- This mission type uses the underlying DCS tasks: "Cargo Transportation (internal)", "Cargo Unload"
 -- @param #AUFTRAG self
--- @param Wrapper.Static#STATIC StaticCargo Static cargo object. Can also be passed as a `SET_STATIC` object.
--- @param Wrapper.Airbase#AIRBASE Destination Destination airbase, where the cargo is unloaded.
+-- @param Wrapper.Static#STATIC StaticCargo Static cargo object. Can also be passed as a `SET_STATIC` object or by its name.
+-- @param Wrapper.Airbase#AIRBASE Destination Destination airbase, where the cargo is unloaded. Can also be given by its name.
 -- @return #AUFTRAG self
 function AUFTRAG:NewFREIGHTTRANSPORT(StaticCargo, Destination)
 
-  -- Check if Destination is given
-  if Destination==nil then
-    BASE:E(self.lid..string.format("ERROR: Destination is nil for AUFTRAG:NewFREIGHTTRANSPORT! You must specify the destination airbase"))
-    return nil
-  elseif type(Destination)=="string" then
+  -- Fix: self.lid is nil here, so the error messages below crashed. Names that do not exist are now handled as well.
+
+  -- Get objects if only the names are given.
+  if type(Destination)=="string" then
     Destination=AIRBASE:FindByName(Destination)
   end
-  
+  if type(StaticCargo)=="string" then
+    StaticCargo=STATIC:FindByName(StaticCargo, false)
+  end
+
+  -- Check if Destination is given
+  if Destination==nil then
+    BASE:E("ERROR: Destination is nil for AUFTRAG:NewFREIGHTTRANSPORT! You must specify the destination airbase")
+    return nil
+  end
+
   -- Check if Cargo is given
   if StaticCargo==nil then
-    BASE:E(self.lid..string.format("ERROR: StaticCargo is nil for AUFTRAG:NewFREIGHTTRANSPORT! You must specify the static object that represents the cargo"))
-    return nil  
-  elseif type(StaticCargo)=="string" then
-    StaticCargo=STATIC:FindByName(StaticCargo)
+    BASE:E("ERROR: StaticCargo is nil for AUFTRAG:NewFREIGHTTRANSPORT! You must specify the static object that represents the cargo")
+    return nil
   end
-  
+
   -- Convert static to a set if necessary
   if StaticCargo:IsInstanceOf("STATIC") then
     local StaticCargoSet=SET_STATIC:New() --Core.Set#SET_STATIC
-    StaticCargoSet:AddCargo(StaticCargo)
+    -- Fix: was AddCargo(), which SET_STATIC does not have.
+    StaticCargoSet:AddStatic(StaticCargo)
     StaticCargo=StaticCargoSet
   end
-  
+
   local mission=AUFTRAG:New(AUFTRAG.Type.FREIGHTTRANSPORT)
   
   -- Check that the set is not empty
@@ -2242,10 +2455,10 @@ function AUFTRAG:NewFREIGHTTRANSPORT(StaticCargo, Destination)
 
   mission.categories={AUFTRAG.Category.HELICOPTER, AUFTRAG.Category.AIRCRAFT}
 
+  -- Fix: set before the DCS task is created so the parameters are not lost, when the task is created again (e.g. on repeat).
+  mission.DCStaskParams={cargo=StaticCargo, destination=Destination}
+
   mission.DCStask=mission:GetDCSMissionTask()
-  
-  mission.DCStask.params.cargo=StaticCargo
-  mission.DCStask.params.destination=Destination
   
   return mission
 end
@@ -2295,8 +2508,8 @@ end
 -- 
 -- **Note** that it is recommended to set the weapon range via the `OPSGROUP:AddWeaponRange()` function as this cannot be retrieved from the DCS API.
 -- @param #AUFTRAG self
--- @param Core.Point#COORDINATE Target Center of the firing solution.
--- @param #number Nshots (Optional) Number of shots to be fired. Default `#nil`. If value is in (0,1), it is interpreted as per cent of available ammo.
+-- @param Core.Point#COORDINATE Target Center of the firing solution. Can also be given as a GROUP, UNIT, STATIC or TARGET object.
+-- @param #number Nshots (Optional) Number of shots to be fired. Default `#nil`, *i.e.* until ammo is empty. If value is in (0,1), it is interpreted as fraction of the available ammo, *e.g.* 0.3 for 30%.
 -- @param #number Radius (Optional) Radius of the shells in meters. Default 100 meters.
 -- @param #number Altitude (Optional) Altitude in meters. Can be used to setup a Barrage. Default `#nil`.
 -- @return #AUFTRAG self
@@ -2328,7 +2541,7 @@ function AUFTRAG:NewARTY(Target, Nshots, Radius, Altitude)
   return mission
 end
 
---- **[GROUND, NAVAL]** Create an BARRAGE mission. Assigned groups will move to a random coordinate within a given zone and start firing into the air.
+--- **[GROUND, NAVAL]** Create a BARRAGE mission. Assigned groups will move to a random coordinate within a given zone and start firing into the air.
 -- @param #AUFTRAG self
 -- @param Core.Zone#ZONE Zone The zone where the unit will go.
 -- @param #number Heading (Optional) Heading in degrees. Default random heading [0, 360).
@@ -2368,9 +2581,9 @@ end
 
 --- **[AIR, GROUND, NAVAL]** Create a PATROLZONE mission. Group(s) will go to the zone and patrol it randomly.
 -- @param #AUFTRAG self
--- @param Core.Zone#ZONE Zone The patrol zone.
--- @param #number Speed Speed in knots.
--- @param #number Altitude (Optional) Altitude in feet. Only for airborne units. Default 2000 feet ASL.
+-- @param Core.Zone#ZONE Zone The patrol zone (or name of the zone).
+-- @param #number Speed (Optional) Speed in knots. Default is the cruise speed of the group.
+-- @param #number Altitude (Optional) Altitude in feet ASL. Only for airborne units. Default is the cruise altitude of the group.
 -- @param #string Formation (Optional) Formation used by ground units during patrol. Default "Off Road".
 -- @return #AUFTRAG self
 function AUFTRAG:NewPATROLZONE(Zone, Speed, Altitude, Formation)
@@ -2396,21 +2609,24 @@ function AUFTRAG:NewPATROLZONE(Zone, Speed, Altitude, Formation)
 
   mission.categories={AUFTRAG.Category.ALL}
 
-  mission.DCStask=mission:GetDCSMissionTask()
+  -- Fix: set before the DCS task is created so the parameters are not lost, when the task is created again (e.g. on repeat).
+  mission.DCStaskParams={formation=Formation or "Off Road"}
 
-  mission.DCStask.params.formation=Formation or "Off Road"
+  mission.DCStask=mission:GetDCSMissionTask()
 
   return mission
 end
 
---- **[AIR, GROUND, NAVAL]** Create a CAPTUREZONE mission. Group(s) will go to the zone and patrol it randomly.
+--- **[AIR, GROUND, NAVAL]** Create a CAPTUREZONE mission. Group(s) will go to the zone and engage enemies inside until the zone is captured.
+-- 
+-- **Note** that only those groups can capture the zone, which match the conditions of the @{Ops.OpsZone#OPSZONE}. By default, these are ground groups.
 -- @param #AUFTRAG self
 -- @param Ops.OpsZone#OPSZONE OpsZone The OPS zone to capture.
 -- @param #number Coalition The coalition which should capture the zone for the mission to be successful.
--- @param #number Speed Speed in knots.
--- @param #number Altitude (Optional) Altitude in feet. Only for airborne units. Default 2000 feet ASL.
+-- @param #number Speed (Optional) Speed in knots. Default is the cruise speed of the group.
+-- @param #number Altitude (Optional) Altitude in feet ASL. Only for airborne units. Default is the cruise altitude of the group.
 -- @param #string Formation (Optional) Formation used by ground units during patrol. Default "Off Road".
--- @param #number StayInZoneTime Stay this many seconds in the zone when done, only then drive back.
+-- @param #number StayInZoneTime (Optional) Stay this many seconds in the zone when done, only then drive back.
 -- @return #AUFTRAG self
 function AUFTRAG:NewCAPTUREZONE(OpsZone, Coalition, Speed, Altitude, Formation, StayInZoneTime)
 
@@ -2434,8 +2650,6 @@ function AUFTRAG:NewCAPTUREZONE(OpsZone, Coalition, Speed, Altitude, Formation, 
 
   mission.categories={AUFTRAG.Category.ALL}
 
-  mission.DCStask=mission:GetDCSMissionTask()
-  
   mission.updateDCSTask=true
 
   local params={}
@@ -2445,14 +2659,17 @@ function AUFTRAG:NewCAPTUREZONE(OpsZone, Coalition, Speed, Altitude, Formation, 
   params.altitude=mission.missionAltitude
   params.speed=mission.missionSpeed and UTILS.KmphToMps(mission.missionSpeed) or nil
 
-  mission.DCStask.params=params
+  -- Fix: set before the DCS task is created so the parameters are not lost, when the task is created again (e.g. on repeat).
+  mission.DCStaskParams=params
+
+  mission.DCStask=mission:GetDCSMissionTask()
 
   return mission
 end
 
 
---- **[OBSOLETE]** Create a ARMORATTACK mission.
--- ** Note that this is actually creating a GROUNDATTACK mission!** 
+--- **[OBSOLETE]** Create an ARMORATTACK mission.
+-- **Note that this is actually creating a GROUNDATTACK mission!** Use @{#AUFTRAG.NewGROUNDATTACK} instead.
 -- @param #AUFTRAG self
 -- @param Ops.Target#TARGET Target The target to attack. Can be a GROUP, UNIT or STATIC object.
 -- @param #number Speed Speed in knots.
@@ -2493,10 +2710,10 @@ function AUFTRAG:NewGROUNDATTACK(Target, Speed, Formation)
 
   mission.categories={AUFTRAG.Category.GROUND}
 
+  -- Fix: set before the DCS task is created so the parameters are not lost, when the task is created again (e.g. on repeat).
+  mission.DCStaskParams={formation=Formation or ENUMS.Formation.Vehicle.Vee}
+
   mission.DCStask=mission:GetDCSMissionTask()
-  
-  mission.DCStask.params.speed=mission.missionSpeed and UTILS.KmphToMps(mission.missionSpeed) or nil
-  mission.DCStask.params.formation=Formation or ENUMS.Formation.Vehicle.Vee
   
   return mission
 end
@@ -2533,14 +2750,14 @@ function AUFTRAG:NewNAVALENGAGEMENT(Target, Speed, Depth)
   return mission
 end
 
---- **[AIR, GROUND, NAVAL]** Create a RECON mission.
+--- **[AIR, GROUND, NAVAL]** Create a RECON mission. The group(s) will visit all given zones.
 -- @param #AUFTRAG self
--- @param Core.Set#SET_ZONE ZoneSet The recon zones.
--- @param #number Speed (Optional) Speed in knots.
--- @param #number Altitude (Optional) Altitude in feet. Only for airborne units. Default 2000 feet ASL.
--- @param #boolean Adinfinitum If `true`, the group will start over again after reaching the final zone.
--- @param #boolean Randomly If `true`, the group will select a random zone.
--- @param #string Formation Formation used during recon route.
+-- @param Core.Set#SET_ZONE ZoneSet The recon zones. Can also be a single zone.
+-- @param #number Speed (Optional) Speed in knots. Default is the cruise speed of the group.
+-- @param #number Altitude (Optional) Altitude in feet ASL. Only for airborne units. Default 2000 feet.
+-- @param #boolean Adinfinitum (Optional) If `true`, the group will start over again after reaching the final zone.
+-- @param #boolean Randomly (Optional) If `true`, the zones are visited in random order.
+-- @param #string Formation (Optional) Formation used by ground units during the recon route.
 -- @return #AUFTRAG self
 function AUFTRAG:NewRECON(ZoneSet, Speed, Altitude, Adinfinitum, Randomly, Formation)
 
@@ -2568,17 +2785,17 @@ function AUFTRAG:NewRECON(ZoneSet, Speed, Altitude, Adinfinitum, Randomly, Forma
 
   mission.categories={AUFTRAG.Category.ALL}
 
+  -- Fix: set before the DCS task is created so the parameters are not lost, when the task is created again (e.g. on repeat).
+  mission.DCStaskParams={adinfinitum=Adinfinitum, randomly=Randomly, formation=Formation}
+
   mission.DCStask=mission:GetDCSMissionTask()
-  mission.DCStask.params.adinfinitum=Adinfinitum
-  mission.DCStask.params.randomly=Randomly
-  mission.DCStask.params.formation=Formation
 
   return mission
 end
 
---- **[GROUND]** Create a AMMO SUPPLY mission.
+--- **[GROUND]** Create an AMMO SUPPLY mission. The group(s) go to the zone and stay there to rearm other groups.
 -- @param #AUFTRAG self
--- @param Core.Zone#ZONE Zone The zone, where supply units go.
+-- @param Core.Zone#ZONE Zone The zone where the supply units go.
 -- @return #AUFTRAG self
 function AUFTRAG:NewAMMOSUPPLY(Zone)
 
@@ -2600,9 +2817,9 @@ function AUFTRAG:NewAMMOSUPPLY(Zone)
   return mission
 end
 
---- **[GROUND]** Create a FUEL SUPPLY mission.
+--- **[GROUND]** Create a FUEL SUPPLY mission. The group(s) go to the zone and stay there to refuel other groups.
 -- @param #AUFTRAG self
--- @param Core.Zone#ZONE Zone The zone, where supply units go.
+-- @param Core.Zone#ZONE Zone The zone where the supply units go.
 -- @return #AUFTRAG self
 function AUFTRAG:NewFUELSUPPLY(Zone)
 
@@ -2622,9 +2839,9 @@ function AUFTRAG:NewFUELSUPPLY(Zone)
   return mission
 end
 
---- **[GROUND]** Create a REARMING mission.
+--- **[GROUND]** Create a REARMING mission. The mission is done once the ammo of the group is full.
 -- @param #AUFTRAG self
--- @param Core.Zone#ZONE Zone The zone, where units go and look for ammo supply.
+-- @param Core.Zone#ZONE Zone The zone where units go and look for ammo supply.
 -- @return #AUFTRAG self
 function AUFTRAG:NewREARMING(Zone)
 
@@ -2649,6 +2866,8 @@ end
 
 --- **[AIR]** Create an ALERT 5 mission. Aircraft will be spawned uncontrolled and wait for an assignment. You must specify **one** mission type which is performed.
 -- This determines the payload and the DCS mission task which are used when the aircraft is spawned.
+-- 
+-- **Note** that this mission must be assigned to an AIRWING (or a higher level).
 -- @param #AUFTRAG self
 -- @param #string MissionType Mission type `AUFTRAG.Type.XXX`. Determines payload and mission task (intercept, ground attack, etc.).
 -- @return #AUFTRAG self
@@ -2672,9 +2891,9 @@ function AUFTRAG:NewALERT5(MissionType)
   return mission
 end
 
---- **[GROUND, NAVAL]** Create an ON GUARD mission.
+--- **[GROUND, NAVAL]** Create an ON GUARD mission. The group(s) go to the coordinate and stay there.
 -- @param #AUFTRAG self
--- @param Core.Point#COORDINATE Coordinate Coordinate, where to stand guard.
+-- @param Core.Point#COORDINATE Coordinate Coordinate where to stand guard.
 -- @return #AUFTRAG self
 function AUFTRAG:NewONGUARD(Coordinate)
 
@@ -2694,7 +2913,7 @@ function AUFTRAG:NewONGUARD(Coordinate)
   return mission
 end
 
---- **[GROUND, NAVAL]** Create an AIRDEFENSE mission.
+--- **[GROUND, NAVAL]** Create an AIRDEFENSE mission. The group(s) go to the zone and stay there.
 -- @param #AUFTRAG self
 -- @param Core.Zone#ZONE Zone Zone where the air defense group(s) should be stationed.
 -- @return #AUFTRAG self
@@ -2716,7 +2935,7 @@ function AUFTRAG:NewAIRDEFENSE(Zone)
   return mission
 end
 
---- **[GROUND]** Create an EWR mission.
+--- **[GROUND]** Create an EWR (early warning radar) mission. The group(s) go to the zone and stay there.
 -- @param #AUFTRAG self
 -- @param Core.Zone#ZONE Zone Zone where the Early Warning Radar group(s) should be stationed.
 -- @return #AUFTRAG self
@@ -2757,14 +2976,14 @@ function AUFTRAG:_NewRELOCATECOHORT(Legion, Cohort)
 
   mission.categories={AUFTRAG.Category.ALL}
 
+  -- Fix: set before the DCS task is created so the parameters are not lost, when the task is created again (e.g. on repeat).
+  mission.DCStaskParams={legion=Legion, cohort=Cohort}
+
   mission.DCStask=mission:GetDCSMissionTask()
-  
+
   if Cohort.isGround then
     mission.optionFormation=ENUMS.Formation.Vehicle.OnRoad
   end
-    
-  mission.DCStask.params.legion=Legion
-  mission.DCStask.params.cohort=Cohort
 
   return mission
 end
@@ -2793,8 +3012,8 @@ end
 
 --- **[GROUND]** Create an ARMORED ON GUARD mission.
 -- @param #AUFTRAG self
--- @param Core.Point#COORDINATE Coordinate Coordinate, where to stand guard.
--- @param #string Formation Formation to take, e.g. "On Road", "Vee" etc.
+-- @param Core.Point#COORDINATE Coordinate Coordinate where to stand guard.
+-- @param #string Formation (Optional) Formation to take, e.g. "On Road", "Vee" etc. Default "On Road".
 -- @return #AUFTRAG self
 function AUFTRAG:NewARMOREDGUARD(Coordinate,Formation)
 
@@ -2818,8 +3037,8 @@ end
 --- Create a mission to attack a TARGET object.
 -- @param #AUFTRAG self
 -- @param Ops.Target#TARGET Target The target.
--- @param #string MissionType The mission type.
--- @return #AUFTRAG self
+-- @param #string MissionType The mission type, *e.g.* `AUFTRAG.Type.BAI`. Only types that attack something are possible.
+-- @return #AUFTRAG self or `nil` if the mission type is not possible.
 function AUFTRAG:NewFromTarget(Target, MissionType)
 
   local mission=nil --#AUFTRAG
@@ -2862,9 +3081,9 @@ function AUFTRAG:NewFromTarget(Target, MissionType)
 end
 
 
---- Create a mission to attack a group. Mission type is automatically chosen from the group category.
+--- Determine which mission type is best to attack a target. The type is chosen from the category and attribute of the target.
 -- @param #AUFTRAG self
--- @param Wrapper.Positionable#POSITIONABLE Target Target object.
+-- @param Wrapper.Positionable#POSITIONABLE Target Target object. Can be a GROUP, UNIT, AIRBASE or SCENERY object.
 -- @return #string Auftrag type, e.g. `AUFTRAG.Type.BAI` (="BAI").
 function AUFTRAG:_DetermineAuftragType(Target)
 
@@ -2941,7 +3160,8 @@ function AUFTRAG:_DetermineAuftragType(Target)
       auftrag=AUFTRAG.Type.ANTISHIP
 
     else
-      self:T(self.lid.."ERROR: Unknown Group category!")
+      -- Fix: self.lid is nil when called on the class (e.g. by NewAUTO).
+      self:T("ERROR: Unknown Group category!")
     end
 
   elseif airbase then
@@ -2956,6 +3176,7 @@ function AUFTRAG:_DetermineAuftragType(Target)
 end
 
 --- Create a mission to attack a group. Mission type is automatically chosen from the group category.
+-- The mission gets priority 10 and is urgent.
 -- @param #AUFTRAG self
 -- @param Wrapper.Group#GROUP EngageGroup Group to be engaged.
 -- @return #AUFTRAG self
@@ -2967,53 +3188,23 @@ function AUFTRAG:NewAUTO(EngageGroup)
 
   local auftrag=self:_DetermineAuftragType(EngageGroup)
 
+  -- Fix: only types that _DetermineAuftragType() can return. All others used undefined (global) variables, which crashed for CAS (infantry) and BOMBRUNWAY (airbase).
   if auftrag==AUFTRAG.Type.ANTISHIP then
     mission=AUFTRAG:NewANTISHIP(Target)
-  elseif auftrag==AUFTRAG.Type.ARTY then
-    mission=AUFTRAG:NewARTY(Target, 0.2)
-  elseif auftrag==AUFTRAG.Type.AWACS then
-    mission=AUFTRAG:NewAWACS(Coordinate, Altitude,Speed,Heading,Leg)
   elseif auftrag==AUFTRAG.Type.BAI then
-    mission=AUFTRAG:NewBAI(Target,Altitude)
+    mission=AUFTRAG:NewBAI(Target)
   elseif auftrag==AUFTRAG.Type.BOMBING then
-    mission=AUFTRAG:NewBOMBING(Target,Altitude)
+    mission=AUFTRAG:NewBOMBING(Target)
   elseif auftrag==AUFTRAG.Type.BOMBRUNWAY then
-    mission=AUFTRAG:NewBOMBRUNWAY(Airdrome,Altitude)
-  elseif auftrag==AUFTRAG.Type.BOMBCARPET then
-    mission=AUFTRAG:NewBOMBCARPET(Target,Altitude,CarpetLength)
-  elseif auftrag==AUFTRAG.Type.CAP then
-    mission=AUFTRAG:NewCAP(ZoneCAP,Altitude,Speed,Coordinate,Heading,Leg,TargetTypes)
+    mission=AUFTRAG:NewBOMBRUNWAY(Target)
   elseif auftrag==AUFTRAG.Type.CAS then
-  mission=AUFTRAG:NewCAS(ZoneCAS,Altitude,Speed,Coordinate,Heading,Leg,TargetTypes)
-  elseif auftrag==AUFTRAG.Type.ESCORT then
-    mission=AUFTRAG:NewESCORT(EscortGroup,OffsetVector,EngageMaxDistance,TargetTypes)
-  elseif auftrag==AUFTRAG.Type.FACA then
-    mission=AUFTRAG:NewFACA(Target,Designation,DataLink,Frequency,Modulation)
-  
-  elseif auftrag==AUFTRAG.Type.FERRY then
-    -- Not implemented yet.
-  elseif auftrag==AUFTRAG.Type.GCICAP then
-    mission=AUFTRAG:NewGCICAP(Coordinate,Altitude,Speed,Heading,Leg)
+    mission=AUFTRAG:NewCAS(ZONE_RADIUS:New(Target:GetName(), Target:GetVec2(), 1000))
   elseif auftrag==AUFTRAG.Type.INTERCEPT then
     mission=AUFTRAG:NewINTERCEPT(Target)
-  elseif auftrag==AUFTRAG.Type.ORBIT then
-    mission=AUFTRAG:NewORBIT(Coordinate,Altitude,Speed,Heading,Leg)
-  elseif auftrag==AUFTRAG.Type.RECON then
-    mission=AUFTRAG:NewRECON(ZoneSet,Speed,Altitude,Adinfinitum,Randomly,Formation)
-  elseif auftrag==AUFTRAG.Type.RESCUEHELO then
-    mission=AUFTRAG:NewRESCUEHELO(Carrier)
   elseif auftrag==AUFTRAG.Type.SEAD then
-    mission=AUFTRAG:NewSEAD(Target,Altitude)
+    mission=AUFTRAG:NewSEAD(Target)
   elseif auftrag==AUFTRAG.Type.STRIKE then
-    mission=AUFTRAG:NewSTRIKE(Target,Altitude)
-  elseif auftrag==AUFTRAG.Type.TANKER then
-    mission=AUFTRAG:NewTANKER(Coordinate,Altitude,Speed,Heading,Leg,RefuelSystem)
-  elseif auftrag==AUFTRAG.Type.TROOPTRANSPORT then
-    mission=AUFTRAG:NewTROOPTRANSPORT(TransportGroupSet,DropoffCoordinate,PickupCoordinate)
-  elseif auftrag==AUFTRAG.Type.PATROLRACETRACK then
-    mission=AUFTRAG:NewPATROL_RACETRACK(Coordinate,Altitude,Speed,Heading,Leg,Formation)
-  else
-
+    mission=AUFTRAG:NewSTRIKE(Target)
   end
 
   if mission then
@@ -3029,9 +3220,12 @@ end
 
 --- Set mission start and stop time.
 -- @param #AUFTRAG self
--- @param #string ClockStart (Optional) Time the mission is started, e.g. "05:00" for 5 am. If specified as a #number, it will be relative (in seconds) to the current mission time. Default is 5 seconds after mission was added.
+-- @param #string ClockStart (Optional) Time the mission is started, e.g. "05:00" for 5 am. If specified as a #number, it will be relative (in seconds) to the current mission time. Default is 5 seconds after the mission was created.
 -- @param #string ClockStop (Optional) Time the mission is stopped, e.g. "13:00" for 1 pm. If mission could not be started at that time, it will be removed from the queue. If specified as a #number it will be relative (in seconds) to the current mission time.
 -- @return #AUFTRAG self
+-- @usage
+-- auftrag:SetTime("08:00", "09:30") -- Start at 08:00 and stop at 09:30 o'clock.
+-- auftrag:SetTime(300)              -- Start in five minutes.
 function AUFTRAG:SetTime(ClockStart, ClockStop)
 
   -- Current mission time.
@@ -3064,6 +3258,7 @@ function AUFTRAG:SetTime(ClockStart, ClockStop)
 end
 
 --- Set time how long the mission is executed. Once this time limit has passed, the mission is cancelled.
+-- The time starts when the first group reaches the mission waypoint. In contrast to other cancelled missions, the mission can still be repeated.
 -- @param #AUFTRAG self
 -- @param #number Duration Duration in seconds.
 -- @return #AUFTRAG self
@@ -3116,8 +3311,8 @@ end
 --- Set mission priority and (optional) urgency. Urgent missions can cancel other running missions.
 -- @param #AUFTRAG self
 -- @param #number Prio (Optional) Priority 1=high, 100=low. Default 50.
--- @param #boolean Urgent If *true*, another running mission might be cancelled if it has a lower priority.
--- @param #number Importance (Optional) Number 1-10. If missions with lower value are in the queue, these have to be finished first. Default is `nil`.
+-- @param #boolean Urgent (Optional) If `true`, another running mission might be cancelled if it has a lower priority.
+-- @param #number Importance (Optional) Number 1-10. Missions with a lower value in the same queue have to be finished first. Default is `nil`.
 -- @return #AUFTRAG self
 function AUFTRAG:SetPriority(Prio, Urgent, Importance)
   self.prio=Prio or 50
@@ -3178,7 +3373,7 @@ end
 --- **[LEGION, COMMANDER, CHIEF]** Define how many assets are required to do the job. Only used if the mission is handled by a **LEGION** (AIRWING, BRIGADE, ...) or higher level.
 -- @param #AUFTRAG self
 -- @param #number NassetsMin (Optional) Minimum number of asset groups. Default 1.
--- @param #number NassetsMax (Optional) Maximum Number of asset groups. Default is same as `NassetsMin`.
+-- @param #number NassetsMax (Optional) Maximum number of asset groups. Default is same as `NassetsMin`.
 -- @return #AUFTRAG self
 function AUFTRAG:SetRequiredAssets(NassetsMin, NassetsMax)
 
@@ -3227,9 +3422,9 @@ function AUFTRAG:GetRequiredAssets()
   return Nmin, Nmax
 end
 
---- **[LEGION, COMMANDER, CHIEF]** Set that only alive (spawned) assets are considered.
+--- **[LEGION, COMMANDER, CHIEF]** Set that only alive (spawned) assets are considered. **Note** that this option has currently no effect.
 -- @param #AUFTRAG self
--- @param #boolean Switch If true or nil, only active assets. If false
+-- @param #boolean Switch If `true` or `nil`, only active assets. If `false`, all assets.
 -- @return #AUFTRAG self
 function AUFTRAG:SetAssetsStayAlive(Switch)
 
@@ -3245,10 +3440,10 @@ end
 --- **[LEGION, COMMANDER, CHIEF]** Define how many assets are required that escort the mission assets. 
 -- Only used if the mission is handled by a **LEGION** (AIRWING, BRIGADE, FLEET) or higher level.
 -- @param #AUFTRAG self
--- @param #number NescortMin (Optional) Minimum number of asset groups. Default 1.
--- @param #number NescortMax (Optional) Maximum Number of asset groups. Default is same as `NassetsMin`.
+-- @param #number NescortMin (Optional) Minimum number of asset groups for each mission asset. Default 1.
+-- @param #number NescortMax (Optional) Maximum number of asset groups for each mission asset. Default is same as `NescortMin`.
 -- @param #string MissionType (Optional) Mission type assets will be optimized for and payload selected, *e.g.* `AUFTRAG.Type.SEAD`. Default nil.
--- @param #table TargetTypes (Optional) Target Types that will be engaged by the escort group(s). Default `{"Air"}` for aircraft and `{"Ground Units"}` for helos. Set, *e.g.*, `{"Air Defence"}` for SEAD.
+-- @param #table TargetTypes (Optional) Target Types that will be engaged by the escort group(s). Default `{"Air"}` for airplanes and `{"Ground Units"}` for helos. Set, *e.g.*, `{"Air Defence"}` for SEAD.
 -- @param #number EngageRange (Optional) Max range in nautical miles that the escort group(s) will engage enemies. Default 32 NM (60 km).
 -- @return #AUFTRAG self
 function AUFTRAG:SetRequiredEscorts(NescortMin, NescortMax, MissionType, TargetTypes, EngageRange)
@@ -3284,7 +3479,7 @@ end
 
 --- Enable markers, which dispay the mission status on the F10 map.
 -- @param #AUFTRAG self
--- @param #number Coalition (Optional) The coaliton side to which the markers are dispayed. Default is to all.
+-- @param #number Coalition (Optional) The coalition side to which the markers are displayed. Default is to all.
 -- @return #AUFTRAG self
 function AUFTRAG:SetEnableMarkers(Coalition)
   self.markerOn=true
@@ -3303,7 +3498,7 @@ end
 
 --- Set weapon type used for the engagement.
 -- @param #AUFTRAG self
--- @param #number WeaponType (Optional) Weapon type. Default is `ENUMS.WeaponFlag.Auto`.
+-- @param #number WeaponType (Optional) Weapon type, see `ENUMS.WeaponFlag`. Default is `ENUMS.WeaponFlag.Auto`.
 -- @return #AUFTRAG self
 function AUFTRAG:SetWeaponType(WeaponType)
 
@@ -3329,7 +3524,7 @@ function AUFTRAG:SetWeaponExpend(WeaponExpend)
   return self
 end
 
---- Set whether target will be attack as group.
+--- Set whether the target is attacked by the group as a whole or by each aircraft individually.
 -- @param #AUFTRAG self
 -- @param #boolean Switch If true or nil, engage as group. If false, not.
 -- @return #AUFTRAG self
@@ -3349,7 +3544,7 @@ end
 
 --- Set engage altitude. This is the altitude passed to the DCS task. In the ME it is the tickbox ALTITUDE ABOVE.
 -- @param #AUFTRAG self
--- @param #string Altitude (Optional) Altitude in feet. Default 6000 ft.
+-- @param #number Altitude (Optional) Altitude in feet. Default 6000 ft.
 -- @return #AUFTRAG self
 function AUFTRAG:SetEngageAltitude(Altitude)
 
@@ -3363,7 +3558,7 @@ end
 
 --- Set engage quantity. This is the number of times the attack group/unit DCS task is carried out.
 -- @param #AUFTRAG self
--- @param #number Quantity (Optional) Number of times the group will engage the target.
+-- @param #number Quantity (Optional) Number of times the group will engage the target. Default `nil`, *i.e.* DCS decides.
 -- @return #AUFTRAG self
 function AUFTRAG:SetEngageQuantity(Quantity)
 
@@ -3413,9 +3608,9 @@ function AUFTRAG:SetEngageDetected(RangeMax, TargetTypes, EngageZoneSet, NoEngag
   return self
 end
 
---- Set mission altitude. This is the altitude of the waypoint create where the DCS task is executed.
+--- Set mission altitude. This is the altitude of the waypoint where the DCS task is executed.
 -- @param #AUFTRAG self
--- @param #string Altitude Altitude in feet.
+-- @param #number Altitude Altitude in feet.
 -- @return #AUFTRAG self
 function AUFTRAG:SetMissionAltitude(Altitude)
   self.missionAltitude=UTILS.FeetToMeters(Altitude)
@@ -3424,14 +3619,16 @@ end
 
 --- Set mission speed. That is the speed the group uses to get to the mission waypoint.
 -- @param #AUFTRAG self
--- @param #string Speed Mission speed in knots.
+-- @param #number Speed (Optional) Mission speed in knots. Default `nil`, *i.e.* the group decides.
 -- @return #AUFTRAG self
 function AUFTRAG:SetMissionSpeed(Speed)
   self.missionSpeed=Speed and UTILS.KnotsToKmph(Speed) or nil
   return self
 end
 
---- Set max mission range. Only applies if the AUFTRAG is handled by an AIRWING or CHIEF. This is the max allowed distance from the airbase to the target.
+--- **[LEGION, COMMANDER, CHIEF]** Set max mission range. This is the max allowed distance from the legion to the target.
+-- 
+-- **Note** that this can only extend the range of a cohort (*e.g.* squadron), which is 150 NM by default. The larger one of both values is used.
 -- @param #AUFTRAG self
 -- @param #number Range (Optional) Max range in NM. Default 100 NM.
 -- @return #AUFTRAG self
@@ -3441,6 +3638,7 @@ function AUFTRAG:SetMissionRange(Range)
 end
 
 --- Attach OPS transport to the mission. Mission assets will be transported before the mission is started at the OPSGROUP level.
+-- If the mission is handled by a legion, use @{#AUFTRAG.SetRequiredTransport} instead.
 -- @param #AUFTRAG self
 -- @param Ops.OpsTransport#OPSTRANSPORT OpsTransport The OPS transport assignment attached to the mission.
 -- @return #AUFTRAG self
@@ -3449,22 +3647,22 @@ function AUFTRAG:SetOpsTransport(OpsTransport)
   return self
 end
 
---- Get the attach OPS transport of the mission.
+--- Get the attached OPS transport of the mission.
 -- @param #AUFTRAG self
 -- @return Ops.OpsTransport#OPSTRANSPORT The OPS transport assignment attached to the mission.
 function AUFTRAG:GetOpsTransport()
   return self.opstransport
 end
 
---- **[LEGION, COMMANDER, CHIEF]** Attach OPS transport to the mission. Mission assets will be transported before the mission is started at the OPSGROUP level.
+--- **[LEGION, COMMANDER, CHIEF]** Set that the mission assets are transported before the mission is started. The legion also selects the carriers.
 -- @param #AUFTRAG self
 -- @param Core.Zone#ZONE DeployZone Zone where assets are deployed.
 -- @param #number NcarriersMin (Optional) Number of carriers *at least* required. Default 1.
 -- @param #number NcarriersMax (Optional) Number of carriers *at most* used for transportation. Default is same as `NcarriersMin`.
--- @param Core.Zone#ZONE DisembarkZone Zone where assets are disembarked to.
--- @param #table Categories Group categories.
--- @param #table Attributes Generalizes group attributes.
--- @param #table Properties DCS attributes.
+-- @param Core.Zone#ZONE DisembarkZone (Optional) Zone where assets are disembarked to.
+-- @param #table Categories (Optional) Group categories of the carriers, *e.g.* `Group.Category.HELICOPTER`.
+-- @param #table Attributes (Optional) Generalized attributes of the carriers. See `GROUP.Attribute`.
+-- @param #table Properties (Optional) DCS attributes of the carriers.
 -- @return #AUFTRAG self
 function AUFTRAG:SetRequiredTransport(DeployZone, NcarriersMin, NcarriersMax, DisembarkZone, Categories, Attributes, Properties)
 
@@ -3478,7 +3676,7 @@ function AUFTRAG:SetRequiredTransport(DeployZone, NcarriersMin, NcarriersMax, Di
   return self
 end
 
---- Add carriers for a transport of mission assets.
+--- Add carriers for a transport of mission assets. An OPS transport must have been attached before, see @{#AUFTRAG.SetOpsTransport}.
 -- @param #AUFTRAG self
 -- @param Core.Set#SET_OPSGROUP Carriers Set of carriers. Can also be a single group.
 -- @return #AUFTRAG self
@@ -3503,7 +3701,7 @@ end
 
 --- **[LEGION, COMMANDER, CHIEF]** Set required attribute(s) the assets must have.
 -- @param #AUFTRAG self
--- @param #table Attributes Generalized attribute(s).
+-- @param #table Attributes Generalized attribute(s), *e.g.* `GROUP.Attribute.AIR_FIGHTER`.
 -- @return #AUFTRAG self
 function AUFTRAG:SetRequiredAttribute(Attributes)
   self.attributes=UTILS.EnsureTable(Attributes, true)
@@ -3524,9 +3722,9 @@ end
 -- @param #AUFTRAG self
 -- @param #number NcarriersMin (Optional) Number of carriers *at least* required. Default 1.
 -- @param #number NcarriersMax (Optional) Number of carriers *at most* used for transportation. Default is same as `NcarriersMin`.
--- @param #table Categories Group categories.
--- @param #table Attributes Group attributes. See `GROUP.Attribute.`
--- @param #table Properties DCS attributes.
+-- @param #table Categories (Optional) Group categories of the carriers, *e.g.* `Group.Category.HELICOPTER`.
+-- @param #table Attributes (Optional) Generalized attributes of the carriers. See `GROUP.Attribute`.
+-- @param #table Properties (Optional) DCS attributes of the carriers.
 -- @return #AUFTRAG self
 function AUFTRAG:SetRequiredCarriers(NcarriersMin, NcarriersMax, Categories, Attributes, Properties)
 
@@ -3578,9 +3776,7 @@ function AUFTRAG:SetAllowAfterburnerExecutePhase()
   return self 
 end
 
--- prohibitABExecute
-
---- **[LEGION, COMMANDER, CHIEF]** Assign a legion cohort to the mission. Only these cohorts will be considered for the job.
+--- **[LEGION, COMMANDER, CHIEF]** Assign a legion cohort (squadron, platoon or flotilla) to the mission. Only these cohorts will be considered for the job. You can assign multiple cohorts.
 -- @param #AUFTRAG self
 -- @param Ops.Cohort#COHORT Cohort The cohort.
 -- @return #AUFTRAG self
@@ -3629,9 +3825,10 @@ function AUFTRAG:AssignSquadrons(Squadrons)
 end
 
 
---- **[LEGION, COMMANDER, CHIEF]** Assign a transport Legion.
+--- **[LEGION, COMMANDER, CHIEF]** Assign a legion that provides the transport carriers. You can assign multiple legions.
 -- @param #AUFTRAG self
 -- @param Ops.Legion#LEGION Legion The legion.
+-- @return #AUFTRAG self
 function AUFTRAG:AssignTransportLegion(Legion)
 
   self.transportLegions=self.transportLegions or {}
@@ -3641,9 +3838,10 @@ function AUFTRAG:AssignTransportLegion(Legion)
   return self
 end
 
---- **[LEGION, COMMANDER, CHIEF]** Assign a transport cohort.
+--- **[LEGION, COMMANDER, CHIEF]** Assign a cohort that provides the transport carriers. You can assign multiple cohorts.
 -- @param #AUFTRAG self
--- @param Ops.Cohort#Cohort Cohort The cohort.
+-- @param Ops.Cohort#COHORT Cohort The cohort.
+-- @return #AUFTRAG self
 function AUFTRAG:AssignTransportCohort(Cohort)
 
   self.transportCohorts=self.transportCohorts or {}
@@ -3654,9 +3852,10 @@ function AUFTRAG:AssignTransportCohort(Cohort)
 end
 
 
---- **[LEGION, COMMANDER, CHIEF]** Add an escort Legion.
+--- **[LEGION, COMMANDER, CHIEF]** Assign a legion that provides the escorts. You can assign multiple legions.
 -- @param #AUFTRAG self
 -- @param Ops.Legion#LEGION Legion The legion.
+-- @return #AUFTRAG self
 function AUFTRAG:AssignEscortLegion(Legion)
 
   self.escortLegions=self.escortLegions or {}
@@ -3666,9 +3865,10 @@ function AUFTRAG:AssignEscortLegion(Legion)
   return self
 end
 
---- **[LEGION, COMMANDER, CHIEF]** Assign an escort cohort.
+--- **[LEGION, COMMANDER, CHIEF]** Assign a cohort that provides the escorts. You can assign multiple cohorts.
 -- @param #AUFTRAG self
--- @param Ops.Cohort#Cohort Cohort The cohort.
+-- @param Ops.Cohort#COHORT Cohort The cohort.
+-- @return #AUFTRAG self
 function AUFTRAG:AssignEscortCohort(Cohort)
 
   self.escortCohorts=self.escortCohorts or {}
@@ -3682,7 +3882,7 @@ end
 
 --- Set Rules of Engagement (ROE) for this mission.
 -- @param #AUFTRAG self
--- @param #number roe Mission ROE, e.g. `ENUMS.ROE.ReturnFire` (whiche equals 3)
+-- @param #number roe Mission ROE, e.g. `ENUMS.ROE.ReturnFire` (which equals 3).
 -- @return #AUFTRAG self
 function AUFTRAG:SetROE(roe)
 
@@ -3694,7 +3894,7 @@ end
 
 --- Set Reaction on Threat (ROT) for this mission.
 -- @param #AUFTRAG self
--- @param #number rot Mission ROT, e.g. `ENUMS.ROT.NoReaction` (whiche equals 0)
+-- @param #number rot Mission ROT, e.g. `ENUMS.ROT.NoReaction` (which equals 0).
 -- @return #AUFTRAG self
 function AUFTRAG:SetROT(rot)
 
@@ -3776,7 +3976,7 @@ end
 
 --- Set formation for this mission.
 -- @param #AUFTRAG self
--- @param #number Formation Formation.
+-- @param #number Formation Formation, *e.g.* `ENUMS.Formation.FixedWing.Trail.Close` for airplanes or `ENUMS.Formation.Vehicle.OnRoad` (a `#string`) for ground groups.
 -- @return #AUFTRAG self
 function AUFTRAG:SetFormation(Formation)
 
@@ -3835,7 +4035,7 @@ end
 
 --- Set time interval between mission done and success/failure evaluation.
 -- @param #AUFTRAG self
--- @param #number Teval (Optional) Time in seconds before the mission result is evaluated. Default depends on mission type.
+-- @param #number Teval (Optional) Time in seconds before the mission result is evaluated. Default 60 seconds. If this function is not called, the time depends on the mission type, *e.g.* five minutes for BOMBING.
 -- @return #AUFTRAG self
 function AUFTRAG:SetEvaluationTime(Teval)
 
@@ -3846,21 +4046,21 @@ end
 
 --- Get mission type.
 -- @param #AUFTRAG self
--- @return #string Mission type, e.g. "BAI".
+-- @return #string Mission type, e.g. `AUFTRAG.Type.BAI`.
 function AUFTRAG:GetType()
   return self.type
 end
 
 --- Get mission name.
 -- @param #AUFTRAG self
--- @return #string Mission name, e.g. "Auftrag Nr.1".
+-- @return #string Mission name, e.g. "Auftrag Nr. 1".
 function AUFTRAG:GetName()
   return self.name
 end
 
 --- Get number of required assets.
 -- @param #AUFTRAG self
--- @return #number Numer of required assets.
+-- @return #number Number of required assets.
 function AUFTRAG:GetNumberOfRequiredAssets()
   return self.Nassets or self.NassetsMin
 end
@@ -3879,7 +4079,7 @@ function AUFTRAG:GetCasualties()
   return self.Ncasualties or 0
 end
 
---- Get kills, i.e. number of units that were destroyed by assets of this mission.
+--- Get kills, *i.e.* number of units that were destroyed by assets of this mission.
 -- @param #AUFTRAG self
 -- @return #number Number of units destroyed.
 function AUFTRAG:GetKills()
@@ -3901,7 +4101,7 @@ function AUFTRAG:GetImportance()
   return self.importance
 end
 
---- Add start condition.
+--- Add start condition. **All** start conditions have to be true before the mission is started.
 -- @param #AUFTRAG self
 -- @param #function ConditionFunction Function that needs to be true before the mission can be started. Must return a #boolean.
 -- @param ... Condition function arguments if any.
@@ -3921,7 +4121,8 @@ function AUFTRAG:AddConditionStart(ConditionFunction, ...)
   return self
 end
 
---- Add success condition.
+--- Add success condition. If **any** success condition is true, the mission is cancelled and counts as success, unless a failure condition is also true.
+-- The conditions are checked about every 30 seconds.
 -- @param #AUFTRAG self
 -- @param #function ConditionFunction If this function returns `true`, the mission is cancelled.
 -- @param ... Condition function arguments if any.
@@ -3943,7 +4144,8 @@ function AUFTRAG:AddConditionSuccess(ConditionFunction, ...)
   return self
 end
 
---- Add failure condition.
+--- Add failure condition. If **any** failure condition is true, the mission is cancelled and counts as failure.
+-- The conditions are checked about every 30 seconds.
 -- @param #AUFTRAG self
 -- @param #function ConditionFunction If this function returns `true`, the mission is cancelled.
 -- @param ... Condition function arguments if any.
@@ -3965,7 +4167,7 @@ function AUFTRAG:AddConditionFailure(ConditionFunction, ...)
   return self
 end
 
---- Add push condition.
+--- Add push condition. The assigned groups wait at the mission waypoint until **all** push conditions are true.
 -- @param #AUFTRAG self
 -- @param #function ConditionFunction If this function returns `true`, the mission is executed.
 -- @param ... Condition function arguments if any.
@@ -3999,7 +4201,7 @@ function AUFTRAG:AddRequiredPayload(Payload)
 end
 
 
---- Add a Ops group to the mission.
+--- Add an OPS group to the mission. This is called internally. Use @{Ops.OpsGroup#OPSGROUP.AddMission} to assign a mission to a group.
 -- @param #AUFTRAG self
 -- @param Ops.OpsGroup#OPSGROUP OpsGroup The OPSGROUP object.
 -- @return #AUFTRAG self
@@ -4068,7 +4270,7 @@ function AUFTRAG:IsQueued(Legion)
   return is
 end
 
---- Check if mission is REQUESTED. The mission request out to the WAREHOUSE.
+--- Check if mission is REQUESTED. The mission assets were requested from the WAREHOUSE.
 -- @param #AUFTRAG self
 -- @param Ops.Legion#LEGION Legion (Optional) Check if mission is requested at this legion.
 -- @return #boolean If true, mission is requested.
@@ -4082,7 +4284,7 @@ end
 
 --- Check if mission is SCHEDULED. The first OPSGROUP has been assigned.
 -- @param #AUFTRAG self
--- @return #boolean If true, mission is queued.
+-- @return #boolean If true, mission is scheduled.
 function AUFTRAG:IsScheduled()
   return self.status==AUFTRAG.Status.SCHEDULED
 end
@@ -4094,7 +4296,7 @@ function AUFTRAG:IsStarted()
   return self.status==AUFTRAG.Status.STARTED
 end
 
---- Check if mission is EXECUTING. The first OPSGROUP has reached the mission execution waypoint and is not executing the mission task.
+--- Check if mission is EXECUTING. The first OPSGROUP has reached the mission execution waypoint and is now executing the mission task.
 -- @param #AUFTRAG self
 -- @param #boolean AllGroups (Optional) Check that all groups are currently executing the mission.
 -- @return #boolean If true, mission is currently executing.
@@ -4178,7 +4380,7 @@ function AUFTRAG:IsNotOver()
   return not self:IsOver()
 end
 
---- Check if mission is for aircarft (airplanes and/or helicopters).
+--- Check if mission is for aircraft (airplanes and/or helicopters).
 -- @param #AUFTRAG self
 -- @return #boolean If `true`, mission is for aircraft.
 function AUFTRAG:IsAircraft()
@@ -4190,7 +4392,7 @@ function AUFTRAG:IsAircraft()
   return false
 end
 
---- Check if mission is for airplanes.
+--- Check if mission is for airplanes only. See @{#AUFTRAG.IsAircraft} for missions that both airplanes and helicopters can do.
 -- @param #AUFTRAG self
 -- @return #boolean If `true`, mission is for airplanes.
 function AUFTRAG:IsAirplane()
@@ -4202,7 +4404,7 @@ function AUFTRAG:IsAirplane()
   return false
 end
 
---- Check if mission is for helicopters.
+--- Check if mission is explicitly for helicopters. See @{#AUFTRAG.IsAircraft} for missions that both airplanes and helicopters can do.
 -- @param #AUFTRAG self
 -- @return #boolean If `true`, mission is for helicopters.
 function AUFTRAG:IsHelicopters()
@@ -4240,9 +4442,12 @@ end
 
 
 --- Check if mission is ready to be started.
+-- 
 -- * Mission start time passed.
 -- * Mission stop time did not pass already.
 -- * All start conditions are true.
+-- * Cargo is close to the group(s) (only FREIGHTTRANSPORT).
+-- 
 -- @param #AUFTRAG self
 -- @return #boolean If true, mission can be started.
 function AUFTRAG:IsReadyToGo()
@@ -4294,8 +4499,10 @@ function AUFTRAG:IsReadyToGo()
 end
 
 --- Check if mission is ready to be cancelled.
--- * Mission stop already passed.
--- * Any stop condition is true.
+-- 
+-- * Mission stop time already passed.
+-- * Any success or failure condition is true.
+-- 
 -- @param #AUFTRAG self
 -- @return #boolean If true, mission should be cancelled.
 function AUFTRAG:IsReadyToCancel()
@@ -4328,8 +4535,10 @@ function AUFTRAG:IsReadyToCancel()
 end
 
 --- Check if mission is ready to be pushed.
+-- 
 -- * Mission push time already passed.
 -- * **All** push conditions are true.
+-- 
 -- @param #AUFTRAG self
 -- @return #boolean If true, mission groups can push.
 function AUFTRAG:IsReadyToPush()
@@ -4745,16 +4954,16 @@ end
 
 --- Get asset data table.
 -- @param #AUFTRAG self
--- @param #string AssetName Name of the asset.
+-- @param #string AssetName Name of the asset, *i.e.* its group name.
 -- @return #AUFTRAG.GroupData Group data or *nil* if OPS group does not exist.
 function AUFTRAG:GetAssetDataByName(AssetName)
   return self.groupdata[tostring(AssetName)]
 end
 
---- Get flight data table.
+--- Get data of an assigned OPS group.
 -- @param #AUFTRAG self
--- @param Ops.OpsGroup#OPSGROUP opsgroup The flight group.
--- @return #AUFTRAG.GroupData Flight data or nil if opsgroup does not exist.
+-- @param Ops.OpsGroup#OPSGROUP opsgroup The OPS group.
+-- @return #AUFTRAG.GroupData Group data or `nil` if the group is not assigned to this mission.
 function AUFTRAG:GetGroupData(opsgroup)
   if opsgroup and self.groupdata then
     return self.groupdata[opsgroup.groupname]
@@ -4764,8 +4973,8 @@ end
 
 --- Set opsgroup mission status.
 -- @param #AUFTRAG self
--- @param Ops.OpsGroup#OPSGROUP opsgroup The flight group.
--- @param #string status New status.
+-- @param Ops.OpsGroup#OPSGROUP opsgroup The OPS group.
+-- @param #string status New status, see `AUFTRAG.GroupStatus`.
 -- @return #AUFTRAG self
 function AUFTRAG:SetGroupStatus(opsgroup, status)
 
@@ -4913,7 +5122,7 @@ function AUFTRAG:SetGroupWaypointCoordinate(opsgroup, coordinate)
   return self
 end
 
---- [Air] Set mission (ingress) waypoint coordinate for FLIGHT group.
+--- [Air] Set mission ingress waypoint coordinate for FLIGHT group. See @{#AUFTRAG.SetMissionIngressCoord} for more options.
 -- @param #AUFTRAG self
 -- @param Core.Point#COORDINATE coordinate Waypoint Coordinate.
 -- @return #AUFTRAG self
@@ -5136,6 +5345,7 @@ end
 -- @param #string From From state.
 -- @param #string Event Event.
 -- @param #string To To state.
+-- @param Ops.Legion#LEGION Airwing The legion (airwing, brigade or fleet) in whose queue the mission is.
 function AUFTRAG:onafterQueued(From, Event, To, Airwing)
   self.status=AUFTRAG.Status.QUEUED
   self:T(self.lid..string.format("New mission status=%s", self.status))
@@ -5261,7 +5471,7 @@ function AUFTRAG:onafterAssetDead(From, Event, To, Asset)
 
 end
 
---- On after "Cancel" event. Cancells the mission.
+--- On after "Cancel" event. Cancels the mission.
 -- @param #AUFTRAG self
 -- @param #string From From state.
 -- @param #string Event Event.
@@ -5647,7 +5857,8 @@ end
 
 --- Create target data from a given object.
 -- @param #AUFTRAG self
--- @param Wrapper.Positionable#POSITIONABLE Object The target GROUP, UNIT, STATIC.
+-- @param Wrapper.Positionable#POSITIONABLE Object The target object, see @{Ops.Target#TARGET.New}.
+-- @return #AUFTRAG self
 function AUFTRAG:_TargetFromObject(Object)
 
   if not self.engageTarget then
@@ -5695,7 +5906,7 @@ end
 
 --- Get initial number of targets.
 -- @param #AUFTRAG self
--- @return #number Number of initial life points when mission was planned.
+-- @return #number Number of targets when the mission was planned.
 function AUFTRAG:GetTargetInitialNumber()
   local target=self:GetTargetData()
   if target then
@@ -5706,7 +5917,7 @@ function AUFTRAG:GetTargetInitialNumber()
 end
 
 
---- Get target life points.
+--- Get initial life points of the target.
 -- @param #AUFTRAG self
 -- @return #number Number of initial life points when mission was planned.
 function AUFTRAG:GetTargetInitialLife()
@@ -5731,7 +5942,7 @@ function AUFTRAG:GetTargetDamage()
 end
 
 
---- Get target life points.
+--- Get current life points of the target.
 -- @param #AUFTRAG self
 -- @return #number Life points of target.
 function AUFTRAG:GetTargetLife()
@@ -5743,10 +5954,10 @@ function AUFTRAG:GetTargetLife()
   end
 end
 
---- Get cargo items as set SET object.
--- This returns the cargo item(s) as set `SET` object for mission types `CARGOTRANSPORT`, `TROOPTRANSPORT` and `FREIGHTTRANSPORT`.
+--- Get cargo items as a `SET` object.
+-- Only for mission types `CARGOTRANSPORT`, `TROOPTRANSPORT` and `FREIGHTTRANSPORT`.
 -- @param #AUFTRAG self
--- @return Core.Set#SET_BASE The cargo set.
+-- @return Core.Set#SET_BASE The cargo set or `nil` for other mission types.
 function AUFTRAG:GetCargoSet()
 
   if self.type==AUFTRAG.Type.CARGOTRANSPORT then
@@ -5802,7 +6013,7 @@ end
 
 --- Get 2D vector of target.
 -- @param #AUFTRAG self
--- @return DCS#VEC2 The target 2D vector or *nil*.
+-- @return DCS#Vec2 The target 2D vector or *nil*.
 function AUFTRAG:GetTargetVec2()
   local coord=self:GetTargetCoordinate()
   if coord then
@@ -5988,7 +6199,7 @@ end
 --- Count OPS groups in a certain status.
 -- @param #AUFTRAG self
 -- @param #string Status Status of group, e.g. `AUFTRAG.GroupStatus.EXECUTING`.
--- @return #number Number of alive OPS groups.
+-- @return #number Number of OPS groups in this status.
 function AUFTRAG:CountOpsGroupsInStatus(Status)
   local N=0
   for _,_groupdata in pairs(self.groupdata) do
@@ -6002,7 +6213,7 @@ end
 
 
 
---- Get coordinate of target. First unit/group of the set is used.
+--- Get a text with all given mission types.
 -- @param #AUFTRAG self
 -- @param #table MissionTypes A table of mission types.
 -- @return #string Comma separated list of mission types.
@@ -6018,7 +6229,7 @@ end
 
 --- [NON-AIR] Set the mission waypoint coordinate from where the mission is executed. Note that altitude is set via `:SetMissionAltitude`.
 -- @param #AUFTRAG self
--- @param Core.Point#COORDINATE Coordinate Coordinate where the mission is executed.
+-- @param Core.Point#COORDINATE Coordinate Coordinate where the mission is executed. Can also be a zone.
 -- @return #AUFTRAG self
 function AUFTRAG:SetMissionWaypointCoord(Coordinate)
 
@@ -6042,8 +6253,8 @@ end
 
 --- Set the mission egress coordinate. This is the coordinate where the assigned group will go once the mission is finished.
 -- @param #AUFTRAG self
--- @param Core.Point#COORDINATE Coordinate Egrees coordinate.
--- @param #number Altitude (Optional) Altitude in feet. Default is y component of coordinate.
+-- @param Core.Point#COORDINATE Coordinate Egress coordinate. Can also be a zone.
+-- @param #number Altitude (Optional) Altitude in feet. Default is the cruise altitude of the group.
 -- @param #number Speed (Optional) Speed in knots to reach this waypoint. Defaults to mission speed.
 -- @return #AUFTRAG self
 function AUFTRAG:SetMissionEgressCoord(Coordinate, Altitude, Speed)
@@ -6067,8 +6278,8 @@ end
 
 --- [Air] Set the mission ingress coordinate. This is the coordinate where the assigned group will fly before the actual mission coordinate.
 -- @param #AUFTRAG self
--- @param Core.Point#COORDINATE Coordinate Ingrees coordinate.
--- @param #number Altitude (Optional) Altitude in feet. Default is y component of coordinate.
+-- @param Core.Point#COORDINATE Coordinate Ingress coordinate. Can also be a zone.
+-- @param #number Altitude (Optional) Altitude in feet. Default is the cruise altitude of the group.
 -- @param #number Speed (Optional) Speed in knots to reach this waypoint. Defaults to mission speed.
 -- @return #AUFTRAG self
 function AUFTRAG:SetMissionIngressCoord(Coordinate, Altitude, Speed)
@@ -6092,8 +6303,8 @@ end
 
 --- [Air] Set the mission holding coordinate. This is the coordinate where the assigned group will fly before the actual mission execution starts. Do not forget to add a push condition, too!
 -- @param #AUFTRAG self
--- @param Core.Point#COORDINATE Coordinate Holding coordinate.
--- @param #number Altitude (Optional) Altitude in feet. Default is y component of coordinate.
+-- @param Core.Point#COORDINATE Coordinate Holding coordinate. Can also be a zone.
+-- @param #number Altitude (Optional) Altitude in feet. Default is the cruise altitude of the group.
 -- @param #number Speed (Optional) Speed in knots to reach this waypoint and hold there. Defaults to mission speed.
 -- @param #number Duration (Optional) Duration in seconds on how long to hold, defaults to 15 minutes. Mission continues if either a push condition is met or the time is up.
 -- @return #AUFTRAG self
@@ -6119,21 +6330,21 @@ end
 
 --- Get the mission egress coordinate if this was defined.
 -- @param #AUFTRAG self
--- @return Core.Point#COORDINATE Coordinate Coordinate or nil.
+-- @return Core.Point#COORDINATE Coordinate or `nil`.
 function AUFTRAG:GetMissionEgressCoord()
   return self.missionEgressCoord
 end
 
 --- Get the mission ingress coordinate if this was defined.
 -- @param #AUFTRAG self
--- @return Core.Point#COORDINATE Coordinate Coordinate or nil.
+-- @return Core.Point#COORDINATE Coordinate or `nil`.
 function AUFTRAG:GetMissionIngressCoord()
   return self.missionIngressCoord
 end
 
 --- Get the mission holding coordinate if this was defined.
 -- @param #AUFTRAG self
--- @return Core.Point#COORDINATE Coordinate Coordinate or nil.
+-- @return Core.Point#COORDINATE Coordinate or `nil`.
 function AUFTRAG:GetMissionHoldingCoord()
   return self.missionHoldingCoord
 end
@@ -6156,11 +6367,11 @@ function AUFTRAG:_GetMissionWaypointCoordSet()
 
 end
 
---- Get coordinate of target. First unit/group of the set is used.
+--- Get coordinate of the mission waypoint, where the mission is executed. If it was not set explicitly, it lies between the group (or the holding/ingress coordinate) and the target.
 -- @param #AUFTRAG self
--- @param Wrapper.Group#GROUP group Group.
--- @param #number randomradius Random radius in meters.
--- @param #table surfacetypes Surface types of random zone.
+-- @param Wrapper.Group#GROUP group Group that carries out the mission.
+-- @param #number randomradius (Optional) Random radius in meters.
+-- @param #table surfacetypes (Optional) Surface types allowed for the random coordinate.
 -- @return Core.Point#COORDINATE Coordinate where the mission is executed.
 function AUFTRAG:GetMissionWaypointCoord(group, randomradius, surfacetypes)
 
@@ -6240,9 +6451,10 @@ function AUFTRAG:_GetRequestID(Legion)
 
   if name then
     requestid=self.requestID[name]
-  end  
+  end
 
-  return nil
+  -- Fix: always returned nil. Therefore, queued requests were not removed when the mission was cancelled.
+  return requestid
 end
 
 
@@ -6263,9 +6475,9 @@ function AUFTRAG:_GetRequest(Legion)
   return request
 end
 
---- Set request ID from legion this mission requested assets from
+--- Set ID of the request by which a legion requested assets for this mission.
 -- @param #AUFTRAG self
--- @param Ops.Legion#LEGION Legion The legion from which to get the request ID.
+-- @param Ops.Legion#LEGION Legion The legion that requested the assets.
 -- @param #number RequestID Request ID.
 -- @return #AUFTRAG self
 function AUFTRAG:_SetRequestID(Legion, RequestID)
@@ -6367,7 +6579,7 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 
     -- Add enroute anti-ship task.
     local DCStask=CONTROLLABLE.EnRouteTaskAntiShip(nil)
-    table.insert(self.enrouteTasks, DCStask)
+    self:_AddEnrouteTask(DCStask)
 
     self:_GetDCSAttackTask(self.engageTarget, DCStasks)
 
@@ -6379,7 +6591,7 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 
     local DCStask=CONTROLLABLE.EnRouteTaskAWACS(nil)
 
-    table.insert(self.enrouteTasks, DCStask)
+    self:_AddEnrouteTask(DCStask)
 
   elseif self.type==AUFTRAG.Type.BAI then
 
@@ -6448,7 +6660,7 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
         
     local DCStask=CONTROLLABLE.EnRouteTaskEngageTargetsInZone(nil, Vec2, Radius, self.engageTargetTypes, Priority)
 
-    table.insert(self.enrouteTasks, DCStask)
+    self:_AddEnrouteTask(DCStask)
 
   elseif self.type==AUFTRAG.Type.CAS then
 
@@ -6458,7 +6670,7 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 
     local DCStask=CONTROLLABLE.EnRouteTaskEngageTargetsInZone(nil, self.engageZone:GetVec2(), self.engageZone:GetRadius(), self.engageTargetTypes, Priority)
 
-    table.insert(self.enrouteTasks, DCStask)
+    self:_AddEnrouteTask(DCStask)
 
   elseif self.type==AUFTRAG.Type.ESCORT then
 
@@ -6518,7 +6730,7 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 
     -- Enroute task FAC
     local DCSenroute=CONTROLLABLE.EnRouteTaskFAC(self, self.facFreq, self.facModu)
-    table.insert(self.enrouteTasks, DCSenroute)
+    self:_AddEnrouteTask(DCSenroute)
 
   elseif self.type==AUFTRAG.Type.FERRY then
 
@@ -6656,7 +6868,7 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 
     local DCStask=CONTROLLABLE.EnRouteTaskTanker(nil)
 
-    table.insert(self.enrouteTasks, DCStask)
+    self:_AddEnrouteTask(DCStask)
 
   elseif self.type==AUFTRAG.Type.TROOPTRANSPORT then
 
@@ -6862,7 +7074,7 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 
     table.insert(DCStasks, DCStask)
 
-   elseif self.type==AUFTRAG.Type.GROUNDATTACK then
+   elseif self.type==AUFTRAG.Type.GROUNDATTACK or self.type==AUFTRAG.Type.ARMORATTACK then -- Fix: ARMORATTACK was missing, i.e. the task was nil after a repeat.
 
     ---------------------------
     -- GROUND ATTACK Mission --
@@ -7101,7 +7313,7 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 
     -- EWR is an enroute task
     local Enroutetask=CONTROLLABLE.EnRouteTaskEWR()
-    table.insert(self.enrouteTasks, Enroutetask)
+    self:_AddEnrouteTask(Enroutetask)
 
   else
     self:T(self.lid..string.format("ERROR: Unknown mission task!"))
@@ -7201,20 +7413,46 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
   -- Debug info.
   self:T3({missiontask=DCStasks})
 
-  -- Return the task.
+  -- Get the task.
+  local DCSmissiontask=nil
   if #DCStasks==1 then
-    return DCStasks[1]
+    DCSmissiontask=DCStasks[1]
   else
-    return CONTROLLABLE.TaskCombo(nil, DCStasks)
+    DCSmissiontask=CONTROLLABLE.TaskCombo(nil, DCStasks)
   end
 
+  -- Fix: add parameters set by the constructors (cargo, formation, ...). These were lost when the task was created again.
+  for key,value in pairs(self.DCStaskParams or {}) do
+    DCSmissiontask.params[key]=value
+  end
+
+  -- Return the task.
+  return DCSmissiontask
+end
+
+--- Fix: new. Add an enroute task. An already existing task with the same ID is replaced, because the tasks were duplicated each time GetDCSMissionTask() was called.
+-- @param #AUFTRAG self
+-- @param DCS#Task DCStask The enroute task.
+-- @return #AUFTRAG self
+function AUFTRAG:_AddEnrouteTask(DCStask)
+
+  for i,task in ipairs(self.enrouteTasks) do
+    if task.id==DCStask.id then
+      self.enrouteTasks[i]=DCStask
+      return self
+    end
+  end
+
+  table.insert(self.enrouteTasks, DCStask)
+
+  return self
 end
 
 --- Get DCS task table for an attack group or unit task.
 -- @param #AUFTRAG self
 -- @param Ops.Target#TARGET Target Target data.
--- @param #table DCStasks DCS DCS tasks table to which the task is added.
--- @return DCS#Task The DCS task table.
+-- @param #table DCStasks (Optional) Table of DCS tasks to which the attack tasks are added.
+-- @return #table Table of DCS tasks.
 function AUFTRAG:_GetDCSAttackTask(Target, DCStasks)
 
   DCStasks=DCStasks or {}
@@ -7241,9 +7479,9 @@ function AUFTRAG:_GetDCSAttackTask(Target, DCStasks)
   return DCStasks
 end
 
---- Get DCS task table for an attack group or unit task.
+--- Get DCS mission task, *i.e.* the main task of a group in the Mission Editor, for a given mission type.
 -- @param #AUFTRAG self
--- @param #string MissionType Mission (AUFTAG) type.
+-- @param #string MissionType Mission (AUFTRAG) type.
 -- @return #string DCS mission task for the auftrag type.
 function AUFTRAG:GetMissionTaskforMissionType(MissionType)
 
@@ -7334,7 +7572,7 @@ end
 --- Check if a mission type is contained in a list of possible capabilities.
 -- @param #table MissionTypes The requested mission type. Can also be passed as a single mission type `#string`.
 -- @param #table Capabilities A table with possible capabilities `Ops.Auftrag#AUFTRAG.Capability`.
--- @param #boolean All If `true`, given mission type must be includedin ALL capabilities. If `false` or `nil`, it must only match one.
+-- @param #boolean All If `true`, given mission type must be included in ALL capabilities. If `false` or `nil`, it must only match one.
 -- @return #boolean If true, the requested mission type is part of the possible mission types.
 function AUFTRAG.CheckMissionCapability(MissionTypes, Capabilities, All)
 
@@ -7366,7 +7604,7 @@ function AUFTRAG.CheckMissionCapability(MissionTypes, Capabilities, All)
 end
 
 
---- Check if a mission type is contained in a list of possible capabilities.
+--- Check if **any** capability matches one of the requested mission types.
 -- @param #table MissionTypes The requested mission type. Can also be passed as a single mission type `#string`.
 -- @param #table Capabilities A table with possible capabilities `Ops.Auftrag#AUFTRAG.Capability`.
 -- @return #boolean If true, the requested mission type is part of the possible mission types.
@@ -7378,10 +7616,10 @@ function AUFTRAG.CheckMissionCapabilityAny(MissionTypes, Capabilities)
 end
 
 
---- Check if a mission type is contained in a list of possible capabilities.
+--- Check if **all** capabilities match the requested mission type.
 -- @param #table MissionTypes The requested mission type. Can also be passed as a single mission type `#string`.
 -- @param #table Capabilities A table with possible capabilities `Ops.Auftrag#AUFTRAG.Capability`.
--- @return #boolean If true, the requested mission type is part of the possible mission types.
+-- @return #boolean If true, the requested mission type is part of all capabilities.
 function AUFTRAG.CheckMissionCapabilityAll(MissionTypes, Capabilities)
 
   local res=AUFTRAG.CheckMissionCapability(MissionTypes, Capabilities, true)
