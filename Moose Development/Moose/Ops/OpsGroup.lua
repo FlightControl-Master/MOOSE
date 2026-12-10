@@ -514,7 +514,7 @@ OPSGROUP.CargoStatus={
 
 --- OpsGroup version.
 -- @field #string version
-OPSGROUP.version="1.0.8"
+OPSGROUP.version="1.0.9"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -8348,6 +8348,8 @@ function OPSGROUP:onafterStop(From, Event, To)
   self:UnHandleEvent(EVENTS.Birth)
   self:UnHandleEvent(EVENTS.Dead)
   self:UnHandleEvent(EVENTS.RemoveUnit)
+  -- Fix: this event and the events Kill and PlayerLeaveUnit of flight groups were still handled after the group was stopped.
+  self:UnHandleEvent(EVENTS.UnitLost)
 
   -- Handle events:
   if self.isFlightgroup then
@@ -8358,6 +8360,8 @@ function OPSGROUP:onafterStop(From, Event, To)
     self:UnHandleEvent(EVENTS.PilotDead)
     self:UnHandleEvent(EVENTS.Ejection)
     self:UnHandleEvent(EVENTS.Crash)
+    self:UnHandleEvent(EVENTS.Kill)
+    self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
     self.currbase=nil
   elseif self.isArmygroup then
     self:UnHandleEvent(EVENTS.Hit)
