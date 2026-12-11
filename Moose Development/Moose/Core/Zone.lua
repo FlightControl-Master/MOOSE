@@ -2100,6 +2100,10 @@ function ZONE_GROUP:GetVec2()
 
   if self._.ZoneGROUP:IsAlive() then
     ZoneVec2 = self._.ZoneGROUP:GetVec2()
+  end
+
+  -- Fix: the group can still be alive while its first unit has no position any more (just died). Returned nil and lost the last known position, so e.g. Scan() crashed.
+  if ZoneVec2 then
     self._.ZoneVec2Cache = ZoneVec2
   else
     ZoneVec2 = self._.ZoneVec2Cache
@@ -2117,11 +2121,13 @@ end
 function ZONE_GROUP:UpdateFromGroup(Group)
   if Group and Group:IsAlive() then
     local vec2 = Group:GetVec2()
-    self.Vec2 = vec2
+    -- Fix: keep the last known position if the group has none.
+    self.Vec2 = vec2 or self.Vec2
   elseif self._.ZoneGROUP and self._.ZoneGROUP:IsAlive() then
     local ZoneVec2 = self._.ZoneGROUP:GetVec2()
-    self.Vec2 = ZoneVec2
-    self._.ZoneVec2Cache = ZoneVec2
+    -- Fix: keep the last known position if the group has none.
+    self.Vec2 = ZoneVec2 or self.Vec2
+    self._.ZoneVec2Cache = ZoneVec2 or self._.ZoneVec2Cache
   end
   return self
 end
