@@ -514,7 +514,7 @@ OPSGROUP.CargoStatus={
 
 --- OpsGroup version.
 -- @field #string version
-OPSGROUP.version="1.0.10"
+OPSGROUP.version="1.0.11"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -6095,6 +6095,12 @@ function OPSGROUP:RouteToMission(mission, delay)
     -- Catch dead or stopped groups.
     if self:IsDead() or self:IsStopped() then
       self:T(self.lid..string.format("Route To Mission: I am DEAD or STOPPED! Ooops..."))
+      return
+    end
+
+    -- Fix: This is called a few seconds after the mission was started. The mission can be over by now, e.g. because the target is dead, which caused an error as it has no coordinate any more.
+    if mission:IsOver() then
+      self:T(self.lid..string.format("Route To Mission: Mission %s is already over", tostring(mission:GetName())))
       return
     end
     

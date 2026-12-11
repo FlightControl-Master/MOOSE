@@ -833,7 +833,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.4"
+AUFTRAG.version="1.4.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -6405,8 +6405,14 @@ function AUFTRAG:GetMissionWaypointCoord(group, randomradius, surfacetypes)
   -- Create waypoint coordinate half way between us and the target.
   local waypointcoord=COORDINATE:New(0,0,0)
   
-  if coord then
-    waypointcoord=coord:GetIntermediateCoordinate(self:GetTargetCoordinate(), self.missionFraction)
+  -- Fix: Target can have no coordinate, e.g. because it is dead. This caused an error. Now we stay where we are.
+  local targetcoord=self:GetTargetCoordinate()
+
+  if coord and targetcoord then
+    waypointcoord=coord:GetIntermediateCoordinate(targetcoord, self.missionFraction)
+  elseif coord then
+    waypointcoord=COORDINATE:New(coord.x, coord.y, coord.z)
+    self:E(self.lid..string.format("ERROR: Cannot get coordinate of target! Using coordinate of group %s", tostring(group:GetName())))
   else
     self:E(self.lid..string.format("ERROR: Cannot get coordinate of group %s (alive=%s)!", tostring(group:GetName()), tostring(group:IsAlive())))
   end
