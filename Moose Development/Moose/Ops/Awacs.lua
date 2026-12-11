@@ -176,7 +176,7 @@ do
 --            local Squad_One = SQUADRON:New("Awacs One",2,"Awacs North")
 --            Squad_One:AddMissionCapability({AUFTRAG.Type.ORBIT},100)
 --            Squad_One:SetFuelLowRefuel(true)
---            Squad_One:SetFuelLowThreshold(0.2)
+--            Squad_One:SetFuelLowThreshold(20)
 --            Squad_One:SetTurnoverTime(10,20)
 --            AwacsAW:AddSquadron(Squad_One)
 --            AwacsAW:NewPayload("Awacs One One",-1,{AUFTRAG.Type.ORBIT},100)
@@ -186,7 +186,7 @@ do
 --            local Squad_Two = SQUADRON:New("Escorts",4,"Escorts North") -- taking a template with 2 planes here, will result in a group of 2 escorts which can fly in formation escorting the AWACS.
 --            Squad_Two:AddMissionCapability({AUFTRAG.Type.ESCORT})
 --            Squad_Two:SetFuelLowRefuel(true)
---            Squad_Two:SetFuelLowThreshold(0.3)
+--            Squad_Two:SetFuelLowThreshold(30)
 --            Squad_Two:SetTurnoverTime(10,20)
 --            Squad_Two:SetTakeoffAir()
 --            Squad_Two:SetRadio(255,radio.modulation.AM)
@@ -198,7 +198,7 @@ do
 --            local Squad_Three = SQUADRON:New("CAP",10,"CAP North")
 --            Squad_Three:AddMissionCapability({AUFTRAG.Type.ALERT5, AUFTRAG.Type.CAP, AUFTRAG.Type.GCICAP, AUFTRAG.Type.INTERCEPT},80)
 --            Squad_Three:SetFuelLowRefuel(true)
---            Squad_Three:SetFuelLowThreshold(0.3)
+--            Squad_Three:SetFuelLowThreshold(30)
 --            Squad_Three:SetTurnoverTime(10,20)
 --            Squad_Three:SetTakeoffAir()
 --            Squad_Three:SetRadio(255,radio.modulation.AM)
@@ -510,7 +510,7 @@ do
 -- @field #AWACS
 AWACS = {
   ClassName = "AWACS", -- #string
-  version = "0.2.76", -- #string
+  version = "0.2.77", -- #string
   lid = "", -- #string
   coalition = coalition.side.BLUE, -- #number
   coalitiontxt = "blue", -- #string
@@ -5795,7 +5795,8 @@ function AWACS:_SetAIROE(FlightGroup,Group)
     FlightGroup:SetDefaultROT(ENUMS.ROT.EvadeFire)
   end
   FlightGroup:SetFuelLowRTB(true)
-  FlightGroup:SetFuelLowThreshold(0.2)
+  -- Fix: threshold is in percent, 0.2 meant 0.2%.
+  FlightGroup:SetFuelLowThreshold(20)
   FlightGroup:SetEngageDetectedOff()
   FlightGroup:SetOutOfAAMRTB(true)
   return self

@@ -293,7 +293,7 @@ EASYA2G = {
 
 --- EASYA2G class version.
 -- @field #string version
-EASYA2G.version="0.1.5"
+EASYA2G.version="0.1.7"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -551,7 +551,8 @@ function EASYA2G:_AddSquadron(TemplateName, SquadName, AirbaseName, AirFrames, S
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.CAS, AUFTRAG.Type.CASENHANCED, AUFTRAG.Type.BAI, AUFTRAG.Type.ALERT5, AUFTRAG.Type.BOMBING, AUFTRAG.Type.STRIKE})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -696,7 +697,8 @@ function EASYA2G:_AssignMission(Cluster)
       local distance = position:DistanceFromPointVec2(zonecoord)
       local airframes = airwing:CountAssets(true)
       local samecoalitionab = coa == self.coalition and true or false
-      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+      -- Fix: not a destroyed wing, it is out of business until it is respawned.
+      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true and not airwing:IsDestroyed() then
         bestdistance = distance
         targetairwing = airwing
         targetawname = name
@@ -722,7 +724,8 @@ function EASYA2G:_AssignMission(Cluster)
         local samecoalitionab = coa == self.coalition and true or false
         local distance = position:DistanceFromPointVec2(zonecoord)
         local airframes = airwing:CountAssets(true)
-        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+        -- Fix: not a destroyed wing, it is out of business until it is respawned.
+        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true and not airwing:IsDestroyed() then
           bestdistance = distance
           targetairwing = airwing -- Ops.Airwing#AIRWING
           targetawname = name

@@ -18,6 +18,7 @@
 -- @field #string lid Class id string for output to DCS log file.
 -- @field #table missionqueue Mission queue table.
 -- @field #table transportqueue Transport queue.
+-- @field #table pausedCohorts Cohorts that are paused until the destroyed warehouse is respawned.
 -- @field #table cohorts Cohorts of this legion.
 -- @field Ops.Commander#COMMANDER commander Commander of this legion.
 -- @field Ops.Chief#CHIEF chief Chief of this legion.
@@ -53,7 +54,7 @@ LEGION.RandomAssetScore=1
 
 --- LEGION class version.
 -- @field #string version
-LEGION.version="0.5.1"
+LEGION.version="0.5.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -1676,7 +1677,8 @@ function LEGION:onafterAssetDead(From, Event, To, asset, request)
   -- Remove asset from squadron same
 end
 
---- On after "Destroyed" event. Remove assets from cohorts. Stop cohorts.
+--- On after "Destroyed" event. Cancels all missions. Removes all assets from the cohorts and stops them.
+-- If the warehouse is respawned (see @{Functional.Warehouse#WAREHOUSE.SetRespawnAfterDestroyed}), the cohorts keep their assets and are only paused until the respawn.
 -- @param #LEGION self
 -- @param #string From From state.
 -- @param #string Event Event.
@@ -1695,12 +1697,43 @@ function LEGION:onafterDestroyed(From, Event, To)
   -- Remove all cohort assets.
   for _,_cohort in pairs(self.cohorts) do
     local cohort=_cohort --Ops.Cohort#COHORT
-    -- Stop Cohort. This also removes all assets.
-    cohort:Stop()
+    if self.respawnafterdestroyed then
+      -- Fix: warehouse will be respawned and keeps its assets. Cohorts were stopped and lost all assets for good, so the
+      -- respawned legion could not do any mission. Now they are paused until the respawn.
+      if cohort:IsOnDuty() then
+        cohort:Pause()
+        self.pausedCohorts=self.pausedCohorts or {}
+        table.insert(self.pausedCohorts, cohort)
+      end
+    else
+      -- Stop Cohort. This also removes all assets.
+      cohort:Stop()
+    end
   end
 
   -- Call parent warehouse function first.
   self:GetParent(self, LEGION).onafterDestroyed(self, From, Event, To)
+
+end
+
+--- On after "Respawn" event. Warehouse is back after it was destroyed. Cohorts are on duty again.
+-- @param #LEGION self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+function LEGION:onafterRespawn(From, Event, To)
+
+  -- Call parent warehouse function first.
+  self:GetParent(self, LEGION).onafterRespawn(self, From, Event, To)
+
+  -- Fix: new. Cohorts which were paused when the warehouse was destroyed are on duty again.
+  for _,_cohort in pairs(self.pausedCohorts or {}) do
+    local cohort=_cohort --Ops.Cohort#COHORT
+    if cohort:IsPaused() then
+      cohort:Unpause()
+    end
+  end
+  self.pausedCohorts=nil
 
 end
 
