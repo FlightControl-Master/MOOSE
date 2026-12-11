@@ -56,7 +56,7 @@ do -- ZoneGoal
   -- @param Core.Zone#ZONE Zone A @{Core.Zone} object with the goal to be achieved.
   -- @param #number Coalition (Optional) The initial coalition owning the zone. Default coalition.side.NEUTRAL.
   -- @param #table UnitCategories (Optional) Table of unit categories. See [DCS Class Unit](https://wiki.hoggitworld.com/view/DCS_Class_Unit). Default {Unit.Category.GROUND_UNIT}.
-  -- @return #ZONE_GOAL_COALITION
+  -- @return #ZONE_GOAL_COALITION self or `nil` if there is no zone.
   function ZONE_GOAL_COALITION:New( Zone, Coalition, UnitCategories )
 
     if not Zone then
@@ -65,8 +65,17 @@ do -- ZoneGoal
     end
 
     -- Inherit ZONE_GOAL.
-    local self = BASE:Inherit( self, ZONE_GOAL:New( Zone ) ) -- #ZONE_GOAL_COALITION
+    -- Fix: ZONE_GOAL returns nil if the group of a polygon does not exist.
+    local ZoneGoal = ZONE_GOAL:New( Zone )
+    if not ZoneGoal then
+      return nil
+    end
+
+    local self = BASE:Inherit( self, ZoneGoal ) -- #ZONE_GOAL_COALITION
     self:F( { Zone = Zone, Coalition = Coalition } )
+
+    -- Fix: before the first scan, the check functions such as IsGuarded() caused a script error. Now the zone counts as empty.
+    self.ScanData = { Coalitions = {}, Scenery = {}, SceneryTable = {}, Units = {} }
 
     -- Set initial owner.
     self:SetCoalition( Coalition or coalition.side.NEUTRAL )
@@ -88,7 +97,7 @@ do -- ZoneGoal
     return self
   end
 
-  --- Set the owning coalition of the zone.
+  --- Set the unit categories that are able to capture and hold the zone.
   -- @param #ZONE_GOAL_COALITION self
   -- @param #table UnitCategories (Optional) Table of unit categories. See [DCS Class Unit](https://wiki.hoggitworld.com/view/DCS_Class_Unit). Default {Unit.Category.GROUND_UNIT}.
   -- @return #ZONE_GOAL_COALITION
@@ -103,9 +112,9 @@ do -- ZoneGoal
     return self
   end
 
-  --- Set the owning coalition of the zone.
+  --- Set the object categories that are able to capture and hold the zone.
   -- @param #ZONE_GOAL_COALITION self
-  -- @param #table ObjectCategories (Optional) Table of unit categories. See [DCS Class Object](https://wiki.hoggitworld.com/view/DCS_Class_Object). Default {Object.Category.UNIT, Object.Category.STATIC}, i.e. all UNITS and STATICS.
+  -- @param #table ObjectCategories (Optional) Table of object categories. See [DCS Class Object](https://wiki.hoggitworld.com/view/DCS_Class_Object). Default {Object.Category.UNIT, Object.Category.STATIC}, i.e. all UNITS and STATICS.
   -- @return #ZONE_GOAL_COALITION
   function ZONE_GOAL_COALITION:SetObjectCategories( ObjectCategories )
 
