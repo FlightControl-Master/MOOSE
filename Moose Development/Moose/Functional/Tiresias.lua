@@ -106,7 +106,7 @@
 TIRESIAS = {
   ClassName         = "TIRESIAS",
   debug             = false,
-  version           = "0.0.11",
+  version           = "0.0.12",
   Interval          = 20,
   GroundSet         = nil,
   VehicleSet        = nil,
@@ -488,6 +488,11 @@ end
 function TIRESIAS:_SwitchOnGroups(group, radius)
   self:T(self.lid .. "_SwitchOnGroups " .. group:GetName() .. " Radius " .. radius .. " NM")
 
+  -- Fix: a group can be alive without a position, if its first unit just died. The error stopped TIRESIAS for good, as the next status call is scheduled last.
+  if not group:GetVec2() then
+    return self
+  end
+
   -- Cached zone per flight group and radius; ZONE_GROUP follows the group position by itself.
   local group_name = group:GetName()
   local cache_key = group_name .. "_" .. radius
@@ -501,7 +506,8 @@ function TIRESIAS:_SwitchOnGroups(group, radius)
   end
   local zone = entry.zone -- Core.Zone#ZONE_GROUP
 
-  zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT})
+  -- Fix: take the zone center only once. The position of the flight group was read again for every unit found.
+  zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT},true)
   local ground = zone:GetScannedSetGroup()
 
   local count = ground:CountAlive()
