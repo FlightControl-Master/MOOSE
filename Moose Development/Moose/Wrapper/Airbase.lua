@@ -2730,6 +2730,46 @@ function AIRBASE:_GetParkingSpotByID(TerminalID)
   return self.parkingByID[TerminalID]
 end
 
+--- Get the terminal IDs of all parking spots of the airbase which are inside a zone. So you can simply draw a trigger zone around the parking spots in the mission editor, instead of looking up the IDs.
+-- Runway spots are not included. Works with circular and quad zones.
+-- @param #AIRBASE self
+-- @param Core.Zone#ZONE_BASE Zone The zone. Can also be the `#string` name of a zone of the mission editor.
+-- @param #AIRBASE.TerminalType termtype (Optional) Only get spots of this terminal type. Default is all.
+-- @return #table Sorted table of terminal ID numbers. Empty, if there is no such zone or no spot inside.
+-- @usage
+--          -- Draw a zone named "Parking Shayrat" around the parking spots in the mission editor.
+--          local ids = AIRBASE:FindByName(AIRBASE.Syria.Shayrat):GetParkingIDsInZone("Parking Shayrat")
+--          -- Use these spots for all flights of an AIRWING (or WAREHOUSE) ...
+--          airwing:SetParkingIDs(ids)
+--          -- ... or for one SQUADRON only. Call this before the squadron is added to the airwing.
+--          squadron:SetParkingIDs(ids)
+function AIRBASE:GetParkingIDsInZone(Zone, termtype)
+  -- Fix: new. Parking IDs had to be looked up one by one, they are not the numbers of the mission editor and change with map updates.
+
+  local ids={}
+
+  local zone=Zone
+  if type(Zone)=="string" then
+    zone=ZONE:FindByName(Zone)
+  end
+
+  if not zone then
+    self:E(string.format("ERROR: Zone %s not found! Cannot get parking IDs of airbase %s", tostring(Zone), tostring(self.AirbaseName)))
+    return ids
+  end
+
+  for _,_spot in pairs(self.parking or {}) do
+    local spot=_spot --#AIRBASE.ParkingSpot
+    if AIRBASE._CheckTerminalType(spot.TerminalType, termtype) and zone:IsCoordinateInZone(spot.Coordinate) then
+      table.insert(ids, spot.TerminalID)
+    end
+  end
+
+  table.sort(ids)
+
+  return ids
+end
+
 --- Get a table containing the coordinates, terminal index and terminal type of free parking spots at an airbase.
 -- @param #AIRBASE self
 -- @param #AIRBASE.TerminalType termtype Terminal type.
