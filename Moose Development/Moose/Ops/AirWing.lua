@@ -189,7 +189,7 @@ AIRWING = {
 
 --- AIRWING class version.
 -- @field #string version
-AIRWING.version="0.9.8"
+AIRWING.version="0.9.9"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -1382,7 +1382,8 @@ function AIRWING:CheckTANKER()
   -- Check missing boom tankers.
   for i=1,self.nflightsTANKERboom-Nboom do
 
-    local patrol=self:_GetPatrolData(self.pointsTANKER)
+    -- Fix: only get points for this refueling system, RefuelSystem of AddPatrolPointTANKER() was ignored.
+    local patrol=self:_GetPatrolData(self.pointsTANKER, Unit.RefuelingSystem.BOOM_AND_RECEPTACLE)
 
     local altitude=patrol.altitude+1000*patrol.noccupied
 
@@ -1401,7 +1402,8 @@ function AIRWING:CheckTANKER()
   -- Check missing probe tankers.
   for i=1,self.nflightsTANKERprobe-Nprob do
 
-    local patrol=self:_GetPatrolData(self.pointsTANKER)
+    -- Fix: only get points for this refueling system, RefuelSystem of AddPatrolPointTANKER() was ignored.
+    local patrol=self:_GetPatrolData(self.pointsTANKER, Unit.RefuelingSystem.PROBE_AND_DROGUE)
 
     local altitude=patrol.altitude+1000*patrol.noccupied
 

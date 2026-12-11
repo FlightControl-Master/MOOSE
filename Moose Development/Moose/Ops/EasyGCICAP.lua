@@ -288,7 +288,7 @@ EASYGCICAP = {
 
 --- EASYGCICAP class version.
 -- @field #string version
-EASYGCICAP.version="0.1.40"
+EASYGCICAP.version="0.1.41"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 
@@ -472,7 +472,7 @@ function EASYGCICAP:GetAirwingTable()
   return Wingtable
 end
 
---- Set "fuel low" threshold for CAP and INTERCEPT flights.
+--- Set "fuel low" threshold for all flights.
 -- @param #EASYGCICAP self
 -- @param #number Percent (Optional) RTB if fuel at this percent. Values: 1..100, defaults to 25.
 -- @return #EASYGCICAP self
@@ -800,7 +800,8 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   CAP_Wing:SetReportOff()
   CAP_Wing:SetMarker(false)
   CAP_Wing:SetAirbase(AIRBASE:FindByName(Airbasename))
-  CAP_Wing:SetRespawnAfterDestroyed()
+  -- Fix: hand over the delay of SetDefaultResurrection(), it was never used and the warehouse respawned at once.
+  CAP_Wing:SetRespawnAfterDestroyed(self.resurrection)
   
   --- #DONE avoid wings with no CAP points starting CAP anyhow; AirWing uses this to start CAP and creates points when there are none.
   -- Note: EASYA2G uses ManagedCP for its A2G holding points - these are no CAP points.
@@ -1289,7 +1290,8 @@ function EASYGCICAP:_AddSquadron(TemplateName, SquadName, AirbaseName, AirFrames
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.CAP, AUFTRAG.Type.GCICAP, AUFTRAG.Type.INTERCEPT, AUFTRAG.Type.PATROLRACETRACK, AUFTRAG.Type.ALERT5})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -1321,7 +1323,8 @@ function EASYGCICAP:_AddReconSquadron(TemplateName, SquadName, AirbaseName, AirF
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.RECON})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -1355,7 +1358,8 @@ function EASYGCICAP:_AddTankerSquadron(TemplateName, SquadName, AirbaseName, Air
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.TANKER})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -1407,7 +1411,8 @@ function EASYGCICAP:_AddAWACSSquadron(TemplateName, SquadName, AirbaseName, AirF
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.AWACS})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
