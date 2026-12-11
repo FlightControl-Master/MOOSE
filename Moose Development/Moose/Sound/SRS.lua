@@ -284,7 +284,7 @@ MSRS = {
 
 --- MSRS class version.
 -- @field #string version
-MSRS.version="0.3.8"
+MSRS.version="0.3.9"
 
 --- Voices
 -- @type MSRS.Voices
@@ -804,7 +804,7 @@ end
 -- @param #string Path (Optional) Path to SRS directory. Default `C:\\Program Files\\DCS-SimpleRadio-Standalone\\ExternalAudio`.
 -- @param #number Frequency (Optional) Radio frequency in MHz. Default 143.00 MHz. Can also be given as a #table of multiple frequencies.
 -- @param #number Modulation (Optional) Radio modulation: 0=AM (default), 1=FM. See `radio.modulation.AM` and `radio.modulation.FM` enumerators. Can also be given as a #table of multiple modulations.
--- @param #string Backend (Optional) Backend used: `MSRS.Backend.SRSEXE` (default) or `MSRS.Backend.GRPC`.
+-- @param #string Backend (Optional) Backend used: `MSRS.Backend.SRSEXE`, `MSRS.Backend.HOUND` or `MSRS.Backend.GRPC`. Default is the default backend, see @{#MSRS.SetDefaultBackend}.
 -- @return #MSRS self
 function MSRS:New(Path, Frequency, Modulation, Backend)
 
@@ -830,7 +830,8 @@ function MSRS:New(Path, Frequency, Modulation, Backend)
     self:SetCoalition()
     self:SetLabel()
     self:SetVolume()
-    self:SetBackend(Backend)
+    -- Fix: use the default backend. Without config file this was always SRSEXE, MSRS.SetDefaultBackendHound() etc. had no effect.
+    self:SetBackend(Backend or MSRS.backend)
 
   else
 
