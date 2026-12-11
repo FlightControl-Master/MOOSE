@@ -288,7 +288,7 @@ EASYGCICAP = {
 
 --- EASYGCICAP class version.
 -- @field #string version
-EASYGCICAP.version="0.1.41"
+EASYGCICAP.version="0.1.42"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 
@@ -886,24 +886,38 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
     end
   end
   
-  if self.noalert5 > 0 then
-    for i=1,self.noalert5 do
-      local alert
-      if self.ClassName == "EASYGCICAP" then  
-        alert = AUFTRAG:NewALERT5(AUFTRAG.Type.INTERCEPT) 
-      elseif self.ClassName == "EASYA2G" then
-        alert = AUFTRAG:NewALERT5(AUFTRAG.Type.BAI) 
-      end
-      alert:SetRequiredAssets(self.capgrouping)
-      alert:SetRepeat(99) 
-      CAP_Wing:AddMission(alert)
-      table.insert(self.ListOfAuftrag,alert)
-    end
+  self:_AddAlert5(CAP_Wing)
+
+  -- Fix: new. All missions are cancelled when the wing is destroyed, so there was no Alert5 any more after the respawn.
+  local easy = self
+  function CAP_Wing:onbeforeRespawn(From, Event, To)
+    easy:_AddAlert5(self)
   end
     
   self.wings[Airbasename] = { CAP_Wing, AIRBASE:FindByName(Airbasename):GetZone(), Airbasename }
   
   return self 
+end
+
+--- (internal) Add the Alert5 missions to a wing
+-- @param #EASYGCICAP self
+-- @param Ops.AirWing#AIRWING Wing
+-- @return #EASYGCICAP self
+function EASYGCICAP:_AddAlert5(Wing)
+  -- Fix: new. Code was in _AddAirwing(), but is also needed when the wing is respawned.
+  for i=1,self.noalert5 do
+    local alert
+    if self.ClassName == "EASYGCICAP" then
+      alert = AUFTRAG:NewALERT5(AUFTRAG.Type.INTERCEPT)
+    elseif self.ClassName == "EASYA2G" then
+      alert = AUFTRAG:NewALERT5(AUFTRAG.Type.BAI)
+    end
+    alert:SetRequiredAssets(self.capgrouping)
+    alert:SetRepeat(99)
+    Wing:AddMission(alert)
+    table.insert(self.ListOfAuftrag,alert)
+  end
+  return self
 end
 
 --- Add a CAP patrol point to a Wing
@@ -1613,7 +1627,8 @@ function EASYGCICAP:_AssignIntercept(Cluster)
       local distance = position:DistanceFromPointVec2(zonecoord)
       local airframes = airwing:CountAssets(true)
       local samecoalitionab = coa == self.coalition and true or false
-      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+      -- Fix: not a destroyed wing, it is out of business until it is respawned.
+      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true and not airwing:IsDestroyed() then
         bestdistance = distance
         targetairwing = airwing
         targetawname = name
@@ -1639,7 +1654,8 @@ function EASYGCICAP:_AssignIntercept(Cluster)
         local samecoalitionab = coa == self.coalition and true or false
         local distance = position:DistanceFromPointVec2(zonecoord)
         local airframes = airwing:CountAssets(true)
-        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+        -- Fix: not a destroyed wing, it is out of business until it is respawned.
+        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true and not airwing:IsDestroyed() then
           bestdistance = distance
           targetairwing = airwing -- Ops.Airwing#AIRWING
           targetawname = name

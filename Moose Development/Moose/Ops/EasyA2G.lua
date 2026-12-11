@@ -293,7 +293,7 @@ EASYA2G = {
 
 --- EASYA2G class version.
 -- @field #string version
-EASYA2G.version="0.1.6"
+EASYA2G.version="0.1.7"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -697,7 +697,8 @@ function EASYA2G:_AssignMission(Cluster)
       local distance = position:DistanceFromPointVec2(zonecoord)
       local airframes = airwing:CountAssets(true)
       local samecoalitionab = coa == self.coalition and true or false
-      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+      -- Fix: not a destroyed wing, it is out of business until it is respawned.
+      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true and not airwing:IsDestroyed() then
         bestdistance = distance
         targetairwing = airwing
         targetawname = name
@@ -723,7 +724,8 @@ function EASYA2G:_AssignMission(Cluster)
         local samecoalitionab = coa == self.coalition and true or false
         local distance = position:DistanceFromPointVec2(zonecoord)
         local airframes = airwing:CountAssets(true)
-        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+        -- Fix: not a destroyed wing, it is out of business until it is respawned.
+        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true and not airwing:IsDestroyed() then
           bestdistance = distance
           targetairwing = airwing -- Ops.Airwing#AIRWING
           targetawname = name
