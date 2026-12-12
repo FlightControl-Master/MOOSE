@@ -3336,9 +3336,10 @@ end
 -- @param #MANTIS self
 -- @param #string targetName Name of the attacked SAM group.
 -- @param Wrapper.Group#GROUP targetGroup The attacked SAM group.
+-- @param #table alertTargets (Optional) Groups in the same SHORAD alert, keyed by name.
 -- @return #number capacity Summed ARMCapacity of the escorts.
 -- @return #table protectors Names of the escort groups.
-function MANTIS:_GetARMProtectors(targetName, targetGroup)
+function MANTIS:_GetARMProtectors(targetName, targetGroup, alertTargets)
   local capacity, protectors = 0, {}
   local tcoord = targetGroup and targetGroup:IsAlive() and targetGroup:GetCoordinate()
   if not tcoord then return capacity, protectors end
@@ -3347,7 +3348,8 @@ function MANTIS:_GetARMProtectors(targetName, targetGroup)
     local name = rec[1]
     local cap = rec[7]
     -- ground groups only: per-unit naval records (rec[8]) and legacy naval groups have their own missile defense
-    if name ~= targetName and cap and cap > 0 and not rec[8] and not (self._navalSAMs and self._navalSAMs[name]) then
+    if name ~= targetName and not (alertTargets and alertTargets[name])
+      and cap and cap > 0 and not rec[8] and not (self._navalSAMs and self._navalSAMs[name]) then
       local jammed = self._jammerEnabled and self._jammedSAMs and self._jammedSAMs[name]
       if not (self.SuppressedGroups[name] or jammed or self:_IsScooting(name)) and rec[2] and rec[2]:Get2DDistance(tcoord) <= radius then
         local grp = GROUP:FindByName(name)
@@ -3370,14 +3372,15 @@ end
 -- @param #string targetName Name of the attacked SAM group.
 -- @param #table protectors Names of the escort groups.
 -- @param #number untiltime Mission time until which the escorts stay active.
+-- @param #table wakeDurations (Optional) Wake durations by group for this alert.
 -- @return #MANTIS self
-function MANTIS:_WakeARMProtectors(targetName, protectors, untiltime)
+function MANTIS:_WakeARMProtectors(targetName, protectors, untiltime, wakeDurations)
   self._armDefenseUntil = self._armDefenseUntil or {}
-  local shoradwake = false
+  local shoradProtectors = {}
   for _,name in ipairs(protectors) do
     local shoradmanaged = self.ShoradLink and self.Shorad and self.Shorad.Groupset and self.Shorad.Groupset.Set and self.Shorad.Groupset.Set[name]
     if shoradmanaged then
-      shoradwake = true
+      shoradProtectors[#shoradProtectors+1] = shoradmanaged
     else
       if (self._armDefenseUntil[name] or 0) < untiltime then self._armDefenseUntil[name] = untiltime end
       local grp = GROUP:FindByName(name)
@@ -3388,9 +3391,10 @@ function MANTIS:_WakeARMProtectors(targetName, protectors, untiltime)
       end
     end
   end
-  if shoradwake then
+  if #shoradProtectors > 0 then
     local ontime = math.max(self.ShoradTime or 600, untiltime - timer.getTime())
-    self.Shorad:WakeUpShorad(targetName, self.ARMLayerRadius or 5000, ontime, nil, true)
+    -- Replaying the original alert here would call SeadAllowSuppression again for the same target.
+    self.Shorad:WakeUpShorad(targetName, self.ARMLayerRadius or 5000, ontime, nil, false, nil, shoradProtectors, wakeDurations)
     self:__ShoradActivated(1, targetName, self.ARMLayerRadius or 5000, ontime)
   end
   return self
@@ -3614,8 +3618,10 @@ end
 -- @param Wrapper.Weapon#WEAPON weaponWrapper
 -- @param #number tti
 -- @param #number delay
+-- @param #table alertTargets (Optional) Groups being handled separately in this SHORAD alert, keyed by name.
+-- @param #table wakeDurations (Optional) Wake durations by group for this alert.
 -- @return #boolean Outcome
-function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, weaponName, weaponWrapper, tti, delay)
+function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, weaponName, weaponWrapper, tti, delay, alertTargets, wakeDurations)
   self:T(self.lid.."SeadAllowSuppression")
   
   --- Thanks to @Goon Jan 2026
@@ -3694,13 +3700,13 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   -- Fix: only the target's own ARMCapacity counted. Now ARM-capable neighbors within ARMLayerRadius (e.g. SA-15/Pantsir next to an SA-10)
   -- add their capacity and are woken for the ARM's flight time, so a protected site stays up and lets its escorts engage the ARMs.
   if self.ARMLayered then
-    local layercap, protectors = self:_GetARMProtectors(targetName, targetGroup)
+    local layercap, protectors = self:_GetARMProtectors(targetName, targetGroup, alertTargets)
     if layercap > 0 then
       local untiltime = now
       for _,t in ipairs(arms) do
         if t > untiltime then untiltime = t end
       end
-      self:_WakeARMProtectors(targetName, protectors, untiltime)
+      self:_WakeARMProtectors(targetName, protectors, untiltime, wakeDurations)
       self:T(string.format("MANTIS:SeadAllowSuppression LAYERED | target=%s | own cap=%s | escort cap=%d | escorts=%d",
         tostring(targetName), tostring(armcap or 0), layercap, #protectors))
       armcap = (armcap or 0) + layercap
