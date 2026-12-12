@@ -615,11 +615,10 @@ do
     if ShotAt == true and self.UseCallBack then wakeDurations = {} end
 
     local function WakeUp(_group,groupname)
-      local previousDuration = wakeDurations and wakeDurations[groupname]
-      if previousDuration and previousDuration >= ActiveTimer then return end
+      local previousWake = wakeDurations and wakeDurations[groupname]
+      if previousWake and previousWake.Timing >= ActiveTimer then return end
       local ammo = _group:GetProperty("MANTIS_AMMO") -- #table
       if ammo and (ammo.trLost or ammo.canSleep and ammo.empty) then return end
-      if wakeDurations then wakeDurations[groupname] = ActiveTimer end
       -- shot at a group we protect
       local text = string.format("Waking up SHORAD %s", _group:GetName())
       self:T(text)
@@ -637,8 +636,12 @@ do
       -- attack (or MANTIS wake-up calls every cycle) the group went to sleep after the first ActiveTimer anyway.
       -- Note: TIMER:Start() takes a delay in seconds - the old code passed timer.getTime() + ActiveTimer, i.e. the absolute mission time.
       StopTimer(groupname)
-      local ontime = ActiveTimer * math.random(75,100) / 100 -- randomize sleep time a bit
-      self.ActiveGroups[groupname] = { Timing = ActiveTimer, Timer = TIMER:New(SleepShorad,_group):Start(ontime) }
+      -- Reuse the same percentage within one alert so a longer request cannot shorten the timer.
+      local percent = previousWake and previousWake.Percent or math.random(75,100)
+      local ontime = ActiveTimer * percent / 100
+      local active = { Timing = ActiveTimer, Percent = percent, Timer = TIMER:New(SleepShorad,_group):Start(ontime) }
+      self.ActiveGroups[groupname] = active
+      if wakeDurations then wakeDurations[groupname] = active end
       --Shoot and Scoot, only on the first wake-up
       if firstwake and self.shootandscoot then
         self:__ShootAndScoot(TDiff,_group)
