@@ -561,6 +561,8 @@ do
   -- @param #number TargetCat (optional) Category, i.e. Object.Category.UNIT or Object.Category.STATIC
   -- @param #boolean ShotAt If true, function is called after a shot
   -- @param #boolean TargetedShot (Optional) If true, the detected weapon directly targeted a SHORAD group
+  -- @param #table selectedProtectors (Optional) Groups selected by MANTIS for this wake-up.
+  -- @param #table wakeDurations (Optional) Wake durations by group for this alert.
   -- @return #SHORAD self 
   -- @usage Use this function to integrate with other systems, example   
   -- 
@@ -570,7 +572,7 @@ do
   -- mymantis = MANTIS:New("BlueMantis","Blue SAM","Blue EWR",nil,"blue",false,"Blue Awacs")
   -- mymantis:AddShorad(myshorad,720)
   -- mymantis:Start()
-  function SHORAD:onafterWakeUpShorad(From, Event, To, TargetGroup, Radius, ActiveTimer, TargetCat, ShotAt, TargetedShot)
+  function SHORAD:onafterWakeUpShorad(From, Event, To, TargetGroup, Radius, ActiveTimer, TargetCat, ShotAt, TargetedShot, selectedProtectors, wakeDurations)
     self:T(self.lid .. " WakeUpShorad")
     --self:T({TargetGroup, Radius, ActiveTimer, TargetCat})
     
@@ -609,9 +611,15 @@ do
       end
     end
     
+    -- The same group can be selected by MANTIS and found by the zone check in one alert.
+    if ShotAt == true and self.UseCallBack then wakeDurations = {} end
+
     local function WakeUp(_group,groupname)
+      local previousDuration = wakeDurations and wakeDurations[groupname]
+      if previousDuration and previousDuration >= ActiveTimer then return end
       local ammo = _group:GetProperty("MANTIS_AMMO") -- #table
       if ammo and (ammo.trLost or ammo.canSleep and ammo.empty) then return end
+      if wakeDurations then wakeDurations[groupname] = ActiveTimer end
       -- shot at a group we protect
       local text = string.format("Waking up SHORAD %s", _group:GetName())
       self:T(text)
@@ -664,6 +672,17 @@ do
       end
     end
 
+    ActiveTimer = ActiveTimer or self.ActiveTimer
+    -- MANTIS already selected these groups. Skip the zone scan and the callback for the original alert.
+    if selectedProtectors then
+      for _,group in ipairs(selectedProtectors) do
+        if group:IsAlive() then
+          WakeUp(group,group:GetName())
+        end
+      end
+      return self
+    end
+
     local targetcat = TargetCat or Object.Category.UNIT
     -- TargetGroup is a name, or a list of names (hit zone prediction: all groups in the predicted zones in ONE pass, so a group that
     -- evades is not woken up again by the wake-up call for its neighbour).
@@ -694,7 +713,6 @@ do
     if #targetzones == 0 then
       return self
     end
-    ActiveTimer = ActiveTimer or self.ActiveTimer
     local groupset = self.Groupset --Core.Set#SET_GROUP
     local shoradset = groupset:GetAliveSet() --#table
 
@@ -720,7 +738,7 @@ do
         else
           local allow = false
           if self.CallBack and self.UseCallBack == true then
-            allow = self.CallBack:SeadAllowSuppression(_group,groupname)
+            allow = self.CallBack:SeadAllowSuppression(_group, groupname, nil, nil, nil, nil, nil, targetnames, wakeDurations)
           end
           if allow == true then
             if TargetedShot and ammo then
