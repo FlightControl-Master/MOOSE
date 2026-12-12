@@ -79,6 +79,7 @@ do -- SET_BASE
   -- @field #table Filter Table of filters.
   -- @field #table Set Table of objects.
   -- @field #table Index Table of indices.
+  -- @field #table PendingGroupChecks Schedule IDs keyed by set member, used only by SET_GROUP and SET_OPSGROUP.
   -- @field #table List Unused table.
   -- @field Core.Scheduler#SCHEDULER CallScheduler
   -- @field #SET_BASE.Filters Filter Filters
@@ -818,6 +819,46 @@ do -- SET_BASE
     end
   end
 
+  --- Checks whether a unit loss leaves a GROUP or OPSGROUP without any units.
+  -- @param #SET_BASE self
+  -- @param Core.Event#EVENTDATA Event UnitLost, Dead, Crash or RemoveUnit event.
+  -- @param #string Name Group name from the event.
+  -- @param Wrapper.Group#GROUP Group The underlying GROUP of the set member, or nil if absent.
+  function SET_BASE:_CheckGroupLoss(Event, Name, Group)
+    if not Group then
+      return
+    end
+
+    if not Event.IniDCSUnit or not Event.IniDCSUnit:isExist() then
+      if not Group:HasUnits() then
+        self:Remove(Name)
+      end
+      return
+    end
+
+    -- MOOSE can send several unit events before destroying the group. Schedule one check per member.
+    local member = self.Set[Name]
+    if not self.PendingGroupChecks[member] then
+      self.PendingGroupChecks[member] = self:ScheduleOnce(0.01, function()
+        self.PendingGroupChecks[member] = nil
+
+        -- A respawn may have replaced the set member or just the native group.
+        if self.Set[Name] == member and not Group:HasUnits() then
+          self:Remove(Name)
+        end
+      end)
+    end
+  end
+
+  --- Cancels pending group loss checks without affecting other schedules on this set.
+  -- @param #SET_BASE self
+  function SET_BASE:_CancelGroupChecks()
+    for member, scheduleID in pairs(self.PendingGroupChecks) do
+      self:ScheduleStop(scheduleID, true)
+      self.PendingGroupChecks[member] = nil
+    end
+  end
+
   --- Handles the OnPlayerEnterUnit event to fill the active players table (with the unit filter applied).
   -- @param #SET_BASE self
   -- @param Core.Event#EVENTDATA Event
@@ -1195,7 +1236,6 @@ do
   -- @type SET_GROUP #SET_GROUP
   -- @field Core.Timer#TIMER ZoneTimer
   -- @field #number ZoneTimerInterval
-  -- @field #table PendingGroupChecks Schedule IDs of pending loss checks, keyed by GROUP.
   -- @extends Core.Set#SET_BASE
 
   --- Mission designers can use the @{Core.Set#SET_GROUP} class to build sets of groups belonging to certain:
@@ -1740,43 +1780,17 @@ do
       end
     end
 
-    for group, scheduleID in pairs(self.PendingGroupChecks) do
-      self:ScheduleStop(scheduleID, true)
-      self.PendingGroupChecks[group] = nil
-    end
+    self:_CancelGroupChecks()
 
     return self
   end
 
-  --- Checks whether a unit loss leaves the group empty.
-  -- If the initiating unit still exists, multiple events for the same group share one pending check in this set.
-  -- The check verifies that the same wrapper is still in the set and queries the current DCS group to account for respawns.
+  --- Checks the stored GROUP even if the native group is no longer available in the event.
   -- @param #SET_GROUP self
   -- @param Core.Event#EVENTDATA Event UnitLost, Dead, Crash or RemoveUnit event.
   function SET_GROUP:_EventOnDeadOrCrash(Event)
-    -- The event can still carry the group name after the native group has disappeared.
     local name = Event.IniGroupName or Event.IniDCSGroupName
-    local group = self:FindGroup(name)
-    if not group then
-      return
-    end
-
-    if not Event.IniDCSUnit or not Event.IniDCSUnit:isExist() then
-      if not group:HasUnits() then
-        self:Remove(name)
-      end
-      return
-    end
-
-    -- MOOSE can send several unit events before destroying the group. One check per set and group is enough.
-    if not self.PendingGroupChecks[group] then
-      self.PendingGroupChecks[group] = self:ScheduleOnce(0.01, function()
-        self.PendingGroupChecks[group] = nil
-        if self:FindGroup(name) == group and not group:HasUnits() then
-          self:Remove(name)
-        end
-      end)
-    end
+    self:_CheckGroupLoss(Event, name, self:FindGroup(name))
   end
 
   --- Removes a single-unit group when its player leaves, even if the unit still exists.
@@ -3927,7 +3941,8 @@ do -- SET_STATIC
     return self
   end
 
-  --- Starts the filtering.
+  --- Adds matching statics and tracks births, losses and scripted removals.
+  -- The default @{Wrapper.Static#STATIC.Destroy}() sends `RemoveUnit`. A silent `Destroy(false)` sends no event.
   -- @param #SET_STATIC self
   -- @return #SET_STATIC self
   function SET_STATIC:FilterStart()
@@ -3936,13 +3951,14 @@ do -- SET_STATIC
       self:_FilterStart()
       self:HandleEvent(EVENTS.Birth, self._EventOnBirth)
       self:HandleEvent(EVENTS.Dead, self._EventOnDeadOrCrash)
+      self:HandleEvent(EVENTS.RemoveUnit, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
     end
 
     return self
   end
 
-  --- Stops the filtering.
+  --- Stops tracking static object events and keeps the current set members.
   -- @param #SET_STATIC self
   -- @return #SET_STATIC self
   function SET_STATIC:FilterStop()
@@ -3950,6 +3966,7 @@ do -- SET_STATIC
     if _DATABASE then
       self:UnHandleEvent(EVENTS.Birth)
       self:UnHandleEvent(EVENTS.Dead)
+      self:UnHandleEvent(EVENTS.RemoveUnit)
       self:UnHandleEvent(EVENTS.UnitLost)
     end
 
@@ -7436,25 +7453,17 @@ do -- SET_OPSGROUP
   --
   --   * @{#SET_OPSGROUP.ForEachGroup}() calls a function for each OPS group in the set.
   --
-  -- ## SET_OPSGROUP trigger events on the GROUP objects.
+  -- ## Tracking OPS group removals
   --
-  -- The SET is derived from the FSM class, which provides extra capabilities to track the contents of the GROUP objects in the SET_OPSGROUP.
-  --
-  -- ### When a GROUP object crashes or is dead, the SET_OPSGROUP will trigger a **Dead** event.
-  --
-  -- You can handle the event using the OnBefore and OnAfter event handlers.
-  -- The event handlers need to have the parameters From, Event, To, GroupObject.
-  -- The GroupObject is the GROUP object that is dead and within the SET_OPSGROUP, and is passed as a parameter to the event handler.
-  -- See the following example:
-  --
-  --        -- Create the SetCarrier SET_OPSGROUP collection.
+  -- After @{#SET_OPSGROUP.FilterStart}(), the set handles `UnitLost`, `Dead`, `Crash` and `RemoveUnit`.
+  -- The OPSGROUP stays in the set while its underlying @{Wrapper.Group#GROUP} has any existing units.
+  -- If the unit still exists during the event, the set schedules one check for the OPSGROUP after 0.01 seconds.
+  -- A silent removal such as `group:Destroy(false)` sends no event to trigger this check.
   --
   --        local SetHelicopter = SET_OPSGROUP:New():FilterPrefixes("Helicopter"):FilterStart()
   --
-  --        -- Put a Dead event handler on SetCarrier, to ensure that when a carrier is destroyed, that all internal parameters are reset.
-  --
-  --        function SetHelicopter:OnAfterDead(From, Event, To, GroupObject)
-  --          --self:F({ GroupObject = GroupObject:GetName() })
+  --        function SetHelicopter:OnAfterRemoved(From, Event, To, GroupName, OpsGroup)
+  --          self:I("OPS group removed from the set: " .. GroupName)
   --        end
   --
   --
@@ -7486,7 +7495,7 @@ do -- SET_OPSGROUP
   }
 
 
-  --- Creates a new SET_OPSGROUP object, building a set of groups belonging to a coalitions, categories, countries, types or with defined prefix names.
+  --- Creates an empty set of OPS groups. Inactive groups are eligible for inclusion by default.
   -- @param #SET_OPSGROUP self
   -- @return #SET_OPSGROUP self
   function SET_OPSGROUP:New()
@@ -7494,7 +7503,7 @@ do -- SET_OPSGROUP
     -- Inherit SET_BASE.
     local self = BASE:Inherit(self, SET_BASE:New(_DATABASE.GROUPS)) -- #SET_OPSGROUP
 
-    -- Include non activated 
+    self.PendingGroupChecks = {}
     self:FilterActive(false)
 
     return self
@@ -7842,7 +7851,7 @@ do -- SET_OPSGROUP
   end
 
 
-  --- Starts the filtering.
+  --- Adds matching OPS groups and starts tracking births and unit losses.
   -- @param #SET_OPSGROUP self
   -- @return #SET_OPSGROUP self
   function SET_OPSGROUP:FilterStart()
@@ -7859,7 +7868,7 @@ do -- SET_OPSGROUP
     return self
   end
 
-  --- Stops the filtering.
+  --- Stops filtering and cancels pending loss checks, keeping the current set members.
   -- @param #SET_OPSGROUP self
   -- @return #SET_OPSGROUP self
   function SET_OPSGROUP:FilterStop()
@@ -7871,6 +7880,8 @@ do -- SET_OPSGROUP
       self:UnHandleEvent(EVENTS.RemoveUnit)
       self:UnHandleEvent(EVENTS.UnitLost)
     end
+
+    self:_CancelGroupChecks()
 
     return self
   end
@@ -7921,21 +7932,13 @@ function SET_OPSGROUP:_EventOnBirth(Event)
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive groups set.
-  -- Note: The GROUP object in the SET_OPSGROUP collection will only be removed if the last unit is destroyed of the GROUP.
+  --- Checks the underlying GROUP of the OPSGROUP stored in this set.
   -- @param #SET_OPSGROUP self
-  -- @param Core.Event#EVENTDATA Event
+  -- @param Core.Event#EVENTDATA Event UnitLost, Dead, Crash or RemoveUnit event.
   function SET_OPSGROUP:_EventOnDeadOrCrash(Event)
-    --self:F({ Event })
-
-    if Event.IniDCSGroup then
-      local ObjectName, Object = self:FindInDatabase(Event)
-      if ObjectName then
-        if Event.IniDCSGroup:getSize() == 1 then -- Only remove if the last unit of the group was destroyed.
-          self:Remove(ObjectName)
-        end
-      end
-    end
+    local name = Event.IniGroupName or Event.IniDCSGroupName
+    local opsGroup = self:FindGroup(name)
+    self:_CheckGroupLoss(Event, name, opsGroup and opsGroup:GetGroup())
   end
 
   --- Handles the Database to check on an event (birth) that the Object was added in the Database.
