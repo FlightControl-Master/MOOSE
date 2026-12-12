@@ -459,63 +459,60 @@ end
 
 
 
---- Destroys the DCS Group and all of its DCS Units.
--- Note that this destroy method also can raise a destroy event at run-time.
--- So all event listeners will catch the destroy event of this group for each unit in the group.
--- To raise these events, provide the `GenerateEvent` parameter.
--- @param #GROUP self
--- @param #boolean GenerateEvent If true, a crash [AIR] or dead [GROUND] event for each unit is generated. If false, if no event is triggered. If nil, a RemoveUnit event is triggered.
--- @param #number delay Delay in seconds before despawning the group.
--- @usage
--- -- Air unit example: destroy the Helicopter and generate a S_EVENT_CRASH for each unit in the Helicopter group.
--- Helicopter = GROUP:FindByName( "Helicopter" )
--- Helicopter:Destroy( true )
--- @usage
--- -- Ground unit example: destroy the Tanks and generate a S_EVENT_DEAD for each unit in the Tanks group.
--- Tanks = GROUP:FindByName( "Tanks" )
--- Tanks:Destroy( true )
--- @usage
--- -- Ship unit example: destroy the Ship silently.
--- Ship = GROUP:FindByName( "Ship" )
--- Ship:Destroy()
+--- Destroys the DCS group and all its units.
+-- When enabled, MOOSE sends one event per unit before destroying the group so handlers can still resolve it.
+-- The group and its units may therefore still exist during the callback.
+-- MOOSE sets the user flag named after the group to `100` before removal, even when events are disabled.
 --
+-- A delayed call looks up the group by name when the delay expires. If the group has respawned under
+-- that name, the call applies to the replacement. If no group is found, the call does nothing.
+-- @param #GROUP self
+-- @param #boolean GenerateEvent (Optional) Use `nil` (default) for `RemoveUnit`, `true` for `Crash` (aircraft) or `Dead` (other units), or `false` for no events.
+-- @param #number delay (Optional) Delay in seconds before sending events and removing the group. Omit or pass a non-positive value for immediate removal.
+-- @return #nil
 -- @usage
--- -- Destroy without event generation example.
--- Ship = GROUP:FindByName( "Boat" )
--- Ship:Destroy( false ) -- Don't generate an event upon destruction.
+-- -- Send RemoveUnit for each ship after five seconds, then remove the group.
+-- local ships = GROUP:FindByName( "Ships" )
+-- ships:Destroy( nil, 5 )
+-- @usage
+-- -- Send Crash for each helicopter.
+-- local helicopters = GROUP:FindByName( "Helicopters" )
+-- helicopters:Destroy( true )
+-- @usage
+-- -- Send Dead for each ground unit.
+-- local tanks = GROUP:FindByName( "Tanks" )
+-- tanks:Destroy( true )
+-- @usage
+-- -- Remove the group silently. Event-driven sets receive no removal notification.
+-- local convoy = GROUP:FindByName( "Convoy" )
+-- convoy:Destroy( false )
 --
 function GROUP:Destroy( GenerateEvent, delay )
-  --self:F2( self.GroupName )
+  if delay and delay > 0 then
+    self:ScheduleOnce( delay, GROUP.Destroy, self, GenerateEvent )
+    return nil
+  end
 
-  if delay and delay>0 then
-    self:ScheduleOnce(delay, GROUP.Destroy, self, GenerateEvent)
-  else
+  local DCSGroup = Group.getByName( self.GroupName )
+  if not DCSGroup then
+    return nil
+  end
 
-    --local DCSGroup = self:GetDCSObject()
-    local DCSGroup = Group.getByName( self.GroupName )
+  -- Keep the group intact until all unit events have been dispatched.
+  if GenerateEvent ~= false then
+    local createEvent = self.CreateEventRemoveUnit
+    if GenerateEvent == true then
+      createEvent = self:IsAir() and self.CreateEventCrash or self.CreateEventDead
+    end
 
-    if DCSGroup then
-      for Index, UnitData in pairs( DCSGroup:getUnits() ) do
-        if GenerateEvent and GenerateEvent == true then
-          if self:IsAir() then
-            self:CreateEventCrash( timer.getTime(), UnitData )
-            --self:ScheduleOnce(1,self.CreateEventCrash,self,timer.getTime(),UnitData)
-          else
-            self:CreateEventDead( timer.getTime(), UnitData )
-            --self:ScheduleOnce(1,self.CreateEventDead,self,timer.getTime(),UnitData)
-          end
-        elseif GenerateEvent == false then
-          -- Do nothing!
-        else
-          self:CreateEventRemoveUnit( timer.getTime(), UnitData )
-          --self:ScheduleOnce(1,self.CreateEventRemoveUnit,self,timer.getTime(),UnitData)
-        end
-      end
-      USERFLAG:New( self:GetName() ):Set( 100 )
-      DCSGroup:destroy()
-      DCSGroup = nil
+    local eventTime = timer.getTime()
+    for _, unit in pairs( DCSGroup:getUnits() or {} ) do
+      createEvent( self, eventTime, unit )
     end
   end
+
+  USERFLAG:New( self:GetName() ):Set( 100 )
+  DCSGroup:destroy()
 
   return nil
 end
@@ -773,6 +770,26 @@ function GROUP:IsPlayer()
   local unit = self:GetUnit(1)
   if unit then
     return unit:IsPlayer()
+  end
+  return false
+end
+
+--- Checks whether at least one unit in the current DCS group still exists.
+-- During a loss event, `getUnits()` can still list a removed unit. This method checks `isExist()` on each
+-- listed unit until it finds one that exists. Inactive units count as well.
+-- During an event sent by @{#GROUP.Destroy}(), the unit being removed may still count.
+-- @param #GROUP self
+-- @return #boolean `true` if a unit exists, `false` if the group is gone or no units remain.
+function GROUP:HasUnits()
+  local DCSGroup = self:GetDCSObject()
+  if not DCSGroup or not DCSGroup:isExist() then
+    return false
+  end
+
+  for _, unit in pairs( DCSGroup:getUnits() or {} ) do
+    if unit:isExist() then
+      return true
+    end
   end
   return false
 end

@@ -1372,9 +1372,9 @@ function EVENT:onEvent( Event )
     end
 
     if self and self.Events and self.Events[Event.id] and MissionEnded==false and (Event.initiator~=nil or (Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit)) then
-
+    
       if Event.initiator then
-
+        
         Event.IniObjectCategory = Object.getCategory(Event.initiator)
         
         if Event.IniObjectCategory == Object.Category.STATIC then
