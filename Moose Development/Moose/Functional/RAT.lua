@@ -106,6 +106,8 @@
 -- @field #boolean starshape If true, aircraft travel A-->B-->A-->C-->A-->D... for commute.
 -- @field #string homebase Home base for commute and return zone. Aircraft will always return to this base but otherwise travel in a star shaped way.
 -- @field #boolean continuejourney Aircraft will continue their journey, i.e. get respawned at their destination with a new random destination.
+-- @field #table route Names of the airports that are flown in this order, see @{#RAT.SetRoute}().
+-- @field #number nrespawning Number of groups that were despawned and will be spawned again in a few seconds.
 -- @field #number ngroups Number of groups to be spawned in total.
 -- @field #number alive Number of groups which are alive.
 -- @field #boolean f10menu If true, add an F10 radiomenu for RAT. Default is false.
@@ -278,6 +280,10 @@
 -- This can be done by the @{#RAT.Commute}() function. Note that if no departure or destination airports are specified, the first departure and destination are chosen randomly.
 -- Then the aircraft will fly back and forth between those two airports indefinitely.
 --
+-- A fixed route over several airports is set with @{#RAT.SetRoute}(), e.g. `SetRoute({"Larnaca", "Ben Gurion", "Beirut", "Ben Gurion"})`.
+-- The aircraft flies from one airport to the next in this order and starts again with the first one after the last.
+-- An airport may appear more than once. A new aircraft, e.g. after the old one was destroyed, starts at the first airport.
+--
 --
 -- ### Spawn in Air
 --
@@ -391,6 +397,8 @@ RAT={
   starshape=false,          -- If true, aircraft travel A-->B-->A-->C-->A-->D... for commute.
   homebase=nil,             -- Home base for commute.
   continuejourney=false,    -- Aircraft will continue their journey, i.e. get respawned at their destination with a new random destination.
+  route=nil,                -- Airports flown in this order, see SetRoute().
+  nrespawning=0,            -- Groups that were despawned and will be spawned again in a few seconds.
   alive=0,                  -- Number of groups which are alive.
   ngroups=nil,              -- Number of groups to be spawned in total.
   f10menu=false,            -- Add an F10 menu for RAT.
@@ -510,6 +518,7 @@ RAT.status={
 -- @field #string livery Livery of the group.
 -- @field #boolean despawnme Despawn group if `true` in the next status update.
 -- @field #number nrespawn Number of respawns.
+-- @field #number routeindex Index of the destination in the route, see @{#RAT.SetRoute}().
 
 --- RAT friendly coalitions.
 -- @type RAT.coal
@@ -582,7 +591,7 @@ RAT.id="RAT | "
 --- RAT version.
 -- @list version
 RAT.version={
-  version = "3.1.0",
+  version = "3.2.0",
   print = true,
 }
 
@@ -1495,6 +1504,42 @@ function RAT:Commute(starshape)
   return self
 end
 
+--- Aircraft fly a fixed route: from the first airport to the second, from there to the third and so on.
+-- After the last airport the route starts again with the first one. For the way back, add the airports in reverse order.
+-- This sets the departure and destination and switches on @{#RAT.ContinueJourney}().
+-- @param #RAT self
+-- @param #table airports Names of the airports, at least two. An airport may appear more than once.
+-- @return #RAT RAT self object.
+-- @usage
+-- local airline=RAT:New("RAT_Airliner")
+-- airline:SetRoute({AIRBASE.Syria.Larnaca, AIRBASE.Syria.Ben_Gurion, AIRBASE.Syria.Beirut_Rafic_Hariri, AIRBASE.Syria.Ben_Gurion})
+-- airline:Spawn(1)
+function RAT:SetRoute(airports)
+  self:F2(airports)
+  -- Fix: new. Before, RAT only had random destinations (ContinueJourney) or back and forth between two airports (Commute).
+
+  if type(airports)~="table" or #airports<2 then
+    self:E(self.lid.."ERROR: SetRoute() needs a table with at least two airports!")
+    return self
+  end
+
+  local route={}
+  for _,name in ipairs(airports) do
+    if not self:_AirportExists(name) then
+      self:E(self.lid.."ERROR: No airport found with name "..tostring(name).." in SetRoute()!")
+      return self
+    end
+    table.insert(route, name)
+  end
+
+  self.route=route
+  self:SetDeparture(route[1])
+  self:SetDestination(route[2])
+  self:ContinueJourney()
+
+  return self
+end
+
 --- Set the delay before first group is spawned.
 -- @param #RAT self
 -- @param #number delay (Optional) Delay in seconds. Default is 5 seconds. Minimum delay is 0.5 seconds.
@@ -2219,8 +2264,9 @@ end
 -- @param Core.Point#COORDINATE _lastpos (Optional) Position where the aircraft will be spawned.
 -- @param #number _nrespawn Number of already performed respawn attempts (e.g. spawning on runway bug).
 -- @param #table parkingdata Explicitly specify the parking spots when spawning at an airport.
+-- @param #number _routeindex (Optional) Index of the destination in the route of @{#RAT.SetRoute}().
 -- @return #number Spawn index.
-function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _livery, _waypoint, _lastpos, _nrespawn, parkingdata)
+function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _livery, _waypoint, _lastpos, _nrespawn, parkingdata, _routeindex)
   self:F({rat=self.lid, departure=_departure, destination=_destination, takeoff=_takeoff, landing=_landing, livery=_livery, waypoint=_waypoint, lastpos=_lastpos, nrespawn=_nrespawn})
   
   -- Check if max spawn limit exists and is reached. SpawnIndex counting starts at 0, hence greater equal and not greater.
@@ -2253,6 +2299,13 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
   local nrespawn=0
   if _nrespawn then
     nrespawn=_nrespawn
+  end
+
+  -- Fix: new. A new aircraft on a route of SetRoute() starts with the first leg.
+  if self.route and self.continuejourney and not _departure then
+    _departure=self.route[1]
+    _destination=self.route[2]
+    _routeindex=2
   end
 
   -- Set flight plan.
@@ -2371,6 +2424,7 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
   ratcraft.flightgroup=flightgroup
   ratcraft.destination=destination
   ratcraft.departure=departure
+  ratcraft.routeindex=_routeindex -- Fix: new. Position on the route of SetRoute().
   ratcraft.waypoints=waypoints
   ratcraft.airborne=group:InAir()
   ratcraft.nunits=group:GetInitialSize()
@@ -2678,6 +2732,7 @@ function RAT:_Respawn(group, lastpos, delay)
     local _livery=nil
     local _lastwp=nil
     local _lastpos=nil
+    local _routeindex=nil
   
     if self.continuejourney then
     
@@ -2687,6 +2742,13 @@ function RAT:_Respawn(group, lastpos, delay)
   
       -- We continue our journey from the old departure airport.
       _departure=destination:GetName()
+
+      -- Fix: new. On a route of SetRoute() the next destination is the next airport of the route.
+      if self.route then
+        _routeindex=(ratcraft.routeindex or 1) % #self.route + 1
+        _destination=self.route[_routeindex]
+        self:I(self.lid..string.format("%s next leg on the route: %s --> %s", group:GetName(), _departure, _destination))
+      end
   
       -- Use the same livery for next aircraft.
       _livery=livery
@@ -2822,10 +2884,21 @@ function RAT:_Respawn(group, lastpos, delay)
   
     -- Spawn new group.
     self:T(self.lid..string.format("%s delayed respawn in %.1f seconds.", self.alias, respawndelay))  
-    self:ScheduleOnce(respawndelay, RAT._SpawnWithRoute, self,_departure,_destination,_takeoff,_landing,_livery, nil,_lastpos, nil, parkingdata)
+    -- Fix: counted until the new group is there. Before, RATMANAGER saw no group in between and spawned an additional one.
+    self.nrespawning=self.nrespawning+1
+    self:ScheduleOnce(respawndelay, RAT._SpawnRespawned, self,_departure,_destination,_takeoff,_landing,_livery, nil,_lastpos, nil, parkingdata, _routeindex)
     
   end
 
+end
+
+--- Spawn the new group of a respawn. Same parameters as @{#RAT._SpawnWithRoute}().
+-- @param #RAT self
+-- @return #number Spawn index.
+function RAT:_SpawnRespawned(...)
+  -- Fix: new. The group is no longer waiting for its respawn.
+  self.nrespawning=math.max(self.nrespawning-1, 0)
+  return self:_SpawnWithRoute(...)
 end
 
 --- Despawn group. The `FLIGHTGROUP` is despawned and stopped. The ratcraft is removed from the self.ratcraft table. Menues are removed.
@@ -4209,7 +4282,8 @@ function RAT:_OnBirth(EventData)
             self:T(self.lid..text)
 
             -- Spawn new group at this airport but already in air.
-            self:_SpawnWithRoute(_departure, _destination, RAT.wp.air, _landing, _livery)
+            -- Fix: keeps the position on the route of SetRoute().
+            self:_SpawnWithRoute(_departure, _destination, RAT.wp.air, _landing, _livery, nil, nil, nil, nil, ratcraft.routeindex)
           end
         end
       end -- end of workaround
@@ -6330,6 +6404,9 @@ function RATMANAGER:_Count()
         n=n+1
       end
     end
+
+    -- Fix: groups that wait for their respawn count as alive. Before, a manager check in between spawned an additional group.
+    n=n+(ratobject.nrespawning or 0)
 
     -- Alive groups of this RAT object.
     self.alive[i]=n
