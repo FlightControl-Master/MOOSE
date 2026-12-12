@@ -59,6 +59,8 @@
 -- @field #function captureFunc User function that has to return `true` so that the zone can be captured.
 -- @field #table captureFuncArgs Arguments passed to the user function.
 -- @field #number captureCoalition Coalition that is currently capturing the zone, i.e. for which the capture time is running.
+-- @field #number captureSuperiority Attackers capture the zone while units of the owner are still inside, if their total threat level is this many times higher. `nil` = off.
+-- @field #boolean captureRetreat If `true`, units of the previous owner that are still inside the zone after a capture retreat (despawn).
 -- @extends Core.Fsm#FSM 
 
 --- *Gentlemen, when the enemy is committed to a mistake we must not interrupt him too soon.* --- Horation Nelson
@@ -81,6 +83,8 @@
 -- * @{#OPSZONE.SetCaptureStatics}: At least one of these statics must be in the zone.
 -- * @{#OPSZONE.SetCaptureFunction}: Your own function must return `true`.
 --
+-- With @{#OPSZONE.SetCaptureSuperiority}, attackers that are clearly stronger capture the zone even if units of the owner are still inside.
+--
 -- These conditions do not apply to zones of airbases, because DCS decides who owns an airbase.
 --
 -- ## Groups
@@ -100,6 +104,13 @@
 -- Note that by default a static object counts like a unit, so it also holds the zone for its owner until it is destroyed. If you do not want this, use
 --
 --     opszone:SetObjectCategories(Object.Category.UNIT)
+--
+-- ## Superiority
+--
+-- Three riflemen should not hold a zone against a company of tanks. The attackers capture the zone, once their total threat level is three times that of the owner's units inside.
+-- Units with threat level 0 (*e.g.* trucks or fortifications) no longer hold a zone on their own. With the second parameter `true`, the defenders that are left flee (despawn) after the capture.
+--
+--     opszone:SetCaptureSuperiority(3, true)
 --
 -- ## Own Function
 --
@@ -146,7 +157,7 @@ OPSZONE.ZoneType={
 
 --- OPSZONE class version.
 -- @field #string version
-OPSZONE.version="0.7.0"
+OPSZONE.version="0.8.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -573,6 +584,30 @@ function OPSZONE:SetCaptureFunction(Function, ...)
 end
 
 
+--- Set that attackers can capture the zone while units of the owner are still inside, if they are clearly superior.
+-- Superior means that the total threat level of the attacking units inside the zone is at least `Ratio` times that of the owner's units inside the zone.
+-- Units with threat level 0 (*e.g.* trucks or fortifications) cannot hold a zone on their own then. All other capture conditions still apply. Not for zones of airbases.
+-- @param #OPSZONE self
+-- @param #number Ratio (Optional) Ratio of the total threat levels. Default 2. Use `false` to switch it off again (default): the owner holds the zone as long as one of its units is inside.
+-- @param #boolean Retreat (Optional) If `true`, the units of the previous owner that are left in the zone retreat after the capture, *i.e.* they are despawned with a remove event (no dead event, no kill). Default `false`: they stay and fight on.
+-- @return #OPSZONE self
+-- @usage
+-- -- Four modern tanks (threat level 5 each) take the zone from two APCs and three riflemen (2+2+1+1+1), but not from a Shilka and two tanks (6+4+4).
+-- -- The remaining defenders flee.
+-- myopszone:SetCaptureSuperiority(2, true)
+function OPSZONE:SetCaptureSuperiority(Ratio, Retreat)
+
+  -- Fix: new. Before, a single unit of the owner, even an unarmed one, held the zone against any number of attackers.
+  if Ratio==false then
+    self.captureSuperiority=nil
+  else
+    self.captureSuperiority=Ratio or 2
+  end
+  self.captureRetreat=Retreat and self.captureSuperiority and true or false
+
+  return self
+end
+
 --- Set whether *neutral* units can capture the zone.
 -- @param #OPSZONE self
 -- @param #boolean CanCapture If `true`, neutral units can.
@@ -952,6 +987,26 @@ function OPSZONE:onafterCaptured(From, Event, To, NewOwnerCoalition)
   -- Set owners.
   self.ownerPrevious=self.ownerCurrent
   self.ownerCurrent=NewOwnerCoalition
+
+  -- Fix: new. With SetCaptureSuperiority(Ratio, true), the units of the previous owner that are left in the zone retreat (despawn). Before, they stayed and the zone was attacked again right away.
+  if self.captureRetreat and not self.airbase and self.ownerPrevious~=self.ownerCurrent then
+    for _,_unit in pairs(self.ScanUnitSet:GetSet()) do
+      local unit=_unit --Wrapper.Unit#UNIT
+      if unit and unit:IsAlive() and unit:GetCoalition()==self.ownerPrevious then
+        self:T(self.lid..string.format("Unit %s retreats from the zone", unit:GetName()))
+        unit:Destroy()
+      end
+    end
+    -- The scan result is outdated now.
+    self.Ncoal[self.ownerPrevious]=0
+    if self.ownerPrevious==coalition.side.RED then
+      self.Nred=0 self.Tred=0
+    elseif self.ownerPrevious==coalition.side.BLUE then
+      self.Nblu=0 self.Tblu=0
+    else
+      self.Nnut=0 self.Tnut=0
+    end
+  end
   
   if self.drawZone then
   
@@ -1433,6 +1488,11 @@ function OPSZONE:EvaluateZone()
         if not self:IsAttacked() and self.Tblu>=self.threatlevelCapture then
           self:Attacked(coalition.side.BLUE)
         end
+
+        -- Fix: new. With SetCaptureSuperiority(), blue captures the zone although red units are still inside. Before, red had to be gone completely.
+        if self:_IsSuperior(coalition.side.BLUE) then
+          captured(coalition.side.BLUE)
+        end
         
       elseif Nblu==0 then
       
@@ -1485,6 +1545,11 @@ function OPSZONE:EvaluateZone()
         if not self:IsAttacked() and self.Tred>=self.threatlevelCapture then
           -- Red is attacking blue zone.
           self:Attacked(coalition.side.RED)
+        end
+
+        -- Fix: new. With SetCaptureSuperiority(), red captures the zone although blue units are still inside. Before, blue had to be gone completely.
+        if self:_IsSuperior(coalition.side.RED) then
+          captured(coalition.side.RED)
         end
         
       elseif Nred==0 then
@@ -1710,6 +1775,25 @@ function OPSZONE:_SetCaptureSet(Sets, Objects, SetClass, Coalition)
   end
 
   return Sets
+end
+
+--- Check if a coalition is strong enough to capture the zone while units of the owner are still inside, see @{#OPSZONE.SetCaptureSuperiority}.
+-- @param #OPSZONE self
+-- @param #number Coalition Coalition that attacks the zone.
+-- @return #boolean If `true`, the attackers are superior.
+function OPSZONE:_IsSuperior(Coalition)
+
+  -- Fix: new. Compares the total threat levels of attackers and owner inside the zone.
+  if not self.captureSuperiority or self.airbase then
+    return false
+  end
+
+  local threat={[coalition.side.RED]=self.Tred, [coalition.side.BLUE]=self.Tblu, [coalition.side.NEUTRAL]=self.Tnut}
+  local Tattacker=threat[Coalition] or 0
+  local Towner=threat[self.ownerCurrent] or 0
+  local Nattacker=({[coalition.side.RED]=self.Nred, [coalition.side.BLUE]=self.Nblu, [coalition.side.NEUTRAL]=self.Nnut})[Coalition] or 0
+
+  return Nattacker>=self.nunitsCapture and Tattacker>=self.threatlevelCapture and Tattacker>0 and Tattacker>=self.captureSuperiority*Towner
 end
 
 --- Check if the groups, statics and the user function allow a coalition to capture the zone.
