@@ -23,7 +23,7 @@
 -- @module Functional.Mantis
 -- @image Functional.Mantis.jpg
 --
--- Last Update: November 2026
+-- Last Update: December 2026
 
 -------------------------------------------------------------------------
 --- **MANTIS** class, extends Core.Base#BASE
@@ -397,7 +397,7 @@
 MANTIS = {
   ClassName             = "MANTIS",
   name                  = "mymantis",
-  version               = "0.9.46",
+  version               = "0.9.47",
   SAM_Templates_Prefix  = "",
   SAM_Group             = nil,
   EWR_Templates_Prefix  = "",
@@ -1136,6 +1136,8 @@ do
     -- DONE: Allow tables of prefixes for the setup
     -- DONE: Auto-Mode with range setups for various known SAM types.
     -- DONE: Added reaction on HIT and UNIT LOST events.
+    -- DONE: Endless loop with layered ARM defense: waking the SHORAD escorts re-ran the SHORAD alert and called SeadAllowSuppression again (fix by Lekaa, 0.9.47).
+    -- DONE: Groups of the same SHORAD alert are no ARM escorts for each other (by Lekaa, 0.9.47).
     
     self.name = name or "mymantis"
     self.SAM_Templates_Prefix = samprefix or "Red SAM"

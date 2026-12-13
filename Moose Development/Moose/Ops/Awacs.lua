@@ -510,7 +510,7 @@ do
 -- @field #AWACS
 AWACS = {
   ClassName = "AWACS", -- #string
-  version = "0.2.77", -- #string
+  version = "0.2.78", -- #string
   lid = "", -- #string
   coalition = coalition.side.BLUE, -- #number
   coalitiontxt = "blue", -- #string
@@ -2252,9 +2252,12 @@ function AWACS:SetSRS(PathToSRS,Gender,Culture,Port,Voice,Volume,PathToGoogleKey
   end
    -- Pre-configured Google?
   if (not PathToGoogleKey) and self.AwacsSRS:GetProvider() == MSRS.Provider.GOOGLE then
-    self.PathToGoogleKey = MSRS.poptions.gcloud.credentials
-    self.Voice = Voice or MSRS.poptions.gcloud.voice
-    self.AccessKey = AccessKey or MSRS.poptions.gcloud.key
+    -- Fix: MSRS.poptions.gcloud errored if Google is the provider without Google options (e.g. Hound backend without config file).
+    -- Now the options of the MSRS object are read nil-safe, and without a Google voice the voice set above is kept instead of nil.
+    local GoogleOptions = self.AwacsSRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+    self.PathToGoogleKey = GoogleOptions.credentials
+    self.Voice = Voice or GoogleOptions.voice or self.Voice
+    self.AccessKey = AccessKey or GoogleOptions.key
   end
   self.AwacsSRS:SetVoice(self.Voice)
   return self

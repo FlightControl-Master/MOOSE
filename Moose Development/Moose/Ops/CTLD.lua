@@ -866,7 +866,7 @@ CTLD.FixedWingTypes = {
 
 --- CTLD class version.
 -- @field #string version
-CTLD.version="1.4.45"
+CTLD.version="1.4.46"
 
 --- Instantiate a new CTLD.
 -- @param #CTLD self
@@ -1605,9 +1605,12 @@ function CTLD:SetSRS(Frequency,Modulation,PathToSRS,Gender,Culture,Port,Voice,Vo
   end
    -- Pre-configured Google?
   if (not PathToGoogleKey) and self.SRS:GetProvider() == MSRS.Provider.GOOGLE then
-    self.PathToGoogleKey = MSRS.poptions.gcloud.credentials
-    self.Voice = Voice or MSRS.poptions.gcloud.voice
-    self.AccessKey = AccessKey or MSRS.poptions.gcloud.key
+    -- Fix: MSRS.poptions.gcloud errored if Google is the provider without Google options (e.g. Hound backend without config file).
+    -- Now the options of the MSRS object are read nil-safe, and without a Google voice the voice set above is kept instead of nil.
+    local GoogleOptions = self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+    self.PathToGoogleKey = GoogleOptions.credentials
+    self.Voice = Voice or GoogleOptions.voice or self.Voice
+    self.AccessKey = AccessKey or GoogleOptions.key
   end
   if Backend then
     self.SRS:SetBackend(Backend)
