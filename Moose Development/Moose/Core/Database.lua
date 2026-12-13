@@ -1756,7 +1756,8 @@ end
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA Event
 function DATABASE:_EventOnBirth( Event )
-  self:T( { Event } )
+  -- Fix: was self:T( { Event } ), i.e. a new table for every birth even with tracing off.
+  self:T( Event )
 
   if Event.IniDCSUnit then
 
@@ -2475,7 +2476,8 @@ end
   -- @param #DATABASE self
   -- @param Core.Event#EVENTDATA Event
   function DATABASE:AccountHits( Event )
-    self:F( { Event } )
+    -- Fix: was self:F( { Event } ), i.e. a new table for every hit in the mission even with tracing off.
+    self:F( Event )
 
     if Event.IniPlayerName ~= nil then -- It is a player that is hitting something
       self:T( "Hitting Something" )
@@ -2518,7 +2520,8 @@ end
   -- @param #DATABASE self
   -- @param Core.Event#EVENTDATA Event
   function DATABASE:AccountDestroys( Event )
-    self:F( { Event } )
+    -- Fix: was self:F( { Event } ), i.e. a new table for every Dead, Crash, RemoveUnit and UnitLost event even with tracing off.
+    self:F( Event )
 
     if self.HITS[Event.IniUnitName] then
       self.DESTROYS[Event.IniUnitName] = true
