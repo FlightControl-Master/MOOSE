@@ -256,7 +256,8 @@ EASYA2G = {
   FuelLowThreshold = 25,
   FuelCriticalThreshold = 10,
   showpatrolpointmarks = false,
-  EngageTargetTypes = {"Ground"},
+  -- Fix: was {"Ground"}, which is no DCS attribute, so engage-detected never matched; now "Ground Units".
+  EngageTargetTypes = {"Ground Units"},
 }
 
 --- Internal Squadron data type
@@ -293,7 +294,7 @@ EASYA2G = {
 
 --- EASYA2G class version.
 -- @field #string version
-EASYA2G.version="0.1.7"
+EASYA2G.version="0.1.8"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -359,7 +360,8 @@ function EASYA2G:New(Alias, AirbaseName, Coalition, ScoutName)
   self.FuelLowThreshold = 25
   self.FuelCriticalThreshold = 10
   self.showpatrolpointmarks = false
-  self.EngageTargetTypes = {"Ground"}
+  -- Fix: was {"Ground"} (no DCS attribute, never matched); now "Ground Units".
+  self.EngageTargetTypes = {"Ground Units"}
   self:SetDefaultTurnoverTime()
   
   -- Add FSM transitions.
@@ -491,13 +493,14 @@ function EASYA2G:SetA2GStartTimeVariation(Start, End)
   return self
 end
 
---- Set which target types A2G flights will prefer to engage, defaults to {"Ground"}
+--- Set which target types A2G flights will prefer to engage, defaults to {"Ground Units"}
 -- @param #EASYA2G self
--- @param #table types (Optional) Table of comma separated #string entries, defaults to {"Ground"} (everything that is ground and is not a weapon). Useful other options are e.g. {"Armored vehicles"}, {"Tanks"}, 
+-- @param #table types (Optional) Table of comma separated #string entries, defaults to {"Ground Units"} (all ground vehicles and armed ground units). Useful other options are e.g. {"Armed vehicles"}, {"Tanks"}, 
 -- or {"APC"} or combinations like {"APC", "Tanks", "Artillery"}. See [Hoggit Wiki](https://wiki.hoggitworld.com/view/DCS_enum_attributes).
 -- @return #EASYA2G self
 function EASYA2G:SetA2GEngageTargetTypes(types)
-  self.EngageTargetTypes = types or {"Ground"}
+  -- Fix: default was {"Ground"} (no DCS attribute, never matched); now "Ground Units".
+  self.EngageTargetTypes = types or {"Ground Units"}
   return self
 end
 

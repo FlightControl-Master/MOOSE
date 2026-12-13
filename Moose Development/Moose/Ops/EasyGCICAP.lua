@@ -288,7 +288,7 @@ EASYGCICAP = {
 
 --- EASYGCICAP class version.
 -- @field #string version
-EASYGCICAP.version="0.1.42"
+EASYGCICAP.version="0.1.43"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 
@@ -844,6 +844,8 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   local FuelLow = self.FuelLowThreshold or 25
   local FuelCritical = self.FuelCriticalThreshold or 10
   local EngageTypes = self.EngageTargetTypes or {"Air"}
+  -- Fix: new. Missions whose own target types define the job; engage-detected of their flights uses these instead of the wing default (e.g. "Air", which includes helicopters).
+  local OwnTypeMissions = { [AUFTRAG.Type.ESCORT]=true, [AUFTRAG.Type.GROUNDESCORT]=true, [AUFTRAG.Type.SEAD]=true }
   
   function CAP_Wing:onbeforeFlightOnMission(From, Event, To, Flightgroup, Mission)
     local flightgroup = Flightgroup -- Ops.FlightGroup#FLIGHTGROUP
@@ -858,7 +860,12 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
     flightgroup:GetGroup():SetOptionLandingOverheadBreak()
     if Mission.type ~= AUFTRAG.Type.TANKER and Mission.type ~= AUFTRAG.Type.AWACS and Mission.type ~= AUFTRAG.Type.RECON then
       flightgroup:SetDetection(true)
-      flightgroup:SetEngageDetectedOn(engagerange,EngageTypes,GoZoneSet,NoGoZoneSet)
+      -- Fix: was always the wing default EngageTypes; now ESCORT, GROUNDESCORT and SEAD flights engage only the mission's target types (e.g. escorts with {"Planes"} leave helicopters alone), all others keep the default.
+      local types = EngageTypes
+      if OwnTypeMissions[Mission.type] and Mission.engageTargetTypes then
+        types = Mission.engageTargetTypes
+      end
+      flightgroup:SetEngageDetectedOn(engagerange,types,GoZoneSet,NoGoZoneSet)
       flightgroup:SetOutOfAAMRTB()
       flightgroup:SetFuelLowRTB(true)
       flightgroup:SetFuelLowThreshold(FuelLow)
