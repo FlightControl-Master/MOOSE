@@ -2450,25 +2450,17 @@ do -- SET_UNIT
   --
   --   * @{#SET_UNIT.GetTypeNames}() retrieves the type names of the @{Wrapper.Unit}s in the SET, delimited by a comma.
   --
-  -- ## 6) SET_UNIT trigger events on the UNIT objects.
+  -- ## 6) Tracking unit removals
   --
-  -- The SET is derived from the FSM class, which provides extra capabilities to track the contents of the UNIT objects in the SET_UNIT.
+  -- After @{#SET_UNIT.FilterStart}(), the first `UnitLost`, `Dead`, `Crash` or `RemoveUnit` event for the current unit removes it from the set.
+  -- If a unit respawns under the same name, a late event for the previous DCS object leaves the replacement in the set.
   --
-  -- ### 6.1) When a UNIT object crashes or is dead, the SET_UNIT will trigger a **Dead** event.
-  --
-  -- You can handle the event using the OnBefore and OnAfter event handlers.
-  -- The event handlers need to have the parameters From, Event, To, GroupObject.
-  -- The GroupObject is the UNIT object that is dead and within the SET_UNIT, and is passed as a parameter to the event handler.
-  -- See the following example:
-  --
-  --        -- Create the SetCarrier SET_UNIT collection.
+  -- Use `OnAfterRemoved` to access the name and UNIT wrapper of a member that has left the set.
   --
   --        local SetHelicopter = SET_UNIT:New():FilterPrefixes("Helicopter"):FilterStart()
   --
-  --        -- Put a Dead event handler on SetCarrier, to ensure that when a carrier unit is destroyed, that all internal parameters are reset.
-  --
-  --        function SetHelicopter:OnAfterDead(From, Event, To, UnitObject)
-  --          --self:F({ UnitObject = UnitObject:GetName() })
+  --        function SetHelicopter:OnAfterRemoved(From, Event, To, UnitName, UnitObject)
+  --          self:I("Unit removed from the set: " .. UnitName)
   --        end
   --
   -- ===
@@ -2893,7 +2885,7 @@ do -- SET_UNIT
     return self
   end
   
-  --- Starts the filtering.
+  --- Adds matching units and tracks births, losses and scripted removals.
   -- @param #SET_UNIT self
   -- @return #SET_UNIT self
   function SET_UNIT:FilterStart()
@@ -2914,6 +2906,21 @@ do -- SET_UNIT
     end
 
     return self
+  end
+
+  --- Removes the unit unless a different DCS unit has taken its name.
+  -- @param #SET_UNIT self
+  -- @param Core.Event#EVENTDATA Event UnitLost, Dead, Crash or RemoveUnit event.
+  function SET_UNIT:_EventOnDeadOrCrash(Event)
+    local name = Event.IniDCSUnitName
+    if not Event.IniDCSUnit or not self.Set[name] then
+      return
+    end
+
+    -- A respawn can reuse the UNIT wrapper, so compare the native object IDs.
+    if not _DATABASE:_IsReplaced(name, Event.IniDCSUnit.id_, Unit) then
+      self:Remove(name)
+    end
   end
 
   --- [User] Add a custom condition function.
