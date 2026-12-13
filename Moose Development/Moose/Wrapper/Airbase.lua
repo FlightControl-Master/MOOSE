@@ -2311,43 +2311,30 @@ function AIRBASE.GetAllAirbaseNames(coalition, category)
   return airbases
 end
 
---- Get ID of the airbase.
--- **Note:** The ID is cached at registration, before the category is known. Therefore ships and helipads currently get a **positive** ID, also with `unique=true`.
+--- Get the cached airbase ID or look up the current DCS airbase by name.
+-- Registration caches the ID before the category is known, so registered ships and helipads keep a positive ID even with `unique=true`.
 -- @param #AIRBASE self
--- @param #boolean unique (Optional) If true, ships should get a negative sign as the unit ID might be the same as an airbase ID (see note). Default off!
--- @return #number The airbase ID.
+-- @param #boolean unique (Optional) Preserve the cached sign or use a negative ID for a known ship or helipad on lookup. Defaults to false.
+-- @return #number The airbase ID, or `nil` if no ID is cached and the DCS airbase is unavailable.
 function AIRBASE:GetID(unique)
 
   if self.AirbaseID then
-
     return unique and self.AirbaseID or math.abs(self.AirbaseID)
-
-  else
-
-   for DCSAirbaseId, DCSAirbase in ipairs(world.getAirbases()) do
-
-      -- Get the airbase name.
-      local AirbaseName = DCSAirbase:getName()
-
-      -- This gives the incorrect value to be inserted into the airdromeID for DCS 2.5.6!
-      local airbaseID=tonumber(DCSAirbase:getID())
-
-      local airbaseCategory=self:GetAirbaseCategory()
-
-      if AirbaseName==self.AirbaseName then
-        if airbaseCategory==Airbase.Category.SHIP or airbaseCategory==Airbase.Category.HELIPAD then
-          -- Ships get a negative sign as their unit number might be the same as the ID of another airbase.
-          return unique and -airbaseID or airbaseID
-        else
-          return airbaseID
-        end
-      end
-
-    end
-
   end
 
-  return nil
+  -- DCS can retain removed FARPs in world.getAirbases(), even after a same-name respawn.
+  local airbase=self:GetDCSObject()
+  if not airbase or not airbase:isExist() then
+    return nil
+  end
+
+  local airbaseID=tonumber(airbase:getID())
+  local category=self:GetAirbaseCategory()
+  if unique and (category==Airbase.Category.SHIP or category==Airbase.Category.HELIPAD) then
+    return -airbaseID
+  end
+
+  return airbaseID
 end
 
 --- Set parking spot whitelist. Only these spots will be considered for spawning.
