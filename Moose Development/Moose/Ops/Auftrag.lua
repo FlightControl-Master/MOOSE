@@ -2292,7 +2292,7 @@ function AUFTRAG:NewESCORT(EscortGroup, OffsetVector, EngageMaxDistance, TargetT
   return mission
 end
 
---- **[AIR]** Create a FOLLOW mission. The flight keeps a fixed position relative to the lead unit of another group,
+--- **[AIR, AIR ROTARY]** Create a FOLLOW mission. The flight keeps a fixed position relative to the lead unit of another group,
 -- using the DCS [Follow](https://wiki.hoggitworld.com/view/DCS_task_follow) task. Nothing is engaged (ROE weapon hold).
 -- Unlike @{#AUFTRAG.NewESCORT} with an empty target list, this is its own mission type: no escort payloads/capabilities,
 -- and ROE/ROT suitable for pure station keeping.
@@ -2300,10 +2300,11 @@ end
 -- The mission is cancelled (and counts as failed) if the followed group is destroyed. Without `LastWaypointIndex`
 -- the follow never ends by itself, so set a duration with @{#AUFTRAG.SetDuration} or cancel it when done.
 --
--- DCS notes: wingmen of both groups stay in their own formation. If the followed group is on the ground, DCS lets the
--- AI orbit overhead instead of following.
+-- Followers can be airplanes or helicopters. The followed group can be airborne or a surface group (ground, naval).
+-- DCS notes: wingmen of both groups stay in their own formation. Hoggit documents that the AI orbits overhead if the
+-- followed group is on the ground; station keeping on ships still has to be verified in DCS.
 -- @param #AUFTRAG self
--- @param Wrapper.Group#GROUP FollowGroup The group to follow. Can also be given by its name, if the group is not alive yet.
+-- @param Wrapper.Group#GROUP FollowGroup The group to follow (air, ground or naval). Can also be given by its name, if the group is not alive yet.
 -- @param DCS#Vec3 OffsetVector (Optional) Position relative to the lead unit of `FollowGroup`, in meters, in a frame aligned
 -- with its course: x forward, y up, z right. Default `{x=-100, y=0, z=200}`, i.e. 100 m behind, same altitude, 200 m right.
 -- @param #number LastWaypointIndex (Optional) Waypoint index of `FollowGroup` at which the follow ends. Default: never.
