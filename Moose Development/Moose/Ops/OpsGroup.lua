@@ -5445,9 +5445,9 @@ function OPSGROUP:_GetNextMission()
     -- TODO: One could think of opsgroup specific start conditions. A legion also checks if "ready" but it can be other criteria for the group to actually start the mission.
     --       Good example is the above transport. The legion should start the mission but the group should only start after the transport is finished.
 
-    -- Escort mission. Check that escorted group is alive.
+    -- Escort/follow mission. Check that escorted/followed group is alive.
     local isEscort=true
-    if mission.type==AUFTRAG.Type.ESCORT then
+    if mission.type==AUFTRAG.Type.ESCORT or mission.type==AUFTRAG.Type.FOLLOW then
       local target=mission:GetTargetData()
       if not target:IsAlive() then
         isEscort=false
