@@ -279,7 +279,7 @@
 -- * @{#AUFTRAG.NewGROUNDESCORT}: Escort a ground group (helicopters).
 -- * @{#AUFTRAG.NewHOVER}: Hover at a coordinate (helicopters).
 -- * @{#AUFTRAG.NewLANDATCOORDINATE}: Land at a coordinate (helicopters).
--- * @{#AUFTRAG.NewRESCUEHELO}: Fly in formation with a carrier (helicopters).
+-- * @{#AUFTRAG.NewRESCUEHELO}: Plane guard next to a carrier (helicopters), via the DCS Follow task.
 -- * @{#AUFTRAG.NewTROOPTRANSPORT}: Transport infantry (helicopters).
 --
 -- ## Ground and Naval Groups
@@ -835,7 +835,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.6"
+AUFTRAG.version="1.4.7"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -2337,15 +2337,21 @@ function AUFTRAG:NewFOLLOW(FollowGroup, OffsetVector, LastWaypointIndex)
   return mission
 end
 
---- **[AIR ROTARY]** Create a RESCUE HELO mission. The helicopter flies next to the carrier. The mission fails only if all helicopters are lost.
+--- **[AIR ROTARY]** Create a RESCUE HELO mission. The helicopter keeps station next to the carrier (plane guard) using the
+-- DCS Follow task, like @{#AUFTRAG.NewFOLLOW}. The mission fails only if all helicopters are lost.
 -- @param #AUFTRAG self
 -- @param Wrapper.Unit#UNIT Carrier The carrier unit.
+-- @param DCS#Vec3 OffsetVector (Optional) Station relative to the carrier in meters, course frame (x forward, y up, z right).
+-- Default `{x=-200, y=70, z=240}`: 200 m behind, 70 m above, 240 m to starboard (same as the former FORMATION values).
 -- @return #AUFTRAG self
-function AUFTRAG:NewRESCUEHELO(Carrier)
+function AUFTRAG:NewRESCUEHELO(Carrier, OffsetVector)
 
   local mission=AUFTRAG:New(AUFTRAG.Type.RESCUEHELO)
 
   mission:_TargetFromObject(Carrier)
+
+  -- Plane guard station.
+  mission.followVec3=OffsetVector or {x=-200, y=70, z=240}
 
   -- Mission options:
   mission.missionTask=ENUMS.MissionTask.NOTHING
@@ -7017,21 +7023,17 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
     -- RESCUE HELO Mission --
     -------------------------
 
-    local DCStask={}
-
-    DCStask.id=AUFTRAG.SpecialTask.FORMATION
-
-    -- We create a "fake" DCS task and pass the parameters to the OPSGROUP.
-    local param={}
-    param.unitname=self:GetTargetName()
-    param.offsetX=200
-    param.offsetZ=240
-    param.altitude=70
-    param.dtFollow=1.0
-
-    DCStask.params=param
-
-    table.insert(DCStasks, DCStask)
+    -- Follow the carrier's group (DCS Follow works on groups). Replaces the former FORMATION special task,
+    -- which created a RESCUEHELO FSM inside OPSGROUP that steered the helo via FORMATION/SetTask every second.
+    local carrier=self.engageTarget and self.engageTarget:GetObject() or nil
+    local carriergroup=carrier
+    if carrier and carrier.IsInstanceOf and carrier:IsInstanceOf("UNIT") then
+      carriergroup=carrier:GetGroup()
+    end
+    if carriergroup then
+      local DCStask=carriergroup:TaskFollow(carriergroup, self.followVec3 or {x=-200, y=70, z=240})
+      table.insert(DCStasks, DCStask)
+    end
 
   elseif self.type==AUFTRAG.Type.ARTY then
 
