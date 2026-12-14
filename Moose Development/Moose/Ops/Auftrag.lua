@@ -242,6 +242,7 @@
 -- * @{#AUFTRAG.NewCAP}: Combat air patrol. Detected targets inside a zone are engaged.
 -- * @{#AUFTRAG.NewCAPGROUP}: Combat air patrol over a moving group, *e.g.* a carrier strike group.
 -- * @{#AUFTRAG.NewESCORT}: Escort another group and engage threats. Can also be used to simply follow the group.
+-- * @{#AUFTRAG.NewFOLLOW}: Follow another group at a fixed relative position, without engaging anything.
 -- * @{#AUFTRAG.NewGCICAP}: Ground controlled CAP. Does not engage on its own but waits until a CHIEF assigns a target.
 -- * @{#AUFTRAG.NewINTERCEPT}: Intercept a specific group or unit.
 --
@@ -627,6 +628,7 @@ AUFTRAG.Type={
   FAC="FAC",
   FACA="FAC-A",
   FERRY="Ferry Flight",
+  FOLLOW="Follow",
   GROUNDESCORT="Ground Escort",
   INTERCEPT="Intercept",
   ORBIT="Orbit",
@@ -833,7 +835,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.5"
+AUFTRAG.version="1.4.6"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -2281,6 +2283,51 @@ function AUFTRAG:NewESCORT(EscortGroup, OffsetVector, EngageMaxDistance, TargetT
   mission.missionFraction=0.1
   mission.missionAltitude=1000
   mission.optionROE=ENUMS.ROE.OpenFire       -- TODO: what's the best ROE here? Make dependent on ESCORT or FOLLOW!
+  mission.optionROT=ENUMS.ROT.PassiveDefense
+
+  mission.categories={AUFTRAG.Category.AIRCRAFT}
+
+  mission.DCStask=mission:GetDCSMissionTask()
+
+  return mission
+end
+
+--- **[AIR]** Create a FOLLOW mission. The flight keeps a fixed position relative to the lead unit of another group,
+-- using the DCS [Follow](https://wiki.hoggitworld.com/view/DCS_task_follow) task. Nothing is engaged (ROE weapon hold).
+-- Unlike @{#AUFTRAG.NewESCORT} with an empty target list, this is its own mission type: no escort payloads/capabilities,
+-- and ROE/ROT suitable for pure station keeping.
+--
+-- The mission is cancelled (and counts as failed) if the followed group is destroyed. Without `LastWaypointIndex`
+-- the follow never ends by itself, so set a duration with @{#AUFTRAG.SetDuration} or cancel it when done.
+--
+-- DCS notes: wingmen of both groups stay in their own formation. If the followed group is on the ground, DCS lets the
+-- AI orbit overhead instead of following.
+-- @param #AUFTRAG self
+-- @param Wrapper.Group#GROUP FollowGroup The group to follow. Can also be given by its name, if the group is not alive yet.
+-- @param DCS#Vec3 OffsetVector (Optional) Position relative to the lead unit of `FollowGroup`, in meters, in a frame aligned
+-- with its course: x forward, y up, z right. Default `{x=-100, y=0, z=200}`, i.e. 100 m behind, same altitude, 200 m right.
+-- @param #number LastWaypointIndex (Optional) Waypoint index of `FollowGroup` at which the follow ends. Default: never.
+-- @return #AUFTRAG self
+function AUFTRAG:NewFOLLOW(FollowGroup, OffsetVector, LastWaypointIndex)
+
+  local mission=AUFTRAG:New(AUFTRAG.Type.FOLLOW)
+
+  -- If only a string is passed we set a variable and check later if the group exists (same mechanism as ESCORT).
+  if type(FollowGroup)=="string" then
+    mission.escortGroupName=FollowGroup
+    mission:_TargetFromObject()
+  else
+    mission:_TargetFromObject(FollowGroup)
+  end
+
+  -- DCS task parameters:
+  mission.followVec3=OffsetVector or {x=-100, y=0, z=200}
+  mission.followLastWaypoint=LastWaypointIndex
+
+  -- Mission options:
+  mission.missionTask=ENUMS.MissionTask.NOTHING
+  mission.missionFraction=0.1
+  mission.optionROE=ENUMS.ROE.WeaponHold
   mission.optionROT=ENUMS.ROT.PassiveDefense
 
   mission.categories={AUFTRAG.Category.AIRCRAFT}
@@ -4626,7 +4673,7 @@ function AUFTRAG:onafterStatus(From, Event, To)
     if group and group:IsAlive() then
 
       -- Debug info.
-      self:T(self.lid..string.format("ESCORT group %s is now alive. Updating DCS task and adding group to TARGET", tostring(self.escortGroupName)))
+      self:T(self.lid..string.format("ESCORT/FOLLOW group %s is now alive. Updating DCS task and adding group to TARGET", tostring(self.escortGroupName)))
 
       -- Add TARGET object.
       self.engageTarget:AddObject(group)
@@ -4821,9 +4868,9 @@ function AUFTRAG:Evaluate()
     ---
 
     -- Check if failed.
-    if self.type==AUFTRAG.Type.TROOPTRANSPORT or self.type==AUFTRAG.Type.ESCORT then
+    if self.type==AUFTRAG.Type.TROOPTRANSPORT or self.type==AUFTRAG.Type.ESCORT or self.type==AUFTRAG.Type.FOLLOW then
 
-      -- Transported or escorted groups have to survive.
+      -- Transported, escorted or followed groups have to survive.
       if Ntargets<Ntargets0 then
         failed=true
       end
@@ -6695,6 +6742,20 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 
     table.insert(DCStasks, DCStask)
     
+  elseif self.type==AUFTRAG.Type.FOLLOW then
+
+    --------------------
+    -- FOLLOW Mission --
+    --------------------
+
+    -- Group might not be alive yet if only its name was given. The task is created in onafterStatus once it is.
+    local FollowGroup=self.engageTarget and self.engageTarget:GetObject() or nil
+    if FollowGroup then
+      -- Called on the followed group itself: TaskFollow logs via self, so it cannot be called with self=nil.
+      local DCStask=FollowGroup:TaskFollow(FollowGroup, self.followVec3, self.followLastWaypoint)
+      table.insert(DCStasks, DCStask)
+    end
+
   elseif self.type==AUFTRAG.Type.GROUNDESCORT then
 
     --------------------
@@ -7524,6 +7585,8 @@ function AUFTRAG:GetMissionTaskforMissionType(MissionType)
   elseif MissionType==AUFTRAG.Type.FAC then
     mtask=ENUMS.MissionTask.AFAC    
   elseif MissionType==AUFTRAG.Type.FERRY then
+    mtask=ENUMS.MissionTask.NOTHING
+  elseif MissionType==AUFTRAG.Type.FOLLOW then
     mtask=ENUMS.MissionTask.NOTHING
   elseif MissionType==AUFTRAG.Type.GROUNDESCORT then
     mtask=ENUMS.MissionTask.GROUNDESCORT
