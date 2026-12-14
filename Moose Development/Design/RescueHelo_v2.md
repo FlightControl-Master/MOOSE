@@ -54,6 +54,13 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
 
 - [ ] Does Follow keep station on a **naval** group (incl. turns)? `Test_Follow_Carrier.lua`, MODE='FOLLOW'.
       Fallback: `NewGROUNDESCORT` with small orbit (crosses the approach corridor) or OPSGROUP-native like `NewORBIT_GROUP`.
+- [ ] Follow takes a **group** only (no unitId) and presumably forms up on the lead unit. Test with a strike group:
+      carrier as unit #1 and as unit #2 (destroyers etc.), and after unit #1 is lost. AUFTRAG now warns if the carrier
+      is not the lead. If confirmed: Follow only when the carrier is lead, otherwise unit-based station keeping (plan B).
+- [ ] Plan B (if Follow fails or carrier is not lead): station keeping on the carrier UNIT via `updateDCSTask`
+      (like ORBIT/RECOVERYTANKER): station point = carrier pos + offset rotated into carrier course + lead time;
+      one waypoint, speed = carrier speed + bounded share of the position error; re-task only beyond ~150 m error or
+      a few degrees of course change. Needs a shorter status interval than FLIGHTGROUP's default for smooth station keeping.
 - [ ] Does a helo land reliably on deck? Old code avoids it (DCS bug) and respawns instead.
 - [ ] Show a rescued player in AIRBOSS (e.g. note on the trap sheet)?
 - [ ] AIRWING: helo with `AUFTRAG.RESCUEHELO` after this change – starts, holds station, RTB on low fuel?
