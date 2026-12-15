@@ -62,6 +62,10 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
       rescue calls (man in the water, survivor aboard)
 - [x] Station presets: `SetStationClose()` (default, 200 m astern / 240 m starboard / 70 m) and `SetStationDelta()`
       (starboard Delta, 1 NM abeam / 300 ft; fixed point at the Delta center, Follow cannot fly the pattern).
+- [x] Station by recovery case: `SetStationByCase(c1, c2, c3)` ("close"/"delta"/table). AIRBOSS `onafterRecoveryCase`
+      calls `RESCUEHELO:_OnRecoveryCase`; new RESCUEHELO mission with the new offset is added, the old one cancelled,
+      FLIGHTGROUP handles the transition. Radio "repositioning to ..." when airborne. Stub-tested; DCS test pending:
+      does the FLIGHTGROUP switch missions smoothly in the air (no RTB in between)?
 
 ## Open questions / tests
 

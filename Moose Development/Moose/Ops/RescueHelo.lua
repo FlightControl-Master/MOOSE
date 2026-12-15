@@ -61,6 +61,7 @@
 -- @field #table chattervoice Helo voice: gender, culture, voice (voice name only used with Google).
 -- @field #boolean onstationcalled If true, the current helo has reported on station.
 -- @field #string stationname Name of the station for radio calls, e.g. "plane guard" or "starboard delta".
+-- @field #table stationbycase Station per recovery case, indexed 1-3 (see @{#RESCUEHELO.SetStationByCase}).
 -- @field #number nspawned Number of helos spawned so far.
 -- @extends Core.Fsm#FSM
 
@@ -117,6 +118,13 @@
 --    * @{#RESCUEHELO.SetStationDelta}(): Starboard Delta as in CV NATOPS, 1 NM abeam to starboard at 300 ft.
 --      NATOPS Delta is a holding pattern aligned with the base recovery course; the DCS Follow task holds a fixed point,
 --      so the helo keeps station at the center of the Delta instead of flying the pattern.
+--
+-- Station by recovery case (needs a linked AIRBOSS): @{#RESCUEHELO.SetStationByCase}(*case1, case2, case3*), each "close",
+-- "delta" or a table `{offsetX=, offsetZ=, altitude=, name=}`. When AIRBOSS switches the case, a new plane guard mission
+-- with the new station is added to the flight group and the old one is cancelled; the FLIGHTGROUP handles the transition.
+-- Example: close in Case I and II, starboard Delta in Case III:
+--
+--      RescueheloStennis:SetStationByCase("close", "close", "delta")
 --
 -- ## Rescue Operations
 --
@@ -205,7 +213,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.2.0"
+RESCUEHELO.version="2.3.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -577,10 +585,7 @@ end
 -- @param #RESCUEHELO self
 -- @return #RESCUEHELO self
 function RESCUEHELO:SetStationClose()
-  self:SetOffsetX(200)
-  self:SetOffsetZ(240)
-  self:SetAltitude(70)
-  self.stationname="plane guard"
+  self:_ApplyStation(self:_ResolveStation("close"))
   return self
 end
 
@@ -591,10 +596,23 @@ end
 -- @param #number altitude (Optional) Altitude in feet. Default 300 ft.
 -- @return #RESCUEHELO self
 function RESCUEHELO:SetStationDelta(distance, altitude)
-  self:SetOffsetX(0)
-  self:SetOffsetZ(UTILS.NMToMeters(distance or 1))
-  self:SetAltitude(UTILS.FeetToMeters(altitude or 300))
-  self.stationname="starboard delta"
+  self:_ApplyStation({offsetX=0, offsetZ=UTILS.NMToMeters(distance or 1), altitude=UTILS.FeetToMeters(altitude or 300), name="starboard delta"})
+  return self
+end
+
+--- Set the station per recovery case. Needs a linked AIRBOSS (@{#RESCUEHELO.SetAirboss}), which reports case changes.
+-- On a case change, a new plane guard mission with the new station is added to the flight group and the old one is cancelled.
+-- Cases without a station keep the current one. Relief helos start with the station of the current case.
+-- @param #RESCUEHELO self
+-- @param #string case1 Station in Case I: "close", "delta" or a table `{offsetX=, offsetZ=, altitude=, name=}` (meters).
+-- @param #string case2 Station in Case II (same format).
+-- @param #string case3 Station in Case III (same format).
+-- @return #RESCUEHELO self
+-- @usage
+--    -- Close in Case I and II, starboard Delta in Case III (night/IMC).
+--    RescueheloStennis:SetStationByCase("close", "close", "delta")
+function RESCUEHELO:SetStationByCase(case1, case2, case3)
+  self.stationbycase={[1]=case1, [2]=case2, [3]=case3}
   return self
 end
 
@@ -1011,4 +1029,68 @@ function RESCUEHELO:_RadioExchange(helotext, towertext)
     local d2=MSRS.getSpeechTime(reply, 1, google)
     boss.SRSQ:NewTransmission(reply, d2, boss.SRS, nil, 1.0, nil, reply, d2, freq, modu, r.gender, r.culture, google and r.voice or nil, nil, string.upper(self.towercallsign))
   end
+end
+
+--- Resolve a station specification into offsets.
+-- @param #RESCUEHELO self
+-- @param #string spec "close", "delta" or a table `{offsetX=, offsetZ=, altitude=, name=}` in meters.
+-- @return #table Station `{offsetX, offsetZ, altitude, name}` or nil.
+function RESCUEHELO:_ResolveStation(spec)
+  if type(spec)=="string" then
+    local key=spec:lower()
+    if key=="close" then
+      return {offsetX=200, offsetZ=240, altitude=70, name="plane guard"}
+    elseif key=="delta" then
+      return {offsetX=0, offsetZ=UTILS.NMToMeters(1), altitude=UTILS.FeetToMeters(300), name="starboard delta"}
+    end
+    self:E(self.lid.."ERROR: Unknown station preset "..spec)
+    return nil
+  elseif type(spec)=="table" then
+    return {offsetX=spec.offsetX or 200, offsetZ=spec.offsetZ or 240, altitude=spec.altitude or 70, name=spec.name or "plane guard"}
+  end
+  return nil
+end
+
+--- Apply a resolved station to this object (used for the next mission and relief helos).
+-- @param #RESCUEHELO self
+-- @param #table st Station `{offsetX, offsetZ, altitude, name}`.
+function RESCUEHELO:_ApplyStation(st)
+  if not st then return end
+  self:SetOffsetX(st.offsetX)
+  self:SetOffsetZ(st.offsetZ)
+  self:SetAltitude(st.altitude)
+  self.stationname=st.name
+end
+
+--- Called by the linked AIRBOSS when the recovery case changes. Moves the helo to the station of that case.
+-- @param #RESCUEHELO self
+-- @param #number case Recovery case 1, 2 or 3.
+function RESCUEHELO:_OnRecoveryCase(case)
+
+  if not self.stationbycase then return end
+  local st=self:_ResolveStation(self.stationbycase[case])
+  if not st then return end
+
+  -- Same station? Nothing to do.
+  if st.offsetX==self.offsetX and st.offsetZ==self.offsetZ and st.altitude==self.altitude then return end
+
+  self:T(self.lid..string.format("Recovery case %d: new station %s (x=%d, z=%d, alt=%d m)", case, st.name, st.offsetX, st.offsetZ, st.altitude))
+  self:_ApplyStation(st)
+
+  -- Helo alive (on deck or on station): new mission first, then cancel the old one. FLIGHTGROUP does the rest.
+  local fg=self.flightgroup
+  if fg and fg:IsAlive() and not fg:IsInbound() then
+    local old=self.mission
+    local new=AUFTRAG:NewRESCUEHELO(self.carrier, {x=-self.offsetX, y=self.altitude, z=self.offsetZ})
+    fg:AddMission(new)
+    self.mission=new
+    if old and not old:IsOver() then
+      old:Cancel()
+    end
+    self.onstationcalled=false
+    if fg:IsAirborne() then
+      self:_RadioExchange(string.format("repositioning to %s.", self.stationname), "roger.")
+    end
+  end
+  -- Otherwise the next (relief) helo starts with the new station.
 end

@@ -4372,6 +4372,11 @@ function AIRBOSS:onafterRecoveryCase( From, Event, To, Case, Offset )
   -- Set holding offset.
   self.holdingoffset = Offset
 
+  -- Inform the rescue helo, which may change its station depending on the case.
+  if self.rescuehelo and self.rescuehelo._OnRecoveryCase then
+    self.rescuehelo:_OnRecoveryCase( Case )
+  end
+
   -- Update case of all flights not in Marshal or Pattern queue.
   for _, _flight in pairs( self.flights ) do
     local flight = _flight -- #AIRBOSS.FlightGroup
