@@ -4372,7 +4372,7 @@ function AIRBOSS:onafterRecoveryCase( From, Event, To, Case, Offset )
   -- Set holding offset.
   self.holdingoffset = Offset
 
-  -- Inform the rescue helo, which may change its station depending on the case.
+  -- Fix: new. Inform the rescue helo, which may change its station depending on the case (RESCUEHELO:SetStationByCase).
   if self.rescuehelo and self.rescuehelo._OnRecoveryCase then
     self.rescuehelo:_OnRecoveryCase( Case )
   end

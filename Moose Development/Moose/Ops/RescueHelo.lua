@@ -213,7 +213,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.3.0"
+RESCUEHELO.version="2.3.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -966,6 +966,12 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
 
   self.flightgroup=fg
 
+  -- Fix: the station was only set on a case change. A helo spawned in another case than the default station (e.g. the first
+  -- helo while AIRBOSS is already in Case III) went to the wrong station. Now it takes the station of the current case.
+  if self.stationbycase and self.airboss and self.airboss.case then
+    self:_ApplyStation(self:_ResolveStation(self.stationbycase[self.airboss.case]))
+  end
+
   -- Plane guard mission. Offsets in the carrier's course frame: x forward (so behind is negative), y up, z starboard.
   self.mission=AUFTRAG:NewRESCUEHELO(self.carrier, {x=-self.offsetX, y=self.altitude, z=self.offsetZ})
   fg:AddMission(self.mission)
@@ -1079,7 +1085,9 @@ function RESCUEHELO:_OnRecoveryCase(case)
 
   -- Helo alive (on deck or on station): new mission first, then cancel the old one. FLIGHTGROUP does the rest.
   local fg=self.flightgroup
-  if fg and fg:IsAlive() and not fg:IsInbound() then
+  -- Fix: only IsInbound() was excluded, so a returning helo in Holding/Landing or landed after RTB (despawns soon) got the new
+  -- mission too. Now only while RESCUEHELO is Running/Rescuing (RTB sets Returning), and not after landing.
+  if fg and fg:IsAlive() and (self:is("Running") or self:is("Rescuing")) and not fg:IsInbound() and not fg:IsLanded() and not fg:IsArrived() then
     local old=self.mission
     local new=AUFTRAG:NewRESCUEHELO(self.carrier, {x=-self.offsetX, y=self.altitude, z=self.offsetZ})
     fg:AddMission(new)
