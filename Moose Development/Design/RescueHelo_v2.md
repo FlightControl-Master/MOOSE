@@ -77,6 +77,5 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
 - [x] Does a helo land reliably on deck? Old code avoided it (DCS bug). Observed 2026-12-15: lands correctly on the carrier.
 - [ ] Show a rescued player in AIRBOSS (e.g. note on the trap sheet)?
 - [ ] AIRWING: helo with `AUFTRAG.RESCUEHELO` after this change – starts, holds station, RTB on low fuel?
-- [ ] AI recoveries with the helo on station, both presets (Close and Delta): do AI aircraft still land, or do they
-      wave off / go around / divert? Watch AIRBOSS LSO grades and the AI pattern (Case I break and downwind are on the
-      port side, so the starboard Delta should be clear; the close station is nearer to the final approach).
+- [ ] AI recoveries with the helo in the starboard Delta: do AI aircraft still land, or do they wave off / go around /
+      divert? Watch AIRBOSS LSO grades. (Close station = former default, proven for years with AI recoveries.)
