@@ -51,7 +51,12 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
       low fuel RTB, despawn after landing, relief helo; deprecated: SetFollowTimeInterval, SetRescueStopBoatOn/Off
 - [ ] 3b. Sea rescue: LandingAfterEjection -> urgent HOVER, survivor queue, Rescue/Hoist/Rescued/RescueFailed events
 - [ ] 3c. Unit-based station keeping (plan B) if the carrier is not the lead of its group
-- [ ] 4. AIRBOSS: `SetRescueHelo`, recovery windows, radio, queue exclusion
+- [x] 4a. AIRBOSS link (provisional, bidirectional): `AIRBOSS:SetRescueHelo`/`GetRescueHelo`, `RESCUEHELO:SetAirboss`/`GetAirboss`;
+      AIRBOSS does not despawn the rescue helo after engine shutdown. Marshal queue: FLIGHTGROUP helos are already
+      never put into Marshal (`flight.ishelo` in `_ScanCarrierZone`).
+- [ ] 4b. Carrier control during rescue via AIRBOSS (`rescuestopboat`): e.g. `RecoveryPause` + slow/stop, then
+      `CarrierResumeRoute`/`RecoveryUnpause`
+- [ ] 4c. Recovery windows (plane guard on station at `RecoveryStart`), radio calls
 
 ## Open questions / tests
 

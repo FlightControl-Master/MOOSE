@@ -199,6 +199,7 @@
 -- @field #number NmaxStack Number of max flights per stack. Default 2.
 -- @field #boolean handleai If true (default), handle AI aircraft.
 -- @field Ops.RecoveryTanker#RECOVERYTANKER tanker Recovery tanker flying overhead of carrier.
+-- @field Ops.RescueHelo#RESCUEHELO rescuehelo Rescue helo (plane guard) associated with the carrier.
 -- @field DCS#Vec3 Corientation Carrier orientation in space.
 -- @field DCS#Vec3 Corientlast Last known carrier orientation.
 -- @field Core.Point#COORDINATE Cposition Carrier position.
@@ -1774,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.0"
+AIRBOSS.version = "1.5.1"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -3520,6 +3521,26 @@ end
 function AIRBOSS:SetRecoveryTanker( recoverytanker )
   self.tanker = recoverytanker
   return self
+end
+
+--- Define the rescue helo (plane guard) associated with the carrier. The link is bidirectional: the RESCUEHELO object
+-- also gets a reference to this AIRBOSS (see @{Ops.RescueHelo#RESCUEHELO.SetAirboss}).
+-- @param #AIRBOSS self
+-- @param Ops.RescueHelo#RESCUEHELO rescuehelo Rescue helo object.
+-- @return #AIRBOSS self
+function AIRBOSS:SetRescueHelo( rescuehelo )
+  self.rescuehelo = rescuehelo
+  if rescuehelo and rescuehelo.airboss ~= self and rescuehelo.SetAirboss then
+    rescuehelo:SetAirboss( self )
+  end
+  return self
+end
+
+--- Get the rescue helo associated with the carrier.
+-- @param #AIRBOSS self
+-- @return Ops.RescueHelo#RESCUEHELO Rescue helo object or nil.
+function AIRBOSS:GetRescueHelo()
+  return self.rescuehelo
 end
 
 --- Define an AWACS associated with the carrier.
@@ -8921,9 +8942,10 @@ function AIRBOSS:OnEventEngineShutdown( EventData )
         -- Check if this is a tanker or AWACS associated with the carrier.
         local istanker = self.tanker and self.tanker.tanker:GetName() == EventData.IniGroupName
         local isawacs = self.awacs and self.awacs.tanker:GetName() == EventData.IniGroupName
+        local isrescuehelo = self.rescuehelo and self.rescuehelo.helo and self.rescuehelo.helo:GetName() == EventData.IniGroupName
 
-        -- Destroy group if desired. Recovery tankers have their own logic for despawning.
-        if self.despawnshutdown and not (istanker or isawacs) then
+        -- Destroy group if desired. Recovery tankers and the rescue helo have their own logic for despawning.
+        if self.despawnshutdown and not (istanker or isawacs or isrescuehelo) then
           EventData.IniGroup:Destroy( nil, 5 )
         end
 
