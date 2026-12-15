@@ -835,7 +835,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.7"
+AUFTRAG.version="1.4.8"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -2356,7 +2356,10 @@ function AUFTRAG:NewRESCUEHELO(Carrier, OffsetVector)
 
   -- Mission options:
   mission.missionTask=ENUMS.MissionTask.NOTHING
-  mission.missionFraction=0.9
+  -- Fix: the mission waypoint was at 90% of the way to the carrier. The carrier moves on, so the helo flew to a point behind the stern
+  -- (up to 1.8 km behind when repositioning) before the Follow task started. Now the waypoint is close to the helo (as for FOLLOW),
+  -- and DCS Follow flies to the moving station right away.
+  mission.missionFraction=0.1
   mission.optionROE=ENUMS.ROE.WeaponHold
   mission.optionROT=ENUMS.ROT.NoReaction
 

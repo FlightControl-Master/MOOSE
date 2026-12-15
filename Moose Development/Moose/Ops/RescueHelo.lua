@@ -798,9 +798,13 @@ function RESCUEHELO:onafterStatus(From, Event, To)
   if fg and fg:IsAlive() and fg:IsAirborne() and not self.onstationcalled and self.mission and self.mission:IsExecuting() then
     local unit=self.helo and self.helo:GetUnit(1)
     if unit and unit:IsAlive() then
-      local dist=unit:GetCoordinate():Get2DDistance(self.carrier:GetCoordinate())
-      local station=math.sqrt(self.offsetX^2+self.offsetZ^2)
-      if dist<station+400 then
+      -- Fix: only the distance to the carrier was checked (< station distance + 400 m). The mission waypoint is at the carrier,
+      -- so the call came as soon as the mission was executing, still above the carrier at transit altitude.
+      -- Now the helo must be within 150 m of the station point and within 30 m of the station altitude.
+      local stationcoord=self:_GetStationCoordinate()
+      local dist=unit:GetCoordinate():Get2DDistance(stationcoord)
+      local dalt=math.abs(unit:GetAltitude()-self.altitude)
+      if dist<150 and dalt<30 then
         self.onstationcalled=true
         self:_RadioExchange(string.format("on station, %s.", self.stationname or "plane guard"), "roger.")
       end
@@ -972,8 +976,8 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
     self:_ApplyStation(self:_ResolveStation(self.stationbycase[self.airboss.case]))
   end
 
-  -- Plane guard mission. Offsets in the carrier's course frame: x forward (so behind is negative), y up, z starboard.
-  self.mission=AUFTRAG:NewRESCUEHELO(self.carrier, {x=-self.offsetX, y=self.altitude, z=self.offsetZ})
+  -- Plane guard mission.
+  self.mission=self:_NewStationMission()
   fg:AddMission(self.mission)
 
   -- (Back) on station.
@@ -1068,6 +1072,29 @@ function RESCUEHELO:_ApplyStation(st)
   self.stationname=st.name
 end
 
+--- Create the plane guard mission for the current station.
+-- @param #RESCUEHELO self
+-- @return Ops.Auftrag#AUFTRAG The mission.
+function RESCUEHELO:_NewStationMission()
+  -- Fix: new. Shared by spawn and case change. Offsets in the carrier's course frame: x forward (so behind is negative), y up, z starboard.
+  local mission=AUFTRAG:NewRESCUEHELO(self.carrier, {x=-self.offsetX, y=self.altitude, z=self.offsetZ})
+  -- Fix: without a mission altitude the mission waypoint got the cruise altitude of the FLIGHTGROUP, so the helo climbed to 300-500 m
+  -- for a short reposition. Now the waypoint is at station altitude (SetMissionAltitude takes feet).
+  mission:SetMissionAltitude(UTILS.MetersToFeet(self.altitude))
+  return mission
+end
+
+--- Get the current station point (carrier position plus offsets in the carrier's course frame) at station altitude.
+-- @param #RESCUEHELO self
+-- @return Core.Point#COORDINATE Station point.
+function RESCUEHELO:_GetStationCoordinate()
+  -- Fix: new. Used for the "on station" call.
+  local hdg=self.carrier:GetHeading()
+  local coord=self.carrier:GetCoordinate():Translate(self.offsetX, hdg-180):Translate(self.offsetZ, hdg+90)
+  coord.y=self.altitude
+  return coord
+end
+
 --- Called by the linked AIRBOSS when the recovery case changes. Moves the helo to the station of that case.
 -- @param #RESCUEHELO self
 -- @param #number case Recovery case 1, 2 or 3.
@@ -1089,7 +1116,7 @@ function RESCUEHELO:_OnRecoveryCase(case)
   -- mission too. Now only while RESCUEHELO is Running/Rescuing (RTB sets Returning), and not after landing.
   if fg and fg:IsAlive() and (self:is("Running") or self:is("Rescuing")) and not fg:IsInbound() and not fg:IsLanded() and not fg:IsArrived() then
     local old=self.mission
-    local new=AUFTRAG:NewRESCUEHELO(self.carrier, {x=-self.offsetX, y=self.altitude, z=self.offsetZ})
+    local new=self:_NewStationMission()
     fg:AddMission(new)
     self.mission=new
     if old and not old:IsOver() then
