@@ -49,7 +49,15 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
 - [x] 2. `AUFTRAG.RESCUEHELO` -> DCS Follow; RESCUEHELO branch removed from `OPSGROUP:_UpdateTask`
 - [x] 3a. RESCUEHELO 2.0.0: one helo spawned (deck/air/alive/uncontrolled) -> FLIGHTGROUP + AUFTRAG.RESCUEHELO;
       low fuel RTB, despawn after landing, relief helo; deprecated: SetFollowTimeInterval, SetRescueStopBoatOn/Off
-- [ ] 3b. Sea rescue: LandingAfterEjection -> urgent HOVER, survivor queue, Rescue/Hoist/Rescued/RescueFailed events
+- [ ] 3b. Sea rescue: LandingAfterEjection -> urgent HOVER, survivor queue, Rescue/Hoist/Rescued/RescueFailed events.
+      Built in 2.4.0 (stub-tested, DCS test pending, `test36.lua`): Ejection registers crew of the carrier's coalition,
+      the landing event (matched to the closest ejection, as DCS gives no name/coalition) or a descent-time fallback queues
+      a pickup if in the water and in the rescue zone. Only ejected crew (no rescue after a crash without ejection).
+      Survivors within 300 m share a pickup. Urgent HOVER (prio 1) cancels the plane guard mission, orange smoke,
+      hoist 90 s per pickup, `Rescued(name, duration)` per survivor, next pickup or RTB to deliver; after landing a fresh
+      helo relaunches (also with respawn off). Low fuel/helo lost before the hoist: pickup back in the queue for the relief.
+      `RescueFailed(name, reason)`: "helo lost" (survivors aboard) or "time limit" (`SetRescueTimeLimit`, 30 min).
+      `AddSurvivor(coord, name)` for scripts. No station change by recovery case while rescuing.
 - [ ] 3c. Unit-based station keeping (plan B) if the carrier is not the lead of its group
 - [x] 4a. AIRBOSS link (provisional, bidirectional): `AIRBOSS:SetRescueHelo`/`GetRescueHelo`, `RESCUEHELO:SetAirboss`/`GetAirboss`;
       AIRBOSS does not despawn the rescue helo after engine shutdown. Marshal queue: FLIGHTGROUP helos are already
@@ -64,8 +72,9 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
       (starboard Delta, 1 NM abeam / 300 ft; fixed point at the Delta center, Follow cannot fly the pattern).
 - [x] Station by recovery case: `SetStationByCase(c1, c2, c3)` ("close"/"delta"/table). AIRBOSS `onafterRecoveryCase`
       calls `RESCUEHELO:_OnRecoveryCase`; new RESCUEHELO mission with the new offset is added, the old one cancelled,
-      FLIGHTGROUP handles the transition. Radio "repositioning to ..." when airborne. Stub-tested; DCS test pending:
-      does the FLIGHTGROUP switch missions smoothly in the air (no RTB in between)?
+      FLIGHTGROUP handles the transition. Radio "repositioning to ..." when airborne. DCS-tested 2026-12-15 (`test35.lua`):
+      smooth switch in the air, no RTB; mission waypoint at station altitude and close to the helo, "on station" only near
+      the station point.
 
 ## Open questions / tests
 
