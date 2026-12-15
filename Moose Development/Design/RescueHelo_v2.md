@@ -64,6 +64,6 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
       (like ORBIT/RECOVERYTANKER): station point = carrier pos + offset rotated into carrier course + lead time;
       one waypoint, speed = carrier speed + bounded share of the position error; re-task only beyond ~150 m error or
       a few degrees of course change. Needs a shorter status interval than FLIGHTGROUP's default for smooth station keeping.
-- [ ] Does a helo land reliably on deck? Old code avoids it (DCS bug) and respawns instead.
+- [x] Does a helo land reliably on deck? Old code avoided it (DCS bug). Observed 2026-12-15: lands correctly on the carrier.
 - [ ] Show a rescued player in AIRBOSS (e.g. note on the trap sheet)?
 - [ ] AIRWING: helo with `AUFTRAG.RESCUEHELO` after this change – starts, holds station, RTB on low fuel?
