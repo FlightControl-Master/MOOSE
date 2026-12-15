@@ -47,7 +47,10 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
 
 - [x] 1. `AUFTRAG:NewFOLLOW` (PR #2721 against master-ng; cherry-picked here)
 - [x] 2. `AUFTRAG.RESCUEHELO` -> DCS Follow; RESCUEHELO branch removed from `OPSGROUP:_UpdateTask`
-- [ ] 3. RESCUEHELO v2: facade, sea rescue, events; `SetFollowTimeInterval` -> no-op with deprecation note
+- [x] 3a. RESCUEHELO 2.0.0: one helo spawned (deck/air/alive/uncontrolled) -> FLIGHTGROUP + AUFTRAG.RESCUEHELO;
+      low fuel RTB, despawn after landing, relief helo; deprecated: SetFollowTimeInterval, SetRescueStopBoatOn/Off
+- [ ] 3b. Sea rescue: LandingAfterEjection -> urgent HOVER, survivor queue, Rescue/Hoist/Rescued/RescueFailed events
+- [ ] 3c. Unit-based station keeping (plan B) if the carrier is not the lead of its group
 - [ ] 4. AIRBOSS: `SetRescueHelo`, recovery windows, radio, queue exclusion
 
 ## Open questions / tests
