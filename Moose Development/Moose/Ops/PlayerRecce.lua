@@ -106,7 +106,7 @@ PLAYERRECCE = {
   ClassName          =   "PLAYERRECCE",
   verbose            =   true,
   lid                =   nil,
-  version            =   "0.1.27",
+  version            =   "0.1.28",
   ViewZone           =   {},
   ViewZoneVisual     =   {},
   ViewZoneLaser      =   {},
@@ -1605,8 +1605,11 @@ function PLAYERRECCE:SetSRS(Frequency,Modulation,PathToSRS,Gender,Culture,Port,V
   end
      -- Pre-configured Google?
   if (not PathToGoogleKey) and self.SRS:GetProvider() == MSRS.Provider.GOOGLE then
-    self.PathToGoogleKey = MSRS.poptions.gcloud.credentials
-    self.Voice = Voice or MSRS.poptions.gcloud.voice
+    -- Fix: MSRS.poptions.gcloud errored if Google is the provider without Google options (e.g. Hound backend without config file).
+    -- Now the options of the MSRS object are read nil-safe, and without a Google voice the voice set above is kept instead of nil.
+    local GoogleOptions = self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+    self.PathToGoogleKey = GoogleOptions.credentials
+    self.Voice = Voice or GoogleOptions.voice or self.Voice
   end
   self.SRS:SetVoice(self.Voice)
   if Speaker then

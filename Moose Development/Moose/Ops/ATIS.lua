@@ -998,7 +998,7 @@ _ATIS = {}
 
 --- ATIS class version.
 -- @field #string version
-ATIS.version = "1.1.0"
+ATIS.version = "1.1.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -1788,7 +1788,9 @@ function ATIS:SetSRS(PathToSRS, Gender, Culture, Voice, Port, GoogleKey,Provider
     end
    -- Pre-configured Google?
     if (not GoogleKey) and self.msrs:GetProvider() == MSRS.Provider.GOOGLE then
-      voice = Voice or MSRS.poptions.gcloud.voice
+      -- Fix: MSRS.poptions.gcloud errored if Google is the provider without Google options (e.g. Hound backend without config file).
+      -- Now the options of the MSRS object are read nil-safe, and without a Google voice the voice set above is kept instead of nil.
+      voice = Voice or self.msrs:GetProviderOptions(MSRS.Provider.GOOGLE).voice or voice
     end
     self.msrs:SetVoice(voice)
     self.msrs:SetCoordinate(self.airbase:GetCoordinate())
