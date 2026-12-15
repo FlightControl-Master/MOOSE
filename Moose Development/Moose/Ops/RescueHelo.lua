@@ -55,6 +55,11 @@
 -- @field #number modex Tail number of the helo.
 -- @field Core.Spawn#SPAWN spawner SPAWN object of the helo template.
 -- @field Ops.Airboss#AIRBOSS airboss AIRBOSS of the carrier (provisional link, see @{#RESCUEHELO.SetAirboss}).
+-- @field #boolean chatter If true, radio chatter between helo and tower via the AIRBOSS SRS (if enabled there).
+-- @field #string callsign Voice callsign of the helo. Default "Angel". nil = callsign from the ME (GROUP:GetCustomCallSign).
+-- @field #string towercallsign Voice callsign of the tower. Default "Tower".
+-- @field #table chattervoice Helo voice: gender, culture, voice (voice name only used with Google).
+-- @field #boolean onstationcalled If true, the current helo has reported on station.
 -- @field #number nspawned Number of helos spawned so far.
 -- @extends Core.Fsm#FSM
 
@@ -120,6 +125,18 @@
 --      RescueheloStennis=RESCUEHELO:New("USS Stennis", "Rescue Helo")
 --      RescueheloStennis:SetAirboss(AirbossStennis)
 --
+-- ## Radio chatter
+--
+-- If an AIRBOSS is linked and has SRS enabled (@{Ops.Airboss#AIRBOSS.EnableSRS}), the helo talks to the tower on the AIRBOSS
+-- frequency (the carrier tower, Pri-Fly), using the AIRBOSS SRS queue, i.e. only when players are online.
+-- Calls: airborne / relieving, on station, low state (request "charlie" = landing), on deck. Each call is answered by the tower.
+--
+--    * @{#RESCUEHELO.SetChatterOn}() / @{#RESCUEHELO.SetChatterOff}(): Chatter on (default) or off.
+--    * @{#RESCUEHELO.SetCallsign}(*callsign*): Voice callsign of the helo. Default "Angel". `nil` uses the ME callsign.
+--    * @{#RESCUEHELO.SetTowerCallsign}(*callsign*): Voice callsign of the tower. Default "Tower".
+--    * @{#RESCUEHELO.SetChatterVoice}(*gender, culture, voice*): Helo voice. Default female, en-US.
+--      A voice name is only used with Google TTS; MS TTS uses gender and culture only.
+--
 -- # Finite State Machine
 --
 --    * @{#RESCUEHELO.Start}: Spawns the helo and assigns the plane guard mission.
@@ -167,6 +184,10 @@ RESCUEHELO = {
   spawner        = nil,
   nspawned       = 0,
   airboss        = nil,
+  chatter        = true,
+  callsign       = "Angel",
+  towercallsign  = "Tower",
+  chattervoice   = nil,
 }
 
 --- Unique ID (global).
@@ -175,14 +196,16 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.0.1"
+RESCUEHELO.version="2.1.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 -- TODO: Simulated sea rescue: LandingAfterEjection -> urgent AUFTRAG HOVER, survivor queue, Rescued/RescueFailed events.
--- TODO: AIRBOSS link: recovery windows, radio calls, stop/slow the carrier during a rescue via AIRBOSS.
+-- TODO: AIRBOSS link: recovery windows, stop/slow the carrier during a rescue via AIRBOSS.
+-- TODO: Chatter for rescue operations (man in the water, survivor aboard).
+-- DONE: Radio chatter helo <-> tower via AIRBOSS SRS.
 -- DONE: AIRBOSS link (provisional, bidirectional): RESCUEHELO:SetAirboss() / AIRBOSS:SetRescueHelo().
 -- TODO: Unit-based station keeping if the carrier is not the lead unit of its group.
 -- DONE: v2: FLIGHTGROUP + AUFTRAG.RESCUEHELO (DCS Follow) instead of FORMATION.
@@ -239,6 +262,7 @@ function RESCUEHELO:New(carrierunit, helogroupname)
   self:SetRescueHoverSpeed()
   self:SetRescueDuration()
   self:SetRescueStopBoatOff()
+  self:SetChatterVoice()
 
   -----------------------
   --- FSM Transitions ---
@@ -433,6 +457,51 @@ end
 -- @return Ops.Airboss#AIRBOSS The AIRBOSS object or nil.
 function RESCUEHELO:GetAirboss()
   return self.airboss
+end
+
+--- Activate radio chatter between helo and tower (default). Needs a linked AIRBOSS with SRS enabled.
+-- @param #RESCUEHELO self
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetChatterOn()
+  self.chatter=true
+  return self
+end
+
+--- Deactivate radio chatter.
+-- @param #RESCUEHELO self
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetChatterOff()
+  self.chatter=false
+  return self
+end
+
+--- Set the voice callsign of the helo.
+-- @param #RESCUEHELO self
+-- @param #string callsign Callsign, e.g. "Angel" (default). If `nil`, the callsign of the helo group in the ME is used.
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetCallsign(callsign)
+  self.callsign=callsign
+  return self
+end
+
+--- Set the voice callsign of the tower.
+-- @param #RESCUEHELO self
+-- @param #string callsign Callsign. Default "Tower".
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetTowerCallsign(callsign)
+  self.towercallsign=callsign or "Tower"
+  return self
+end
+
+--- Set the voice of the helo crew. The tower speaks with the AIRBOSS voice.
+-- @param #RESCUEHELO self
+-- @param #string gender (Optional) "male" or "female". Default "female" (to tell helo and tower apart).
+-- @param #string culture (Optional) Default "en-US".
+-- @param #string voice (Optional) Voice name, only used with Google TTS. MS TTS uses gender and culture only.
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetChatterVoice(gender, culture, voice)
+  self.chattervoice={gender=gender or "female", culture=culture or "en-US", voice=voice}
+  return self
 end
 
 --- Set takeoff type.
@@ -673,6 +742,19 @@ function RESCUEHELO:onafterStatus(From, Event, To)
     if self.Debug then MESSAGE:New(text, 25, "DEBUG"):ToAll() end
   end
 
+  -- On station call: mission executing, airborne, close to the station point.
+  if fg and fg:IsAlive() and fg:IsAirborne() and not self.onstationcalled and self.mission and self.mission:IsExecuting() then
+    local unit=self.helo and self.helo:GetUnit(1)
+    if unit and unit:IsAlive() then
+      local dist=unit:GetCoordinate():Get2DDistance(self.carrier:GetCoordinate())
+      local station=math.sqrt(self.offsetX^2+self.offsetZ^2)
+      if dist<station+400 then
+        self.onstationcalled=true
+        self:_RadioExchange("on station, plane guard.", "roger.")
+      end
+    end
+  end
+
   -- Helo gone (despawned after landing, crashed, destroyed) and not yet replaced.
   if (not fg or fg:IsDead() or not fg:IsAlive()) and self.respawn and not self.respawnPending and not self:IsStopped() then
     self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
@@ -696,6 +778,7 @@ function RESCUEHELO:onafterRTB(From, Event, To, airbase)
   if self.flightgroup and self.flightgroup:IsAlive() and not self.flightgroup:IsInbound() then
     self.flightgroup:RTB(airbase)
   end
+  self:_RadioExchange(self.respawn and "low state, request charlie. Relief on deck." or "low state, request charlie.", "charlie.")
 end
 
 --- On after Returned event. Helo has landed; a relief helo is spawned if respawn is on.
@@ -706,6 +789,7 @@ end
 -- @param Wrapper.Airbase#AIRBASE airbase The airbase the helo has landed.
 function RESCUEHELO:onafterReturned(From, Event, To, airbase)
   self:T(self.lid..string.format("Helo landed at %s.", airbase and airbase:GetName() or "unknown"))
+  self:_RadioExchange("on deck.", nil)
   -- Relief helo: the landed one is despawned by the FLIGHTGROUP (SetDespawnAfterLanding). Status spawns the relief,
   -- but trigger it right away to keep the gap short.
   if self.respawn then
@@ -792,6 +876,7 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
 
   self.helo=helo
   self.nspawned=self.nspawned+1
+  self.airbornecalled=self.airbornecalled or {}
 
   -- FLIGHTGROUP.
   local fg=FLIGHTGROUP:New(helo)
@@ -818,6 +903,14 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
       rescuehelo:Returned(airbase)
     end
   end
+  local nhelo=self.nspawned
+  function fg:OnAfterAirborne(From, Event, To)
+    if not rescuehelo.airbornecalled[nhelo] then
+      rescuehelo.airbornecalled[nhelo]=true
+      rescuehelo:_RadioExchange(nhelo>1 and "airborne, relieving plane guard." or "airborne, proceeding to station.", "roger.")
+    end
+  end
+  self.onstationcalled=false
 
   self.flightgroup=fg
 
@@ -831,4 +924,57 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
   end
 
   self:I(self.lid..string.format("Rescue helo #%d %s assigned (takeoff %s).", self.nspawned, helo:GetName(), tostring(initial and self.takeoff or (self.respawninair and SPAWN.Takeoff.Air or self.takeoff))))
+end
+
+--- Voice callsign of the helo.
+-- @param #RESCUEHELO self
+-- @return #string Callsign.
+function RESCUEHELO:_GetCallsign()
+  if self.callsign then
+    return self.callsign
+  end
+  local ok, cs=pcall(function() return self.helo:GetCustomCallSign(false, false) end)
+  return ok and cs or "Rescue"
+end
+
+--- Radio exchange helo -> tower on the AIRBOSS frequency via the AIRBOSS SRS queue (players online only).
+-- Without a linked AIRBOSS with SRS, nothing is transmitted (debug mode shows the text on screen).
+-- @param #RESCUEHELO self
+-- @param #string helotext What the helo says (after "<Tower>, <Callsign>, ").
+-- @param #string towertext (Optional) Tower reply (after "<Callsign>, <Tower>, "). nil = no reply.
+function RESCUEHELO:_RadioExchange(helotext, towertext)
+
+  if not self.chatter then return end
+
+  local cs=self:_GetCallsign()
+  local call=string.format("%s, %s, %s", self.towercallsign, cs, helotext)
+  local reply=towertext and string.format("%s, %s, %s", cs, self.towercallsign, towertext) or nil
+
+  local boss=self.airboss
+  if not (boss and boss.SRS and boss.SRSQ and boss.AirbossRadio) then
+    self:T(self.lid.."Chatter (no AIRBOSS SRS): "..call..(reply and (" | "..reply) or ""))
+    if self.Debug then
+      MESSAGE:New(call..(reply and ("\n"..reply) or ""), 15, "RADIO"):ToAll()
+    end
+    return
+  end
+
+  local freq, modu=boss.AirbossRadio.frequency, boss.AirbossRadio.modulation
+  local google=boss.SRS:GetProvider()==MSRS.Provider.GOOGLE
+  local v=self.chattervoice or {}
+
+  -- Helo voice: voice names only for Google; with Google and no own voice pick one that differs from the tower default.
+  local helovoice=nil
+  if google then
+    helovoice=v.voice or MSRS.Voices.Google.Standard.en_US_Standard_C
+  end
+
+  local d1=MSRS.getSpeechTime(call, 1, google)
+  boss.SRSQ:NewTransmission(call, d1, boss.SRS, nil, 0.5, nil, call, d1, freq, modu, v.gender, v.culture, helovoice, nil, string.upper(cs))
+
+  if reply then
+    local r=boss.AirbossRadio
+    local d2=MSRS.getSpeechTime(reply, 1, google)
+    boss.SRSQ:NewTransmission(reply, d2, boss.SRS, nil, 1.0, nil, reply, d2, freq, modu, r.gender, r.culture, google and r.voice or nil, nil, string.upper(self.towercallsign))
+  end
 end

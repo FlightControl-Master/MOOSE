@@ -56,7 +56,12 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
       never put into Marshal (`flight.ishelo` in `_ScanCarrierZone`).
 - [ ] 4b. Carrier control during rescue via AIRBOSS (`rescuestopboat`): e.g. `RecoveryPause` + slow/stop, then
       `CarrierResumeRoute`/`RecoveryUnpause`
-- [ ] 4c. Recovery windows (plane guard on station at `RecoveryStart`), radio calls
+- [x] 4c-1. Radio chatter helo <-> tower on the AIRBOSS frequency via AIRBOSS SRS/SRSQ (players only): airborne/relieving,
+      on station, low state "request charlie", on deck. Callsigns "Angel"/"Tower" (configurable, ME callsign possible).
+- [ ] 4c-2. Recovery windows (plane guard on station at `RecoveryStart`); Case III radio check with CATCC every 20 min;
+      rescue calls (man in the water, survivor aboard)
+- [ ] Station: NATOPS plane guard holds in the starboard Delta (~1 NM starboard, 300 ft). Our default is 200 m astern /
+      240 m starboard / 70 m. Keep close formation as default or offer a "Delta" preset?
 
 ## Open questions / tests
 
