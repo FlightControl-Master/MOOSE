@@ -60,8 +60,8 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
       on station, low state "request charlie", on deck. Callsigns "Angel"/"Tower" (configurable, ME callsign possible).
 - [ ] 4c-2. Recovery windows (plane guard on station at `RecoveryStart`); Case III radio check with CATCC every 20 min;
       rescue calls (man in the water, survivor aboard)
-- [ ] Station: NATOPS plane guard holds in the starboard Delta (~1 NM starboard, 300 ft). Our default is 200 m astern /
-      240 m starboard / 70 m. Keep close formation as default or offer a "Delta" preset?
+- [x] Station presets: `SetStationClose()` (default, 200 m astern / 240 m starboard / 70 m) and `SetStationDelta()`
+      (starboard Delta, 1 NM abeam / 300 ft; fixed point at the Delta center, Follow cannot fly the pattern).
 
 ## Open questions / tests
 
