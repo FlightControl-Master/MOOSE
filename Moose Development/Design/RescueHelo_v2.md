@@ -61,6 +61,10 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
       helo relaunches (also with respawn off). Low fuel/helo lost before the hoist: pickup back in the queue for the relief.
       `RescueFailed(name, reason)`: "helo lost" (survivors aboard) or "time limit" (`SetRescueTimeLimit`, 30 min).
       `AddSurvivor(coord, name)` for scripts. No station change by recovery case while rescuing.
+- [x] 3d. Relief (2.5.0, variant A): `SetReliefFuelThreshold` (default 15%). FuelLow -> relief launches, takes over
+      the station when airborne, old helo RTB ("relieved, request charlie"). FuelCritical (`lowfuel`, 5%) RTB as safety net.
+      Survivors aboard: old helo delivers first, handover after landing. Respawn off: RTB at `lowfuel` as before.
+      DCS test open.
 - [ ] 3c. Unit-based station keeping (plan B) if the carrier is not the lead of its group
 - [x] 4a. AIRBOSS link (provisional, bidirectional): `AIRBOSS:SetRescueHelo`/`GetRescueHelo`, `RESCUEHELO:SetAirboss`/`GetAirboss`;
       AIRBOSS does not despawn the rescue helo after engine shutdown. Marshal queue: FLIGHTGROUP helos are already
@@ -81,7 +85,7 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
 
 ## Open questions / tests
 
-- [ ] Does Follow keep station on a **naval** group (incl. turns)? `Test_Follow_Carrier.lua`, MODE='FOLLOW'.
+- [x] Does Follow keep station on a **naval** group (incl. turns)? Confirmed by DCS test. `Test_Follow_Carrier.lua`, MODE='FOLLOW'.
       Fallback: `NewGROUNDESCORT` with small orbit (crosses the approach corridor) or OPSGROUP-native like `NewORBIT_GROUP`.
 - [ ] Follow takes a **group** only (no unitId) and presumably forms up on the lead unit. Test with a strike group:
       carrier as unit #1 and as unit #2 (destroyers etc.), and after unit #1 is lost. AUFTRAG now warns if the carrier

@@ -38,6 +38,8 @@
 -- @field #number takeoff Takeoff type.
 -- @field Wrapper.Airbase#AIRBASE airbase The airbase object acting as home base of the helo.
 -- @field #number lowfuel Low fuel threshold of helo in percent.
+-- @field #number relieffuel Fuel threshold in percent at which the relief helo is launched (respawn on).
+-- @field Ops.FlightGroup#FLIGHTGROUP relief Relief helo launched but not yet airborne (handover pending).
 -- @field #number altitude Altitude of helo in meters.
 -- @field #number offsetX Distance in meters behind the carrier.
 -- @field #number offsetZ Distance in meters to starboard.
@@ -212,6 +214,7 @@ RESCUEHELO = {
   airbase        = nil,
   takeoff        = nil,
   lowfuel        = nil,
+  relieffuel     = nil,
   altitude       = nil,
   offsetX        = nil,
   offsetZ        = nil,
@@ -242,7 +245,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.4.1"
+RESCUEHELO.version="2.5.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -299,6 +302,7 @@ function RESCUEHELO:New(carrierunit, helogroupname)
   self:SetHomeBase(AIRBASE:FindByName(self.carrier:GetName()))
   self:SetTakeoffHot()
   self:SetLowFuelThreshold()
+  self:SetReliefFuelThreshold()
   self:SetAltitude()
   self:SetOffsetX()
   self:SetOffsetZ()
@@ -438,7 +442,19 @@ end
 -- User functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+--- Set fuel state at which the relief helo is launched (only with respawn on). The relief starts from the carrier;
+-- as soon as it is airborne, it takes over the plane guard station and the old helo returns ("relieved, request charlie").
+-- If the relief cannot be launched, the old helo stays on station until the low fuel threshold, then it returns as before.
+-- @param #RESCUEHELO self
+-- @param #number threshold (Optional) Relief fuel threshold in percent. Default 15%.
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetReliefFuelThreshold(threshold)
+  self.relieffuel=threshold or 15
+  return self
+end
+
 --- Set low fuel state of helo. When fuel is below this threshold, the helo will RTB.
+-- With respawn on, the relief helo is launched earlier (see @{#RESCUEHELO.SetReliefFuelThreshold}); this is the safety net.
 -- @param #RESCUEHELO self
 -- @param #number threshold (Optional) Low fuel threshold in percent. Default 5%.
 -- @return #RESCUEHELO self
@@ -912,6 +928,15 @@ function RESCUEHELO:onafterStatus(From, Event, To)
   -- Fix: new. Sea rescue housekeeping.
   self:_RescueStatus()
 
+  -- Relief lost before takeoff (or never launched, e.g. no free deck spot): try again while the old helo is still on station.
+  if self.relief and not self.relief:IsAlive() then
+    self.relief=nil
+    self.reliefmission=nil
+  end
+  if self.reliefneeded and not self.relief and fg and fg:IsAlive() and (self:is("Running") or self:is("Rescuing")) and not fg:IsInbound() then
+    self:_SpawnHelo(false, nil, true)
+  end
+
   -- Helo gone (despawned after landing, crashed, destroyed) and not yet replaced.
   if (not fg or fg:IsDead() or not fg:IsAlive()) and (self.respawn or self.relaunch) and not self.respawnPending and not self:IsStopped() then
     self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
@@ -971,6 +996,13 @@ function RESCUEHELO:onafterReturned(From, Event, To, airbase)
 
   -- Relief helo: the landed one is despawned by the FLIGHTGROUP (SetDespawnAfterLanding). Status spawns the relief,
   -- but trigger it right away to keep the gap short.
+  -- Relief already airborne (handover was postponed because of survivors aboard): it takes over now.
+  if self.relief then
+    self:_Handover()
+    self:Run()
+    return
+  end
+
   if self.respawn or delivered then
     -- Relaunch flag: if the spawn fails (e.g. no free deck spot), the status update retries also with respawn off.
     self.relaunch=true
@@ -987,6 +1019,11 @@ function RESCUEHELO:onafterStop(From, Event, To)
   if self.mission and not self.mission:IsOver() then
     self.mission:Cancel()
   end
+  if self.reliefmission and not self.reliefmission:IsOver() then
+    self.reliefmission:Cancel()
+  end
+  self.relief=nil
+  self.reliefneeded=false
   -- Fix: new. Stop the sea rescue: events, hoist timer, rescue mission.
   self:UnHandleEvent(EVENTS.Ejection)
   self:UnHandleEvent(EVENTS.LandingAfterEjection)
@@ -1105,21 +1142,27 @@ end
 -- @param #RESCUEHELO self
 -- @param #boolean initial If true, this is the first helo (uncontrolled/alive group and initial takeoff type apply).
 -- @param #number delay (Optional) Delay in seconds.
-function RESCUEHELO:_SpawnHelo(initial, delay)
+-- @param #boolean relief (Optional) If true, this is the relief for the helo on station. It takes over when airborne.
+function RESCUEHELO:_SpawnHelo(initial, delay, relief)
 
   if delay and delay>0 then
     self.respawnPending=true
-    TIMER:New(function() self.respawnPending=false; self:_SpawnHelo(initial) end):Start(delay)
+    TIMER:New(function() self.respawnPending=false; self:_SpawnHelo(initial, nil, relief) end):Start(delay)
     return
   end
 
-  -- Already a helo on the job?
-  if self.flightgroup and self.flightgroup:IsAlive() and not self.flightgroup:IsLanded() and not self.flightgroup:IsArrived() then
+  -- Already a helo on the job? (A relief is spawned while the old helo is still on station.)
+  if relief then
+    if self.relief and self.relief:IsAlive() then
+      return
+    end
+  elseif self.flightgroup and self.flightgroup:IsAlive() and not self.flightgroup:IsLanded() and not self.flightgroup:IsArrived() then
     self:T(self.lid.."Helo still alive, no spawn needed.")
     return
   end
 
   local helo=nil --Wrapper.Group#GROUP
+  local takeoffused=initial and self.takeoff or nil
 
   -- Initial helo: use an alive group of that name or an uncontrolled one.
   local existing=initial and GROUP:FindByName(self.helogroupname) or nil
@@ -1145,6 +1188,7 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
     if not initial and self.respawninair then
       takeoff=SPAWN.Takeoff.Air
     end
+    takeoffused=takeoff
 
     if takeoff==SPAWN.Takeoff.Air then
       -- Next to the carrier, at least 100 m because it drops down a bit after spawn.
@@ -1162,7 +1206,6 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
     return
   end
 
-  self.helo=helo
   self.relaunch=false
   self.nspawned=self.nspawned+1
   self.airbornecalled=self.airbornecalled or {}
@@ -1171,8 +1214,12 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
   local fg=FLIGHTGROUP:New(helo)
   fg:SetHomebase(self.airbase)
   fg:SetDestinationbase(self.airbase)
-  fg:SetFuelLowThreshold(self.lowfuel)
-  fg:SetFuelLowRTB(true)
+  -- Fuel: with respawn on, "FuelLow" launches the relief (no automatic RTB), "FuelCritical" at the low fuel threshold
+  -- is the safety net. With respawn off, "FuelLow" at the low fuel threshold sends the helo home (see hook below).
+  fg:SetFuelLowThreshold(self.respawn and math.max(self.relieffuel, self.lowfuel) or self.lowfuel)
+  fg:SetFuelLowRTB(false)
+  fg:SetFuelCriticalThreshold(self.lowfuel)
+  fg:SetFuelCriticalRTB(true)
   fg:SetDespawnAfterLanding()
 
   -- Uncontrolled group needs to be started.
@@ -1182,14 +1229,24 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
 
   -- Hook FLIGHTGROUP events into our FSM.
   local rescuehelo=self
+  -- Only the helo on station drives the RESCUEHELO FSM. A relieved helo flies home and despawns on its own.
   function fg:OnAfterRTB(From, Event, To, airbase)
-    if rescuehelo:is("Running") or rescuehelo:is("Rescuing") then
+    if rescuehelo.flightgroup==self and (rescuehelo:is("Running") or rescuehelo:is("Rescuing")) then
       rescuehelo:RTB(airbase)
     end
   end
   function fg:OnAfterLanded(From, Event, To, airbase)
-    if rescuehelo:is("Returning") then
+    if rescuehelo.flightgroup==self and rescuehelo:is("Returning") then
       rescuehelo:Returned(airbase)
+    end
+  end
+  function fg:OnAfterFuelLow(From, Event, To)
+    if rescuehelo.flightgroup~=self then return end
+    if rescuehelo.respawn and #rescuehelo.aboard==0 and (rescuehelo:is("Running") or rescuehelo:is("Rescuing")) then
+      rescuehelo:_LaunchRelief()
+    elseif not self:IsInbound() then
+      -- Respawn off or survivors aboard: home as before.
+      self:RTB(rescuehelo.airbase)
     end
   end
   local nhelo=self.nspawned
@@ -1198,7 +1255,26 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
       rescuehelo.airbornecalled[nhelo]=true
       rescuehelo:_RadioExchange(nhelo>1 and "airborne, relieving plane guard." or string.format("airborne, proceeding %s.", rescuehelo.stationname=="starboard delta" and "to starboard delta" or "to station"), "roger.")
     end
+    if rescuehelo.relief==self then
+      rescuehelo:_Handover()
+    end
   end
+
+  -- Relief: gets its own station mission now (takeoff and transit), takes over when airborne.
+  if relief then
+    self.relief=fg
+    self.reliefmission=self:_NewStationMission()
+    self.reliefstation={self.offsetX, self.offsetZ, self.altitude}
+    fg:AddMission(self.reliefmission)
+    -- Air spawn: possibly no airborne event, hand over right away.
+    if takeoffused==SPAWN.Takeoff.Air then
+      TIMER:New(function() if self.relief==fg then self:_Handover() end end):Start(5)
+    end
+    self:I(self.lid..string.format("Relief helo #%d %s launched.", self.nspawned, helo:GetName()))
+    return
+  end
+
+  self.helo=helo
   self.onstationcalled=false
 
   self.flightgroup=fg
@@ -1224,6 +1300,85 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
   end
 
   self:I(self.lid..string.format("Rescue helo #%d %s assigned (takeoff %s).", self.nspawned, helo:GetName(), tostring(initial and self.takeoff or (self.respawninair and SPAWN.Takeoff.Air or self.takeoff))))
+end
+
+--- Fuel state of the helo on station reached the relief threshold: launch the relief helo.
+-- @param #RESCUEHELO self
+function RESCUEHELO:_LaunchRelief()
+  if self.reliefneeded then return end
+  self.reliefneeded=true
+  self:_RadioExchange("low state, relief launching.", "roger.")
+  self:_SpawnHelo(false, nil, true)
+  if not self.relief then
+    self:E(self.lid.."WARNING: Relief helo could not be launched. Retry with the next status update.")
+  end
+end
+
+--- Relief helo is airborne: it takes over the plane guard station, the old helo returns.
+-- With survivors aboard, the old helo first delivers them (normal RTB); the handover is completed when it has landed.
+-- @param #RESCUEHELO self
+function RESCUEHELO:_Handover()
+  local new=self.relief
+  if not new then return end
+
+  local old=self.flightgroup
+  local oldalive=old and old:IsAlive() and not old:IsLanded() and not old:IsArrived()
+
+  -- Survivors aboard the old helo: it delivers them first. Relief keeps flying its station mission meanwhile.
+  if oldalive and #self.aboard>0 then
+    if not self:is("Returning") then
+      self:RTB()
+    end
+    return
+  end
+
+  self.relief=nil
+  self.reliefneeded=false
+
+  -- A pickup in progress goes to the relief.
+  self:_RequeuePickup()
+  if self.rescuemission and not self.rescuemission:IsOver() then
+    self.rescuemission:Cancel()
+  end
+  self.rescuemission=nil
+
+  -- Swap.
+  local oldmission=self.mission
+  self.flightgroup=new
+  self.helo=new:GetGroup()
+  self.mission=self.reliefmission
+  self.reliefmission=nil
+  self.onstationcalled=false
+
+  -- Station changed since the relief was launched (case change): new mission first, then cancel the old one.
+  local st=self.reliefstation
+  if st and (st[1]~=self.offsetX or st[2]~=self.offsetZ or st[3]~=self.altitude) then
+    local m=self:_NewStationMission()
+    new:AddMission(m)
+    if self.mission and not self.mission:IsOver() then
+      self.mission:Cancel()
+    end
+    self.mission=m
+  end
+  self.reliefstation=nil
+
+  -- Old helo home.
+  if oldmission and not oldmission:IsOver() then
+    oldmission:Cancel()
+  end
+  if oldalive then
+    if not old:IsInbound() then
+      old:RTB(self.airbase)
+    end
+    self:_RadioExchange("relieved, request charlie.", "charlie.")
+  end
+
+  self:I(self.lid..string.format("Handover to relief helo %s.", self.helo:GetName()))
+
+  -- Pickups waiting: the relief flies them.
+  if #self.pickups>0 then
+    self:__Rescue(2)
+  end
 end
 
 --- Voice callsign of the helo.
