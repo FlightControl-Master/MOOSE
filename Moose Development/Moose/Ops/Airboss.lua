@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.1"
+AIRBOSS.version = "1.5.2"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -3818,16 +3818,22 @@ function AIRBOSS:onafterStatus( From, Event, To )
     local ExpectedSpeed = UTILS.MpsToKnots( NextWP:GetVelocity() )
     if speed < 0.5 and ExpectedSpeed > 0 and not (self.detour or self.turnintowind) then
       if not self.holdtimestamp then
-        self:E( self.lid .. string.format( "Carrier came to an unexpected standstill. Trying to re-route in 3 min. Speed=%.1f knots, expected=%.1f knots", speed, ExpectedSpeed ) )
+        -- Fix: was logged as error at once, also when the carrier just accelerates after a stop (e.g. RESCUEHELO carrier stop
+        -- during a sea rescue). Now debug only; the re-route after 3 min is logged as error.
+        self:T( self.lid .. string.format( "Carrier came to an unexpected standstill. Trying to re-route in 3 min. Speed=%.1f knots, expected=%.1f knots", speed, ExpectedSpeed ) )
         self.holdtimestamp = timer.getTime()
       else
         if holdtime > 3 * 60 then
+          self:E( self.lid .. string.format( "Carrier stood still for %d sec. Re-routing. Expected speed=%.1f knots", holdtime, ExpectedSpeed ) )
           local coord = self:GetCoordinate():Translate( 500, hdg + 10 )
           -- coord:MarkToAll("Re-route after standstill.")
           self:CarrierResumeRoute( coord )
           self.holdtimestamp = nil
         end
       end
+    elseif speed >= 0.5 then
+      -- Fix: the hold timestamp was never reset when the carrier moved again, so the next standstill re-routed at once.
+      self.holdtimestamp = nil
     end
 
     -- Debug info.
