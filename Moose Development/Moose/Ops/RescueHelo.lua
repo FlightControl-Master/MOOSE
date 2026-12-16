@@ -245,7 +245,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.5.1"
+RESCUEHELO.version="2.5.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -942,7 +942,9 @@ function RESCUEHELO:onafterStatus(From, Event, To)
   end
 
   -- Helo gone (despawned after landing, crashed, destroyed) and not yet replaced.
-  if (not fg or fg:IsDead() or not fg:IsAlive()) and (self.respawn or self.relaunch) and not self.respawnPending and not self:IsStopped() then
+  -- Not while a relief is alive (e.g. on deck): it takes over when airborne.
+  if (not fg or fg:IsDead() or not fg:IsAlive()) and (self.respawn or self.relaunch) and not self.respawnPending and not self:IsStopped()
+    and not (self.relief and self.relief:IsAlive()) then
     self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
     self:_SpawnHelo(false)
   end
@@ -1113,7 +1115,12 @@ function RESCUEHELO:onafterRescue(From, Event, To, RescueCoord)
   if brg==0 then brg=360 end
   local dist=UTILS.MetersToNM(cc:Get2DDistance(pickup.coord))
   local where=dist<0.5 and "close aboard" or string.format("bearing %03d, %d miles", brg, math.max(1, UTILS.Round(dist, 0)))
-  self:_RadioExchange(string.format("%s in the water, %s, proceeding.", #pickup.survivors>1 and "men" or "man", where), "roger, keep me advised.")
+  -- Once per pickup and helo (not again after an interrupted hoist; again for a relief helo taking over).
+  local heloname=self.helo and self.helo:GetName() or ""
+  if pickup.calledby~=heloname then
+    pickup.calledby=heloname
+    self:_RadioExchange(string.format("%s in the water, %s, proceeding.", #pickup.survivors>1 and "men" or "man", where), "roger, keep me advised.")
+  end
 
   -- Mark the spot (refreshed in the status update).
   pickup.coord:SmokeOrange()
@@ -1252,6 +1259,11 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
       -- Respawn off or survivors aboard: home as before.
       self:RTB(rescuehelo.airbase)
     end
+  end
+  -- OPSGROUP stops itself after "Dead" only for legion assets and players. A despawned AI helo would keep its timers
+  -- (queue update 5 s, zones 10 s, status 30 s) and event handlers forever. Every helo gets a new FLIGHTGROUP, so stop it.
+  function fg:OnAfterDead(From, Event, To)
+    self:__Stop(-5)
   end
   local nhelo=self.nspawned
   function fg:OnAfterAirborne(From, Event, To)
@@ -1563,12 +1575,20 @@ function RESCUEHELO:OnEventEjection(EventData)
   -- Multicrew: every crew member ejects with the same IniPlayerName/IniUnitName. Second and further get a suffix.
   local name=EventData.IniPlayerName or EventData.IniUnitName or "unknown"
   local unitname=EventData.IniUnitName or name
+  -- Only ejections within 60 s count as one crew: client slots keep their unit names between sorties.
+  local now=timer.getAbsTime()
   self.crewcount=self.crewcount or {}
-  self.crewcount[unitname]=(self.crewcount[unitname] or 0)+1
-  if self.crewcount[unitname]>1 then
-    name=string.format("%s (crew %d)", name, self.crewcount[unitname])
+  local cc=self.crewcount[unitname]
+  if not cc or now-cc.t>60 then
+    cc={n=0}
+    self.crewcount[unitname]=cc
   end
-  local ej={name=name, coord=coord, tejected=timer.getAbsTime(), pilot=EventData.target}
+  cc.n=cc.n+1
+  cc.t=now
+  if cc.n>1 then
+    name=string.format("%s (crew %d)", name, cc.n)
+  end
+  local ej={name=name, coord=coord, tejected=now, pilot=EventData.target}
   table.insert(self.ejections, ej)
   self:T(self.lid..string.format("Ejection of %s registered.", ej.name))
 
