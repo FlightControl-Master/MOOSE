@@ -64,6 +64,8 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
 - [x] 3d. Relief (2.5.0, variant A): `SetReliefFuelThreshold` (default 15%). FuelLow -> relief launches, takes over
       the station when airborne, old helo RTB ("relieved, request charlie"). FuelCritical (`lowfuel`, 5%) RTB as safety net.
       Survivors aboard: old helo delivers first, handover after landing. Respawn off: RTB at `lowfuel` as before.
+      2.5.1: fuel low during a rescue: old helo finishes the current pickup, then delivers (no further pickups);
+      relief flies the station meanwhile, handover after landing.
       DCS test open.
 - [ ] 3c. Unit-based station keeping (plan B) if the carrier is not the lead of its group
 - [x] 4a. AIRBOSS link (provisional, bidirectional): `AIRBOSS:SetRescueHelo`/`GetRescueHelo`, `RESCUEHELO:SetAirboss`/`GetAirboss`;
