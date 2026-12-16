@@ -50,11 +50,14 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
 - [x] 3a. RESCUEHELO 2.0.0: one helo spawned (deck/air/alive/uncontrolled) -> FLIGHTGROUP + AUFTRAG.RESCUEHELO;
       low fuel RTB, despawn after landing, relief helo; deprecated: SetFollowTimeInterval, SetRescueStopBoatOn/Off
 - [ ] 3b. Sea rescue: LandingAfterEjection -> urgent HOVER, survivor queue, Rescue/Hoist/Rescued/RescueFailed events.
-      Built in 2.4.0 (stub-tested, DCS test pending, `test36.lua`): Ejection registers crew of the carrier's coalition,
-      the landing event (matched to the closest ejection, as DCS gives no name/coalition) or a descent-time fallback queues
-      a pickup if in the water and in the rescue zone. Only ejected crew (no rescue after a crash without ejection).
-      Survivors within 300 m share a pickup. Urgent HOVER (prio 1) cancels the plane guard mission, orange smoke,
-      hoist 90 s per pickup, `Rescued(name, duration)` per survivor, next pickup or RTB to deliver; after landing a fresh
+      Built in 2.4.0 (stub-tested, DCS test in progress, `test36.lua`): Ejection registers crew of the carrier's coalition;
+      the pilot object (target of the ejection event) is tracked until down. DCS sends `LandingAfterEjection` only over
+      land (confirmed 2026-12-15), it is used there; descent-time fallback if there is no pilot object. Pickup queued if in
+      the water and in the rescue zone. Only ejected crew (no rescue after a crash without ejection).
+      Survivors within 300 m share a pickup. Urgent rescue mission (prio 1) cancels the plane guard mission, orange smoke,
+      120 kts to an ingress point 1 km out, 30 kts final, slow ORBIT (5 kts, 20 m) over the survivor. OPSGROUP HOVER did not
+      work (DCS test: the helo flew on along its route during the "hover", km away, then back to the carrier).
+      Hoist 90 s per pickup, `Rescued(name, duration)` per survivor, next pickup or RTB to deliver; after landing a fresh
       helo relaunches (also with respawn off). Low fuel/helo lost before the hoist: pickup back in the queue for the relief.
       `RescueFailed(name, reason)`: "helo lost" (survivors aboard) or "time limit" (`SetRescueTimeLimit`, 30 min).
       `AddSurvivor(coord, name)` for scripts. No station change by recovery case while rescuing.

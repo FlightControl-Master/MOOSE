@@ -47,13 +47,13 @@
 -- @field #boolean uncontrolledac If true, use and uncontrolled helo group already present in the mission.
 -- @field #boolean rescueon If true, helo will rescue crashed pilots. If false, no recuing will happen.
 -- @field #number rescueduration Time the rescue helicopter hovers over a survivor (hoist) in seconds.
--- @field #number rescuespeed Speed in m/s the rescue helicopter hovers at over the crash site (not used in v2).
+-- @field #number rescuespeed Speed in m/s the rescue helicopter orbits at over the survivor during the hoist.
 -- @field #number rescuetimelimit Max time in seconds a survivor waits in the water before the rescue fails.
 -- @field #table ejections Ejected crew waiting for their landing event: `{name, coord, tejected}`.
 -- @field #table pickups Queue of pickups: `{coord, survivors={{name, tejected, twater}}, thoist, done, tsmoke}`.
 -- @field #table pickup The pickup in progress.
 -- @field #table aboard Survivors aboard the helo.
--- @field Ops.Auftrag#AUFTRAG rescuemission The current HOVER (hoist) mission.
+-- @field Ops.Auftrag#AUFTRAG rescuemission The current rescue mission (orbit over the survivor).
 -- @field #boolean rescuestopboat If true, stop/slow the carrier during rescue operations (via AIRBOSS, not implemented yet).
 -- @field #number hid Unit ID of the helo group. (Global) Running number.
 -- @field #string alias Alias of the spawn group.
@@ -136,13 +136,13 @@
 --
 -- Simulated sea rescue of ejected crew of the carrier's coalition (on by default, @{#RESCUEHELO.SetRescueOff}() to switch off):
 --
---    * Ejection: the crew member is remembered. When the pilot lands in the water (DCS event *landing after ejection*)
---      inside the rescue zone, a pickup is queued at that position. If DCS does not report the landing, the position
---      below the ejection point is used after the estimated descent time.
+--    * Ejection: the ejected pilot is tracked until he is down. If he is in the water inside the rescue zone, a pickup is
+--      queued at that position (DCS reports *landing after ejection* only over land).
 --    * Only ejected crew is rescued; a crash without ejection has no survivor. Landings on land are ignored (no sea rescue).
 --    * Survivors within 300 m are picked up together (e.g. the crew of a two-seater). Several pickups are flown one after another.
---    * The helo gets an urgent HOVER mission at the survivor (orange smoke marks the spot), hovers for the hoist time
---      (@{#RESCUEHELO.SetRescueDuration}, default 1.5 min per pickup) and then lands on the carrier to deliver the survivors.
+--    * The helo gets an urgent rescue mission (orange smoke marks the spot): transit at 120 kts, the last kilometer at 30 kts,
+--      then a slow orbit (@{#RESCUEHELO.SetRescueHoverSpeed}, default 5 kts) 20 m above the survivor for the hoist time
+--      (@{#RESCUEHELO.SetRescueDuration}, default 1.5 min per pickup). Then the helo lands on the carrier to deliver the survivors.
 --      Afterwards a fresh helo launches and goes back on station (also if respawn is off).
 --    * If the helo has to return (low fuel) or is lost before the hoist is complete, the pickup stays in the queue and
 --      the relief helo takes over. Survivors aboard a lost helo are lost.
@@ -248,7 +248,7 @@ RESCUEHELO.version="2.4.0"
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
--- DONE: Simulated sea rescue: LandingAfterEjection -> urgent AUFTRAG HOVER, survivor queue, Rescued/RescueFailed events.
+-- DONE: Simulated sea rescue: tracked ejected pilot -> urgent rescue orbit, survivor queue, Rescued/RescueFailed events.
 -- TODO: AIRBOSS link: recovery windows, stop/slow the carrier during a rescue via AIRBOSS.
 -- TODO: Chatter for rescue operations (man in the water, survivor aboard).
 -- DONE: Radio chatter helo <-> tower via AIRBOSS SRS.
@@ -473,7 +473,7 @@ function RESCUEHELO:SetRescueZone(radius)
   return self
 end
 
---- Set rescue hover speed. **Not used in v2**: the helo hovers in place over the survivor (HOVER mission). The setting is stored.
+--- Set rescue hover speed. The helo orbits slowly at this speed 20 m above the survivor during the hoist.
 -- @param #RESCUEHELO self
 -- @param #number speed Speed in knots. Default 5 kts.
 -- @return #RESCUEHELO self
@@ -933,7 +933,7 @@ function RESCUEHELO:onafterRTB(From, Event, To, airbase)
   airbase=airbase or self.airbase
   self:T(self.lid..string.format("Helo returning to %s", airbase and airbase:GetName() or "unknown"))
 
-  -- Fix: new. A pickup not yet hoisted goes back to the queue for the relief helo. Stop the hoist and the HOVER mission.
+  -- Fix: new. A pickup not yet hoisted goes back to the queue for the relief helo. Stop the hoist and the rescue mission.
   self:_RequeuePickup()
   if self.rescuemission and not self.rescuemission:IsOver() then
     self.rescuemission:Cancel()
@@ -985,7 +985,7 @@ function RESCUEHELO:onafterStop(From, Event, To)
   if self.mission and not self.mission:IsOver() then
     self.mission:Cancel()
   end
-  -- Fix: new. Stop the sea rescue: events, hoist timer, HOVER mission.
+  -- Fix: new. Stop the sea rescue: events, hoist timer, rescue mission.
   self:UnHandleEvent(EVENTS.Ejection)
   self:UnHandleEvent(EVENTS.LandingAfterEjection)
   if self.hoisttimer then
@@ -998,7 +998,7 @@ function RESCUEHELO:onafterStop(From, Event, To)
   self:I(self.lid.."Stopped.")
 end
 
---- On after Rescue event. Starts the next pickup from the queue with an urgent HOVER mission.
+--- On after Rescue event. Starts the next pickup from the queue with an urgent rescue mission.
 -- @param #RESCUEHELO self
 -- @param #string From From state.
 -- @param #string Event Event.
@@ -1006,7 +1006,7 @@ end
 -- @param Core.Point#COORDINATE RescueCoord (Optional) Queue a pickup at this coordinate first.
 function RESCUEHELO:onafterRescue(From, Event, To, RescueCoord)
 
-  -- Fix: new. v1 orbited over the crash site via ControlledTask/DoScript. Now an urgent HOVER mission per pickup; it cancels
+  -- Fix: new. v1 orbited over the crash site via ControlledTask/DoScript. Now an urgent rescue mission per pickup; it cancels
   -- the plane guard mission (OPSGROUP urgent mechanism). After the hoist the helo delivers the survivors (RTB) or flies the next pickup.
   if RescueCoord then
     self:_AddPickup(RescueCoord)
@@ -1029,10 +1029,34 @@ function RESCUEHELO:onafterRescue(From, Event, To, RescueCoord)
   end
   self.pickup=pickup
 
-  -- Hover 50 ft above the survivor, fly there at 120 kts and 200 ft. Mission waypoint exactly at the survivor (copy: AUFTRAG sets its altitude).
-  local mission=AUFTRAG:NewHOVER(pickup.coord, 50, self.rescueduration, 120, 200)
+  -- Slow orbit (rescue hover speed, default 5 kts) at 20 m over the survivor, like v1. The OPSGROUP HOVER task did not hold the helo:
+  -- it only sets the speed to ~0 and the helo flew on along its route (DCS test: several km away during the "hoist").
+  -- Mission waypoint exactly at the survivor at 200 ft (copy: AUFTRAG sets its altitude). Transit at 120 kts to an ingress point
+  -- 1 km before the survivor, the final leg at 30 kts.
+  local mission=AUFTRAG:NewORBIT_CIRCLE(COORDINATE:NewFromVec2(pickup.coord:GetVec2()), UTILS.MetersToFeet(20), UTILS.MpsToKnots(self.rescuespeed))
   mission:SetMissionWaypointCoord(COORDINATE:NewFromVec3(pickup.coord:GetVec3()))
+  mission:SetMissionAltitude(200)
+  mission:SetMissionSpeed(30)
+  mission:SetDuration(self.rescueduration)
+  mission.categories={AUFTRAG.Category.HELICOPTER}
+  local unit=self.helo and self.helo:GetUnit(1)
+  local helocoord=unit and unit:IsAlive() and unit:GetCoordinate() or nil
+  if helocoord and helocoord:Get2DDistance(pickup.coord)>1500 then
+    local ingress=pickup.coord:Translate(1000, pickup.coord:HeadingTo(helocoord))
+    mission:SetMissionIngressCoord(COORDINATE:NewFromVec2(ingress:GetVec2()), 200, 120)
+  end
   mission:SetPriority(1, true)
+
+  -- Hoist starts when the helo is at the survivor (mission executing). A mission that ends before the hoist is complete
+  -- (cancelled, e.g. by an RTB) puts the pickup back into the queue.
+  local rescuehelo=self
+  function mission:OnAfterExecuting(From, Event, To)
+    rescuehelo:_OnHoverStart()
+  end
+  function mission:OnAfterDone(From, Event, To)
+    rescuehelo:_OnHoverEnd()
+  end
+
   self.rescuemission=mission
   fg:AddMission(mission)
 
@@ -1050,7 +1074,7 @@ end
 -- @param #string Event Event.
 -- @param #string To To state.
 function RESCUEHELO:onafterRun(From, Event, To)
-  -- Fix: new. The urgent HOVER mission cancelled the plane guard mission, so a new one is needed (only if it is over).
+  -- Fix: new. The urgent rescue mission cancelled the plane guard mission, so a new one is needed (only if it is over).
   local fg=self.flightgroup
   if From=="Rescuing" and fg and fg:IsAlive() and not fg:IsInbound() and (not self.mission or self.mission:IsOver()) then
     self.mission=self:_NewStationMission()
@@ -1152,13 +1176,6 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
     if rescuehelo:is("Returning") then
       rescuehelo:Returned(airbase)
     end
-  end
-  -- Fix: new. Hoist starts when the HOVER task starts at the survivor; an early hover end means the hoist was interrupted.
-  function fg:OnAfterHoverStart(From, Event, To)
-    rescuehelo:_OnHoverStart()
-  end
-  function fg:OnAfterHoverEnd(From, Event, To)
-    rescuehelo:_OnHoverEnd()
   end
   local nhelo=self.nspawned
   function fg:OnAfterAirborne(From, Event, To)
@@ -1360,13 +1377,41 @@ function RESCUEHELO:OnEventEjection(EventData)
   -- Generous radius, the pilot may drift into the rescue zone. The landing point is checked against the zone.
   if coord:Get2DDistance(self.carrier:GetCoordinate())>self.rescuezone:GetRadius()*1.5 then return end
 
-  local ej={name=EventData.IniPlayerName or EventData.IniUnitName or "unknown", coord=coord, tejected=timer.getAbsTime()}
+  local ej={name=EventData.IniPlayerName or EventData.IniUnitName or "unknown", coord=coord, tejected=timer.getAbsTime(), pilot=EventData.target}
   table.insert(self.ejections, ej)
   self:T(self.lid..string.format("Ejection of %s registered.", ej.name))
 
-  -- Fallback if DCS does not report the landing: position below the ejection point after the estimated descent time (~5 m/s).
-  local agl=math.max(0, coord.y-coord:GetLandHeight())
-  TIMER:New(function() self:_EjectionTimeout(ej) end):Start(60+agl/5)
+  if ej.pilot then
+    -- DCS sends "landing after ejection" only over land. Track the pilot object (target of the ejection event) until it
+    -- is down or gone: gives the real splash down point and time.
+    ej.timer=TIMER:New(function() self:_TrackEjection(ej) end)
+    ej.timer:Start(2, 2)
+  else
+    -- No pilot object: position below the ejection point after the estimated descent time (~5 m/s).
+    local agl=math.max(0, coord.y-coord:GetLandHeight())
+    TIMER:New(function() self:_EjectionTimeout(ej) end):Start(60+agl/5)
+  end
+end
+
+--- Track an ejected pilot until he is down (less than 3 m above ground/water) or the object is gone. Then queue the pickup.
+-- @param #RESCUEHELO self
+-- @param #table ej Ejection `{name, coord, tejected, pilot, timer}`.
+function RESCUEHELO:_TrackEjection(ej)
+  -- Fix: new.
+  local ok, vec3=pcall(function() return ej.pilot:isExist() and ej.pilot:getPoint() or nil end)
+  local down=false
+  if ok and vec3 then
+    ej.coord=COORDINATE:NewFromVec3(vec3)
+    down=vec3.y-ej.coord:GetLandHeight()<3
+  else
+    -- Object gone: last known position.
+    down=true
+  end
+  -- Safety: stop after 30 min under the canopy.
+  if down or timer.getAbsTime()-ej.tejected>1800 then
+    ej.timer:Stop()
+    self:_EjectionTimeout(ej)
+  end
 end
 
 --- Event handler for pilots landing after ejection. Queues a pickup if the pilot landed in the water inside the rescue zone.
@@ -1392,10 +1437,14 @@ function RESCUEHELO:OnEventLandingAfterEjection(EventData)
   if not ibest then return end
 
   local ej=table.remove(self.ejections, ibest)
+  if ej.timer then
+    ej.timer:Stop()
+  end
   self:_SurvivorDown(ej, coord)
 end
 
---- Fallback if no landing event came for an ejection: use the position below the ejection point.
+--- Pilot down (tracked) or descent time over: queue the pickup below the last known position. Nothing if already handled
+-- by the landing event (over land).
 -- @param #RESCUEHELO self
 -- @param #table ej Ejection `{name, coord, tejected}`.
 function RESCUEHELO:_EjectionTimeout(ej)
@@ -1403,7 +1452,7 @@ function RESCUEHELO:_EjectionTimeout(ej)
   for i,e in ipairs(self.ejections) do
     if e==ej then
       table.remove(self.ejections, i)
-      self:T(self.lid..string.format("No landing event for %s, using the ejection position.", ej.name))
+      self:T(self.lid..string.format("%s is down at %s.", ej.name, ej.coord:ToStringLLDDM()))
       self:_SurvivorDown(ej, COORDINATE:NewFromVec2(ej.coord:GetVec2()))
       return
     end
@@ -1483,7 +1532,7 @@ function RESCUEHELO:_RequeuePickup()
   self.pickup=nil
 end
 
---- The HOVER task started at the survivor: hoist.
+--- The rescue mission is executing at the survivor: hoist.
 -- @param #RESCUEHELO self
 function RESCUEHELO:_OnHoverStart()
   -- Fix: new.
@@ -1491,7 +1540,7 @@ function RESCUEHELO:_OnHoverStart()
   if not p or p.thoist or not self:is("Rescuing") then return end
   p.thoist=timer.getAbsTime()
   self:Hoist(p.coord)
-  -- Complete shortly before the HOVER task ends, so the next step is decided here and not by the FLIGHTGROUP (no mission left -> RTB).
+  -- Complete shortly before the orbit ends, so the next step is decided here (next pickup or RTB).
   self.hoisttimer=TIMER:New(function()
     self.hoisttimer=nil
     self:_PickupDone(p)
@@ -1499,7 +1548,7 @@ function RESCUEHELO:_OnHoverStart()
   self.hoisttimer:Start(math.max(1, self.rescueduration-2))
 end
 
---- The HOVER task ended. If the hoist was not complete, the pickup goes back to the queue.
+--- The rescue mission ended. If the hoist was not complete, the pickup goes back to the queue.
 -- @param #RESCUEHELO self
 function RESCUEHELO:_OnHoverEnd()
   -- Fix: new.
