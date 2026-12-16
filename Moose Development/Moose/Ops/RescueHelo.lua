@@ -245,7 +245,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.5.2"
+RESCUEHELO.version="2.5.3"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -253,7 +253,9 @@ RESCUEHELO.version="2.5.2"
 
 -- DONE: Simulated sea rescue: tracked ejected pilot -> urgent rescue orbit, survivor queue, Rescued/RescueFailed events.
 -- TODO: AIRBOSS link: recovery windows, stop/slow the carrier during a rescue via AIRBOSS.
--- TODO: Chatter for rescue operations (man in the water, survivor aboard).
+-- DONE: Chatter for rescue operations (man in the water, hoisting, survivor aboard/delivered).
+-- DONE: Relief helo launched at the relief fuel state, takes over the station when airborne.
+-- TODO: Hold the relief launch while AIRBOSS is recovering (enough fuel left).
 -- DONE: Radio chatter helo <-> tower via AIRBOSS SRS.
 -- DONE: AIRBOSS link (provisional, bidirectional): RESCUEHELO:SetAirboss() / AIRBOSS:SetRescueHelo().
 -- TODO: Unit-based station keeping if the carrier is not the lead unit of its group.
@@ -455,6 +457,8 @@ end
 
 --- Set low fuel state of helo. When fuel is below this threshold, the helo will RTB.
 -- With respawn on, the relief helo is launched earlier (see @{#RESCUEHELO.SetReliefFuelThreshold}); this is the safety net.
+-- Note: the thresholds are given to the FLIGHTGROUP at spawn. Switching respawn off later sends the current helo home
+-- already at the relief fuel state.
 -- @param #RESCUEHELO self
 -- @param #number threshold (Optional) Low fuel threshold in percent. Default 5%.
 -- @return #RESCUEHELO self
@@ -755,7 +759,9 @@ function RESCUEHELO:SetRespawnOnOff(switch)
   return self
 end
 
---- Spawn relief helos in air. The initial helo still uses the takeoff type set by the user.
+--- Respawn helos in air (after landing or loss) at the plane guard station, 30 m above station altitude.
+-- The initial helo still uses the takeoff type set by the user. The relief helo at low fuel always starts from the deck;
+-- if there is no free spot, it starts in the air near the carrier (SPAWN emergency air start).
 -- @param #RESCUEHELO self
 -- @return #RESCUEHELO self
 function RESCUEHELO:SetRespawnInAir()
@@ -1173,7 +1179,6 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
   end
 
   local helo=nil --Wrapper.Group#GROUP
-  local takeoffused=initial and self.takeoff or nil
 
   -- Initial helo: use an alive group of that name or an uncontrolled one.
   local existing=initial and GROUP:FindByName(self.helogroupname) or nil
@@ -1194,21 +1199,27 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
       self.spawner:InitModex(self.modex)
     end
 
-    -- Takeoff type: relief helos optionally in air.
+    -- Takeoff type: the relief always from the deck (hot if air was set), other respawns optionally in air.
     local takeoff=self.takeoff
-    if not initial and self.respawninair then
+    if relief then
+      if takeoff==SPAWN.Takeoff.Air then
+        takeoff=SPAWN.Takeoff.Hot
+      end
+    elseif not initial and self.respawninair then
       takeoff=SPAWN.Takeoff.Air
     end
-    takeoffused=takeoff
 
     if takeoff==SPAWN.Takeoff.Air then
-      -- Next to the carrier, at least 100 m because it drops down a bit after spawn.
+      -- Fix: v1 spawned 0.2 NM ahead of the bow at 100 m, right into the carrier's path. Now at the station point, 30 m above
+      -- station altitude (min 100 m, the helo drops a bit after spawn), heading of the carrier: no transit needed.
       local hdg=self.carrier:GetHeading()
-      local coord=self.carrier:GetCoordinate():Translate(UTILS.NMToMeters(0.2), hdg):SetAltitude(math.max(100, self.altitude))
+      local coord=self:_GetStationCoordinate()
+      coord.y=math.max(100, self.altitude+30)
       self.spawner:InitHeading(hdg)
       helo=self.spawner:SpawnFromCoordinate(coord)
     else
-      helo=self.spawner:SpawnAtAirbase(self.airbase, takeoff, nil, AIRBASE.TerminalType.HelicopterUsable)
+      -- No free deck spot: emergency air start near the carrier (SPAWN).
+      helo=self.spawner:SpawnAtAirbase(self.airbase, takeoff, nil, AIRBASE.TerminalType.HelicopterUsable, true)
     end
   end
 
@@ -1282,10 +1293,12 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
     self.reliefmission=self:_NewStationMission()
     self.reliefstation={self.offsetX, self.offsetZ, self.altitude}
     fg:AddMission(self.reliefmission)
-    -- Air spawn: possibly no airborne event, hand over right away.
-    if takeoffused==SPAWN.Takeoff.Air then
-      TIMER:New(function() if self.relief==fg then self:_Handover() end end):Start(5)
-    end
+    -- Emergency air start (no free deck spot): in case there is no airborne event, check after 5 s.
+    TIMER:New(function()
+      if self.relief==fg and fg:IsAlive() and fg:IsAirborne() then
+        self:_Handover()
+      end
+    end):Start(5)
     self:I(self.lid..string.format("Relief helo #%d %s launched.", self.nspawned, helo:GetName()))
     return
   end
@@ -1613,9 +1626,21 @@ function RESCUEHELO:_TrackEjection(ej)
   local down=false
   if ok and vec3 then
     ej.coord=COORDINATE:NewFromVec3(vec3)
-    down=vec3.y-ej.coord:GetLandHeight()<3
+    local agl=vec3.y-ej.coord:GetLandHeight()
+    if agl<3 then
+      down=true
+    elseif agl>10 and ej.lasty and math.abs(vec3.y-ej.lasty)<0.3 then
+      -- Not descending any more well above the water: landed on a deck (carrier or other ship). No sea rescue.
+      ej.ondeck=true
+      down=true
+    end
+    ej.lasty=vec3.y
   else
-    -- Object gone: last known position.
+    -- Object gone: last known position. Still well above the water close to the carrier: on deck.
+    local agl=ej.coord.y-ej.coord:GetLandHeight()
+    if agl>12 and ej.coord:Get2DDistance(self.carrier:GetCoordinate())<300 then
+      ej.ondeck=true
+    end
     down=true
   end
   -- Safety: stop after 30 min under the canopy.
@@ -1663,6 +1688,10 @@ function RESCUEHELO:_EjectionTimeout(ej)
   for i,e in ipairs(self.ejections) do
     if e==ej then
       table.remove(self.ejections, i)
+      if ej.ondeck then
+        self:T(self.lid..string.format("%s landed on a deck, no sea rescue.", ej.name))
+        return
+      end
       self:T(self.lid..string.format("%s is down at %s.", ej.name, ej.coord:ToStringLLDDM()))
       self:_SurvivorDown(ej, COORDINATE:NewFromVec2(ej.coord:GetVec2()))
       return

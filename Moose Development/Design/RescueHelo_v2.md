@@ -68,6 +68,10 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
       relief flies the station meanwhile, handover after landing.
       2.5.2 review fixes: dead FLIGHTGROUPs stopped (timer/event leak), no extra spawn while a relief is alive,
       crew numbering only within 60 s, "man in the water" once per pickup and helo.
+      2.5.3: relief always from the deck (no free spot: SPAWN emergency air start); respawn in air at the station
+      point instead of 0.2 NM ahead of the bow; ejected pilot landing on a deck is not a sea rescue.
+- [ ] 3e. Hold the relief launch while AIRBOSS is recovering (`IsRecovering()`), as long as enough fuel is left
+      (e.g. > 10%). Fits 4c-2.
       DCS test open.
 - [ ] 3c. Unit-based station keeping (plan B) if the carrier is not the lead of its group
 - [x] 4a. AIRBOSS link (provisional, bidirectional): `AIRBOSS:SetRescueHelo`/`GetRescueHelo`, `RESCUEHELO:SetAirboss`/`GetAirboss`;
