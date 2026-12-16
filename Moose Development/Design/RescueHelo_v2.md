@@ -70,9 +70,10 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
       crew numbering only within 60 s, "man in the water" once per pickup and helo.
       2.5.3: relief always from the deck (no free spot: SPAWN emergency air start); respawn in air at the station
       point instead of 0.2 NM ahead of the bow; ejected pilot landing on a deck is not a sea rescue.
-- [ ] 3e. Hold the relief launch while AIRBOSS is recovering (`IsRecovering()`), as long as enough fuel is left
-      (e.g. > 10%). Fits 4c-2.
-      DCS test open.
+- [x] 3e. Hold the relief launch while AIRBOSS is recovering (`IsRecovering()`), as long as enough fuel is left.
+      2.6.0: `SetReliefFuelThreshold(threshold, hold)` (hold default 10%). Radio "low state, request relief after
+      recovery"; launch by the status update when the recovery is over or fuel < hold ("relief launching").
+      Stub-tested, DCS test open.
 - [ ] 3c. Unit-based station keeping (plan B) if the carrier is not the lead of its group
 - [x] 4a. AIRBOSS link (provisional, bidirectional): `AIRBOSS:SetRescueHelo`/`GetRescueHelo`, `RESCUEHELO:SetAirboss`/`GetAirboss`;
       AIRBOSS does not despawn the rescue helo after engine shutdown. Marshal queue: FLIGHTGROUP helos are already
@@ -81,8 +82,10 @@ Working document for building and testing on `Apple/Develop`. Remove before merg
       `CarrierResumeRoute`/`RecoveryUnpause`
 - [x] 4c-1. Radio chatter helo <-> tower on the AIRBOSS frequency via AIRBOSS SRS/SRSQ (players only): airborne/relieving,
       on station, low state "request charlie", on deck. Callsigns "Angel"/"Tower" (configurable, ME callsign possible).
-- [ ] 4c-2. Recovery windows (plane guard on station at `RecoveryStart`); Case III radio check with CATCC every 20 min;
-      rescue calls (man in the water, survivor aboard)
+- [x] 4c-2. 2.6.0: recovery start (AIRBOSS state polled every 30 s, no AIRBOSS change): tower "Case n recovery starting,
+      report plane guard", helo answers on station / proceeding / engaged in rescue / returning / relief launching.
+      Case III: radio check with CATCC ("Marshal", Marshal frequency) every 20 min (`SetRadioCheckInterval`,
+      `SetCATCCCallsign`). Rescue calls done in 2.4.1. Stub-tested, DCS test open. Not done: tether 20/10 NM.
 - [x] Station presets: `SetStationClose()` (default, 200 m astern / 240 m starboard / 70 m) and `SetStationDelta()`
       (starboard Delta, 1 NM abeam / 300 ft; fixed point at the Delta center, Follow cannot fly the pattern).
 - [x] Station by recovery case: `SetStationByCase(c1, c2, c3)` ("close"/"delta"/table). AIRBOSS `onafterRecoveryCase`
