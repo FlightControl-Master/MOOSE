@@ -1,4 +1,4 @@
-# RESCUEHELO 2.6 – DCS test plan
+# RESCUEHELO 2.7 – DCS test plan
 
 Mission script: `Design/Test_RescueHelo.lua` (setup in the file header). All actions via F10 **RESCUEHELO Test**.
 Every 10 s a status line `RHTEST | RH <state> | helo ... | relief ... | pickups ...` goes to `dcs.log`;
@@ -26,6 +26,10 @@ and 305 (Marshal/CATCC).
 | T08 | Player ejection over water | Eject within 15 NM | Pilot tracked to the water, pickup at the splash point (not the ejection point), name = player | |
 | T09 | Ejection over the deck | Eject while on deck / at the ramp | No pickup; log "landed on a deck, no sea rescue" | |
 | T15 | Multicrew | F-14, both eject | `Rescued` for "Name" and "Name (crew 2)"; next sortie in the same slot: no "(crew 2)" | |
+| T24 | Recovery pause (2.7) | `RESCUE_PAUSE`: Start Case I, then Survivor 2 NM astern | Rescue start: boss `Paused`, Marshal "recovery paused until further notice". New helo "on station": boss `Recovering` again, Marshal "resuming recovery", no second "recovery starting" report | |
+| T25 | Carrier stop (2.7) | `RESCUE_STOP`: a) no recovery, b) Case I (into the wind), each Survivor 2 NM astern | Rescue start: carrier slows to 0 kts (`halt=true`), no AIRBOSS "unexpected standstill" re-route. "on station": a) resumes route, b) back into the wind (`wind=true`) | |
+| T27 | Carrier lights (2.7) | Mission time after sunset (or < 30 min before), Supercarrier; Survivor 2 NM astern | Log "carrier illumination mode 2", deck lights on; "on station": "mode -1" (AUTO). At day: no light change | |
+| T26 | Recovery during rescue (2.7) | Survivor 5 NM port, then Start Case I while the helo is away | Recovery is paused at the next RESCUEHELO status (≤ 30 s), tower report answered "engaged in rescue" | |
 
 ## Session C – relief (≈ 45 min)
 
@@ -35,7 +39,7 @@ and 305 (Marshal/CATCC).
 | T10 | Fuel low en route | Fuel low en route to survivor | "low state, continuing rescue, relief launching"; relief flies to the station, old finishes the hoist, RTB with survivor, handover after landing (status: relief → helo) | |
 | T11 | Fuel low with survivor aboard | Fuel low with survivor aboard | No relief launch, old RTB at once with survivor(s), delivered, new helo flies Bravo 1 | |
 | T14 | Relief hold | Start Case I, then Fuel low now; after 1 min Stop recovery | "low state, request relief after recovery", no spawn (status `held=true`); ≤ 30 s after stop: "relief launching" | |
-| T13 | Emergency air start | Fill helo deck spots, Fuel low now, later Clear deck | Relief spawns in the air near the carrier (log "no parking spots ==> air start"), handover ≤ 5 s | |
+| T13 | Emergency air start | Fill helo deck spots, Fuel low now, later Clear deck | Relief spawns in the air 300 m starboard of the station (log "no parking spots ==> air start" or, if SPAWN placed it on an occupied spot, "was never born ... Next spawns in the air" once), handover ≤ 5 s. Leak check: no FLIGHTGROUPs left in InUtero | |
 | T16 | Fuel critical | Fuel critical now (no relief pending) | RTB "low state, request charlie", after landing relaunch | |
 
 ## Session D – failures and housekeeping (≈ 20 min)

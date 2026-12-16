@@ -69,6 +69,8 @@
 -- @field #table chattervoice Helo voice: gender, culture, voice (voice name only used with Google).
 -- @field #boolean onstationcalled If true, the current helo has reported on station.
 -- @field #string stationname Name of the station for radio calls, e.g. "plane guard" or "starboard delta".
+-- @field #boolean rescuerecoverypause If true, the AIRBOSS recovery is paused during a sea rescue.
+-- @field #boolean rescuecarrierstop If true, the carrier stops during a sea rescue.
 -- @field #table stationbycase Station per recovery case, indexed 1-3 (see @{#RESCUEHELO.SetStationByCase}).
 -- @field #number nspawned Number of helos spawned so far.
 -- @extends Core.Fsm#FSM
@@ -161,12 +163,22 @@
 -- ## AIRBOSS
 --
 -- @{#RESCUEHELO.SetAirboss}(*airboss*) or @{Ops.Airboss#AIRBOSS.SetRescueHelo}(*rescuehelo*) link both objects in both directions.
--- **Provisional:** for now the link only makes both objects known to each other (and AIRBOSS does not despawn the helo
--- after engine shutdown). Carrier control during rescue operations (e.g. stopping the boat) will use this link.
+-- AIRBOSS does not despawn the helo after engine shutdown. Station by case, recovery start report and Case III radio checks
+-- use the link (see above and radio chatter).
 --
 --      AirbossStennis=AIRBOSS:New("USS Stennis")
 --      RescueheloStennis=RESCUEHELO:New("USS Stennis", "Rescue Helo")
 --      RescueheloStennis:SetAirboss(AirbossStennis)
+--
+-- Carrier ops during a sea rescue (both off by default). They start when the helo leaves for a pickup and end when a helo
+-- reports on station again (no flight ops without plane guard):
+--
+--    * @{#RESCUEHELO.SetRescueRecoveryPause}(): A running AIRBOSS recovery is paused (Marshal: "recovery paused until further
+--      notice"), the marshal stack stays. A recovery that starts during the rescue is paused as well. Afterwards it is unpaused.
+--    * @{#RESCUEHELO.SetRescueCarrierStop}(): The carrier stops. Afterwards it continues into the wind (recovery window still
+--      open) or resumes its route. If AIRBOSS takes the carrier over meanwhile (new recovery window), AIRBOSS keeps it.
+--    * @{#RESCUEHELO.SetRescueCarrierLights}(*mode, modeafter*): At dusk, night and dawn the carrier lights are switched on
+--      (default AC RECOVERY) and set back afterwards (default AUTO). Works without AIRBOSS.
 --
 -- ## Radio chatter
 --
@@ -239,6 +251,8 @@ RESCUEHELO = {
   radiocheck     = 1200,
   chattervoice   = nil,
   stationname    = "plane guard",
+  rescuerecoverypause = false,
+  rescuecarrierstop   = false,
 }
 
 --- Unique ID (global).
@@ -247,7 +261,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.6.0"
+RESCUEHELO.version="2.7.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -541,7 +555,9 @@ function RESCUEHELO:AddSurvivor(coordinate, name, tejected)
   -- Fix: new.
   self:_AddPickup(coordinate, name, tejected)
   if self:is("Running") then
-    self:Rescue()
+    -- Fix: was immediate, so a second survivor added at the same time joined the pickup after the "man in the water" call
+    -- (DCS test: "man" for two). Now 1 s later; survivors added together are in the pickup before the call.
+    self:__Rescue(1)
   end
   return self
 end
@@ -652,6 +668,48 @@ end
 -- @return #RESCUEHELO self
 function RESCUEHELO:SetRadioCheckInterval(minutes)
   self.radiocheck=(minutes or 20)*60
+  return self
+end
+
+--- Pause the AIRBOSS recovery during a sea rescue. Needs a linked AIRBOSS.
+-- The recovery is paused when the helo leaves for a pickup and unpaused when a helo reports on station again.
+-- @param #RESCUEHELO self
+-- @param #boolean switch (Optional) If `false`, switch off. Default on.
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetRescueRecoveryPause(switch)
+  -- Fix: new.
+  self.rescuerecoverypause=switch~=false
+  return self
+end
+
+--- Switch the carrier lights on during a sea rescue at dusk, night or dawn (30 min before sunset to 30 min after sunrise).
+-- When a helo reports on station again, the lights are set back. DCS gives no way to read the previous mode, so it is
+-- set to `ModeAfter` (default AUTO). Works without AIRBOSS. Only carriers with illumination modes (e.g. Supercarrier) react.
+-- @param #RESCUEHELO self
+-- @param #number Mode (Optional) Illumination mode during the rescue: -2 OFF, -1 AUTO, 0 NAVIGATION, 1 AC LAUNCH,
+-- 2 AC RECOVERY (default). `false` switches the option off.
+-- @param #number ModeAfter (Optional) Mode after the rescue. Default -1 (AUTO).
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetRescueCarrierLights(Mode, ModeAfter)
+  -- Fix: new.
+  if Mode==false then
+    self.rescuelights=nil
+  else
+    self.rescuelights=Mode or 2
+  end
+  self.rescuelightsoff=ModeAfter or -1
+  return self
+end
+
+--- Stop the carrier during a sea rescue. Needs a linked AIRBOSS.
+-- The carrier stops when the helo leaves for a pickup. When a helo reports on station again, it continues into the wind
+-- (recovery window still open) or resumes its route.
+-- @param #RESCUEHELO self
+-- @param #boolean switch (Optional) If `false`, switch off. Default on.
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetRescueCarrierStop(switch)
+  -- Fix: new.
+  self.rescuecarrierstop=switch~=false
   return self
 end
 
@@ -954,6 +1012,8 @@ function RESCUEHELO:onafterStatus(From, Event, To)
       if dist<150 and dalt<30 then
         self.onstationcalled=true
         self:_RadioExchange(string.format("on station, %s.", self.stationname or "plane guard"), "roger.")
+        -- Fix: new. Plane guard back: continue recovery / carrier after a sea rescue.
+        self:_CarrierOpsContinue()
       end
     end
   end
@@ -961,8 +1021,14 @@ function RESCUEHELO:onafterStatus(From, Event, To)
   -- Fix: new. Sea rescue housekeeping.
   self:_RescueStatus()
 
+  -- Fix: new. Helos that appeared after their deck spawn was given up.
+  self:_RemoveLateSpawns()
+
   -- Relief lost before takeoff (or never launched, e.g. no free deck spot): try again while the old helo is still on station.
   if self.relief and not self.relief:IsAlive() then
+    -- Fix: a relief that was never born (deck spawn failed) was simply dropped and spawned again on deck every 30 s,
+    -- leaving a FLIGHTGROUP in InUtero each time. Now it is stopped and the next spawn is in the air.
+    self:_SpawnFailed(self.relief)
     self.relief=nil
     self.reliefmission=nil
   end
@@ -986,6 +1052,8 @@ function RESCUEHELO:onafterStatus(From, Event, To)
   if (not fg or fg:IsDead() or not fg:IsAlive()) and (self.respawn or self.relaunch) and not self.respawnPending and not self:IsStopped()
     and not (self.relief and self.relief:IsAlive()) then
     self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
+    -- Fix: same for a helo that was never born (deck spawn failed): stop it, air start.
+    self:_SpawnFailed(fg)
     self:_SpawnHelo(false)
   end
 
@@ -1018,7 +1086,8 @@ function RESCUEHELO:onafterRTB(From, Event, To, airbase)
   if #self.aboard>0 then
     self:_RadioExchange(#self.aboard>1 and "survivors aboard, request charlie." or "survivor aboard, request charlie.", "charlie.")
   else
-    self:_RadioExchange(self.respawn and "low state, request charlie. Relief on deck." or "low state, request charlie.", "charlie.")
+    -- Fix: said "Relief on deck." although the relief only launches after this helo has landed. Now "relief to follow".
+    self:_RadioExchange(self.respawn and "low state, request charlie, relief to follow." or "low state, request charlie.", "charlie.")
   end
 end
 
@@ -1081,6 +1150,8 @@ function RESCUEHELO:onafterStop(From, Event, To)
   if self.rescuemission and not self.rescuemission:IsOver() then
     self.rescuemission:Cancel()
   end
+  -- Fix: new. Do not leave the AIRBOSS recovery paused or the carrier stopped.
+  self:_CarrierOpsContinue()
   self:I(self.lid.."Stopped.")
 end
 
@@ -1169,6 +1240,9 @@ function RESCUEHELO:onafterRescue(From, Event, To, RescueCoord)
 
   self:I(self.lid..string.format("Rescue: pickup of %d survivor(s) at %s, distance %.1f NM.", #pickup.survivors,
     pickup.coord:ToStringLLDDM(), UTILS.MetersToNM(pickup.coord:Get2DDistance(self.carrier:GetCoordinate()))))
+
+  -- Fix: new. Plane guard is away: pause the recovery / stop the carrier (if set).
+  self:_CarrierOpsHalt()
 end
 
 --- On after Run event. Back on station after a rescue without survivors aboard (e.g. all pickups timed out).
@@ -1189,6 +1263,40 @@ end
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Private functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+--- Check a helo that is not alive: if it was never born (deck spawn failed), stop its FLIGHTGROUP and switch the next
+-- spawns to air start for 5 min.
+-- @param #RESCUEHELO self
+-- @param Ops.FlightGroup#FLIGHTGROUP fg The flight group.
+function RESCUEHELO:_SpawnFailed(fg)
+  -- Fix: new. SPAWN:SpawnAtAirbase returns a group also if the spot is occupied, but DCS never creates it.
+  if fg and fg:IsInUtero() and not fg:IsAlive() then
+    self:E(self.lid..string.format("WARNING: %s was never born (deck spot occupied?). Next spawns in the air.", fg:GetName()))
+    self.tdeckfail=timer.getAbsTime()
+    -- DCS can still create the group later, when a deck spot gets free (DCS test): the status update removes it then.
+    self.failedspawns=self.failedspawns or {}
+    self.failedspawns[fg:GetName()]=timer.getAbsTime()
+    fg:Stop()
+  end
+end
+
+--- Remove helos that were given up as never born but appeared later (DCS spawned them when a deck spot got free).
+-- @param #RESCUEHELO self
+function RESCUEHELO:_RemoveLateSpawns()
+  -- Fix: new. Without a FLIGHTGROUP such a helo flew its template route as a stray AI.
+  if not self.failedspawns then return end
+  local now=timer.getAbsTime()
+  for name,t in pairs(self.failedspawns) do
+    local group=GROUP:FindByName(name)
+    if group and group:IsAlive() then
+      self:I(self.lid..string.format("Helo %s was born after it was given up: removed.", name))
+      group:Destroy(false)
+      self.failedspawns[name]=nil
+    elseif now-t>1800 then
+      self.failedspawns[name]=nil
+    end
+  end
+end
 
 --- Spawn a helo (or take over an alive/uncontrolled group) and give it the plane guard mission as FLIGHTGROUP.
 -- @param #RESCUEHELO self
@@ -1214,6 +1322,8 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
   end
 
   local helo=nil --Wrapper.Group#GROUP
+  -- Fix: new. Takeoff type actually used, for the log (it showed the configured type, also for an air start).
+  local takeoffname="existing group"
 
   -- Initial helo: use an alive group of that name or an uncontrolled one.
   local existing=initial and GROUP:FindByName(self.helogroupname) or nil
@@ -1243,12 +1353,21 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
     elseif not initial and self.respawninair then
       takeoff=SPAWN.Takeoff.Air
     end
+    -- Fix: new. A deck spawn failed recently (spots occupied, SPAWN placed the helo anyway and DCS never created it): air start.
+    if takeoff~=SPAWN.Takeoff.Air and self.tdeckfail and timer.getAbsTime()-self.tdeckfail<300 then
+      takeoff=SPAWN.Takeoff.Air
+    end
+    takeoffname=({"air", "runway", "hot", "cold"})[takeoff] or tostring(takeoff)
 
     if takeoff==SPAWN.Takeoff.Air then
       -- Fix: v1 spawned 0.2 NM ahead of the bow at 100 m, right into the carrier's path. Now at the station point, 30 m above
       -- station altitude (min 100 m, the helo drops a bit after spawn), heading of the carrier: no transit needed.
       local hdg=self.carrier:GetHeading()
       local coord=self:_GetStationCoordinate()
+      -- Fix: a relief in the air spawned exactly on the helo on station. Now 300 m further out to starboard.
+      if relief then
+        coord=coord:Translate(300, hdg+90)
+      end
       coord.y=math.max(100, self.altitude+30)
       self.spawner:InitHeading(hdg)
       helo=self.spawner:SpawnFromCoordinate(coord)
@@ -1311,11 +1430,19 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
   function fg:OnAfterDead(From, Event, To)
     self:__Stop(-5)
   end
+  -- Fix: the DCS AI of the helo used its own radio calls. Now radio silence: the helo only talks via the RESCUEHELO chatter.
+  function fg:OnAfterSpawned(From, Event, To)
+    if self.group then
+      self.group:SetOptionRadioSilence(true)
+    end
+  end
   local nhelo=self.nspawned
   function fg:OnAfterAirborne(From, Event, To)
     if not rescuehelo.airbornecalled[nhelo] then
       rescuehelo.airbornecalled[nhelo]=true
-      rescuehelo:_RadioExchange(nhelo>1 and "airborne, relieving plane guard." or string.format("airborne, proceeding %s.", rescuehelo.stationname=="starboard delta" and "to starboard delta" or "to station"), "roger.")
+      -- Fix: was "nhelo>1", so a helo relaunched after landing (rescue, crash) also said "relieving plane guard" with nobody to relieve.
+      -- Now only a real relief (spawned while the old helo is still on station) says so.
+      rescuehelo:_RadioExchange(relief and "airborne, relieving plane guard." or string.format("airborne, proceeding %s.", rescuehelo.stationname=="starboard delta" and "to starboard delta" or "to station"), "roger.")
     end
     if rescuehelo.relief==self then
       rescuehelo:_Handover()
@@ -1363,7 +1490,8 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
     self:__Rescue(2)
   end
 
-  self:I(self.lid..string.format("Rescue helo #%d %s assigned (takeoff %s).", self.nspawned, helo:GetName(), tostring(initial and self.takeoff or (self.respawninair and SPAWN.Takeoff.Air or self.takeoff))))
+  -- Fix: the log showed the configured takeoff type, not the one used (e.g. "3" for an emergency air start).
+  self:I(self.lid..string.format("Rescue helo #%d %s assigned (takeoff %s).", self.nspawned, helo:GetName(), takeoffname))
 end
 
 --- Fuel state of the helo on station reached the relief threshold: launch the relief helo.
@@ -1404,7 +1532,13 @@ function RESCUEHELO:_RecoveryStatus()
   local boss=self.airboss
   if not (boss and boss.IsRecovering) then return end
 
-  local recovering=boss:IsRecovering()
+  -- Fix: new. A recovery that started during a sea rescue is paused as well (if set).
+  if self.carrierhalt and self.rescuerecoverypause and boss:IsRecovering() and not self.recoverypaused then
+    self:_CarrierOpsHalt()
+  end
+
+  -- Fix: a recovery paused by the sea rescue counts as running, else the unpause would repeat the recovery start report.
+  local recovering=boss:IsRecovering() or (self.recoverypaused and boss:IsPaused())
   local now=timer.getAbsTime()
   local fg=self.flightgroup
   local airborne=fg and fg:IsAlive() and fg:IsAirborne()
@@ -1437,6 +1571,102 @@ function RESCUEHELO:_RecoveryStatus()
   end
 
   self.recovering=recovering
+end
+
+--- Check if it is dark at the carrier: between 30 min before sunset and 30 min after sunrise.
+-- @param #RESCUEHELO self
+-- @return #boolean If true, it is dusk, night or dawn.
+function RESCUEHELO:_IsDark()
+  -- Fix: new.
+  local coord=self.carrier:GetCoordinate()
+  local sunrise=coord:GetSunrise(true)
+  local sunset=coord:GetSunset(true)
+  if type(sunrise)~="number" or type(sunset)~="number" then
+    -- Polar day or night.
+    return coord:IsNight()
+  end
+  local t=UTILS.SecondsOfToday()
+  return t<sunrise+1800 or t>sunset-1800
+end
+
+--- Sea rescue started (plane guard away): pause the AIRBOSS recovery and stop the carrier, if set. Can be called repeatedly.
+-- @param #RESCUEHELO self
+function RESCUEHELO:_CarrierOpsHalt()
+  -- Fix: new.
+  -- Carrier lights at dusk/night (no AIRBOSS needed).
+  if self.rescuelights and not self.lightson and self:_IsDark() then
+    self.lightson=true
+    self:I(self.lid..string.format("Sea rescue: carrier illumination mode %d.", self.rescuelights))
+    pcall(function() self.carrier:SetCarrierIlluminationMode(self.rescuelights) end)
+  end
+
+  local boss=self.airboss
+  if not boss or not (self.rescuerecoverypause or self.rescuecarrierstop) then return end
+  self.carrierhalt=true
+
+  -- Recovery pause. Only a running recovery; one started later is paused by the recovery status check.
+  if self.rescuerecoverypause and boss:IsRecovering() and not self.recoverypaused then
+    self.recoverypaused=true
+    self:I(self.lid.."Sea rescue: pausing AIRBOSS recovery.")
+    boss:RecoveryPause()
+  end
+
+  -- Carrier stop. Remember whether AIRBOSS had the carrier into the wind, to continue the same way.
+  if self.rescuecarrierstop and not self.carrierstop and boss.carrier and boss.carrier:IsAlive() then
+    self.carrierstop={turnintowind=boss.turnintowind, creturnto=boss.Creturnto}
+    -- AIRBOSS re-routes a carrier that stands still unexpectedly after 3 min, but not during a detour.
+    boss.detour=true
+    local wp=boss:GetCoordinate():WaypointNaval(0)
+    boss.carrier:GetGroup():Route({wp})
+    self:I(self.lid.."Sea rescue: carrier stops.")
+  end
+end
+
+--- Plane guard back on station: unpause the recovery and let the carrier continue, if they were halted for the sea rescue.
+-- @param #RESCUEHELO self
+function RESCUEHELO:_CarrierOpsContinue()
+  -- Fix: new.
+  -- Carrier lights back (DCS gives no way to read the previous mode).
+  if self.lightson then
+    self.lightson=false
+    self:I(self.lid..string.format("Plane guard on station: carrier illumination mode %d.", self.rescuelightsoff or -1))
+    pcall(function() self.carrier:SetCarrierIlluminationMode(self.rescuelightsoff or -1) end)
+  end
+
+  local boss=self.airboss
+  if not (boss and self.carrierhalt) then return end
+  self.carrierhalt=false
+
+  if self.recoverypaused then
+    self.recoverypaused=false
+    if boss:IsPaused() then
+      self:I(self.lid.."Plane guard on station: unpausing AIRBOSS recovery.")
+      boss:RecoveryUnpause()
+    end
+  end
+
+  local cs=self.carrierstop
+  if cs then
+    self.carrierstop=nil
+    if not (boss.carrier and boss.carrier:IsAlive()) then return end
+    if cs.turnintowind~=boss.turnintowind then
+      -- AIRBOSS took the carrier over meanwhile (new recovery window turned it into the wind, or the window closed and
+      -- the carrier resumed its route): leave it.
+      self:I(self.lid.."Plane guard on station: carrier is controlled by AIRBOSS again.")
+      return
+    end
+    local window=boss.recoverywindow
+    local now=timer.getAbsTime()
+    if boss.turnintowind and window and window.WIND and window.STOP>now then
+      -- Back into the wind, as AIRBOSS does it (long detour, the recovery stop resumes the route). Keep the original return point.
+      self:I(self.lid.."Plane guard on station: carrier turns into the wind again.")
+      boss:CarrierTurnIntoWind(math.max(window.STOP-now+(boss.dTturn or 300), 24*60*60), UTILS.KnotsToMps(window.SPEED), window.UTURN)
+      boss.Creturnto=cs.creturnto or boss.Creturnto
+    else
+      self:I(self.lid.."Plane guard on station: carrier resumes its route.")
+      boss:CarrierResumeRoute(cs.turnintowind and cs.creturnto or nil)
+    end
+  end
 end
 
 --- Relief helo is airborne: it takes over the plane guard station, the old helo returns.
@@ -1556,13 +1786,19 @@ function RESCUEHELO:_RadioExchange(helotext, towertext, towerfirst, catcc)
 
   local boss=self.airboss
   local radio=boss and (catcc and boss.MarshalRadio or boss.AirbossRadio) or nil
-  if not (boss and boss.SRS and boss.SRSQ and radio and radio.frequency) then
-    local txt={}
-    for _,m in ipairs(msgs) do table.insert(txt, m.text) end
-    self:T(self.lid.."Chatter (no AIRBOSS SRS): "..table.concat(txt, " | "))
-    if self.Debug then
-      MESSAGE:New(table.concat(txt, "\n"), 15, "RADIO"):ToAll()
-    end
+  local srs=boss and boss.SRS and boss.SRSQ and radio and radio.frequency
+
+  -- Fix: the text was only shown in debug mode without SRS. The AIRBOSS SRS queue transmits only with players in a slot,
+  -- so a spectator saw and heard nothing. Now debug mode always shows and logs the text.
+  local txt={}
+  for _,m in ipairs(msgs) do table.insert(txt, m.text) end
+  if self.Debug then
+    self:I(self.lid.."Chatter: "..table.concat(txt, " | "))
+    MESSAGE:New(table.concat(txt, "\n"), 15, "RADIO"):ToAll()
+  else
+    self:T(self.lid.."Chatter: "..table.concat(txt, " | "))
+  end
+  if not srs then
     return
   end
 

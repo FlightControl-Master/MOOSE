@@ -1,5 +1,5 @@
 ---------------------------------------------------------------------------------------------------
--- TEST MISSION: RESCUEHELO 2.6 (FLIGHTGROUP + DCS Follow, AIRBOSS link, sea rescue, relief)
+-- TEST MISSION: RESCUEHELO 2.7 (FLIGHTGROUP + DCS Follow, AIRBOSS link, sea rescue, relief)
 -- Test cases: see Design/RescueHelo_Testplan.md (T01..T22). Everything is triggered via F10 "RESCUEHELO Test".
 --
 -- ME setup (open sea, no land within ~25 NM of the carrier):
@@ -23,6 +23,8 @@ local STATION_BYCASE = {"close", "close", "delta"}
 local RADIOCHECK_MIN = 2               -- Case III radio check interval for the test (NATOPS: 20)
 local LOG_EVERY      = 10              -- seconds, status line in dcs.log
 local DEBUG          = true            -- RESCUEHELO debug messages (chatter as text without SRS)
+local RESCUE_PAUSE   = true            -- pause the AIRBOSS recovery during a sea rescue (T24)
+local RESCUE_STOP    = true            -- stop the carrier during a sea rescue (T25)
 
 ---------------------------------------------------------------------------------------------------
 -- Helpers
@@ -64,6 +66,9 @@ rh:SetAirboss(boss)
 rh:SetStationByCase(STATION_BYCASE[1], STATION_BYCASE[2], STATION_BYCASE[3])
 rh:SetRadioCheckInterval(RADIOCHECK_MIN)
 rh:SetModex(42)
+rh:SetRescueRecoveryPause(RESCUE_PAUSE)
+rh:SetRescueCarrierStop(RESCUE_STOP)
+rh:SetRescueCarrierLights(2, -1)   -- T27: only at dusk/night
 if DEBUG then
   rh:SetDebugModeON()
 end
@@ -105,10 +110,11 @@ local function status()
     dist=string.format("%.0f m / dAlt %.0f m", unit:GetCoordinate():Get2DDistance(st), unit:GetAltitude()-rh.altitude)
   end
   return string.format(
-    "RH %s | helo %s (%s) fuel %s | station %s: %s | relief %s needed=%s held=%s | pickups %d, current %s, aboard %d | boss %s case %s",
+    "RH %s | helo %s (%s) fuel %s | station %s: %s | relief %s needed=%s held=%s | pickups %d, current %s, aboard %d | boss %s case %s | carrier %.1f kts hdg %03d wind=%s halt=%s",
     rh:GetState(), fgname(fg), fg and fg:GetState() or "-", fuel, tostring(rh.stationname), dist,
     fgname(rh.relief), tostring(rh.reliefneeded), tostring(rh.reliefheld),
-    #rh.pickups, rh.pickup and "yes" or "no", #rh.aboard, boss:GetState(), tostring(boss.case))
+    #rh.pickups, rh.pickup and "yes" or "no", #rh.aboard, boss:GetState(), tostring(boss.case),
+    carrier:GetVelocityKNOTS(), carrier:GetHeading(), tostring(boss.turnintowind), tostring(rh.carrierhalt))
 end
 
 -- Leak check (T21): FLIGHTGROUPs of this RESCUEHELO in the database and their states.
