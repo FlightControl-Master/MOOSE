@@ -242,7 +242,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.4.0"
+RESCUEHELO.version="2.4.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -913,7 +913,7 @@ function RESCUEHELO:onafterStatus(From, Event, To)
   self:_RescueStatus()
 
   -- Helo gone (despawned after landing, crashed, destroyed) and not yet replaced.
-  if (not fg or fg:IsDead() or not fg:IsAlive()) and self.respawn and not self.respawnPending and not self:IsStopped() then
+  if (not fg or fg:IsDead() or not fg:IsAlive()) and (self.respawn or self.relaunch) and not self.respawnPending and not self:IsStopped() then
     self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
     self:_SpawnHelo(false)
   end
@@ -972,6 +972,8 @@ function RESCUEHELO:onafterReturned(From, Event, To, airbase)
   -- Relief helo: the landed one is despawned by the FLIGHTGROUP (SetDespawnAfterLanding). Status spawns the relief,
   -- but trigger it right away to keep the gap short.
   if self.respawn or delivered then
+    -- Relaunch flag: if the spawn fails (e.g. no free deck spot), the status update retries also with respawn off.
+    self.relaunch=true
     self:_SpawnHelo(false, 5)
   end
 end
@@ -1060,6 +1062,18 @@ function RESCUEHELO:onafterRescue(From, Event, To, RescueCoord)
   self.rescuemission=mission
   fg:AddMission(mission)
 
+  -- Radio: man in the water, position from the carrier (magnetic bearing if AIRBOSS is linked).
+  local cc=self.carrier:GetCoordinate()
+  local brg=cc:HeadingTo(pickup.coord)
+  if self.airboss and self.airboss.magvar then
+    brg=brg-self.airboss.magvar
+  end
+  brg=UTILS.Round(brg%360, 0)
+  if brg==0 then brg=360 end
+  local dist=UTILS.MetersToNM(cc:Get2DDistance(pickup.coord))
+  local where=dist<0.5 and "close aboard" or string.format("bearing %03d, %d miles", brg, math.max(1, UTILS.Round(dist, 0)))
+  self:_RadioExchange(string.format("%s in the water, %s, proceeding.", #pickup.survivors>1 and "men" or "man", where), "roger, keep me advised.")
+
   -- Mark the spot (refreshed in the status update).
   pickup.coord:SmokeOrange()
   pickup.tsmoke=timer.getAbsTime()
@@ -1144,11 +1158,12 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
   end
 
   if not helo then
-    self:E(self.lid.."ERROR: Could not spawn rescue helo! Template "..tostring(self.helogroupname))
+    self:E(self.lid.."ERROR: Could not spawn rescue helo! Template "..tostring(self.helogroupname)..". Retry with the next status update.")
     return
   end
 
   self.helo=helo
+  self.relaunch=false
   self.nspawned=self.nspawned+1
   self.airbornecalled=self.airbornecalled or {}
 
@@ -1377,7 +1392,15 @@ function RESCUEHELO:OnEventEjection(EventData)
   -- Generous radius, the pilot may drift into the rescue zone. The landing point is checked against the zone.
   if coord:Get2DDistance(self.carrier:GetCoordinate())>self.rescuezone:GetRadius()*1.5 then return end
 
-  local ej={name=EventData.IniPlayerName or EventData.IniUnitName or "unknown", coord=coord, tejected=timer.getAbsTime(), pilot=EventData.target}
+  -- Multicrew: every crew member ejects with the same IniPlayerName/IniUnitName. Second and further get a suffix.
+  local name=EventData.IniPlayerName or EventData.IniUnitName or "unknown"
+  local unitname=EventData.IniUnitName or name
+  self.crewcount=self.crewcount or {}
+  self.crewcount[unitname]=(self.crewcount[unitname] or 0)+1
+  if self.crewcount[unitname]>1 then
+    name=string.format("%s (crew %d)", name, self.crewcount[unitname])
+  end
+  local ej={name=name, coord=coord, tejected=timer.getAbsTime(), pilot=EventData.target}
   table.insert(self.ejections, ej)
   self:T(self.lid..string.format("Ejection of %s registered.", ej.name))
 
@@ -1540,6 +1563,7 @@ function RESCUEHELO:_OnHoverStart()
   if not p or p.thoist or not self:is("Rescuing") then return end
   p.thoist=timer.getAbsTime()
   self:Hoist(p.coord)
+  self:_RadioExchange(#p.survivors>1 and "survivors in sight, hoisting." or "survivor in sight, hoisting.", nil)
   -- Complete shortly before the orbit ends, so the next step is decided here (next pickup or RTB).
   self.hoisttimer=TIMER:New(function()
     self.hoisttimer=nil
