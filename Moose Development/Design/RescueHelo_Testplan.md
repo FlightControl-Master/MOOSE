@@ -25,7 +25,7 @@ and 305 (Marshal/CATCC).
 | T07 | Several pickups | 3 survivors, 2 pickups | Alpha 1+2 one pickup (one hoist, 2× `Rescued`), then Bravo 1, then RTB with 3 aboard. "man in the water" only once per pickup | |
 | T08 | Player ejection over water | Eject within 15 NM | Pilot tracked to the water, pickup at the splash point (not the ejection point), name = player | |
 | T09 | Ejection over the deck | Eject while on deck / at the ramp | No pickup; log "landed on a deck, no sea rescue" | |
-| T15 | Multicrew | F-14, both eject | `Rescued` for "Name" and "Name (crew 2)"; next sortie in the same slot: no "(crew 2)" | |
+| T15 | Multicrew | F-14 with a second **player** as RIO, both eject | `Rescued` for "Name" and "Name (crew 2)"; next sortie in the same slot: no "(crew 2)". Note: DCS sends no ejection event for Jester (AI RIO), only crew with an event are rescued | |
 | T24 | Recovery pause (2.7) | `RESCUE_PAUSE`: Start Case I, then Survivor 2 NM astern | Rescue start: boss `Paused`, Marshal "recovery paused until further notice". New helo "on station": boss `Recovering` again, Marshal "resuming recovery", no second "recovery starting" report | |
 | T25 | Carrier stop (2.7) | `RESCUE_STOP`: a) no recovery, b) Case I (into the wind), each Survivor 2 NM astern | Rescue start: carrier slows to 0 kts (`halt=true`), no AIRBOSS "unexpected standstill" re-route. "on station": a) resumes route, b) back into the wind (`wind=true`) | |
 | T27 | Carrier lights (2.7) | Mission time after sunset (or < 30 min before), Supercarrier; Survivor 2 NM astern | Log "carrier illumination mode 2", deck lights on; "on station": "mode -1" (AUTO). At day: no light change | |

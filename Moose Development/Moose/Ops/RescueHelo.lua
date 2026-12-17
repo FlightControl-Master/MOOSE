@@ -261,7 +261,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.7.0"
+RESCUEHELO.version="2.7.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -1190,16 +1190,27 @@ function RESCUEHELO:onafterRescue(From, Event, To, RescueCoord)
   -- it only sets the speed to ~0 and the helo flew on along its route (DCS test: several km away during the "hoist").
   -- Mission waypoint exactly at the survivor at 200 ft (copy: AUFTRAG sets its altitude). Transit at 120 kts to an ingress point
   -- 1 km before the survivor, the final leg at 30 kts.
-  local mission=AUFTRAG:NewORBIT_CIRCLE(COORDINATE:NewFromVec2(pickup.coord:GetVec2()), UTILS.MetersToFeet(20), UTILS.MpsToKnots(self.rescuespeed))
-  mission:SetMissionWaypointCoord(COORDINATE:NewFromVec3(pickup.coord:GetVec3()))
+  -- Fix: a survivor right next to the carrier (DCS: a pilot landing on deck slides off into the water) had the 20 m orbit
+  -- at the hull, very close to deck and island (DCS test). Now the orbit center is moved out to 300 m from the carrier,
+  -- in the direction of the survivor (abeam if he is right below). The hoist is simulated anyway.
+  local orbitcoord=COORDINATE:NewFromVec2(pickup.coord:GetVec2())
+  local carriercoord=self.carrier:GetCoordinate()
+  local dcarrier=carriercoord:Get2DDistance(orbitcoord)
+  if dcarrier<300 then
+    local brg=dcarrier>20 and carriercoord:HeadingTo(orbitcoord) or (self.carrier:GetHeading()+90)
+    orbitcoord=COORDINATE:NewFromVec2(carriercoord:Translate(300, brg):GetVec2())
+    self:T(self.lid..string.format("Survivor %.0f m from the carrier: orbit 300 m out, bearing %03d.", dcarrier, brg%360))
+  end
+  local mission=AUFTRAG:NewORBIT_CIRCLE(orbitcoord, UTILS.MetersToFeet(20), UTILS.MpsToKnots(self.rescuespeed))
+  mission:SetMissionWaypointCoord(COORDINATE:NewFromVec2(orbitcoord:GetVec2()))
   mission:SetMissionAltitude(200)
   mission:SetMissionSpeed(30)
   mission:SetDuration(self.rescueduration)
   mission.categories={AUFTRAG.Category.HELICOPTER}
   local unit=self.helo and self.helo:GetUnit(1)
   local helocoord=unit and unit:IsAlive() and unit:GetCoordinate() or nil
-  if helocoord and helocoord:Get2DDistance(pickup.coord)>1500 then
-    local ingress=pickup.coord:Translate(1000, pickup.coord:HeadingTo(helocoord))
+  if helocoord and helocoord:Get2DDistance(orbitcoord)>1500 then
+    local ingress=orbitcoord:Translate(1000, orbitcoord:HeadingTo(helocoord))
     mission:SetMissionIngressCoord(COORDINATE:NewFromVec2(ingress:GetVec2()), 200, 120)
   end
   mission:SetPriority(1, true)
@@ -1469,6 +1480,11 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
   self.onstationcalled=false
 
   self.flightgroup=fg
+
+  -- Fix: the low state of the old helo stayed set. If it was lost (and its relief too), the replacement helo launched
+  -- another relief right after takeoff and was relieved at once (DCS test: two helos). A fresh helo needs no relief.
+  self.reliefneeded=false
+  self.reliefheld=false
 
   -- Fix: the station was only set on a case change. A helo spawned in another case than the default station (e.g. the first
   -- helo while AIRBOSS is already in Case III) went to the wrong station. Now it takes the station of the current case.
@@ -1924,14 +1940,29 @@ end
 function RESCUEHELO:OnEventEjection(EventData)
   -- Fix: new. v1 used the crash position of the aircraft. Now the pilot's own landing position is used.
   if not self.rescueon or self:IsStopped() or not EventData then return end
-  if EventData.IniCoalition~=self.carrier:GetCoalition() then return end
 
+  -- Fix: the second crew member (F-14 with Jester, DCS test) was lost: only the unit's coalition and position were used,
+  -- which may be gone already for a later ejection. Now the ejected pilot object (event target) is the fallback for both.
+  local pilot=EventData.target
+  local coalition=EventData.IniCoalition
+  if coalition==nil and pilot then
+    local ok, c=pcall(function() return pilot:getCoalition() end)
+    if ok then coalition=c end
+  end
   local coord=nil
   if EventData.IniUnit then
     local ok, c=pcall(function() return EventData.IniUnit:GetCoordinate() end)
     if ok then coord=c end
   end
-  if not coord then return end
+  if not coord and pilot then
+    local ok, v=pcall(function() return pilot:getPoint() end)
+    if ok and v then coord=COORDINATE:NewFromVec3(v) end
+  end
+  if self.Debug then
+    self:I(self.lid..string.format("Ejection event: %s, coalition %s, unit %s, pilot object %s.", tostring(EventData.IniPlayerName or EventData.IniUnitName),
+      tostring(coalition), EventData.IniUnit and "yes" or "no", pilot and "yes" or "no"))
+  end
+  if coalition~=self.carrier:GetCoalition() or not coord then return end
 
   -- Generous radius, the pilot may drift into the rescue zone. The landing point is checked against the zone.
   if coord:Get2DDistance(self.carrier:GetCoordinate())>self.rescuezone:GetRadius()*1.5 then return end
@@ -1954,7 +1985,8 @@ function RESCUEHELO:OnEventEjection(EventData)
   end
   local ej={name=name, coord=coord, tejected=now, pilot=EventData.target}
   table.insert(self.ejections, ej)
-  self:T(self.lid..string.format("Ejection of %s registered.", ej.name))
+  -- Fix: ejection, down, deck and land messages were trace only, so a missing pickup could not be told apart in the log.
+  self:I(self.lid..string.format("Ejection of %s registered.", ej.name))
 
   if ej.pilot then
     -- DCS sends "landing after ejection" only over land. Track the pilot object (target of the ejection event) until it
@@ -2040,10 +2072,10 @@ function RESCUEHELO:_EjectionTimeout(ej)
     if e==ej then
       table.remove(self.ejections, i)
       if ej.ondeck then
-        self:T(self.lid..string.format("%s landed on a deck, no sea rescue.", ej.name))
+        self:I(self.lid..string.format("%s landed on a deck, no sea rescue.", ej.name))
         return
       end
-      self:T(self.lid..string.format("%s is down at %s.", ej.name, ej.coord:ToStringLLDDM()))
+      self:I(self.lid..string.format("%s is down at %s.", ej.name, ej.coord:ToStringLLDDM()))
       self:_SurvivorDown(ej, COORDINATE:NewFromVec2(ej.coord:GetVec2()))
       return
     end
@@ -2059,11 +2091,11 @@ function RESCUEHELO:_SurvivorDown(ej, coord)
   if self:IsStopped() then return end
   local surface=coord:GetSurfaceType()
   if surface~=land.SurfaceType.WATER and surface~=land.SurfaceType.SHALLOW_WATER then
-    self:T(self.lid..string.format("%s landed on land, no sea rescue.", ej.name))
+    self:I(self.lid..string.format("%s landed on land, no sea rescue.", ej.name))
     return
   end
   if not self.rescuezone:IsCoordinateInZone(coord) then
-    self:T(self.lid..string.format("%s landed outside the rescue zone.", ej.name))
+    self:I(self.lid..string.format("%s landed outside the rescue zone.", ej.name))
     return
   end
   self:AddSurvivor(coord, ej.name, ej.tejected)

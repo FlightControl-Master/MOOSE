@@ -2360,6 +2360,9 @@ function AUFTRAG:NewRESCUEHELO(Carrier, OffsetVector)
   -- (up to 1.8 km behind when repositioning) before the Follow task started. Now the waypoint is close to the helo (as for FOLLOW),
   -- and DCS Follow flies to the moving station right away.
   mission.missionFraction=0.1
+  -- Fix: no radius set, so OPSGROUP put the mission waypoint at a random point up to 1000 m around it. With the carrier moving on,
+  -- the helo first flew to a point up to 2-3 km behind the carrier (DCS test). Now the waypoint is exactly where it is computed.
+  mission.missionWaypointRadius=0
   mission.optionROE=ENUMS.ROE.WeaponHold
   mission.optionROT=ENUMS.ROT.NoReaction
 
