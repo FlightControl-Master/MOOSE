@@ -204,6 +204,21 @@ function T.destroy(fg)
   end
 end
 
+-- T18: destroy unit #1 of the carrier group (strike group with the carrier as unit #2).
+function T.destroylead()
+  local lead=carrier:GetGroup():GetUnit(1)
+  if not lead or lead:GetName()==carrier:GetName() then
+    msg("Carrier is the lead of its group, nothing to destroy")
+    return
+  end
+  lead:Destroy(true) -- no blast: an explosion also killed the helo next to it
+  msg("Removed group lead "..lead:GetName()..". Watch: does the helo move to the carrier?")
+  TIMER:New(function()
+    local l=carrier:GetGroup():GetUnit(1)
+    msg("Group lead now: "..(l and l:GetName() or "none"))
+  end):Start(15)
+end
+
 -- T14: old helo lost while the relief is still on deck (no extra spawn).
 function T.destroy_reliefondeck()
   T.fuellow()
@@ -288,6 +303,7 @@ MENU_MISSION_COMMAND:New("Clear deck", mrel, T.cleardeck)
 local mfail=MENU_MISSION:New("Failures", top)
 MENU_MISSION_COMMAND:New("Destroy helo", mfail, function() T.destroy() end)
 MENU_MISSION_COMMAND:New("Destroy helo, relief on deck", mfail, T.destroy_reliefondeck)
+MENU_MISSION_COMMAND:New("Destroy carrier group lead (T18)", mfail, T.destroylead)
 MENU_MISSION_COMMAND:New("Stop RESCUEHELO", mfail, function() rh:Stop() end)
 MENU_MISSION_COMMAND:New("Start RESCUEHELO", mfail, function() rh:Start() end)
 
