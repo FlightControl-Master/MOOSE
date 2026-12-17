@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.13"
+AIRBOSS.version = "1.5.14"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -6129,13 +6129,24 @@ function AIRBOSS:_CheckQueue()
           local stack = self:_GetFreeStack( flight.ai )
 
           -- Debug output.
-          self:T( self.lid .. string.format( "Moving flight %s onboard %s from Marshal Case %d ==> %d Marshal stack %d", flight.groupname, flight.onboard, flight.case, self.case, stack ) )
+          self:T( self.lid .. string.format( "Moving flight %s onboard %s from Marshal Case %d ==> %d Marshal stack %s", flight.groupname, flight.onboard, flight.case, self.case, tostring( stack ) ) )
 
-          -- Send flight to marshal queue.
-          if flight.ai then
-            self:_MarshalAI( flight, stack )
+          -- Fix: when switching to Case I with all Case I stacks occupied, _GetFreeStack returns nil. This raised an error
+          -- in the "%d" format above and _MarshalAI/_MarshalPlayer got stack nil although the flight was already removed
+          -- from the marshal queue. Now the flight is sent to the waiting queue instead.
+          if stack then
+            -- Send flight to marshal queue.
+            if flight.ai then
+              self:_MarshalAI( flight, stack )
+            else
+              self:_MarshalPlayer( flight, stack )
+            end
           else
-            self:_MarshalPlayer( flight, stack )
+            if flight.ai then
+              self:_WaitAI( flight )
+            else
+              self:_WaitPlayer( flight )
+            end
           end
 
           -- Break the loop so that only one flight per 30 seconds is removed. No spam of messages, no conflict with the loop over queue entries.
@@ -14240,7 +14251,8 @@ function AIRBOSS:_Debrief( playerData )
   mygrade.details = analysis
   mygrade.wire = playerData.wire
   mygrade.Tgroove = playerData.Tgroove
-  if playerData.landed and not playerData.unit:InAir() then
+  -- Fix: only valid final scores (>=0). With no stored points (foul deck), Points is -1 and would lower the Greenie Board average.
+  if playerData.landed and not playerData.unit:InAir() and Points and Points >= 0 then
     mygrade.finalscore = Points
   end
   mygrade.case = playerData.case
