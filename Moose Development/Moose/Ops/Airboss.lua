@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.4"
+AIRBOSS.version = "1.5.5"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -6124,11 +6124,16 @@ function AIRBOSS:_CheckQueue()
           -- Break the loop so that only one flight per 30 seconds is removed. No spam of messages, no conflict with the loop over queue entries.
           break
 
-        elseif flight.case ~= self.case then
+        end
 
-          -- This should handle 2-->3 or 3-->2
-          flight.case = self.case
+      -- Fix: this 2-->3 / 3-->2 branch was inside the 1<-->2/3 check above and only reached if the removal failed,
+      -- so marshal flights kept their old case II/III. Now their case and that of their section members is updated.
+      elseif flight.case ~= self.case then
 
+        -- This should handle 2-->3 or 3-->2
+        flight.case = self.case
+        for _, _sec in pairs( flight.section or {} ) do
+          _sec.case = self.case
         end
 
       end
@@ -6322,7 +6327,8 @@ function AIRBOSS:_ScanCarrierZone()
         -- Get flight group.
         local flight = _DATABASE:GetOpsGroup( groupname )
 
-        if flight and flight:IsInbound() and flight.destbase:GetName() == self.carrier:GetName() then
+        -- Fix: an inbound OPSGROUP without destination base raised an error at destbase:GetName(). Now nil is checked.
+        if flight and flight:IsInbound() and flight.destbase and flight.destbase:GetName() == self.carrier:GetName() then
           if flight.ishelo then
           else
             putintomarshal = true
@@ -6765,7 +6771,8 @@ function AIRBOSS:_RefuelAI( flight )
   local text = ""
 
   -- Refuel or divert?
-  if self.tanker and refuelac then
+  -- Fix: a recovery tanker that was dead or not (yet) spawned raised an error at tanker:GetCoordinate(). Now the flight diverts instead.
+  if self.tanker and self.tanker.tanker and self.tanker.tanker:IsAlive() and refuelac then
 
     -- Current Tanker position.
     local tankerpos = self.tanker.tanker:GetCoordinate()
@@ -7289,12 +7296,17 @@ function AIRBOSS:_GetFreeStack( ai, case, empty )
 
   local nmax = 1
 
+  -- Fix: new. Number of flights of this case in the marshal queue.
+  local nflights = 0
+
   -- Loop over all flights in marshal stack.
   for _, _flight in pairs( self.Qmarshal ) do
     local flight = _flight -- #AIRBOSS.FlightGroup
 
     -- Check that the case is right.
     if flight.case == case then
+
+      nflights = nflights + 1
 
       -- Get stack of flight.
       local n = flight.flag
@@ -7317,7 +7329,11 @@ function AIRBOSS:_GetFreeStack( ai, case, empty )
   end
 
   local nfree = nil
-  if stack[nmax] == 0 then
+  if nflights == 0 then
+    -- Fix: an empty Case II/III marshal queue (the normal case for the first flight) was logged as error
+    -- "Max occupied stack is empty. Should not happen!". Now stack 1 is returned without error.
+    nfree = 1
+  elseif stack[nmax] == 0 then
     -- Max occupied stack is completely full!
     if case == 1 then
       if nmax >= nmaxstacks then
