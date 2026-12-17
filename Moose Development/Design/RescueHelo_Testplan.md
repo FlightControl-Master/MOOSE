@@ -29,6 +29,7 @@ and 305 (Marshal/CATCC).
 | T24 | Recovery pause (2.7) | `RESCUE_PAUSE`: Start Case I, then Survivor 2 NM astern | Rescue start: boss `Paused`, Marshal "recovery paused until further notice". New helo "on station": boss `Recovering` again, Marshal "resuming recovery", no second "recovery starting" report | |
 | T25 | Carrier stop (2.7) | `RESCUE_STOP`: a) no recovery, b) Case I (into the wind), each Survivor 2 NM astern | Rescue start: carrier slows to 0 kts (`halt=true`), no AIRBOSS "unexpected standstill" re-route. "on station": a) resumes route, b) back into the wind (`wind=true`) | |
 | T27 | Carrier lights (2.7) | Mission time after sunset (or < 30 min before), Supercarrier; Survivor 2 NM astern | Log "carrier illumination mode 2", deck lights on; "on station": "mode -1" (AUTO). At day: no light change | |
+| T28 | Night deck transfer (2.7.3) | Night: Survivor 2 NM astern, then Relief → Fuel low now on the new helo | Returning helo circles (DCS AI does not land at night); 5 min after Holding/Landing near the carrier: log "did not land within … deck transfer, despawned", "unable to land, survivor hoisted to the deck" – "copy", new helo spawns on deck. Relieved helo: same log, despawned silently. No helo diverts to an airfield | |
 | T26 | Recovery during rescue (2.7) | Survivor 5 NM port, then Start Case I while the helo is away | Recovery is paused at the next RESCUEHELO status (≤ 30 s), tower report answered "engaged in rescue" | |
 
 ## Session C – relief (≈ 45 min)

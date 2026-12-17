@@ -16,6 +16,8 @@
 --    * CH-53E does only report 27.5% fuel even if fuel is set to 100% in the ME. See [bug report](https://forums.eagle.ru/showthread.php?t=223712)
 --    * CH-53E does not accept USS Tarawa as landing airbase (even it can be spawned on it).
 --    * DCS Follow forms up on the **lead unit** of the carrier's group. The carrier must be unit #1 of its group.
+--    * The AI helo does not land on a carrier at night. It circles and finally diverts to an airfield. After the deck transfer time
+--      (@{#RESCUEHELO.SetDeckTransferTime}, default 5 min) the helo hoists its survivors to the deck and is despawned as if it had landed.
 --
 -- ===
 --
@@ -253,6 +255,7 @@ RESCUEHELO = {
   stationname    = "plane guard",
   rescuerecoverypause = false,
   rescuecarrierstop   = false,
+  decktransfer        = nil,
 }
 
 --- Unique ID (global).
@@ -261,7 +264,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.7.2"
+RESCUEHELO.version="2.7.3"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -333,6 +336,8 @@ function RESCUEHELO:New(carrierunit, helogroupname)
   self:SetRescueStopBoatOff()
   self:SetRescueTimeLimit()
   self:SetChatterVoice()
+  -- Fix: new. Helos that cannot land on the carrier (DCS AI at night).
+  self:SetDeckTransferTime()
 
   -- Fix: new. Sea rescue bookkeeping (per object, not in the class table).
   self.ejections={}
@@ -701,6 +706,22 @@ function RESCUEHELO:SetRescueCarrierLights(Mode, ModeAfter)
   return self
 end
 
+--- Time a helo may spend in the landing pattern of the carrier before it is treated as landed. The DCS AI helo does not land on
+-- a carrier at night: it circles and finally diverts to an airfield. After this time a helo on its way home hoists its survivors
+-- to the deck and is despawned, as if it had landed. A fresh helo spawns on deck as usual.
+-- @param #RESCUEHELO self
+-- @param #number Seconds (Optional) Time in seconds. Default 300. `0` or `false` switches the deck transfer off.
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetDeckTransferTime(Seconds)
+  -- Fix: new.
+  if Seconds==false then
+    self.decktransfer=0
+  else
+    self.decktransfer=Seconds or 300
+  end
+  return self
+end
+
 --- Stop the carrier during a sea rescue. Needs a linked AIRBOSS.
 -- The carrier stops when the helo leaves for a pickup. When a helo reports on station again, it continues into the wind
 -- (recovery window still open) or resumes its route.
@@ -1024,6 +1045,9 @@ function RESCUEHELO:onafterStatus(From, Event, To)
   -- Fix: new. Helos that appeared after their deck spawn was given up.
   self:_RemoveLateSpawns()
 
+  -- Fix: new. Helos that cannot land on the carrier.
+  self:_LandingWatch()
+
   -- Relief lost before takeoff (or never launched, e.g. no free deck spot): try again while the old helo is still on station.
   if self.relief and not self.relief:IsAlive() then
     -- Fix: a relief that was never born (deck spawn failed) was simply dropped and spawned again on deck every 30 s,
@@ -1102,10 +1126,17 @@ function RESCUEHELO:onafterReturned(From, Event, To, airbase)
 
   -- Fix: new. Survivors delivered. A fresh helo relaunches in any case (also if respawn is off), as the helo only landed to deliver.
   local delivered=#self.aboard>0
+  -- Fix: new. Deck transfer (helo could not land, see _LandingWatch): survivors hoisted to the deck, no "on deck" call.
+  local transfer=self.decktransferred
+  self.decktransferred=nil
   if delivered then
-    self:_RadioExchange(#self.aboard>1 and "on deck, survivors delivered." or "on deck, survivor delivered.", nil)
+    if transfer then
+      self:_RadioExchange(#self.aboard>1 and "unable to land, survivors hoisted to the deck." or "unable to land, survivor hoisted to the deck.", "copy.")
+    else
+      self:_RadioExchange(#self.aboard>1 and "on deck, survivors delivered." or "on deck, survivor delivered.", nil)
+    end
     self.aboard={}
-  else
+  elseif not transfer then
     self:_RadioExchange("on deck.", nil)
   end
 
@@ -1309,6 +1340,47 @@ function RESCUEHELO:_RemoveLateSpawns()
   end
 end
 
+--- Helos on the way home that cannot land on the carrier: deck transfer by hoist, then despawn.
+-- @param #RESCUEHELO self
+function RESCUEHELO:_LandingWatch()
+  -- Fix: new. DCS test: at night the AI helo did not land on the carrier (moving or stopped, Stennis or Supercarrier, any deck
+  -- lights). It circled the carrier for 15 min and then diverted to the next airfield, also a relieved helo without survivors.
+  -- Now a helo in the landing pattern near the carrier for longer than the deck transfer time hoists the survivors to the deck
+  -- and is despawned, as if it had landed.
+  if not self.flightgroups or not self.decktransfer or self.decktransfer<=0 then return end
+  local now=timer.getAbsTime()
+  self.landwatch=self.landwatch or {}
+  for name,fg in pairs(self.flightgroups) do
+    if not fg:IsAlive() or fg:IsStopped() then
+      self.flightgroups[name]=nil
+      self.landwatch[name]=nil
+    else
+      -- The station helo while returning, or a relieved helo on its way home.
+      local onstation=fg==self.flightgroup
+      local homebound=(onstation and self:is("Returning")) or (not onstation and fg~=self.relief)
+      local unit=fg:GetGroup() and fg:GetGroup():GetUnit(1)
+      local near=unit and unit:IsAlive() and unit:GetCoordinate():Get2DDistance(self.carrier:GetCoordinate())<10000
+      if homebound and near and fg:IsAirborne() and (fg:IsHolding() or fg:IsLanding()) then
+        self.landwatch[name]=self.landwatch[name] or now
+        local dt=now-self.landwatch[name]
+        if dt>self.decktransfer then
+          self:I(self.lid..string.format("%s did not land within %d sec: deck transfer, despawned.", name, dt))
+          self.flightgroups[name]=nil
+          self.landwatch[name]=nil
+          -- Despawn first, so that the handover in onafterReturned does not send it home again.
+          fg:Despawn()
+          if onstation then
+            self.decktransferred=true
+            self:Returned(self.airbase)
+          end
+        end
+      else
+        self.landwatch[name]=nil
+      end
+    end
+  end
+end
+
 --- Spawn a helo (or take over an alive/uncontrolled group) and give it the plane guard mission as FLIGHTGROUP.
 -- @param #RESCUEHELO self
 -- @param #boolean initial If true, this is the first helo (uncontrolled/alive group and initial takeoff type apply).
@@ -1399,6 +1471,9 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
 
   -- FLIGHTGROUP.
   local fg=FLIGHTGROUP:New(helo)
+  -- Fix: new. All helos of this RESCUEHELO, for the landing watch (helos that cannot land on the carrier).
+  self.flightgroups=self.flightgroups or {}
+  self.flightgroups[helo:GetName()]=fg
   fg:SetHomebase(self.airbase)
   fg:SetDestinationbase(self.airbase)
   -- Fuel: with respawn on, "FuelLow" launches the relief (no automatic RTB), "FuelCritical" at the low fuel threshold
@@ -1641,11 +1716,11 @@ end
 --- Plane guard back on station: unpause the recovery and let the carrier continue, if they were halted for the sea rescue.
 -- @param #RESCUEHELO self
 function RESCUEHELO:_CarrierOpsContinue()
-  -- Fix: new.
+  -- Fix: new. Log prefix was "Plane guard on station:", also when called by Stop. Now "Carrier ops continue:".
   -- Carrier lights back (DCS gives no way to read the previous mode).
   if self.lightson then
     self.lightson=false
-    self:I(self.lid..string.format("Plane guard on station: carrier illumination mode %d.", self.rescuelightsoff or -1))
+    self:I(self.lid..string.format("Carrier ops continue: carrier illumination mode %d.", self.rescuelightsoff or -1))
     pcall(function() self.carrier:SetCarrierIlluminationMode(self.rescuelightsoff or -1) end)
   end
 
@@ -1656,7 +1731,7 @@ function RESCUEHELO:_CarrierOpsContinue()
   if self.recoverypaused then
     self.recoverypaused=false
     if boss:IsPaused() then
-      self:I(self.lid.."Plane guard on station: unpausing AIRBOSS recovery.")
+      self:I(self.lid.."Carrier ops continue: unpausing AIRBOSS recovery.")
       boss:RecoveryUnpause()
     end
   end
@@ -1668,18 +1743,18 @@ function RESCUEHELO:_CarrierOpsContinue()
     if cs.turnintowind~=boss.turnintowind then
       -- AIRBOSS took the carrier over meanwhile (new recovery window turned it into the wind, or the window closed and
       -- the carrier resumed its route): leave it.
-      self:I(self.lid.."Plane guard on station: carrier is controlled by AIRBOSS again.")
+      self:I(self.lid.."Carrier ops continue: carrier is controlled by AIRBOSS again.")
       return
     end
     local window=boss.recoverywindow
     local now=timer.getAbsTime()
     if boss.turnintowind and window and window.WIND and window.STOP>now then
       -- Back into the wind, as AIRBOSS does it (long detour, the recovery stop resumes the route). Keep the original return point.
-      self:I(self.lid.."Plane guard on station: carrier turns into the wind again.")
+      self:I(self.lid.."Carrier ops continue: carrier turns into the wind again.")
       boss:CarrierTurnIntoWind(math.max(window.STOP-now+(boss.dTturn or 300), 24*60*60), UTILS.KnotsToMps(window.SPEED), window.UTURN)
       boss.Creturnto=cs.creturnto or boss.Creturnto
     else
-      self:I(self.lid.."Plane guard on station: carrier resumes its route.")
+      self:I(self.lid.."Carrier ops continue: carrier resumes its route.")
       boss:CarrierResumeRoute(cs.turnintowind and cs.creturnto or nil)
     end
   end

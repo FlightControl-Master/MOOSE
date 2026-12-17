@@ -263,6 +263,14 @@ MENU_MISSION_COMMAND:New("Start Case III", mrec, function() boss:RecoveryStart(3
 MENU_MISSION_COMMAND:New("Stop recovery", mrec, function() boss:RecoveryStop() end)
 MENU_MISSION_COMMAND:New("AI 2-ship to carrier", mrec, T.aihornets)
 
+local mlit=MENU_MISSION:New("Carrier lights", top)
+for _,l in ipairs({{"AUTO",-1},{"OFF",-2},{"NAV",0},{"LAUNCH",1},{"RECOVERY",2}}) do
+  MENU_MISSION_COMMAND:New(l[1], mlit, function()
+    rh.carrier:SetCarrierIlluminationMode(l[2])
+    msg(string.format("Carrier lights %s (%d)", l[1], l[2]))
+  end)
+end
+
 local mres=MENU_MISSION:New("Rescue", top)
 MENU_MISSION_COMMAND:New("Survivor 2 NM astern", mres, function() T.survivor(2, 180, "Test 1") end)
 MENU_MISSION_COMMAND:New("Survivor 5 NM port", mres, function() T.survivor(5, 270, "Test 2") end)
