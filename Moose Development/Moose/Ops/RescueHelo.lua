@@ -13,12 +13,11 @@
 --
 -- ## Known (DCS) Issues
 --
---    * CH-53E does only report 27.5% fuel even if fuel is set to 100% in the ME. See [bug report](https://forums.eagle.ru/showthread.php?t=223712)
---    * CH-53E does not accept USS Tarawa as landing airbase (even it can be spawned on it).
 --    * DCS Follow forms up on the **lead unit** of the carrier's group. The carrier must be unit #1 of its group.
 --      If unit #1 is lost and the carrier becomes the lead, the helo moves to the carrier on its own (DCS test).
---    * The AI helo does not land on a carrier at night. It circles and finally diverts to an airfield. After the deck transfer time
---      (@{#RESCUEHELO.SetDeckTransferTime}, default 5 min) the helo hoists its survivors to the deck and is despawned as if it had landed.
+--    * The AI helo does not land on a carrier at night (SH-60B and CH-53E, reported to ED 12/2026). It circles and finally diverts to an airfield.
+--      After the deck transfer time (@{#RESCUEHELO.SetDeckTransferTime}, default 5 min) the helo hoists its survivors to the deck and
+--      is despawned as if it had landed.
 --
 -- ===
 --
@@ -272,14 +271,14 @@ RESCUEHELO.version="2.7.3"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 -- DONE: Simulated sea rescue: tracked ejected pilot -> urgent rescue orbit, survivor queue, Rescued/RescueFailed events.
--- TODO: AIRBOSS link: stop/slow the carrier during a rescue via AIRBOSS.
+-- DONE: AIRBOSS link: stop/slow the carrier during a rescue via AIRBOSS.
 -- DONE: Chatter for rescue operations (man in the water, hoisting, survivor aboard/delivered).
 -- DONE: Relief helo launched at the relief fuel state, takes over the station when airborne.
 -- DONE: Hold the relief launch while AIRBOSS is recovering (enough fuel left).
 -- DONE: Recovery start: plane guard report to tower. Case III: radio check with CATCC (Marshal) every 20 min.
 -- DONE: Radio chatter helo <-> tower via AIRBOSS SRS.
 -- DONE: AIRBOSS link (provisional, bidirectional): RESCUEHELO:SetAirboss() / AIRBOSS:SetRescueHelo().
--- TODO: Unit-based station keeping if the carrier is not the lead unit of its group.
+-- DONE: Unit-based station keeping if the carrier is not the lead unit of its group.
 -- DONE: v2: FLIGHTGROUP + AUFTRAG.RESCUEHELO (DCS Follow) instead of FORMATION.
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
