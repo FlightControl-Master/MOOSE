@@ -13,12 +13,11 @@
 --
 -- ## Known (DCS) Issues
 --
---    * CH-53E does only report 27.5% fuel even if fuel is set to 100% in the ME. See [bug report](https://forums.eagle.ru/showthread.php?t=223712)
---    * CH-53E does not accept USS Tarawa as landing airbase (even it can be spawned on it).
 --    * DCS Follow forms up on the **lead unit** of the carrier's group. The carrier must be unit #1 of its group.
 --      If unit #1 is lost and the carrier becomes the lead, the helo moves to the carrier on its own (DCS test).
---    * The AI helo does not land on a carrier at night. It circles and finally diverts to an airfield. After the deck transfer time
---      (@{#RESCUEHELO.SetDeckTransferTime}, default 5 min) the helo hoists its survivors to the deck and is despawned as if it had landed.
+--    * The AI helo does not land on a carrier at night (SH-60B and CH-53E, reported to ED 12/2026). It circles and finally diverts to an airfield.
+--      After the deck transfer time (@{#RESCUEHELO.SetDeckTransferTime}, default 5 min) the helo hoists its survivors to the deck and
+--      is despawned as if it had landed.
 --
 -- ===
 --
