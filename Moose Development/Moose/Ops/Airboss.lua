@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.6"
+AIRBOSS.version = "1.5.7"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -8695,13 +8695,16 @@ function AIRBOSS:OnEventBirth( EventData )
     self:E( EventData )
     return
   end
-  if EventData.IniUnit == nil and (not EventData.IniObjectCategory == Object.Category.STATIC) then
+
+  -- Fix: the nil check was "(not Category == STATIC)", which is always false, so it never fired. Now only units are
+  -- handled first (statics, weapons etc. return silently) and a unit without IniUnit is reported.
+  if EventData.IniObjectCategory ~= Object.Category.UNIT then return end
+
+  if EventData.IniUnit == nil then
     self:E( self.lid .. "ERROR: EventData.IniUnit=nil in event BIRTH!" )
     self:E( EventData )
     return
   end
-
-  if EventData.IniObjectCategory ~= Object.Category.UNIT then return end
 
   local _unitName = EventData.IniUnitName
   local _unit, _playername = self:_GetPlayerUnitAndName( _unitName )
@@ -8999,8 +9002,9 @@ function AIRBOSS:OnEventEngineShutdown( EventData )
         self:_RemoveFlight( flight )
 
         -- Check if this is a tanker or AWACS associated with the carrier.
-        local istanker = self.tanker and self.tanker.tanker:GetName() == EventData.IniGroupName
-        local isawacs = self.awacs and self.awacs.tanker:GetName() == EventData.IniGroupName
+        -- Fix: tanker/AWACS objects without a spawned group (tanker=nil) raised an error at GetName(). Now nil is checked.
+        local istanker = self.tanker and self.tanker.tanker and self.tanker.tanker:GetName() == EventData.IniGroupName
+        local isawacs = self.awacs and self.awacs.tanker and self.awacs.tanker:GetName() == EventData.IniGroupName
         local isrescuehelo = self.rescuehelo and self.rescuehelo.helo and self.rescuehelo.helo:GetName() == EventData.IniGroupName
 
         -- Destroy group if desired. Recovery tankers and the rescue helo have their own logic for despawning.
@@ -9783,13 +9787,15 @@ function AIRBOSS:_DirtyUp( playerData )
   if inzone then
 
     -- Hint for player about altitude, AoA etc.
-    playerData.Tgroove = timer.getTime() - playerData.TIG0 - 1.5 -- VNAO Edit - Subtracting an extra 1.5
+    -- Fix: the VNAO edit had replaced the hint by "Tgroove = getTime() - TIG0 - 1.5" (copy of _SetTimeInGroove).
+    -- TIG0 is 0 at dirty up, so Tgroove got the mission time and Case III players got no hint. Hint restored, Tgroove is set on landing.
+    self:_PlayerHint( playerData )
 
     -- VNAO Edit - Added wrapped up call to LSO grading
     playerData.wrappedUpAtWakeLittle = false -- VNAO Edit - Added
     playerData.wrappedUpAtWakeFull = false -- VNAO Edit - Added
     playerData.wrappedUpAtWakeUnderline = false -- VNAO Edit - Added
-    playerData.wrappedUpAtStartLittle = false -- VNAO Edit - Added 
+    playerData.wrappedUpAtStartLittle = false -- VNAO Edit - Added
     playerData.wrappedUpAtStartFull = false -- VNAO Edit - Added
     playerData.wrappedUpAtStartUnderline = false -- VNAO Edit - Added
     playerData.AAatWakeLittle = false -- VNAO Edit - Added
@@ -10508,23 +10514,21 @@ function AIRBOSS:_Groove( playerData )
       end
 
       -- Drift on lineup.
+      -- Fix: the drift checks wrote env.info lines (and two self:E errors below) every 0.5 s while the condition held,
+      -- which flooded dcs.log during a pass. Now only debug output (self:T) is written.
       if rho >= RAR and rho <= RIM then
         if gd.LUE > 0.22 and lineupError < -0.22 then
-          env.info " Drift Right across centre ==> DR-"
           gd.Drift = "DR"
           self:T( self.lid .. string.format( "Got Drift Right across centre step %s, d=%.3f: Max LUE=%.3f, lower LUE=%.3f", gs, d, gd.LUE, lineupError ) )
         elseif gd.LUE < -0.22 and lineupError > 0.22 then
-          env.info " Drift Left ==> DL-"
           gd.Drift = "DL"
           self:T( self.lid .. string.format( "Got Drift Left across centre at step %s, d=%.3f: Min LUE=%.3f, lower LUE=%.3f", gs, d, gd.LUE, lineupError ) )
         elseif gd.LUE > 0.13 and lineupError < -0.14 then
-          env.info " Little Drift Right across centre ==> (DR-)"
           gd.Drift = "(DR)"
           self:T( self.lid .. string.format( "Got Little Drift Right across centre at step %s, d=%.3f: Max LUE=%.3f, lower LUE=%.3f", gs, d, gd.LUE, lineupError ) )
         elseif gd.LUE < -0.13 and lineupError > 0.14 then
-          env.info " Little Drift Left across centre ==> (DL-)"
           gd.Drift = "(DL)"
-          self:E( self.lid .. string.format( "Got Little Drift Left across centre at step %s, d=%.3f: Min LUE=%.3f, lower LUE=%.3f", gs, d, gd.LUE, lineupError ) )
+          self:T( self.lid .. string.format( "Got Little Drift Left across centre at step %s, d=%.3f: Min LUE=%.3f, lower LUE=%.3f", gs, d, gd.LUE, lineupError ) )
         end
       end
 
@@ -10542,7 +10546,8 @@ function AIRBOSS:_Groove( playerData )
       elseif gd.GSE < -0.3 and glideslopeError > 0.4 then
         -- Fly through up ==> "/"
         gd.FlyThrough = "/"
-        self:E( self.lid .. string.format( "Got Fly through UP at step %s, d=%.3f: Min GSE=%.3f, lower GSE=%.3f", gs, d, gd.GSE, glideslopeError ) )
+        -- Fix: was self:E (logged as error).
+        self:T( self.lid .. string.format( "Got Fly through UP at step %s, d=%.3f: Min GSE=%.3f, lower GSE=%.3f", gs, d, gd.GSE, glideslopeError ) )
       end
 
       -- Update max deviation of glideslope error.
@@ -11065,7 +11070,7 @@ function AIRBOSS:_Trapped( playerData )
     -- Again in air ==> Boltered!
     local text = string.format( "Player %s boltered in trapped function.", playerData.name )
     self:T( self.lid .. text )
-    MESSAGE:New( text, 5, "DEBUG" ):ToAllIf( self.debug )
+    MESSAGE:New( text, 5, "DEBUG" ):ToAllIf( self.Debug ) -- Fix: was self.debug (always nil), so the debug message never showed.
 
     -- Bolter switch on.
     playerData.boltered = true
