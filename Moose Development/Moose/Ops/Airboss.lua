@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.2"
+AIRBOSS.version = "1.5.3"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -15947,18 +15947,23 @@ function AIRBOSS:RadioTransmission( radio, call, loud, delay, interval, click, p
         culture = self.LSORadio.culture
       end
 
+      -- Fix: the alias was written into the radio table (radio.alias = "PILOT"). The radio of a pilot call is self.LSORadio, so after
+      -- the first AI "ball" call the LSO radio was "PILOT" for good: LSO calls went out on the Marshal frequency without the LSO voice,
+      -- and _Number2Radio logged "Unknown radio alias PILOT". Now a local alias is used for the transmission only.
+      local alias = radio.alias
+
       if pilotcall then
         voice = self.PilotRadio.voice
         gender = self.PilotRadio.gender
         culture = self.PilotRadio.culture
-        radio.alias = "PILOT"
+        alias = "PILOT"
       end
 
-      if not radio.alias then
+      if not alias then
         -- TODO - what freq to use here?
         frequency = self.AirbossRadio.frequency
         modulation = self.AirbossRadio.modulation
-        radio.alias = "AIRBOSS"
+        alias = "AIRBOSS"
       end
 
       local volume = nil
@@ -15971,7 +15976,7 @@ function AIRBOSS:RadioTransmission( radio, call, loud, delay, interval, click, p
       local text = call.subtitle
       self:T(self.lid..text)
       local srstext = self:_GetNiceSRSText(text)
-      self.SRSQ:NewTransmission(srstext, call.duration, self.SRS, nil, 0.1, nil, call.subtitle, call.subduration, frequency, modulation, gender, culture, voice, volume, radio.alias)
+      self.SRSQ:NewTransmission(srstext, call.duration, self.SRS, nil, 0.1, nil, call.subtitle, call.subduration, frequency, modulation, gender, culture, voice, volume, alias)
     end
   end
 end

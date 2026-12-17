@@ -1360,7 +1360,8 @@ function RESCUEHELO:_LandingWatch()
       local homebound=(onstation and self:is("Returning")) or (not onstation and fg~=self.relief)
       local unit=fg:GetGroup() and fg:GetGroup():GetUnit(1)
       local near=unit and unit:IsAlive() and unit:GetCoordinate():Get2DDistance(self.carrier:GetCoordinate())<10000
-      if homebound and near and fg:IsAirborne() and (fg:IsHolding() or fg:IsLanding()) then
+      -- In the air by the unit: FLIGHTGROUP:IsAirborne() is only the FSM state Airborne/Cruising, never true while Holding/Landing.
+      if homebound and near and unit:InAir(true) and (fg:IsHolding() or fg:IsLanding()) then
         self.landwatch[name]=self.landwatch[name] or now
         local dt=now-self.landwatch[name]
         if dt>self.decktransfer then
