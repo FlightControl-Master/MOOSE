@@ -199,6 +199,7 @@
 -- @field #number NmaxStack Number of max flights per stack. Default 2.
 -- @field #boolean handleai If true (default), handle AI aircraft.
 -- @field Ops.RecoveryTanker#RECOVERYTANKER tanker Recovery tanker flying overhead of carrier.
+-- @field Ops.RescueHelo#RESCUEHELO rescuehelo Rescue helo (plane guard) associated with the carrier.
 -- @field DCS#Vec3 Corientation Carrier orientation in space.
 -- @field DCS#Vec3 Corientlast Last known carrier orientation.
 -- @field Core.Point#COORDINATE Cposition Carrier position.
@@ -1774,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.0"
+AIRBOSS.version = "1.5.3"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -3522,6 +3523,26 @@ function AIRBOSS:SetRecoveryTanker( recoverytanker )
   return self
 end
 
+--- Define the rescue helo (plane guard) associated with the carrier. The link is bidirectional: the RESCUEHELO object
+-- also gets a reference to this AIRBOSS (see @{Ops.RescueHelo#RESCUEHELO.SetAirboss}).
+-- @param #AIRBOSS self
+-- @param Ops.RescueHelo#RESCUEHELO rescuehelo Rescue helo object.
+-- @return #AIRBOSS self
+function AIRBOSS:SetRescueHelo( rescuehelo )
+  self.rescuehelo = rescuehelo
+  if rescuehelo and rescuehelo.airboss ~= self and rescuehelo.SetAirboss then
+    rescuehelo:SetAirboss( self )
+  end
+  return self
+end
+
+--- Get the rescue helo associated with the carrier.
+-- @param #AIRBOSS self
+-- @return Ops.RescueHelo#RESCUEHELO Rescue helo object or nil.
+function AIRBOSS:GetRescueHelo()
+  return self.rescuehelo
+end
+
 --- Define an AWACS associated with the carrier.
 -- @param #AIRBOSS self
 -- @param Ops.RecoveryTanker#RECOVERYTANKER awacs AWACS (recovery tanker) object.
@@ -3797,16 +3818,22 @@ function AIRBOSS:onafterStatus( From, Event, To )
     local ExpectedSpeed = UTILS.MpsToKnots( NextWP:GetVelocity() )
     if speed < 0.5 and ExpectedSpeed > 0 and not (self.detour or self.turnintowind) then
       if not self.holdtimestamp then
-        self:E( self.lid .. string.format( "Carrier came to an unexpected standstill. Trying to re-route in 3 min. Speed=%.1f knots, expected=%.1f knots", speed, ExpectedSpeed ) )
+        -- Fix: was logged as error at once, also when the carrier just accelerates after a stop (e.g. RESCUEHELO carrier stop
+        -- during a sea rescue). Now debug only; the re-route after 3 min is logged as error.
+        self:T( self.lid .. string.format( "Carrier came to an unexpected standstill. Trying to re-route in 3 min. Speed=%.1f knots, expected=%.1f knots", speed, ExpectedSpeed ) )
         self.holdtimestamp = timer.getTime()
       else
         if holdtime > 3 * 60 then
+          self:E( self.lid .. string.format( "Carrier stood still for %d sec. Re-routing. Expected speed=%.1f knots", holdtime, ExpectedSpeed ) )
           local coord = self:GetCoordinate():Translate( 500, hdg + 10 )
           -- coord:MarkToAll("Re-route after standstill.")
           self:CarrierResumeRoute( coord )
           self.holdtimestamp = nil
         end
       end
+    elseif speed >= 0.5 then
+      -- Fix: the hold timestamp was never reset when the carrier moved again, so the next standstill re-routed at once.
+      self.holdtimestamp = nil
     end
 
     -- Debug info.
@@ -4350,6 +4377,11 @@ function AIRBOSS:onafterRecoveryCase( From, Event, To, Case, Offset )
 
   -- Set holding offset.
   self.holdingoffset = Offset
+
+  -- Fix: new. Inform the rescue helo, which may change its station depending on the case (RESCUEHELO:SetStationByCase).
+  if self.rescuehelo and self.rescuehelo._OnRecoveryCase then
+    self.rescuehelo:_OnRecoveryCase( Case )
+  end
 
   -- Update case of all flights not in Marshal or Pattern queue.
   for _, _flight in pairs( self.flights ) do
@@ -8921,9 +8953,10 @@ function AIRBOSS:OnEventEngineShutdown( EventData )
         -- Check if this is a tanker or AWACS associated with the carrier.
         local istanker = self.tanker and self.tanker.tanker:GetName() == EventData.IniGroupName
         local isawacs = self.awacs and self.awacs.tanker:GetName() == EventData.IniGroupName
+        local isrescuehelo = self.rescuehelo and self.rescuehelo.helo and self.rescuehelo.helo:GetName() == EventData.IniGroupName
 
-        -- Destroy group if desired. Recovery tankers have their own logic for despawning.
-        if self.despawnshutdown and not (istanker or isawacs) then
+        -- Destroy group if desired. Recovery tankers and the rescue helo have their own logic for despawning.
+        if self.despawnshutdown and not (istanker or isawacs or isrescuehelo) then
           EventData.IniGroup:Destroy( nil, 5 )
         end
 
@@ -15914,18 +15947,23 @@ function AIRBOSS:RadioTransmission( radio, call, loud, delay, interval, click, p
         culture = self.LSORadio.culture
       end
 
+      -- Fix: the alias was written into the radio table (radio.alias = "PILOT"). The radio of a pilot call is self.LSORadio, so after
+      -- the first AI "ball" call the LSO radio was "PILOT" for good: LSO calls went out on the Marshal frequency without the LSO voice,
+      -- and _Number2Radio logged "Unknown radio alias PILOT". Now a local alias is used for the transmission only.
+      local alias = radio.alias
+
       if pilotcall then
         voice = self.PilotRadio.voice
         gender = self.PilotRadio.gender
         culture = self.PilotRadio.culture
-        radio.alias = "PILOT"
+        alias = "PILOT"
       end
 
-      if not radio.alias then
+      if not alias then
         -- TODO - what freq to use here?
         frequency = self.AirbossRadio.frequency
         modulation = self.AirbossRadio.modulation
-        radio.alias = "AIRBOSS"
+        alias = "AIRBOSS"
       end
 
       local volume = nil
@@ -15938,7 +15976,7 @@ function AIRBOSS:RadioTransmission( radio, call, loud, delay, interval, click, p
       local text = call.subtitle
       self:T(self.lid..text)
       local srstext = self:_GetNiceSRSText(text)
-      self.SRSQ:NewTransmission(srstext, call.duration, self.SRS, nil, 0.1, nil, call.subtitle, call.subduration, frequency, modulation, gender, culture, voice, volume, radio.alias)
+      self.SRSQ:NewTransmission(srstext, call.duration, self.SRS, nil, 0.1, nil, call.subtitle, call.subduration, frequency, modulation, gender, culture, voice, volume, alias)
     end
   end
 end
