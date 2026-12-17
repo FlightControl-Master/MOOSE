@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.9"
+AIRBOSS.version = "1.5.10"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -14726,8 +14726,9 @@ function AIRBOSS:CarrierTurnIntoWind( time, vdeck, uturn )
   local deltaH = self:_GetDeltaHeading( hdg, hiw )
 
   -- Debug output
+  -- Fix: speedknots was passed twice, so "Time=" showed the speed instead of the time.
   self:I( self.lid .. string.format( "Carrier steaming into the wind (%.1f kts). Heading=%03d-->%03d (Delta=%.1f), Speed=%.1f knots, Distance=%.1f NM, Time=%d sec",
-  UTILS.MpsToKnots( vwind ), hdg, hiw, deltaH, speedknots, distNM, speedknots, time ) )
+  UTILS.MpsToKnots( vwind ), hdg, hiw, deltaH, speedknots, distNM, time ) )
 
   -- Current coordinate.
   local Cv = self:GetCoordinate()
@@ -15392,7 +15393,8 @@ function AIRBOSS:_GetOnboardNumbers( group, playeronly )
       -- Debug text.
       text = text .. string.format( "\n- unit %s: onboard #=%s  skill=%s", name, n, tostring( skill ) )
 
-      if playeronly and skill == "Client" or skill == "Player" then
+      -- Fix: was "playeronly and skill == "Client" or skill == "Player"" (operator precedence), so a "Player" unit returned a string even if the full table was requested.
+      if playeronly and (skill == "Client" or skill == "Player") then
         -- There can be only one player in the group, so we skip everything else.
         return n
       end
@@ -15439,7 +15441,8 @@ function AIRBOSS:_GetTowerFrequency()
   -- Find the carrier unit.
   for _, unit in pairs( striketemplate.units ) do
     if self.carrier:GetName() == unit.name then
-      self.TowerFreq = unit.frequency / 1000000
+      -- Fix: nil check, unit templates without frequency raised an arithmetic error.
+      self.TowerFreq = (unit.frequency or 0) / 1000000
       return
     end
   end
@@ -15515,7 +15518,8 @@ function AIRBOSS:_IsCarrierAircraft( unit )
   end
 
   -- Also only Harriers can land on the Tarawa, LHA and LHD.
-  if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+  -- Fix: HERMES was missing here (but present in the Harrier check above), so every carrier aircraft type was accepted for the Hermes.
+  if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
     if aircrafttype ~= AIRBOSS.AircraftCarrier.AV8B then
       return false
     end
