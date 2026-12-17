@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.3"
+AIRBOSS.version = "1.5.4"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -3784,6 +3784,12 @@ end
 -- @param #string To To state.
 function AIRBOSS:onafterStatus( From, Event, To )
 
+  -- Fix: Status has the transition "*"->"*", so it kept running after Stop (queues, AI guidance, radio calls).
+  -- Now a stopped AIRBOSS ends the status loop here. A new Start schedules it again.
+  if self:is( "Stopped" ) then
+    return
+  end
+
   -- Get current time.
   local time = timer.getTime()
 
@@ -3962,6 +3968,10 @@ function AIRBOSS:_CheckAIStatus()
         -- Unit
         local unit = element.unit
 
+        -- Fix: a unit that is gone without a crash/remove event (e.g. despawned) raised an error every 0.5 s
+        -- at unit:GetCoord(). Now dead units are skipped.
+        if unit and unit:IsAlive() then
+
         -- Get lineup and distance to carrier.
         local lineup = self:_Lineup( unit, true )
 
@@ -3993,6 +4003,8 @@ function AIRBOSS:_CheckAIStatus()
           -- This is for the whole flight. Maybe we need it.
           flight.ballcall = true
         end
+
+        end -- Fix: end of the alive check above.
 
       end
     end
@@ -4562,6 +4574,14 @@ function AIRBOSS:onafterStop( From, Event, To )
   self:UnHandleEvent( EVENTS.Ejection )
   self:UnHandleEvent( EVENTS.PlayerLeaveUnit )
   self:UnHandleEvent( EVENTS.MissionEnd )
+  -- Fix: RemoveUnit is handled in Start but was not unhandled here.
+  self:UnHandleEvent( EVENTS.RemoveUnit )
+
+  -- Fix: the 0.5 s player/AI status timer kept running after Stop. Now it is stopped (Start creates a new one).
+  if self.StatusTimer then
+    self.StatusTimer:Stop()
+    self.StatusTimer = nil
+  end
 
   self.CallScheduler:Clear()
 
@@ -9074,6 +9094,11 @@ function AIRBOSS:OnEventCrash( EventData )
 
     -- Remove unit from flight and queues.
     self:_RemoveUnitFromFlight( EventData.IniUnit )
+
+    -- Fix: unlike Ejection and RemoveUnit, a crash did not check if the other elements had already recovered.
+    -- The flight then stayed in the pattern queue. Now the section is checked as well.
+    local flight = self:_GetFlightFromGroupInQueue( EventData.IniGroup, self.flights )
+    self:_CheckSectionRecovered( flight )
   end
 
 end
