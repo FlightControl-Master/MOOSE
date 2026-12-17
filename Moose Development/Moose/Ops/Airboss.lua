@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.8"
+AIRBOSS.version = "1.5.9"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -12879,7 +12879,17 @@ function AIRBOSS:_EvalGrooveTime( playerData )
   local t = playerData.Tgroove
   local grade = ""
 
-  if t < 9 then      --Circuit edit was 15
+  -- Fix: the AV-8B branches came after "t >= 25" and were never reached, so every Harrier groove (55-75 s) got "_LIG_".
+  -- Now the AV-8B is checked first.
+  if playerData.actype == AIRBOSS.AircraftCarrier.AV8B then
+    if t < 55 then -- VSTOL Late Hover stop selection too fast to Abeam LDG Spot AV-8B.
+      grade = "FAST V/STOL Groove"
+    elseif t < 75 then -- VSTOL Operations with AV-8B.
+      grade = "OK V/STOL Groove"
+    else -- VSTOL Early Hover stop selection slow to Abeam LDG Spot AV-8B.
+      grade = "SLOW V/STOL Groove"
+    end
+  elseif t < 9 then      --Circuit edit was 15
     grade = "_NESA_"  --Circuit edit was (NESA)
   elseif t < 12 then  --Circuit added
     grade = "NESA"    --Circuit added
@@ -12891,22 +12901,12 @@ function AIRBOSS:_EvalGrooveTime( playerData )
     grade = "(LIG)"     --Circuit added
   elseif t < 25 then    --Circuit added
     grade = "LIG"       --Circuit added
-  elseif t >= 25 then   --Circuit added
+  else   --Circuit added
     grade = "_LIG_"     --Circuit added
-
-    -- Time in groove for AV-8B
-  elseif playerData.actype == AIRBOSS.AircraftCarrier.AV8B and t < 55 then -- VSTOL Late Hover stop selection too fast to Abeam LDG Spot AV-8B.
-    grade = "FAST V/STOL Groove"
-  elseif playerData.actype == AIRBOSS.AircraftCarrier.AV8B and t < 75 then -- VSTOL Operations with AV-8B.
-    grade = "OK V/STOL Groove"
-  elseif playerData.actype == AIRBOSS.AircraftCarrier.AV8B and t >= 76 then -- VSTOL Early Hover stop selection slow to Abeam LDG Spot AV-8B.
-    grade = "SLOW V/STOL Groove"
-  else
-    grade = "LIG"
   end
 
   -- The unicorn!
-  if t >= 16.49 and t <= 16.6 then 
+  if t >= 16.49 and t <= 16.6 and playerData.actype ~= AIRBOSS.AircraftCarrier.AV8B then -- Fix: not for the AV-8B (V/STOL unicorn below). 
     grade = "_OK_"
   end
 
@@ -12948,7 +12948,8 @@ function AIRBOSS:_LSOgrade( playerData )
   local G = GXX .. " " .. GIM .. " " .. " " .. GIC .. " " .. GAR .. " " .. GIW .. " " .. TIG -- VNAO Edit - Added .. " " .. GIW Circuit added TIG
 
   local gradeWithDeviations = GXX .. "[" .. nXX .. "] " .. GIM .. "[" .. nIM .. "] " .. GIC .. "[" .. nIC .. "] " .. GAR .. "[" .. nAR .. "] " .. GIW .. "[" .. nIW .. "]" -- VNAO Edit - Added
-  env.info("LSO Grade [with deviation count]: " .. gradeWithDeviations) -- VNAO Edit - Added
+  -- Fix: was env.info. _LSOgrade runs every 0.5 s in the groove (_GetGrooveData), which flooded dcs.log. Now debug only.
+  self:T2( self.lid .. "LSO Grade [with deviation count]: " .. gradeWithDeviations ) -- VNAO Edit - Added
 
   -- Count number of minor/small nS, normal nN and major/large deviations nL.
   local N=nXX+nIM+nIC+nAR+nIW -- VNAO Edit - Added +nIW
@@ -13055,8 +13056,7 @@ function AIRBOSS:_LSOgrade( playerData )
   text = text .. "# of large deviations _ = " .. nL .. "\n"
   text = text .. "# of normal deviations  = " .. nN .. "\n"
   text = text .. "# of small deviations ( = " .. nS .. "\n"
-  self:T2( self.lid .. text )
-  env.info(text)-- VNAO Edit - Added
+  self:T2( self.lid .. text ) -- Fix: removed the additional env.info(text) (VNAO edit), see above.
 
   -- Special cases.
   if playerData.wop then
@@ -13150,7 +13150,7 @@ function AIRBOSS:_LSOgrade( playerData )
     end
   end
 
-  env.info("Returning: " .. grade .. "  " .. points .. "  " .. G)
+  self:T2( self.lid .. "Returning: " .. grade .. "  " .. points .. "  " .. G ) -- Fix: was env.info, see above.
 
   return grade, points, G
 end
@@ -13226,7 +13226,8 @@ function AIRBOSS:_Flightdata2Text( playerData, groovestep )
   local S = nil
   local A = nil --circuit moved this line to be seen outside of this scope
   if step~=AIRBOSS.PatternStep.GROOVE_IW then -- VNAO Edit - Added To avoid getting an AOA or GS grade in the wires... let's just check left or right in the wires
-    if  AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff == true and playerData.owo == true then -- VNAO Edit - Added
+    -- Fix: was "if AIRBOSS.PatternStep.GROOVE_AR and ...", a constant that is always true, so the step was never checked. Now compares the step as intended.
+    if step == AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff == true and playerData.owo == true then -- VNAO Edit - Added
       -- env.info('Adam MOOSE Edit -AR and waved off so do not add AOA or GS errors to comments ') -- VNAO Edit - Added
     else -- VNAO Edit - Added
       -- Speed via AoA. Depends on aircraft type.
@@ -13270,7 +13271,8 @@ function AIRBOSS:_Flightdata2Text( playerData, groovestep )
   local Noz = nil -- VNAO Edit - Added
   -- VNAO Edit - Now replacing LUL with AA at Groove start for case 1 and 2, to fix problem with getting a full LUL with an (AA) and still getting a 4.0 OK
   -- if playerData.case < 3 then -- VNAO Edit - Added
-  if AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff == true and playerData.owo == true then
+  -- Fix: was "if AIRBOSS.PatternStep.GROOVE_AR and ..." (constant, always true). Now compares the step as intended.
+  if step == AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff == true and playerData.owo == true then
     -- env.info('Adam MOOSE Edit -AR and waved off so do not add LU errors to comments ')
   else
     if LUE > self.lue.RIGHT and step ~= AIRBOSS.PatternStep.GROOVE_XX and step~=AIRBOSS.PatternStep.GROOVE_IW then -- VNAO Edit - Changed
@@ -13393,20 +13395,23 @@ function AIRBOSS:_Flightdata2Text( playerData, groovestep )
   if stepMod == "XX" then -- VNAO Edit - Added
     if playerData.case < 3 then -- VNAO Edit - Added
       if fdata.WrappedUp then -- VNAO Edit - Added
-        env.info("Adding WrappedUp deviation.")
+        -- Fix: was env.info. _Flightdata2Text runs for each groove step whenever _LSOgrade is called (also every 0.5 s with the attitude monitor), which flooded dcs.log. Now debug only.
+        self:T2( self.lid .. "Adding WrappedUp deviation." )
         G=G..fdata.WrappedUp -- VNAO Edit - Added
         n=n + 1 -- VNAO Edit - Added
         -- env.info('MOOSE/AIRBOSS- MOD - GRADE.... you`RE GETTING WU`D')
       end -- VNAO Edit - Added
       if fdata.AngledApch then  -- VNAO Edit - Added
-        env.info("Adding AngledApch deviation.")
+        -- Fix: was env.info, now debug only.
+        self:T2( self.lid .. "Adding AngledApch deviation." )
         G=G..fdata.AngledApch  -- VNAO Edit - Added
         n=n+1   -- VNAO Edit - Added
         -- env.info('Adam MOOSE Edit -AA code: Function- _Flightdata2Text: Trying to add AA comment only to the "Start" in comments for player: '..playerData.name)
         -- env.info('MOOSE/AIRBOSS- MOD - GRADE.... you`RE GETTING AA`D')
       end  -- VNAO Edit - Added
       if fdata.AFU then  -- VNAO Edit - Added
-        env.info("Adding AFU deviation.")
+        -- Fix: was env.info, now debug only.
+        self:T2( self.lid .. "Adding AFU deviation." )
         G=G..fdata.AFU  -- VNAO Edit - Added
         n=n+1   -- VNAO Edit - Added
         -- env.info('Adam MOOSE Edit -AFU code: Function- _Flightdata2Text: Trying to add AFU comment only to the "Start" in comments for player: '..playerData.name)
@@ -13426,52 +13431,60 @@ function AIRBOSS:_Flightdata2Text( playerData, groovestep )
   -- end -- VNAO Edit - Commented out
   -- Speed.
   if S then
-    env.info("Adding speed deviation.")--VNAO Added
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding speed deviation." )--VNAO Added
     G = G .. S
     n = n + 1
   end
   -- Glide slope.
   if A then
-    env.info("Adding altitude deviation.")--VNAO Added
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding altitude deviation." )--VNAO Added
     G = G .. A
     n = n + 1
   end
   -- Line up.
   if D then
-    env.info("Adding line up deviation.")--VNAO Added
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding line up deviation." )--VNAO Added
     G = G .. D
     n = n + 1
   end
   -- Drift in Lineup
   if fdata.Drift then
-    env.info("Adding drift deviation.")--VNAO Added
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding drift deviation." )--VNAO Added
     G = G .. fdata.Drift
     n = n -- Drift doesn't affect score, advisory only.
   end
   -- Overshoot.
   if O then
-    env.info("Adding overshoot deviation.")--VNAO Added
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding overshoot deviation." )--VNAO Added
     G = G .. O
     n = n + 1
   end
 
   if DW then  -- VNAO Edit - Added
     -- env.info("Adam MOOSE Edit -IW code:TRYING TO ADD COMMENT LANDED LEFT/RIGHT OF CENTER LINE ")  -- VNAO Edit - Added
-    env.info("Adding landed L/R deviation.")
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding landed L/R deviation." )
     G = G .. DW  -- VNAO Edit - Added
     n = n + 1  -- VNAO Edit - Added
   end  -- VNAO Edit - Added
 
   if Rol then  -- VNAO Edit - Added
     -- env.info("Adam MOOSE Edit -IW code:TRYING TO ADD COMMENT LANDED LEFT/RIGHT WING DOWN ")  -- VNAO Edit - Added
-    env.info("Adding landed rol deviation.")
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding landed rol deviation." )
     G = G .. Rol  -- VNAO Edit - Added
     n = n + 1  -- VNAO Edit - Added
   end  -- VNAO Edit - Added
 
   if Noz then  -- VNAO Edit - Added
     -- env.info("Adam MOOSE Edit -IW code:TRYING TO ADD COMMENT EG ")  -- VNAO Edit - Added
-    env.info("Adding eased guns deviation.")
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding eased guns deviation." )
     G = G .. Noz  -- VNAO Edit - Added
     n = n + 1-- try to add 3 to get an automatic no grade.  -- VNAO Edit - Added
   end  -- VNAO Edit - Added
@@ -13637,7 +13650,8 @@ function AIRBOSS:_TooFarOutText( X, Z, posData )
     if posData.Zmax >= 0 then
       ztext = "far starboard of "
     else
-      ztext = "too close to "
+      -- Fix: was "too close to ", which gave "you are too too close to the carrier".
+      ztext = "close to "
     end
   end
 
@@ -14119,7 +14133,8 @@ function AIRBOSS:_DistanceCheck( playerData, optdist )
   elseif _error < -badscore then
     hint = string.format( "You're too close to the boat!" )
   elseif _error < -lowscore then
-    hint = string.format( "You're slightly too far from the boat." )
+    -- Fix: said "slightly too far" although the player is slightly too close.
+    hint = string.format( "You're slightly too close to the boat." )
   else
     hint = string.format( "Good distance to the boat." )
   end
@@ -14186,7 +14201,12 @@ function AIRBOSS:_Debrief( playerData )
     end
 
     -- This is the final points.
-    Points = Points / #playerData.points
+    -- Fix: guard against division by zero (NaN) if no points were stored, e.g. negative points for a foul deck.
+    if #playerData.points > 0 then
+      Points = Points / #playerData.points
+    else
+      Points = points
+    end
 
     -- Reset points array.
     playerData.points = {}
