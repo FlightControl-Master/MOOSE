@@ -835,7 +835,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.9"
+AUFTRAG.version="1.4.10"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -5299,32 +5299,11 @@ function AUFTRAG:CheckGroupsDone()
     end
   end
 
-  -- Check status of all LEGIONs.
-  for _,_legion in pairs(self.legions) do
-    local legion=_legion --Ops.Legion#LEGION
-    local status=self:GetLegionStatus(legion)
-    if not status==AUFTRAG.Status.CANCELLED then
-      -- At least one LEGION has not CANCELLED.
-      self:T2(self.lid..string.format("CheckGroupsDone: LEGION %s is not CANCELLED but in state %s. Mission NOT DONE!", legion.alias, status))
-      return false
-    end
-  end
-
-  -- Check commander status.
-  if self.commander then
-    if not self.statusCommander==AUFTRAG.Status.CANCELLED then
-      self:T2(self.lid..string.format("CheckGroupsDone: COMMANDER is not CANCELLED but in state %s. Mission NOT DONE!", self.statusCommander))
-      return false
-    end
-  end
-
-  -- Check chief status.
-  if self.chief then
-    if not self.statusChief==AUFTRAG.Status.CANCELLED then
-      self:T2(self.lid..string.format("CheckGroupsDone: CHIEF is not CANCELLED but in state %s. Mission NOT DONE!", self.statusChief))
-      return false
-    end
-  end
+  -- Fix: removed the status checks of LEGIONs, COMMANDER and CHIEF ("if not status==AUFTRAG.Status.CANCELLED then return false").
+  -- "not status==X" is "(not status)==X", always false, so these checks never fired. They must not be "fixed" to
+  -- "status~=CANCELLED": while a mission runs, LEGION/COMMANDER/CHIEF are REQUESTED/SCHEDULED/STARTED/EXECUTING and only
+  -- get DONE in onafterDone, i.e. after this function returned true. Every mission via an AIRWING, COMMANDER or CHIEF
+  -- would then never be done. Behaviour is unchanged by this removal.
 
   -- These are early stages, where we might not even have a opsgroup defined to be checked. If there were any groups, we checked above.
   if self:IsPlanned() or self:IsQueued() or self:IsRequested() then
