@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.3"
+AIRBOSS.version = "1.5.14"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2602,7 +2602,8 @@ function AIRBOSS:AddRecoveryWindow( starttime, stoptime, case, holdingoffset, tu
     return self
   end
   if Tstop <= Tnow then
-      string.format( "WARNING: Recovery stop time %s already over. Tnow=%s! Recovery window rejected.", UTILS.SecondsToClock( Tstop ), UTILS.SecondsToClock( Tnow ) )
+    -- Fix: the warning was only formatted (string.format without self:E), so it never appeared in the log.
+    self:E( self.lid .. string.format( "WARNING: Recovery stop time %s already over. Tnow=%s! Recovery window rejected.", UTILS.SecondsToClock( Tstop ), UTILS.SecondsToClock( Tnow ) ) )
     return self
   end
 
@@ -2925,7 +2926,8 @@ function AIRBOSS:SetSoundfilesFolder( FolderPath )
   self.soundfolder = FolderPath
 
   -- Info message.
-  self:I( self.lid .. string.format( "Setting sound files folder to: %s", self.soundfolder ) )
+  -- Fix: tostring, a nil folder path raised a string.format error.
+  self:I( self.lid .. string.format( "Setting sound files folder to: %s", tostring( self.soundfolder ) ) )
 
   return self
 end
@@ -3258,7 +3260,11 @@ end
 --    myairboss:SetAirbossRadio({127.5,243},{radio.modulation.AM,radio.modulation.AM},MSRS.Voices.Google.Standard.en_GB_Standard_F)
 function AIRBOSS:SetAirbossRadio( Frequency, Modulation, Voice, Gender, Culture )
 
-  self.AirbossFreq = Frequency or self:_GetTowerFrequency() or 127.5
+  -- Fix: _GetTowerFrequency() returns nothing (it sets self.TowerFreq), so the documented default "Tower frequency" was never used and it was always 127.5 MHz.
+  if not Frequency then
+    self:_GetTowerFrequency()
+  end
+  self.AirbossFreq = Frequency or ( self.TowerFreq and self.TowerFreq > 0 and self.TowerFreq ) or 127.5
   Modulation = Modulation or "AM"
 
   if type(Modulation) == "table" then
@@ -3784,6 +3790,12 @@ end
 -- @param #string To To state.
 function AIRBOSS:onafterStatus( From, Event, To )
 
+  -- Fix: Status has the transition "*"->"*", so it kept running after Stop (queues, AI guidance, radio calls).
+  -- Now a stopped AIRBOSS ends the status loop here. A new Start schedules it again.
+  if self:is( "Stopped" ) then
+    return
+  end
+
   -- Get current time.
   local time = timer.getTime()
 
@@ -3962,6 +3974,10 @@ function AIRBOSS:_CheckAIStatus()
         -- Unit
         local unit = element.unit
 
+        -- Fix: a unit that is gone without a crash/remove event (e.g. despawned) raised an error every 0.5 s
+        -- at unit:GetCoord(). Now dead units are skipped.
+        if unit and unit:IsAlive() then
+
         -- Get lineup and distance to carrier.
         local lineup = self:_Lineup( unit, true )
 
@@ -3993,6 +4009,8 @@ function AIRBOSS:_CheckAIStatus()
           -- This is for the whole flight. Maybe we need it.
           flight.ballcall = true
         end
+
+        end -- Fix: end of the alive check above.
 
       end
     end
@@ -4562,6 +4580,14 @@ function AIRBOSS:onafterStop( From, Event, To )
   self:UnHandleEvent( EVENTS.Ejection )
   self:UnHandleEvent( EVENTS.PlayerLeaveUnit )
   self:UnHandleEvent( EVENTS.MissionEnd )
+  -- Fix: RemoveUnit is handled in Start but was not unhandled here.
+  self:UnHandleEvent( EVENTS.RemoveUnit )
+
+  -- Fix: the 0.5 s player/AI status timer kept running after Stop. Now it is stopped (Start creates a new one).
+  if self.StatusTimer then
+    self.StatusTimer:Stop()
+    self.StatusTimer = nil
+  end
 
   self.CallScheduler:Clear()
 
@@ -4832,6 +4858,10 @@ function AIRBOSS:_InitEnterprise()
   self.carrierparam.wire3 = 79.5
   self.carrierparam.wire4 = 90.0
 
+  -- Landing distance.
+  -- Fix: was not recomputed, so the Forrestal value (other stern distance and wire 3) was used (e.g. sent to FunkMan).
+  self.carrierparam.landingdist = self.carrierparam.sterndist+self.carrierparam.wire3
+
 end
 
 --- Init parameters for Essec class carriers.
@@ -4898,6 +4928,10 @@ function AIRBOSS:_InitBonHommeRichard()
   self.carrierparam.wire2 = 45
   self.carrierparam.wire3 = 51
   self.carrierparam.wire4 = 58.1
+
+  -- Landing distance.
+  -- Fix: was not recomputed, so the Essex wire 3 value was used.
+  self.carrierparam.landingdist = self.carrierparam.sterndist+self.carrierparam.wire3
 end
 
 --- Init parameters for Generic Essex SC125 class carriers.
@@ -5593,10 +5627,13 @@ end
 -- @param #string filename (Optional) Name of the voice over sound file.
 -- @param #string suffix (Optional) Extention of file. Default ".ogg".
 function AIRBOSS:SetVoiceOver( radiocall, duration, subtitle, subduration, filename, suffix )
-  radiocall.duration = duration
+  -- Fix: optional parameters overwrote the call: file was set to nil and suffix to ".ogg" (with dot, giving "file..ogg" in _RadioFilename),
+  -- so the documented usage SetVoiceOver(call, 0.6) broke the sound file. subduration was ignored. Now unset parameters keep the current values.
+  radiocall.duration = duration or radiocall.duration
   radiocall.subtitle = subtitle or radiocall.subtitle
-  radiocall.file = filename
-  radiocall.suffix = suffix or ".ogg"
+  radiocall.subduration = subduration or radiocall.subduration
+  radiocall.file = filename or radiocall.file
+  radiocall.suffix = suffix and suffix:gsub( "^%.", "" ) or radiocall.suffix or "ogg"
 end
 
 --- Get optimal aircraft AoA parameters..
@@ -6092,23 +6129,39 @@ function AIRBOSS:_CheckQueue()
           local stack = self:_GetFreeStack( flight.ai )
 
           -- Debug output.
-          self:T( self.lid .. string.format( "Moving flight %s onboard %s from Marshal Case %d ==> %d Marshal stack %d", flight.groupname, flight.onboard, flight.case, self.case, stack ) )
+          self:T( self.lid .. string.format( "Moving flight %s onboard %s from Marshal Case %d ==> %d Marshal stack %s", flight.groupname, flight.onboard, flight.case, self.case, tostring( stack ) ) )
 
-          -- Send flight to marshal queue.
-          if flight.ai then
-            self:_MarshalAI( flight, stack )
+          -- Fix: when switching to Case I with all Case I stacks occupied, _GetFreeStack returns nil. This raised an error
+          -- in the "%d" format above and _MarshalAI/_MarshalPlayer got stack nil although the flight was already removed
+          -- from the marshal queue. Now the flight is sent to the waiting queue instead.
+          if stack then
+            -- Send flight to marshal queue.
+            if flight.ai then
+              self:_MarshalAI( flight, stack )
+            else
+              self:_MarshalPlayer( flight, stack )
+            end
           else
-            self:_MarshalPlayer( flight, stack )
+            if flight.ai then
+              self:_WaitAI( flight )
+            else
+              self:_WaitPlayer( flight )
+            end
           end
 
           -- Break the loop so that only one flight per 30 seconds is removed. No spam of messages, no conflict with the loop over queue entries.
           break
 
-        elseif flight.case ~= self.case then
+        end
 
-          -- This should handle 2-->3 or 3-->2
-          flight.case = self.case
+      -- Fix: this 2-->3 / 3-->2 branch was inside the 1<-->2/3 check above and only reached if the removal failed,
+      -- so marshal flights kept their old case II/III. Now their case and that of their section members is updated.
+      elseif flight.case ~= self.case then
 
+        -- This should handle 2-->3 or 3-->2
+        flight.case = self.case
+        for _, _sec in pairs( flight.section or {} ) do
+          _sec.case = self.case
         end
 
       end
@@ -6147,6 +6200,8 @@ function AIRBOSS:_CheckQueue()
       pcase = patternflight.case
 
       -- Number of airborne aircraft in this group. Count includes section members.
+      -- Note: this local shadows npunits above, so TpatternMin below is always 2 min regardless of the flight size.
+      -- Kept on purpose: 2 min per airborne unit would delay the next flight after a 4-ship by up to 8 min.
       local npunits = self:_GetFlightUnits( patternflight, false )
 
       -- Get time in pattern.
@@ -6302,7 +6357,8 @@ function AIRBOSS:_ScanCarrierZone()
         -- Get flight group.
         local flight = _DATABASE:GetOpsGroup( groupname )
 
-        if flight and flight:IsInbound() and flight.destbase:GetName() == self.carrier:GetName() then
+        -- Fix: an inbound OPSGROUP without destination base raised an error at destbase:GetName(). Now nil is checked.
+        if flight and flight:IsInbound() and flight.destbase and flight.destbase:GetName() == self.carrier:GetName() then
           if flight.ishelo then
           else
             putintomarshal = true
@@ -6745,7 +6801,8 @@ function AIRBOSS:_RefuelAI( flight )
   local text = ""
 
   -- Refuel or divert?
-  if self.tanker and refuelac then
+  -- Fix: a recovery tanker that was dead or not (yet) spawned raised an error at tanker:GetCoordinate(). Now the flight diverts instead.
+  if self.tanker and self.tanker.tanker and self.tanker.tanker:IsAlive() and refuelac then
 
     -- Current Tanker position.
     local tankerpos = self.tanker.tanker:GetCoordinate()
@@ -7269,12 +7326,17 @@ function AIRBOSS:_GetFreeStack( ai, case, empty )
 
   local nmax = 1
 
+  -- Fix: new. Number of flights of this case in the marshal queue.
+  local nflights = 0
+
   -- Loop over all flights in marshal stack.
   for _, _flight in pairs( self.Qmarshal ) do
     local flight = _flight -- #AIRBOSS.FlightGroup
 
     -- Check that the case is right.
     if flight.case == case then
+
+      nflights = nflights + 1
 
       -- Get stack of flight.
       local n = flight.flag
@@ -7297,7 +7359,11 @@ function AIRBOSS:_GetFreeStack( ai, case, empty )
   end
 
   local nfree = nil
-  if stack[nmax] == 0 then
+  if nflights == 0 then
+    -- Fix: an empty Case II/III marshal queue (the normal case for the first flight) was logged as error
+    -- "Max occupied stack is empty. Should not happen!". Now stack 1 is returned without error.
+    nfree = 1
+  elseif stack[nmax] == 0 then
     -- Max occupied stack is completely full!
     if case == 1 then
       if nmax >= nmaxstacks then
@@ -7879,7 +7945,8 @@ end
 function AIRBOSS:_RemoveDeadFlightGroups()
 
   -- Remove dead flights from all flights table.
-  for i = #self.flight, 1, -1 do
+  -- Fix: was #self.flight (nil), which raised an error. The function is currently not called.
+  for i = #self.flights, 1, -1 do
     local flight = self.flights[i] -- #AIRBOSS.FlightGroup
     if not flight.group:IsAlive() then
       self:T( string.format( "Removing dead flight group %s from ALL flights table.", flight.groupname ) )
@@ -7917,8 +7984,10 @@ function AIRBOSS:_GetLeadFlight( flight )
   local lead = flight
 
   -- Only human players can be section leads of other players.
+  -- Fix: if the section lead had left (not in self.players any more), nil was returned and callers like
+  -- _CheckSectionRecovered raised an error at lead.elements. Now the flight itself is returned in that case.
   if flight.name ~= flight.seclead then
-    lead = self.players[flight.seclead]
+    lead = self.players[flight.seclead] or flight
   end
 
   return lead
@@ -7991,9 +8060,10 @@ function AIRBOSS:_AddFlightToPatternQueue( flight )
   flight.time = timer.getAbsTime()
 
   -- Init recovered switch.
+  -- Fix: the element field was misspelled "recoverd", so recovered=true from an earlier landing was never reset.
   flight.recovered = false
   for _, elem in pairs( flight.elements ) do
-    elem.recoverd = false
+    elem.recovered = false
   end
 
   -- Set recovered for all section members.
@@ -8002,7 +8072,7 @@ function AIRBOSS:_AddFlightToPatternQueue( flight )
     sec.flag = -1
     sec.time = timer.getAbsTime()
     for _, elem in pairs( sec.elements ) do
-      elem.recoverd = false
+      elem.recovered = false -- Fix: was misspelled "recoverd".
     end
   end
 end
@@ -8053,21 +8123,27 @@ function AIRBOSS:_RemoveFlightFromMarshalQueue( flight, nopattern )
       -- Get free stack.
       local freestack = self:_GetFreeStack( nextflight.ai )
 
-      -- Send next flight to marshal stack.
-      if nextflight.ai then
+      -- Fix: if no stack was free (e.g. an AI needs an empty stack but the leaving flight shared its stack),
+      -- nil was passed to _MarshalAI/_MarshalPlayer and raised an error. Now the flight keeps waiting.
+      if freestack then
 
-        -- Send AI to Marshal Stack.
-        self:_MarshalAI( nextflight, freestack )
+        -- Send next flight to marshal stack.
+        if nextflight.ai then
 
-      else
+          -- Send AI to Marshal Stack.
+          self:_MarshalAI( nextflight, freestack )
 
-        -- Send player to Marshal stack.
-        self:_MarshalPlayer( nextflight, freestack )
+        else
+
+          -- Send player to Marshal stack.
+          self:_MarshalPlayer( nextflight, freestack )
+
+        end
+
+        -- Remove flight from waiting queue.
+        self:_RemoveFlightFromQueue( self.Qwaiting, nextflight )
 
       end
-
-      -- Remove flight from waiting queue.
-      self:_RemoveFlightFromQueue( self.Qwaiting, nextflight )
 
     end
   end
@@ -8647,13 +8723,16 @@ function AIRBOSS:OnEventBirth( EventData )
     self:E( EventData )
     return
   end
-  if EventData.IniUnit == nil and (not EventData.IniObjectCategory == Object.Category.STATIC) then
+
+  -- Fix: the nil check was "(not Category == STATIC)", which is always false, so it never fired. Now only units are
+  -- handled first (statics, weapons etc. return silently) and a unit without IniUnit is reported.
+  if EventData.IniObjectCategory ~= Object.Category.UNIT then return end
+
+  if EventData.IniUnit == nil then
     self:E( self.lid .. "ERROR: EventData.IniUnit=nil in event BIRTH!" )
     self:E( EventData )
     return
   end
-
-  if EventData.IniObjectCategory ~= Object.Category.UNIT then return end
 
   local _unitName = EventData.IniUnitName
   local _unit, _playername = self:_GetPlayerUnitAndName( _unitName )
@@ -8951,8 +9030,9 @@ function AIRBOSS:OnEventEngineShutdown( EventData )
         self:_RemoveFlight( flight )
 
         -- Check if this is a tanker or AWACS associated with the carrier.
-        local istanker = self.tanker and self.tanker.tanker:GetName() == EventData.IniGroupName
-        local isawacs = self.awacs and self.awacs.tanker:GetName() == EventData.IniGroupName
+        -- Fix: tanker/AWACS objects without a spawned group (tanker=nil) raised an error at GetName(). Now nil is checked.
+        local istanker = self.tanker and self.tanker.tanker and self.tanker.tanker:GetName() == EventData.IniGroupName
+        local isawacs = self.awacs and self.awacs.tanker and self.awacs.tanker:GetName() == EventData.IniGroupName
         local isrescuehelo = self.rescuehelo and self.rescuehelo.helo and self.rescuehelo.helo:GetName() == EventData.IniGroupName
 
         -- Destroy group if desired. Recovery tankers and the rescue helo have their own logic for despawning.
@@ -9074,6 +9154,11 @@ function AIRBOSS:OnEventCrash( EventData )
 
     -- Remove unit from flight and queues.
     self:_RemoveUnitFromFlight( EventData.IniUnit )
+
+    -- Fix: unlike Ejection and RemoveUnit, a crash did not check if the other elements had already recovered.
+    -- The flight then stayed in the pattern queue. Now the section is checked as well.
+    local flight = self:_GetFlightFromGroupInQueue( EventData.IniGroup, self.flights )
+    self:_CheckSectionRecovered( flight )
   end
 
 end
@@ -9730,13 +9815,15 @@ function AIRBOSS:_DirtyUp( playerData )
   if inzone then
 
     -- Hint for player about altitude, AoA etc.
-    playerData.Tgroove = timer.getTime() - playerData.TIG0 - 1.5 -- VNAO Edit - Subtracting an extra 1.5
+    -- Fix: the VNAO edit had replaced the hint by "Tgroove = getTime() - TIG0 - 1.5" (copy of _SetTimeInGroove).
+    -- TIG0 is 0 at dirty up, so Tgroove got the mission time and Case III players got no hint. Hint restored, Tgroove is set on landing.
+    self:_PlayerHint( playerData )
 
     -- VNAO Edit - Added wrapped up call to LSO grading
     playerData.wrappedUpAtWakeLittle = false -- VNAO Edit - Added
     playerData.wrappedUpAtWakeFull = false -- VNAO Edit - Added
     playerData.wrappedUpAtWakeUnderline = false -- VNAO Edit - Added
-    playerData.wrappedUpAtStartLittle = false -- VNAO Edit - Added 
+    playerData.wrappedUpAtStartLittle = false -- VNAO Edit - Added
     playerData.wrappedUpAtStartFull = false -- VNAO Edit - Added
     playerData.wrappedUpAtStartUnderline = false -- VNAO Edit - Added
     playerData.AAatWakeLittle = false -- VNAO Edit - Added
@@ -10455,23 +10542,21 @@ function AIRBOSS:_Groove( playerData )
       end
 
       -- Drift on lineup.
+      -- Fix: the drift checks wrote env.info lines (and two self:E errors below) every 0.5 s while the condition held,
+      -- which flooded dcs.log during a pass. Now only debug output (self:T) is written.
       if rho >= RAR and rho <= RIM then
         if gd.LUE > 0.22 and lineupError < -0.22 then
-          env.info " Drift Right across centre ==> DR-"
           gd.Drift = "DR"
           self:T( self.lid .. string.format( "Got Drift Right across centre step %s, d=%.3f: Max LUE=%.3f, lower LUE=%.3f", gs, d, gd.LUE, lineupError ) )
         elseif gd.LUE < -0.22 and lineupError > 0.22 then
-          env.info " Drift Left ==> DL-"
           gd.Drift = "DL"
           self:T( self.lid .. string.format( "Got Drift Left across centre at step %s, d=%.3f: Min LUE=%.3f, lower LUE=%.3f", gs, d, gd.LUE, lineupError ) )
         elseif gd.LUE > 0.13 and lineupError < -0.14 then
-          env.info " Little Drift Right across centre ==> (DR-)"
           gd.Drift = "(DR)"
           self:T( self.lid .. string.format( "Got Little Drift Right across centre at step %s, d=%.3f: Max LUE=%.3f, lower LUE=%.3f", gs, d, gd.LUE, lineupError ) )
         elseif gd.LUE < -0.13 and lineupError > 0.14 then
-          env.info " Little Drift Left across centre ==> (DL-)"
           gd.Drift = "(DL)"
-          self:E( self.lid .. string.format( "Got Little Drift Left across centre at step %s, d=%.3f: Min LUE=%.3f, lower LUE=%.3f", gs, d, gd.LUE, lineupError ) )
+          self:T( self.lid .. string.format( "Got Little Drift Left across centre at step %s, d=%.3f: Min LUE=%.3f, lower LUE=%.3f", gs, d, gd.LUE, lineupError ) )
         end
       end
 
@@ -10489,7 +10574,8 @@ function AIRBOSS:_Groove( playerData )
       elseif gd.GSE < -0.3 and glideslopeError > 0.4 then
         -- Fly through up ==> "/"
         gd.FlyThrough = "/"
-        self:E( self.lid .. string.format( "Got Fly through UP at step %s, d=%.3f: Min GSE=%.3f, lower GSE=%.3f", gs, d, gd.GSE, glideslopeError ) )
+        -- Fix: was self:E (logged as error).
+        self:T( self.lid .. string.format( "Got Fly through UP at step %s, d=%.3f: Min GSE=%.3f, lower GSE=%.3f", gs, d, gd.GSE, glideslopeError ) )
       end
 
       -- Update max deviation of glideslope error.
@@ -11012,7 +11098,7 @@ function AIRBOSS:_Trapped( playerData )
     -- Again in air ==> Boltered!
     local text = string.format( "Player %s boltered in trapped function.", playerData.name )
     self:T( self.lid .. text )
-    MESSAGE:New( text, 5, "DEBUG" ):ToAllIf( self.debug )
+    MESSAGE:New( text, 5, "DEBUG" ):ToAllIf( self.Debug ) -- Fix: was self.debug (always nil), so the debug message never showed.
 
     -- Bolter switch on.
     playerData.boltered = true
@@ -11547,6 +11633,8 @@ function AIRBOSS:_GetZoneHolding( case, stack )
     -- TODO: update zone not creating a new one.
 
     -- Create holding zone.
+    -- Fix: Case I and Case II/III shared self.zoneHolding. A ZONE_RADIUS from Case I was then reused for Case II/III
+    -- and UpdateFromVec2 got a polygon point array (broken zone, errors in IsInZone). Now each case has its own zone.
     self.zoneHolding = ZONE_RADIUS:New( "CASE I Holding Zone", Post:GetVec2(), self.marshalradius )
 
     -- Delta pattern.
@@ -11569,9 +11657,10 @@ function AIRBOSS:_GetZoneHolding( case, stack )
 
     -- Square zone length=7NM width=6 NM behind the carrier starting at angels+15 NM behind the carrier.
     -- So stay 0-5 NM (+1 NM error margin) port of carrier.
-    self.zoneHolding = self.zoneHolding or ZONE_POLYGON_BASE:New( "CASE II/III Holding Zone" )
+    self.zoneHolding23 = self.zoneHolding23 or ZONE_POLYGON_BASE:New( "CASE II/III Holding Zone" )
 
-    self.zoneHolding:UpdateFromVec2( p )
+    self.zoneHolding23:UpdateFromVec2( p )
+    self.zoneHolding = self.zoneHolding23 -- Fix: see above.
   end
 
   return self.zoneHolding
@@ -11614,9 +11703,12 @@ function AIRBOSS:_GetZoneCommence( case, stack )
     end
 
     -- Create holding zone.
-    self.zoneCommence = self.zoneCommence or ZONE_RADIUS:New( "CASE I Commence Zone" )
+    -- Fix: Case I (ZONE_RADIUS) and Case II/III (ZONE_POLYGON_BASE) shared self.zoneCommence. The zone created first was
+    -- kept and later updated with the other case's arguments (broken zone after a case switch). Now each case has its own zone.
+    self.zoneCommence1 = self.zoneCommence1 or ZONE_RADIUS:New( "CASE I Commence Zone" )
 
-    self.zoneCommence:UpdateFromVec2( Three:GetVec2(), R )
+    self.zoneCommence1:UpdateFromVec2( Three:GetVec2(), R )
+    self.zoneCommence = self.zoneCommence1
 
   else
     -- Case II/III
@@ -11647,9 +11739,10 @@ function AIRBOSS:_GetZoneCommence( case, stack )
     end
 
     -- Zone polygon.
-    self.zoneCommence = self.zoneCommence or ZONE_POLYGON_BASE:New( "CASE II/III Commence Zone" )
+    self.zoneCommence23 = self.zoneCommence23 or ZONE_POLYGON_BASE:New( "CASE II/III Commence Zone" ) -- Fix: see above.
 
-    self.zoneCommence:UpdateFromVec2( p )
+    self.zoneCommence23:UpdateFromVec2( p )
+    self.zoneCommence = self.zoneCommence23
 
   end
 
@@ -11725,6 +11818,9 @@ function AIRBOSS:_AttitudeMonitor( playerData )
   local dv = math.abs( vplayer - vcarrier )
   local alt = self:_GetAltCarrier( playerData.unit )
   text = text .. string.format( "\nDist=%.1f m Alt=%.1f m delta|V|=%.1f km/h", dist, alt, dv )
+  -- Fix: lue was local inside the groove branch below, so the VNAO line "LineUp ... for Groove calls" read a global (always 0).
+  local lue = nil
+
   -- If in the groove, provide line up and glide slope error.
   if playerData.step == AIRBOSS.PatternStep.FINAL or
      playerData.step == AIRBOSS.PatternStep.GROOVE_XX or
@@ -11734,7 +11830,7 @@ function AIRBOSS:_AttitudeMonitor( playerData )
      playerData.step == AIRBOSS.PatternStep.GROOVE_AL or
      playerData.step == AIRBOSS.PatternStep.GROOVE_LC or
      playerData.step == AIRBOSS.PatternStep.GROOVE_IW then
-    local lue = self:_Lineup( playerData.unit, true )
+    lue = self:_Lineup( playerData.unit, true ) -- Fix: no local, see above.
     local gle = self:_Glideslope( playerData.unit )
     text = text .. string.format( "\nGamma=%.1f° | Rho=%.1f°", relhead, phi )
     text = text .. string.format( "\nLineUp=%.2f° | GlideSlope=%.2f° | AoA=%.1f Units", lue, gle, self:_AoADeg2Units( playerData, aoa ) )
@@ -12089,8 +12185,12 @@ end
 -- @return Core.Point#COORDINATE Optimal landing coordinate.
 function AIRBOSS:_GetOptLandingCoordinateWIRE()
 
+  -- Fix: used self.landingcoord, the same object _GetOptLandingCoordinate returns, and moved it 500 m ahead.
+  -- A caller still holding the landing coordinate got the wire point instead. Now it has its own coordinate.
+  self.landingcoordwire = self.landingcoordwire or COORDINATE:New( 0, 0, 0 )
+
   -- Start with stern coordiante.
-  self.landingcoord:UpdateFromCoordinate( self:_GetSternCoord() )
+  self.landingcoordwire:UpdateFromCoordinate( self:_GetSternCoord() )
 
   -- Final bearing.
   local FB=self:GetFinalBearing(false)
@@ -12105,15 +12205,15 @@ function AIRBOSS:_GetOptLandingCoordinateWIRE()
   -- Ideally we want to land between 2nd and 3rd wire.
   if self.carrierparam.wire3 then
     -- We take the position of the 3rd wire to approximately account for the length of the aircraft.
-    self.landingcoord:Translate( self.carrierparam.wire3 + 500, FB, true, true )-- adding 80 meter to wire to see if this is far enough to keep tracking a good lineup error (50 meters not enough), went from 250 meters to 500 meters 12/23/23, the more distance out front the less the error sensitivity down deck. I've checked the location of the landing spot 500 meters out front of 3 wire on CL with flares and smoke, appears to be dead on. Not sure why there's still this small difference between lined up left and right differences. 
+    self.landingcoordwire:Translate( self.carrierparam.wire3 + 500, FB, true, true )-- adding 80 meter to wire to see if this is far enough to keep tracking a good lineup error (50 meters not enough), went from 250 meters to 500 meters 12/23/23, the more distance out front the less the error sensitivity down deck. I've checked the location of the landing spot 500 meters out front of 3 wire on CL with flares and smoke, appears to be dead on. Not sure why there's still this small difference between lined up left and right differences. 
   end
 
   -- Add 2 meters to account for aircraft height.
-  self.landingcoord.y = self.landingcoord.y + 2
+  self.landingcoordwire.y = self.landingcoordwire.y + 2
 
   
   --self.landingcoord:FlareGreen() --for testing the lineup spot translated out in front of the carrier landing area by 500 meters. Appears good.
-  return self.landingcoord
+  return self.landingcoordwire
 end
 
 --- Get landing spot on Tarawa and others.
@@ -12382,6 +12482,17 @@ function AIRBOSS:GetHeadingIntoWind_new( vdeck, magnetic, coord )
   -- Angle wrt. to wind TO-direction
   local theta=0
 
+  -- Fix: new. With weak wind v/(vwind*C) can be >1 (e.g. 3 kts wind, 30 kts boat speed, 9 deg deck angle), so math.asin
+  -- returned NaN and the carrier got a NaN heading. Then there is no heading without cross wind; we use 90 deg as in the
+  -- "too little wind" case below.
+  local function _theta(v)
+    local s=v/(vwind*C)
+    if s>1 then
+      return math.pi/2
+    end
+    return math.asin(s) - math.asin(-1/C)
+  end
+
   if vdeck>vdeckMax then
     -- Boat cannot go fast enough
 
@@ -12389,7 +12500,7 @@ function AIRBOSS:GetHeadingIntoWind_new( vdeck, magnetic, coord )
     v=Vmax
 
     -- Calculate theta.
-    theta = math.asin(v/(vwind*C)) - math.asin(-1/C)
+    theta = _theta(v) -- Fix: was math.asin(v/(vwind*C)) - math.asin(-1/C), NaN for weak wind.
 
   elseif vdeck<vdeckMin then
     -- Boat cannot go slow enought
@@ -12398,7 +12509,7 @@ function AIRBOSS:GetHeadingIntoWind_new( vdeck, magnetic, coord )
     v=Vmin
 
     -- Calculatge theta.
-    theta = math.asin(v/(vwind*C)) - math.asin(-1/C)
+    theta = _theta(v) -- Fix: see above.
 
   elseif vdeck*math.sin(alpha)>vwind then
     -- Too little wind
@@ -12796,7 +12907,17 @@ function AIRBOSS:_EvalGrooveTime( playerData )
   local t = playerData.Tgroove
   local grade = ""
 
-  if t < 9 then      --Circuit edit was 15
+  -- Fix: the AV-8B branches came after "t >= 25" and were never reached, so every Harrier groove (55-75 s) got "_LIG_".
+  -- Now the AV-8B is checked first.
+  if playerData.actype == AIRBOSS.AircraftCarrier.AV8B then
+    if t < 55 then -- VSTOL Late Hover stop selection too fast to Abeam LDG Spot AV-8B.
+      grade = "FAST V/STOL Groove"
+    elseif t < 75 then -- VSTOL Operations with AV-8B.
+      grade = "OK V/STOL Groove"
+    else -- VSTOL Early Hover stop selection slow to Abeam LDG Spot AV-8B.
+      grade = "SLOW V/STOL Groove"
+    end
+  elseif t < 9 then      --Circuit edit was 15
     grade = "_NESA_"  --Circuit edit was (NESA)
   elseif t < 12 then  --Circuit added
     grade = "NESA"    --Circuit added
@@ -12808,22 +12929,12 @@ function AIRBOSS:_EvalGrooveTime( playerData )
     grade = "(LIG)"     --Circuit added
   elseif t < 25 then    --Circuit added
     grade = "LIG"       --Circuit added
-  elseif t >= 25 then   --Circuit added
+  else   --Circuit added
     grade = "_LIG_"     --Circuit added
-
-    -- Time in groove for AV-8B
-  elseif playerData.actype == AIRBOSS.AircraftCarrier.AV8B and t < 55 then -- VSTOL Late Hover stop selection too fast to Abeam LDG Spot AV-8B.
-    grade = "FAST V/STOL Groove"
-  elseif playerData.actype == AIRBOSS.AircraftCarrier.AV8B and t < 75 then -- VSTOL Operations with AV-8B.
-    grade = "OK V/STOL Groove"
-  elseif playerData.actype == AIRBOSS.AircraftCarrier.AV8B and t >= 76 then -- VSTOL Early Hover stop selection slow to Abeam LDG Spot AV-8B.
-    grade = "SLOW V/STOL Groove"
-  else
-    grade = "LIG"
   end
 
   -- The unicorn!
-  if t >= 16.49 and t <= 16.6 then 
+  if t >= 16.49 and t <= 16.6 and playerData.actype ~= AIRBOSS.AircraftCarrier.AV8B then -- Fix: not for the AV-8B (V/STOL unicorn below). 
     grade = "_OK_"
   end
 
@@ -12865,7 +12976,8 @@ function AIRBOSS:_LSOgrade( playerData )
   local G = GXX .. " " .. GIM .. " " .. " " .. GIC .. " " .. GAR .. " " .. GIW .. " " .. TIG -- VNAO Edit - Added .. " " .. GIW Circuit added TIG
 
   local gradeWithDeviations = GXX .. "[" .. nXX .. "] " .. GIM .. "[" .. nIM .. "] " .. GIC .. "[" .. nIC .. "] " .. GAR .. "[" .. nAR .. "] " .. GIW .. "[" .. nIW .. "]" -- VNAO Edit - Added
-  env.info("LSO Grade [with deviation count]: " .. gradeWithDeviations) -- VNAO Edit - Added
+  -- Fix: was env.info. _LSOgrade runs every 0.5 s in the groove (_GetGrooveData), which flooded dcs.log. Now debug only.
+  self:T2( self.lid .. "LSO Grade [with deviation count]: " .. gradeWithDeviations ) -- VNAO Edit - Added
 
   -- Count number of minor/small nS, normal nN and major/large deviations nL.
   local N=nXX+nIM+nIC+nAR+nIW -- VNAO Edit - Added +nIW
@@ -12972,8 +13084,7 @@ function AIRBOSS:_LSOgrade( playerData )
   text = text .. "# of large deviations _ = " .. nL .. "\n"
   text = text .. "# of normal deviations  = " .. nN .. "\n"
   text = text .. "# of small deviations ( = " .. nS .. "\n"
-  self:T2( self.lid .. text )
-  env.info(text)-- VNAO Edit - Added
+  self:T2( self.lid .. text ) -- Fix: removed the additional env.info(text) (VNAO edit), see above.
 
   -- Special cases.
   if playerData.wop then
@@ -13067,7 +13178,7 @@ function AIRBOSS:_LSOgrade( playerData )
     end
   end
 
-  env.info("Returning: " .. grade .. "  " .. points .. "  " .. G)
+  self:T2( self.lid .. "Returning: " .. grade .. "  " .. points .. "  " .. G ) -- Fix: was env.info, see above.
 
   return grade, points, G
 end
@@ -13143,7 +13254,8 @@ function AIRBOSS:_Flightdata2Text( playerData, groovestep )
   local S = nil
   local A = nil --circuit moved this line to be seen outside of this scope
   if step~=AIRBOSS.PatternStep.GROOVE_IW then -- VNAO Edit - Added To avoid getting an AOA or GS grade in the wires... let's just check left or right in the wires
-    if  AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff == true and playerData.owo == true then -- VNAO Edit - Added
+    -- Fix: was "if AIRBOSS.PatternStep.GROOVE_AR and ...", a constant that is always true, so the step was never checked. Now compares the step as intended.
+    if step == AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff == true and playerData.owo == true then -- VNAO Edit - Added
       -- env.info('Adam MOOSE Edit -AR and waved off so do not add AOA or GS errors to comments ') -- VNAO Edit - Added
     else -- VNAO Edit - Added
       -- Speed via AoA. Depends on aircraft type.
@@ -13187,7 +13299,8 @@ function AIRBOSS:_Flightdata2Text( playerData, groovestep )
   local Noz = nil -- VNAO Edit - Added
   -- VNAO Edit - Now replacing LUL with AA at Groove start for case 1 and 2, to fix problem with getting a full LUL with an (AA) and still getting a 4.0 OK
   -- if playerData.case < 3 then -- VNAO Edit - Added
-  if AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff == true and playerData.owo == true then
+  -- Fix: was "if AIRBOSS.PatternStep.GROOVE_AR and ..." (constant, always true). Now compares the step as intended.
+  if step == AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff == true and playerData.owo == true then
     -- env.info('Adam MOOSE Edit -AR and waved off so do not add LU errors to comments ')
   else
     if LUE > self.lue.RIGHT and step ~= AIRBOSS.PatternStep.GROOVE_XX and step~=AIRBOSS.PatternStep.GROOVE_IW then -- VNAO Edit - Changed
@@ -13310,20 +13423,23 @@ function AIRBOSS:_Flightdata2Text( playerData, groovestep )
   if stepMod == "XX" then -- VNAO Edit - Added
     if playerData.case < 3 then -- VNAO Edit - Added
       if fdata.WrappedUp then -- VNAO Edit - Added
-        env.info("Adding WrappedUp deviation.")
+        -- Fix: was env.info. _Flightdata2Text runs for each groove step whenever _LSOgrade is called (also every 0.5 s with the attitude monitor), which flooded dcs.log. Now debug only.
+        self:T2( self.lid .. "Adding WrappedUp deviation." )
         G=G..fdata.WrappedUp -- VNAO Edit - Added
         n=n + 1 -- VNAO Edit - Added
         -- env.info('MOOSE/AIRBOSS- MOD - GRADE.... you`RE GETTING WU`D')
       end -- VNAO Edit - Added
       if fdata.AngledApch then  -- VNAO Edit - Added
-        env.info("Adding AngledApch deviation.")
+        -- Fix: was env.info, now debug only.
+        self:T2( self.lid .. "Adding AngledApch deviation." )
         G=G..fdata.AngledApch  -- VNAO Edit - Added
         n=n+1   -- VNAO Edit - Added
         -- env.info('Adam MOOSE Edit -AA code: Function- _Flightdata2Text: Trying to add AA comment only to the "Start" in comments for player: '..playerData.name)
         -- env.info('MOOSE/AIRBOSS- MOD - GRADE.... you`RE GETTING AA`D')
       end  -- VNAO Edit - Added
       if fdata.AFU then  -- VNAO Edit - Added
-        env.info("Adding AFU deviation.")
+        -- Fix: was env.info, now debug only.
+        self:T2( self.lid .. "Adding AFU deviation." )
         G=G..fdata.AFU  -- VNAO Edit - Added
         n=n+1   -- VNAO Edit - Added
         -- env.info('Adam MOOSE Edit -AFU code: Function- _Flightdata2Text: Trying to add AFU comment only to the "Start" in comments for player: '..playerData.name)
@@ -13343,52 +13459,60 @@ function AIRBOSS:_Flightdata2Text( playerData, groovestep )
   -- end -- VNAO Edit - Commented out
   -- Speed.
   if S then
-    env.info("Adding speed deviation.")--VNAO Added
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding speed deviation." )--VNAO Added
     G = G .. S
     n = n + 1
   end
   -- Glide slope.
   if A then
-    env.info("Adding altitude deviation.")--VNAO Added
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding altitude deviation." )--VNAO Added
     G = G .. A
     n = n + 1
   end
   -- Line up.
   if D then
-    env.info("Adding line up deviation.")--VNAO Added
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding line up deviation." )--VNAO Added
     G = G .. D
     n = n + 1
   end
   -- Drift in Lineup
   if fdata.Drift then
-    env.info("Adding drift deviation.")--VNAO Added
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding drift deviation." )--VNAO Added
     G = G .. fdata.Drift
     n = n -- Drift doesn't affect score, advisory only.
   end
   -- Overshoot.
   if O then
-    env.info("Adding overshoot deviation.")--VNAO Added
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding overshoot deviation." )--VNAO Added
     G = G .. O
     n = n + 1
   end
 
   if DW then  -- VNAO Edit - Added
     -- env.info("Adam MOOSE Edit -IW code:TRYING TO ADD COMMENT LANDED LEFT/RIGHT OF CENTER LINE ")  -- VNAO Edit - Added
-    env.info("Adding landed L/R deviation.")
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding landed L/R deviation." )
     G = G .. DW  -- VNAO Edit - Added
     n = n + 1  -- VNAO Edit - Added
   end  -- VNAO Edit - Added
 
   if Rol then  -- VNAO Edit - Added
     -- env.info("Adam MOOSE Edit -IW code:TRYING TO ADD COMMENT LANDED LEFT/RIGHT WING DOWN ")  -- VNAO Edit - Added
-    env.info("Adding landed rol deviation.")
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding landed rol deviation." )
     G = G .. Rol  -- VNAO Edit - Added
     n = n + 1  -- VNAO Edit - Added
   end  -- VNAO Edit - Added
 
   if Noz then  -- VNAO Edit - Added
     -- env.info("Adam MOOSE Edit -IW code:TRYING TO ADD COMMENT EG ")  -- VNAO Edit - Added
-    env.info("Adding eased guns deviation.")
+    -- Fix: was env.info, now debug only.
+    self:T2( self.lid .. "Adding eased guns deviation." )
     G = G .. Noz  -- VNAO Edit - Added
     n = n + 1-- try to add 3 to get an automatic no grade.  -- VNAO Edit - Added
   end  -- VNAO Edit - Added
@@ -13554,7 +13678,8 @@ function AIRBOSS:_TooFarOutText( X, Z, posData )
     if posData.Zmax >= 0 then
       ztext = "far starboard of "
     else
-      ztext = "too close to "
+      -- Fix: was "too close to ", which gave "you are too too close to the carrier".
+      ztext = "close to "
     end
   end
 
@@ -14036,7 +14161,8 @@ function AIRBOSS:_DistanceCheck( playerData, optdist )
   elseif _error < -badscore then
     hint = string.format( "You're too close to the boat!" )
   elseif _error < -lowscore then
-    hint = string.format( "You're slightly too far from the boat." )
+    -- Fix: said "slightly too far" although the player is slightly too close.
+    hint = string.format( "You're slightly too close to the boat." )
   else
     hint = string.format( "Good distance to the boat." )
   end
@@ -14103,7 +14229,12 @@ function AIRBOSS:_Debrief( playerData )
     end
 
     -- This is the final points.
-    Points = Points / #playerData.points
+    -- Fix: guard against division by zero (NaN) if no points were stored, e.g. negative points for a foul deck.
+    if #playerData.points > 0 then
+      Points = Points / #playerData.points
+    else
+      Points = points
+    end
 
     -- Reset points array.
     playerData.points = {}
@@ -14120,7 +14251,8 @@ function AIRBOSS:_Debrief( playerData )
   mygrade.details = analysis
   mygrade.wire = playerData.wire
   mygrade.Tgroove = playerData.Tgroove
-  if playerData.landed and not playerData.unit:InAir() then
+  -- Fix: only valid final scores (>=0). With no stored points (foul deck), Points is -1 and would lower the Greenie Board average.
+  if playerData.landed and not playerData.unit:InAir() and Points and Points >= 0 then
     mygrade.finalscore = Points
   end
   mygrade.case = playerData.case
@@ -14623,8 +14755,9 @@ function AIRBOSS:CarrierTurnIntoWind( time, vdeck, uturn )
   local deltaH = self:_GetDeltaHeading( hdg, hiw )
 
   -- Debug output
+  -- Fix: speedknots was passed twice, so "Time=" showed the speed instead of the time.
   self:I( self.lid .. string.format( "Carrier steaming into the wind (%.1f kts). Heading=%03d-->%03d (Delta=%.1f), Speed=%.1f knots, Distance=%.1f NM, Time=%d sec",
-  UTILS.MpsToKnots( vwind ), hdg, hiw, deltaH, speedknots, distNM, speedknots, time ) )
+  UTILS.MpsToKnots( vwind ), hdg, hiw, deltaH, speedknots, distNM, time ) )
 
   -- Current coordinate.
   local Cv = self:GetCoordinate()
@@ -15289,7 +15422,8 @@ function AIRBOSS:_GetOnboardNumbers( group, playeronly )
       -- Debug text.
       text = text .. string.format( "\n- unit %s: onboard #=%s  skill=%s", name, n, tostring( skill ) )
 
-      if playeronly and skill == "Client" or skill == "Player" then
+      -- Fix: was "playeronly and skill == "Client" or skill == "Player"" (operator precedence), so a "Player" unit returned a string even if the full table was requested.
+      if playeronly and (skill == "Client" or skill == "Player") then
         -- There can be only one player in the group, so we skip everything else.
         return n
       end
@@ -15336,7 +15470,8 @@ function AIRBOSS:_GetTowerFrequency()
   -- Find the carrier unit.
   for _, unit in pairs( striketemplate.units ) do
     if self.carrier:GetName() == unit.name then
-      self.TowerFreq = unit.frequency / 1000000
+      -- Fix: nil check, unit templates without frequency raised an arithmetic error.
+      self.TowerFreq = (unit.frequency or 0) / 1000000
       return
     end
   end
@@ -15412,7 +15547,8 @@ function AIRBOSS:_IsCarrierAircraft( unit )
   end
 
   -- Also only Harriers can land on the Tarawa, LHA and LHD.
-  if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+  -- Fix: HERMES was missing here (but present in the Harrier check above), so every carrier aircraft type was accepted for the Hermes.
+  if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
     if aircrafttype ~= AIRBOSS.AircraftCarrier.AV8B then
       return false
     end
@@ -16195,7 +16331,8 @@ function AIRBOSS:_RadioSubtitle( radio, call, loud )
   -- Append ! or .
   if loud then
     if lastchar == "." or lastchar == "!" then
-      subtitle = string.sub( subtitle, 1, -1 )
+      -- Fix: was string.sub( subtitle, 1, -1 ), which returns the whole string, so loud subtitles ended with ".!" or "!!".
+      subtitle = string.sub( subtitle, 1, -2 )
     end
     subtitle = subtitle .. "!"
   else
@@ -16227,10 +16364,11 @@ function AIRBOSS:_RadioFilename( call, loud, channel )
   local path = self.soundfolder or "l10n/DEFAULT/"
 
   -- Check for special LSO and Marshal sound folders.
-  if string.find( call.file, "LSO-" ) and channel and (channel == "LSO" or channel == "LSOCall") then
+  -- Fix: used call.file (error if nil, prefix already defaults to "") and pattern matching, where "-" is a quantifier ("LSO-" matched any "LS"). Now plain find on prefix.
+  if string.find( prefix, "LSO-", 1, true ) and channel and (channel == "LSO" or channel == "LSOCall") then
     path = self.soundfolderLSO or path
   end
-  if string.find( call.file, "MARSHAL-" ) and channel and (channel == "MARSHAL" or channel == "MarshalCall") then
+  if string.find( prefix, "MARSHAL-", 1, true ) and channel and (channel == "MARSHAL" or channel == "MarshalCall") then
     path = self.soundfolderMSH or path
   end
 
@@ -16730,7 +16868,8 @@ function AIRBOSS:_MarshallInboundCall(unit, modex)
   -- Y.
   self:_Number2Radio(self.MarshalRadio, FS[2], nil, nil, true)
   -- CLICK!
-  self:RadioTransmission(self.MarshalRadio, self.MarshalRadio.CLICK, nil, nil, nil, nil, true)
+  -- Fix: was self.MarshalRadio.CLICK, which does not exist (nil), so the closing click was never transmitted.
+  self:RadioTransmission(self.MarshalRadio, self.MarshalCall.CLICK, nil, nil, nil, nil, true)
 
 end
 
@@ -16755,7 +16894,8 @@ function AIRBOSS:_CommencingCall(unit, modex)
   -- Commencing
   self:RadioTransmission(self.MarshalRadio, self.PilotCall.COMMENCING, nil, nil, nil, nil, true)
   -- CLICK!
-  self:RadioTransmission(self.MarshalRadio, self.MarshalRadio.CLICK, nil, nil, nil, nil, true)
+  -- Fix: was self.MarshalRadio.CLICK, which does not exist (nil), so the closing click was never transmitted.
+  self:RadioTransmission(self.MarshalRadio, self.MarshalCall.CLICK, nil, nil, nil, nil, true)
 
 end
 
@@ -16779,7 +16919,8 @@ function AIRBOSS:_LSOCallAircraftBall( modex, nickname, fuelstate )
   local FS = UTILS.Split( string.format( "%.1f", fuelstate ), "." )
 
   -- Create new call to display complete subtitle.
-  local call = self:_NewRadioCall( self.PilotCall[NICKNAME], modex, text, self.Tmessage, nil, modex )
+  -- Fix: there is no pilot call for every nickname (e.g. Rhino, Growler, Goshawk, unknown). _NewRadioCall(nil) raised an error. Fall back to a click, the subtitle carries the text.
+  local call = self:_NewRadioCall( self.PilotCall[NICKNAME] or self.LSOCall.CLICK, modex, text, self.Tmessage, nil, modex )
 
   -- Hornet ..
   self:RadioTransmission( self.LSORadio, call, nil, nil, nil, nil, true )
@@ -17187,7 +17328,8 @@ function AIRBOSS:_AddF10Commands( _unitName )
 
     -- Get group and ID.
     local group = _unit:GetGroup()
-    local gid = group:GetID()
+    -- Fix: group:GetID() was called before the nil check of group below.
+    local gid = group and group:GetID()
 
     if group and gid then
 
@@ -17996,6 +18138,9 @@ function AIRBOSS:_RequestRefueling( _unitName )
           elseif self.tanker:IsReturning() then
             -- Tanker is RTB.
             text = "negative, tanker is RTB. Request denied!\nWait for the tanker to be back on station if you can."
+          else
+            -- Fix: no else branch, text stayed nil and the player got no answer at all (e.g. tanker not started yet or stopped).
+            text = "negative, tanker is not on station. Request denied!"
           end
 
         else
@@ -18081,7 +18226,8 @@ function AIRBOSS:_SetSection( _unitName )
           local flight = _flight -- #AIRBOSS.FlightGroup
 
           -- Only human flight groups excluding myself. Also only flights that dont have a section itself (would get messy) or are part of another section (no double membership).
-          if flight.ai == false and flight.groupname ~= playerData.groupname and #flight.section == 0 and flight.seclead == flight.name then
+          -- Fix: added alive check, GetCoordinate() returns nil for a dead group and Get3DDistance raised an error.
+          if flight.ai == false and flight.groupname ~= playerData.groupname and #flight.section == 0 and flight.seclead == flight.name and flight.group:IsAlive() then
 
             -- Distance (3D) to other flight group.
             local distance = flight.group:GetCoordinate():Get3DDistance( mycoord )
@@ -18104,8 +18250,9 @@ function AIRBOSS:_SetSection( _unitName )
         playerData.seclead = playerData.name
 
         -- Loop over all flights in player's current section and inform those members that will be removed because they are not in range any more.
-        for _, _flight in pairs( playerData.section ) do
-          local flight = _flight -- #AIRBOSS.PlayerData
+        -- Fix: was pairs() while _RemoveSectionMember() removes entries from the same table, which skipped the next member. Now iterating backwards.
+        for j = #playerData.section, 1, -1 do
+          local flight = playerData.section[j] -- #AIRBOSS.PlayerData
 
           -- Loop over all potential new members and check if they were already part of the player's section.
           local gotit = false
@@ -18125,12 +18272,14 @@ function AIRBOSS:_SetSection( _unitName )
         end
 
         -- Remove all flights that are currently in the player's section already from scanned potential new section members.
-        for i, _new in pairs( section ) do
-          local newflight = _new.flight -- #AIRBOSS.PlayerData
+        -- Fix: was pairs() with table.remove() on the same table, which skipped the next entry. Now iterating backwards and removing once.
+        for i = #section, 1, -1 do
+          local newflight = section[i].flight -- #AIRBOSS.PlayerData
           for _, _flight in pairs( playerData.section ) do
             local currentflight = _flight -- #AIRBOSS.PlayerData
             if newflight.name == currentflight.name then
               table.remove( section, i )
+              break
             end
           end
         end
@@ -18264,7 +18413,8 @@ function AIRBOSS:_DisplayScoreBoard( _unitName )
 
     -- Send message.
     local playerData = self.players[_playername] -- #AIRBOSS.PlayerData
-    if playerData.client then
+    -- Fix: nil check for playerData.
+    if playerData and playerData.client then
       MESSAGE:New( text, 30, nil, true ):ToClient( playerData.client )
     end
 
@@ -18687,15 +18837,16 @@ function AIRBOSS:_SetDifficulty( _unitname, difficulty )
       playerData.difficulty = difficulty
       local text = string.format( "roger, your skill level is now: %s.", difficulty )
       self:MessageToPlayer( playerData, text, nil, playerData.name, 5 )
+
+      -- Set hints as well.
+      -- Fix: moved inside the nil check, was executed after the error branch with playerData=nil.
+      if playerData.difficulty == AIRBOSS.Difficulty.HARD then
+        playerData.showhints = false
+      else
+        playerData.showhints = true
+      end
     else
       self:E( self.lid .. string.format( "ERROR: Could not get player data for player %s.", playername ) )
-    end
-
-    -- Set hints as well.
-    if playerData.difficulty == AIRBOSS.Difficulty.HARD then
-      playerData.showhints = false
-    else
-      playerData.showhints = true
     end
 
   end
@@ -18860,7 +19011,8 @@ function AIRBOSS:_DisplayPlayerStatus( _unitName )
       -- Stack text.
       local stacktext = nil
       if stack > 0 then
-        local stackalt = self:_GetMarshalAltitude( stack )
+        -- Fix: pass the player's case, the default (current carrier case) gave a wrong altitude if the player is still in a stack of a different case.
+        local stackalt = self:_GetMarshalAltitude( stack, playerData.case )
         local angels = self:_GetAngels( stackalt )
         stacktext = string.format( "Marshal Stack %d, Angels %d\n", stack, angels )
 
@@ -19253,12 +19405,13 @@ function AIRBOSS:_SaveTrapSheet( playerData, grade )
     local groove = playerData.trapsheet[i]
     local t = groove.Time - T0
     local a = UTILS.MetersToNM( groove.Rho or 0 )
-    local b = -groove.X or 0
+    -- Fix: was "-groove.X or 0" (and "-groove.LUE or 0"). Unary minus binds stronger than "or", so a nil value raised an error instead of using 0.
+    local b = -(groove.X or 0)
     local c = groove.Z or 0
     local d = UTILS.MetersToFeet( groove.Alt or 0 )
     local e = groove.AoA or 0
     local f = groove.GSE or 0
-    local g = -groove.LUE or 0
+    local g = -(groove.LUE or 0)
     local h = UTILS.MpsToKnots( groove.Vel or 0 )
     local i = (groove.Vy or 0) * 196.85
     local j = groove.Gamma or 0
