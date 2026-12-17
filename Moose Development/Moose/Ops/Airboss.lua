@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.7"
+AIRBOSS.version = "1.5.8"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -11605,6 +11605,8 @@ function AIRBOSS:_GetZoneHolding( case, stack )
     -- TODO: update zone not creating a new one.
 
     -- Create holding zone.
+    -- Fix: Case I and Case II/III shared self.zoneHolding. A ZONE_RADIUS from Case I was then reused for Case II/III
+    -- and UpdateFromVec2 got a polygon point array (broken zone, errors in IsInZone). Now each case has its own zone.
     self.zoneHolding = ZONE_RADIUS:New( "CASE I Holding Zone", Post:GetVec2(), self.marshalradius )
 
     -- Delta pattern.
@@ -11627,9 +11629,10 @@ function AIRBOSS:_GetZoneHolding( case, stack )
 
     -- Square zone length=7NM width=6 NM behind the carrier starting at angels+15 NM behind the carrier.
     -- So stay 0-5 NM (+1 NM error margin) port of carrier.
-    self.zoneHolding = self.zoneHolding or ZONE_POLYGON_BASE:New( "CASE II/III Holding Zone" )
+    self.zoneHolding23 = self.zoneHolding23 or ZONE_POLYGON_BASE:New( "CASE II/III Holding Zone" )
 
-    self.zoneHolding:UpdateFromVec2( p )
+    self.zoneHolding23:UpdateFromVec2( p )
+    self.zoneHolding = self.zoneHolding23 -- Fix: see above.
   end
 
   return self.zoneHolding
@@ -11672,9 +11675,12 @@ function AIRBOSS:_GetZoneCommence( case, stack )
     end
 
     -- Create holding zone.
-    self.zoneCommence = self.zoneCommence or ZONE_RADIUS:New( "CASE I Commence Zone" )
+    -- Fix: Case I (ZONE_RADIUS) and Case II/III (ZONE_POLYGON_BASE) shared self.zoneCommence. The zone created first was
+    -- kept and later updated with the other case's arguments (broken zone after a case switch). Now each case has its own zone.
+    self.zoneCommence1 = self.zoneCommence1 or ZONE_RADIUS:New( "CASE I Commence Zone" )
 
-    self.zoneCommence:UpdateFromVec2( Three:GetVec2(), R )
+    self.zoneCommence1:UpdateFromVec2( Three:GetVec2(), R )
+    self.zoneCommence = self.zoneCommence1
 
   else
     -- Case II/III
@@ -11705,9 +11711,10 @@ function AIRBOSS:_GetZoneCommence( case, stack )
     end
 
     -- Zone polygon.
-    self.zoneCommence = self.zoneCommence or ZONE_POLYGON_BASE:New( "CASE II/III Commence Zone" )
+    self.zoneCommence23 = self.zoneCommence23 or ZONE_POLYGON_BASE:New( "CASE II/III Commence Zone" ) -- Fix: see above.
 
-    self.zoneCommence:UpdateFromVec2( p )
+    self.zoneCommence23:UpdateFromVec2( p )
+    self.zoneCommence = self.zoneCommence23
 
   end
 
@@ -11783,6 +11790,9 @@ function AIRBOSS:_AttitudeMonitor( playerData )
   local dv = math.abs( vplayer - vcarrier )
   local alt = self:_GetAltCarrier( playerData.unit )
   text = text .. string.format( "\nDist=%.1f m Alt=%.1f m delta|V|=%.1f km/h", dist, alt, dv )
+  -- Fix: lue was local inside the groove branch below, so the VNAO line "LineUp ... for Groove calls" read a global (always 0).
+  local lue = nil
+
   -- If in the groove, provide line up and glide slope error.
   if playerData.step == AIRBOSS.PatternStep.FINAL or
      playerData.step == AIRBOSS.PatternStep.GROOVE_XX or
@@ -11792,7 +11802,7 @@ function AIRBOSS:_AttitudeMonitor( playerData )
      playerData.step == AIRBOSS.PatternStep.GROOVE_AL or
      playerData.step == AIRBOSS.PatternStep.GROOVE_LC or
      playerData.step == AIRBOSS.PatternStep.GROOVE_IW then
-    local lue = self:_Lineup( playerData.unit, true )
+    lue = self:_Lineup( playerData.unit, true ) -- Fix: no local, see above.
     local gle = self:_Glideslope( playerData.unit )
     text = text .. string.format( "\nGamma=%.1f° | Rho=%.1f°", relhead, phi )
     text = text .. string.format( "\nLineUp=%.2f° | GlideSlope=%.2f° | AoA=%.1f Units", lue, gle, self:_AoADeg2Units( playerData, aoa ) )
@@ -12147,8 +12157,12 @@ end
 -- @return Core.Point#COORDINATE Optimal landing coordinate.
 function AIRBOSS:_GetOptLandingCoordinateWIRE()
 
+  -- Fix: used self.landingcoord, the same object _GetOptLandingCoordinate returns, and moved it 500 m ahead.
+  -- A caller still holding the landing coordinate got the wire point instead. Now it has its own coordinate.
+  self.landingcoordwire = self.landingcoordwire or COORDINATE:New( 0, 0, 0 )
+
   -- Start with stern coordiante.
-  self.landingcoord:UpdateFromCoordinate( self:_GetSternCoord() )
+  self.landingcoordwire:UpdateFromCoordinate( self:_GetSternCoord() )
 
   -- Final bearing.
   local FB=self:GetFinalBearing(false)
@@ -12163,15 +12177,15 @@ function AIRBOSS:_GetOptLandingCoordinateWIRE()
   -- Ideally we want to land between 2nd and 3rd wire.
   if self.carrierparam.wire3 then
     -- We take the position of the 3rd wire to approximately account for the length of the aircraft.
-    self.landingcoord:Translate( self.carrierparam.wire3 + 500, FB, true, true )-- adding 80 meter to wire to see if this is far enough to keep tracking a good lineup error (50 meters not enough), went from 250 meters to 500 meters 12/23/23, the more distance out front the less the error sensitivity down deck. I've checked the location of the landing spot 500 meters out front of 3 wire on CL with flares and smoke, appears to be dead on. Not sure why there's still this small difference between lined up left and right differences. 
+    self.landingcoordwire:Translate( self.carrierparam.wire3 + 500, FB, true, true )-- adding 80 meter to wire to see if this is far enough to keep tracking a good lineup error (50 meters not enough), went from 250 meters to 500 meters 12/23/23, the more distance out front the less the error sensitivity down deck. I've checked the location of the landing spot 500 meters out front of 3 wire on CL with flares and smoke, appears to be dead on. Not sure why there's still this small difference between lined up left and right differences. 
   end
 
   -- Add 2 meters to account for aircraft height.
-  self.landingcoord.y = self.landingcoord.y + 2
+  self.landingcoordwire.y = self.landingcoordwire.y + 2
 
   
   --self.landingcoord:FlareGreen() --for testing the lineup spot translated out in front of the carrier landing area by 500 meters. Appears good.
-  return self.landingcoord
+  return self.landingcoordwire
 end
 
 --- Get landing spot on Tarawa and others.
@@ -12440,6 +12454,17 @@ function AIRBOSS:GetHeadingIntoWind_new( vdeck, magnetic, coord )
   -- Angle wrt. to wind TO-direction
   local theta=0
 
+  -- Fix: new. With weak wind v/(vwind*C) can be >1 (e.g. 3 kts wind, 30 kts boat speed, 9 deg deck angle), so math.asin
+  -- returned NaN and the carrier got a NaN heading. Then there is no heading without cross wind; we use 90 deg as in the
+  -- "too little wind" case below.
+  local function _theta(v)
+    local s=v/(vwind*C)
+    if s>1 then
+      return math.pi/2
+    end
+    return math.asin(s) - math.asin(-1/C)
+  end
+
   if vdeck>vdeckMax then
     -- Boat cannot go fast enough
 
@@ -12447,7 +12472,7 @@ function AIRBOSS:GetHeadingIntoWind_new( vdeck, magnetic, coord )
     v=Vmax
 
     -- Calculate theta.
-    theta = math.asin(v/(vwind*C)) - math.asin(-1/C)
+    theta = _theta(v) -- Fix: was math.asin(v/(vwind*C)) - math.asin(-1/C), NaN for weak wind.
 
   elseif vdeck<vdeckMin then
     -- Boat cannot go slow enought
@@ -12456,7 +12481,7 @@ function AIRBOSS:GetHeadingIntoWind_new( vdeck, magnetic, coord )
     v=Vmin
 
     -- Calculatge theta.
-    theta = math.asin(v/(vwind*C)) - math.asin(-1/C)
+    theta = _theta(v) -- Fix: see above.
 
   elseif vdeck*math.sin(alpha)>vwind then
     -- Too little wind
