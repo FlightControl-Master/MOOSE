@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.14"
+AIRBOSS.version = "1.5.15"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2159,7 +2159,7 @@ function AIRBOSS:New( carriername, alias )
       -- cL:FlareYellow()
 
       -- Carrier specific.
-      if self.carrier:GetTypeName() ~= AIRBOSS.CarrierType.INVINCIBLE and self.carrier:GetTypeName() ~= AIRBOSS.CarrierType.HERMES and self.carrier:GetTypeName() ~= AIRBOSS.CarrierType.TARAWA and self.carrier:GetTypeName() ~= AIRBOSS.CarrierType.AMERICA and self.carrier:GetTypeName() ~= AIRBOSS.CarrierType.JCARLOS and self.carrier:GetTypeName() ~= AIRBOSS.CarrierType.CANBERRA then
+      if not self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
 
         -- Flare wires.
         local w1 = stern:Translate( self.carrierparam.wire1, FB, true )
@@ -2963,12 +2963,7 @@ end
 function AIRBOSS:SetGlideslopeErrorThresholds(_max,_min, High, HIGH, Low, LOW)
 
   --Check if V/STOL Carrier
-  if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or 
-    self.carriertype == AIRBOSS.CarrierType.HERMES or 
-    self.carriertype == AIRBOSS.CarrierType.TARAWA or 
-    self.carriertype == AIRBOSS.CarrierType.AMERICA or 
-    self.carriertype == AIRBOSS.CarrierType.JCARLOS or 
-    self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+  if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
 
     -- allow a larger GSE for V/STOL operations --Pene Testing
     self.gle._max=_max or  0.7
@@ -3005,7 +3000,7 @@ end
 function AIRBOSS:SetLineupErrorThresholds(_max,_min, Left, LeftMed, LEFT, Right, RightMed, RIGHT)
 
   --Check if V/STOL Carrier -- Pene testing
-  if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+  if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
 
   -- V/STOL Values -- allow a larger LUE for V/STOL operations
   self.lue._max=_max   or  1.8
@@ -3736,9 +3731,6 @@ function AIRBOSS:onafterStart( From, Event, To )
   -- self.RQLid=self.radiotimer:Schedule(nil, AIRBOSS._CheckRadioQueue, {self, self.RQLSO,     "LSO"},     1, 0.1)
   -- self.RQMid=self.radiotimer:Schedule(nil, AIRBOSS._CheckRadioQueue, {self, self.RQMarshal, "MARSHAL"}, 1, 0.1)
 
-  -- self:I("FF: starting timer.scheduleFunction")
-  -- timer.scheduleFunction(AIRBOSS._CheckRadioQueueT, {airboss=self, radioqueue=self.RQLSO,     name="LSO"},     timer.getTime()+1)
-  -- timer.scheduleFunction(AIRBOSS._CheckRadioQueueT, {airboss=self, radioqueue=self.RQMarshal, name="MARSHAL"}, timer.getTime()+1)
 
   -- Initial carrier position and orientation.
   self.Cposition = self:GetCoordinate()
@@ -3887,8 +3879,6 @@ function AIRBOSS:onafterStatus( From, Event, To )
     -- Check recovery times and start/stop recovery mode if necessary.
     self:_CheckRecoveryTimes()
 
-    -- Remove dead/zombie flight groups. Player leaving the server whilst in pattern etc.
-    -- self:_RemoveDeadFlightGroups()
 
     -- Scan carrier zone for new aircraft.
     self:_ScanCarrierZone()
@@ -4942,6 +4932,38 @@ function AIRBOSS:_InitEssexSCB125()
 
 end
 
+--- Init parameters common to all V/STOL carriers: no wires, landing spot and a tighter late break. Call after sterndist is set.
+-- @param #AIRBOSS self
+-- @param #number landingspot Distance from stern to the landing spot in meters.
+function AIRBOSS:_InitVSTOL( landingspot )
+
+  -- Fix: new. Common part of _InitHermes, _InitInvincible, _InitTarawa, _InitAmerica and _InitJcarlos (was copied five times).
+
+  -- Wires.
+  self.carrierparam.wire1 = nil
+  self.carrierparam.wire2 = nil
+  self.carrierparam.wire3 = nil
+  self.carrierparam.wire4 = nil
+
+  -- Distance to landing spot.
+  self.carrierparam.landingspot = landingspot
+
+  -- Landing distance.
+  self.carrierparam.landingdist = self.carrierparam.sterndist + self.carrierparam.landingspot
+
+  -- Late break.
+  self.BreakLate.name = "Late Break"
+  self.BreakLate.Xmin = -UTILS.NMToMeters( 1 ) -- Not more than 1 NM behind the boat. Last check was at 0.
+  self.BreakLate.Xmax = UTILS.NMToMeters( 5 ) -- Not more than 5 NM in front of the boat. Enough for late breaks?
+  self.BreakLate.Zmin = -UTILS.NMToMeters( 1.6 ) -- Not more than 1.6 NM port.
+  self.BreakLate.Zmax = UTILS.NMToMeters( 1 ) -- Not more than 1 NM starboard.
+  self.BreakLate.LimitXmin = 0 -- Check and next step 0.8 NM port and in front of boat.
+  self.BreakLate.LimitXmax = nil
+  self.BreakLate.LimitZmin = -UTILS.NMToMeters( 0.5 ) -- 926 m port, closer than the stennis as abeam is 0.8-1.0 rather than 1.2
+  self.BreakLate.LimitZmax = nil
+
+end
+
 --- Init parameters for R12 HMS Hermes carrier.
 -- @param #AIRBOSS self
 function AIRBOSS:_InitHermes()
@@ -4963,28 +4985,8 @@ function AIRBOSS:_InitHermes()
   self.carrierparam.rwylength = 215
   self.carrierparam.rwywidth = 13
 
-  -- Wires.
-  self.carrierparam.wire1 = nil
-  self.carrierparam.wire2 = nil
-  self.carrierparam.wire3 = nil
-  self.carrierparam.wire4 = nil
-
-  -- Distance to landing spot.
-  self.carrierparam.landingspot=69
-
-  -- Landing distance.
-  self.carrierparam.landingdist = self.carrierparam.sterndist+self.carrierparam.landingspot
-
-  -- Late break.
-  self.BreakLate.name = "Late Break"
-  self.BreakLate.Xmin = -UTILS.NMToMeters( 1 ) -- Not more than 1 NM behind the boat. Last check was at 0.
-  self.BreakLate.Xmax = UTILS.NMToMeters( 5 ) -- Not more than 5 NM in front of the boat. Enough for late breaks?
-  self.BreakLate.Zmin = -UTILS.NMToMeters( 1.6 ) -- Not more than 1.6 NM port.
-  self.BreakLate.Zmax = UTILS.NMToMeters( 1 ) -- Not more than 1 NM starboard.
-  self.BreakLate.LimitXmin = 0 -- Check and next step 0.8 NM port and in front of boat.
-  self.BreakLate.LimitXmax = nil
-  self.BreakLate.LimitZmin = -UTILS.NMToMeters( 0.5 ) -- 926 m port, closer than the stennis as abeam is 0.8-1.0 rather than 1.2
-  self.BreakLate.LimitZmax = nil
+  -- Wires, landing spot and late break.
+  self:_InitVSTOL( 69 ) -- Fix: common V/STOL part, was copied into five init functions.
 
 end
 
@@ -5009,28 +5011,8 @@ function AIRBOSS:_InitInvincible()
   self.carrierparam.rwylength = 215
   self.carrierparam.rwywidth = 13
 
-  -- Wires.
-  self.carrierparam.wire1 = nil
-  self.carrierparam.wire2 = nil
-  self.carrierparam.wire3 = nil
-  self.carrierparam.wire4 = nil
-
-  -- Distance to landing spot.
-  self.carrierparam.landingspot=69
-
-  -- Landing distance.
-  self.carrierparam.landingdist = self.carrierparam.sterndist+self.carrierparam.landingspot
-
-  -- Late break.
-  self.BreakLate.name = "Late Break"
-  self.BreakLate.Xmin = -UTILS.NMToMeters( 1 ) -- Not more than 1 NM behind the boat. Last check was at 0.
-  self.BreakLate.Xmax = UTILS.NMToMeters( 5 ) -- Not more than 5 NM in front of the boat. Enough for late breaks?
-  self.BreakLate.Zmin = -UTILS.NMToMeters( 1.6 ) -- Not more than 1.6 NM port.
-  self.BreakLate.Zmax = UTILS.NMToMeters( 1 ) -- Not more than 1 NM starboard.
-  self.BreakLate.LimitXmin = 0 -- Check and next step 0.8 NM port and in front of boat.
-  self.BreakLate.LimitXmax = nil
-  self.BreakLate.LimitZmin = -UTILS.NMToMeters( 0.5 ) -- 926 m port, closer than the stennis as abeam is 0.8-1.0 rather than 1.2
-  self.BreakLate.LimitZmax = nil
+  -- Wires, landing spot and late break.
+  self:_InitVSTOL( 69 ) -- Fix: common V/STOL part, was copied into five init functions.
 
 end
 
@@ -5055,28 +5037,8 @@ function AIRBOSS:_InitTarawa()
   self.carrierparam.rwylength = 225
   self.carrierparam.rwywidth = 15
 
-  -- Wires.
-  self.carrierparam.wire1 = nil
-  self.carrierparam.wire2 = nil
-  self.carrierparam.wire3 = nil
-  self.carrierparam.wire4 = nil
-
-  -- Distance to landing spot.
-  self.carrierparam.landingspot=57
-
-  -- Landing distance.
-  self.carrierparam.landingdist = self.carrierparam.sterndist+self.carrierparam.landingspot
-
-  -- Late break.
-  self.BreakLate.name = "Late Break"
-  self.BreakLate.Xmin = -UTILS.NMToMeters( 1 ) -- Not more than 1 NM behind the boat. Last check was at 0.
-  self.BreakLate.Xmax = UTILS.NMToMeters( 5 ) -- Not more than 5 NM in front of the boat. Enough for late breaks?
-  self.BreakLate.Zmin = -UTILS.NMToMeters( 1.6 ) -- Not more than 1.6 NM port.
-  self.BreakLate.Zmax = UTILS.NMToMeters( 1 ) -- Not more than 1 NM starboard.
-  self.BreakLate.LimitXmin = 0 -- Check and next step 0.8 NM port and in front of boat.
-  self.BreakLate.LimitXmax = nil
-  self.BreakLate.LimitZmin = -UTILS.NMToMeters( 0.5 ) -- 926 m port, closer than the stennis as abeam is 0.8-1.0 rather than 1.2
-  self.BreakLate.LimitZmax = nil
+  -- Wires, landing spot and late break.
+  self:_InitVSTOL( 57 ) -- Fix: common V/STOL part, was copied into five init functions.
 
 end
 
@@ -5101,28 +5063,8 @@ function AIRBOSS:_InitAmerica()
   self.carrierparam.rwylength = 240
   self.carrierparam.rwywidth = 15
 
-  -- Wires.
-  self.carrierparam.wire1 = nil
-  self.carrierparam.wire2 = nil
-  self.carrierparam.wire3 = nil
-  self.carrierparam.wire4 = nil
-
-  -- Distance to landing spot.
-  self.carrierparam.landingspot=59
-
-  -- Landing distance.
-  self.carrierparam.landingdist = self.carrierparam.sterndist+self.carrierparam.landingspot
-
-  -- Late break.
-  self.BreakLate.name = "Late Break"
-  self.BreakLate.Xmin = -UTILS.NMToMeters( 1 ) -- Not more than 1 NM behind the boat. Last check was at 0.
-  self.BreakLate.Xmax = UTILS.NMToMeters( 5 ) -- Not more than 5 NM in front of the boat. Enough for late breaks?
-  self.BreakLate.Zmin = -UTILS.NMToMeters( 1.6 ) -- Not more than 1.6 NM port.
-  self.BreakLate.Zmax = UTILS.NMToMeters( 1 ) -- Not more than 1 NM starboard.
-  self.BreakLate.LimitXmin = 0 -- Check and next step 0.8 NM port and in front of boat.
-  self.BreakLate.LimitXmax = nil
-  self.BreakLate.LimitZmin = -UTILS.NMToMeters( 0.5 ) -- 926 m port, closer than the stennis as abeam is 0.8-1.0 rather than 1.2
-  self.BreakLate.LimitZmax = nil
+  -- Wires, landing spot and late break.
+  self:_InitVSTOL( 59 ) -- Fix: common V/STOL part, was copied into five init functions.
 
 end
 
@@ -5147,28 +5089,8 @@ function AIRBOSS:_InitJcarlos()
   self.carrierparam.rwylength = 202
   self.carrierparam.rwywidth = 14
 
-  -- Wires.
-  self.carrierparam.wire1 = nil
-  self.carrierparam.wire2 = nil
-  self.carrierparam.wire3 = nil
-  self.carrierparam.wire4 = nil
-
-  -- Distance to landing spot.
-  self.carrierparam.landingspot=89
-
-  -- Landing distance.
-  self.carrierparam.landingdist = self.carrierparam.sterndist+self.carrierparam.landingspot
-
-  -- Late break.
-  self.BreakLate.name = "Late Break"
-  self.BreakLate.Xmin = -UTILS.NMToMeters( 1 ) -- Not more than 1 NM behind the boat. Last check was at 0.
-  self.BreakLate.Xmax = UTILS.NMToMeters( 5 ) -- Not more than 5 NM in front of the boat. Enough for late breaks?
-  self.BreakLate.Zmin = -UTILS.NMToMeters( 1.6 ) -- Not more than 1.6 NM port.
-  self.BreakLate.Zmax = UTILS.NMToMeters( 1 ) -- Not more than 1 NM starboard.
-  self.BreakLate.LimitXmin = 0 -- Check and next step 0.8 NM port and in front of boat.
-  self.BreakLate.LimitXmax = nil
-  self.BreakLate.LimitZmin = -UTILS.NMToMeters( 0.5 ) -- 926 m port, closer than the stennis as abeam is 0.8-1.0 rather than 1.2
-  self.BreakLate.LimitZmax = nil
+  -- Wires, landing spot and late break.
+  self:_InitVSTOL( 89 ) -- Fix: common V/STOL part, was copied into five init functions.
 
 end
 
@@ -6982,7 +6904,7 @@ function AIRBOSS:_GetMarshalAltitude( stack, case )
     p2 = Carrier:Translate( UTILS.NMToMeters( 1.5 ), hdg )
 
     -- Tarawa,LHA,LHD Delta patterns.
-    if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+    if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
 
       -- Pattern is directly overhead the carrier.
       p1 = Carrier:Translate( UTILS.NMToMeters( 1.0 ), hdg + 90 )
@@ -7938,41 +7860,7 @@ function AIRBOSS:_InQueue( queue, group )
   return false
 end
 
---- Remove dead flight groups from all queues.
--- @param #AIRBOSS self
--- @param Wrapper.Group#GROUP group Aircraft group.
--- @return #AIRBOSS.FlightGroup Flight group.
-function AIRBOSS:_RemoveDeadFlightGroups()
-
-  -- Remove dead flights from all flights table.
-  -- Fix: was #self.flight (nil), which raised an error. The function is currently not called.
-  for i = #self.flights, 1, -1 do
-    local flight = self.flights[i] -- #AIRBOSS.FlightGroup
-    if not flight.group:IsAlive() then
-      self:T( string.format( "Removing dead flight group %s from ALL flights table.", flight.groupname ) )
-      table.remove( self.flights, i )
-    end
-  end
-
-  -- Remove dead flights from Marhal queue table.
-  for i = #self.Qmarshal, 1, -1 do
-    local flight = self.Qmarshal[i] -- #AIRBOSS.FlightGroup
-    if not flight.group:IsAlive() then
-      self:T( string.format( "Removing dead flight group %s from Marshal Queue table.", flight.groupname ) )
-      table.remove( self.Qmarshal, i )
-    end
-  end
-
-  -- Remove dead flights from Pattern queue table.
-  for i = #self.Qpattern, 1, -1 do
-    local flight = self.Qpattern[i] -- #AIRBOSS.FlightGroup
-    if not flight.group:IsAlive() then
-      self:T( string.format( "Removing dead flight group %s from Pattern Queue table.", flight.groupname ) )
-      table.remove( self.Qpattern, i )
-    end
-  end
-
-end
+-- Fix: removed unused function AIRBOSS:_RemoveDeadFlightGroups (only called in a commented line, dead flights are handled by the events).
 
 --- Get the lead flight group of a flight group.
 -- @param #AIRBOSS self
@@ -8913,7 +8801,7 @@ function AIRBOSS:OnEventRunwayTouch( EventData )
           self:T( self.lid .. text )
 
           -- Check carrier type.
-          if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+          if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
 
             -- Power "Idle".
             self:RadioTransmission( self.LSORadio, self.LSOCall.IDLE, false, 1, nil, true )
@@ -8948,7 +8836,7 @@ function AIRBOSS:OnEventRunwayTouch( EventData )
       -- AI unit landed --
       --------------------
 
-      if self.carriertype ~= AIRBOSS.CarrierType.INVINCIBLE and self.carriertype ~= AIRBOSS.CarrierType.HERMES and self.carriertype ~= AIRBOSS.CarrierType.TARAWA and self.carriertype ~= AIRBOSS.CarrierType.AMERICA and self.carriertype ~= AIRBOSS.CarrierType.JCARLOS and self.carriertype ~= AIRBOSS.CarrierType.CANBERRA then
+      if not self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
 
         -- Coordinate at landing event
         local coord = EventData.IniUnit:GetCoordinate()
@@ -10011,7 +9899,7 @@ function AIRBOSS:_CheckForLongDownwind( playerData )
   local limit = UTILS.NMToMeters( -1.6 )
 
   -- For the tarawa, other LHA and LHD we give a bit more space.
-  if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+  if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
     limit = UTILS.NMToMeters( -2.0 )
   end
 
@@ -10110,7 +9998,7 @@ function AIRBOSS:_Ninety( playerData )
     self:_PlayerHint( playerData )
 
     -- Next step: wake.
-    if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+    if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
       -- Harrier has no wake stop. It stays port of the boat.
       self:_SetPlayerStep( playerData, AIRBOSS.PatternStep.FINAL )
     else
@@ -10862,7 +10750,7 @@ function AIRBOSS:_GetSternCoord()
   -- local stern=self:GetCoordinate()
 
   -- Stern coordinate (sterndist<0). --Pene testing Case III
-  if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+  if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
     if case==3 then
     -- CASE III V/STOL translation Due over deck approach if needed.
     self.sterncoord:Translate(self.carrierparam.sterndist, hdg, true, true):Translate(8, FB-90, true, true)
@@ -11638,7 +11526,7 @@ function AIRBOSS:_GetZoneHolding( case, stack )
     self.zoneHolding = ZONE_RADIUS:New( "CASE I Holding Zone", Post:GetVec2(), self.marshalradius )
 
     -- Delta pattern.
-    if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+    if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
       self.zoneHolding = ZONE_RADIUS:New( "CASE I Holding Zone", self.carrier:GetVec2(), UTILS.NMToMeters( 5 ) )
     end
 
@@ -11691,7 +11579,7 @@ function AIRBOSS:_GetZoneCommence( case, stack )
     -- Three position
     local Three = self:GetCoordinate():Translate( D, hdg + 275 )
 
-    if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+    if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
       local Dx = UTILS.NMToMeters( 2.25 )
 
       local Dz = UTILS.NMToMeters( 2.25 )
@@ -11917,45 +11805,7 @@ function AIRBOSS:_Glideslope( unit, optangle )
   return gs
 end
 
---- Get glide slope of aircraft unit.
--- @param #AIRBOSS self
--- @param Wrapper.Unit#UNIT unit Aircraft unit.
--- @param #number optangle (Optional) Return glide slope relative to this angle, i.e. the error from the optimal glide slope ~3.5 degrees.
--- @return #number Glide slope angle in degrees measured from the deck of the carrier and third wire.
-function AIRBOSS:_Glideslope2( unit, optangle )
-
-  if optangle == nil then
-    if unit:GetTypeName() == AIRBOSS.AircraftCarrier.AV8B then
-      optangle = 3.0
-    else
-      optangle = 3.5
-    end
-  end
-  -- Landing coordinate
-  local landingcoord = self:_GetOptLandingCoordinate()
-
-  -- Distance from stern to aircraft.
-  local x = unit:GetCoordinate():Get3DDistance( landingcoord )
-
-  -- Altitude of unit corrected by the deck height of the carrier.
-  local h = self:_GetAltCarrier( unit )
-
-  -- Harrier should be 40-50 ft above the deck.
-  if unit:GetTypeName() == AIRBOSS.AircraftCarrier.AV8B then
-    h = unit:GetAltitude() - (UTILS.FeetToMeters( 50 ) + self.carrierparam.deckheight + 2)
-  end
-
-  -- Glide slope.
-  local glideslope = math.asin( h / x )
-
-  -- Glide slope (error) in degrees.
-  local gs = math.deg( glideslope ) - optangle
-
-  -- Debug.
-  self:T3( self.lid .. string.format( "Glide slope error = %.1f, x=%.1f h=%.1f", gs, x, h ) )
-
-  return gs
-end
+-- Fix: removed unused function AIRBOSS:_Glideslope2 (never called, _Glideslope is used).
 
 --- Get line up of player wrt to carrier.
 -- @param #AIRBOSS self
@@ -12143,7 +11993,7 @@ function AIRBOSS:_GetOptLandingCoordinate()
   local case=self.case
 
   -- set Case III V/STOL abeam landing spot over deck -- Pene Testing
-  if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+  if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
 
     if case==3 then
 
@@ -13583,7 +13433,7 @@ function AIRBOSS:_GS( step, n )
     if n == -1 then
       gp = AIRBOSS.GroovePos.IC
     elseif n == 1 then
-      if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+      if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
         gp = AIRBOSS.GroovePos.AL
       else
         gp = AIRBOSS.GroovePos.IW
@@ -15528,6 +15378,21 @@ function AIRBOSS:_IsTomcat( actype, IncludeAI )
   return false
 end
 
+--- Check whether the carrier is a V/STOL carrier (no wires, landing spot instead), i.e. Invincible, Hermes, Tarawa, America, Juan Carlos or Canberra.
+-- Central predicate so that adding a new V/STOL carrier only requires editing this function and the AIRBOSS.CarrierType enum.
+-- @param #AIRBOSS self
+-- @return #boolean If true, carrier is a V/STOL carrier.
+function AIRBOSS:_IsVSTOLCarrier()
+  -- Fix: new. Replaces the list of six carrier types that was copied 16 times (one copy missed HERMES, see _IsCarrierAircraft).
+  local ct = self.carriertype
+  return ct == AIRBOSS.CarrierType.INVINCIBLE
+      or ct == AIRBOSS.CarrierType.HERMES
+      or ct == AIRBOSS.CarrierType.TARAWA
+      or ct == AIRBOSS.CarrierType.AMERICA
+      or ct == AIRBOSS.CarrierType.JCARLOS
+      or ct == AIRBOSS.CarrierType.CANBERRA
+end
+
 --- Check if aircraft is capable of landing on this aircraft carrier.
 -- @param #AIRBOSS self
 -- @param Wrapper.Unit#UNIT unit Aircraft unit. (Will also work with groups as given parameter.)
@@ -15539,7 +15404,7 @@ function AIRBOSS:_IsCarrierAircraft( unit )
 
   -- Special case for Harrier which can only land on Tarawa, LHA and LHD.
   if aircrafttype == AIRBOSS.AircraftCarrier.AV8B then
-    if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+    if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
       return true
     else
       return false
@@ -15548,7 +15413,7 @@ function AIRBOSS:_IsCarrierAircraft( unit )
 
   -- Also only Harriers can land on the Tarawa, LHA and LHD.
   -- Fix: HERMES was missing here (but present in the Harrier check above), so every carrier aircraft type was accepted for the Hermes.
-  if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+  if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
     if aircrafttype ~= AIRBOSS.AircraftCarrier.AV8B then
       return false
     end
@@ -15845,13 +15710,7 @@ end
 -- RADIO MESSAGE Functions
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Function called by DCS timer. Unused.
--- @param #table param Parameters.
--- @param #number time Time.
-function AIRBOSS._CheckRadioQueueT( param, time )
-  AIRBOSS._CheckRadioQueue( param.airboss, param.radioqueue, param.name )
-  return time + 0.05
-end
+-- Fix: removed unused function AIRBOSS._CheckRadioQueueT (DCS timer variant of _CheckRadioQueue, never scheduled).
 
 --- Radio queue item.
 -- @type AIRBOSS.Radioitem
@@ -16698,16 +16557,6 @@ function AIRBOSS:_Number2Sound( playerData, sender, number, delay )
   -- Default.
   delay = delay or 0
 
-  --- Split string into characters.
-  local function _split( str )
-    local chars = {}
-    for i = 1, #str do
-      local c = str:sub( i, i )
-      table.insert( chars, c )
-    end
-    return chars
-  end
-
   -- Sender
   local Sender
   if sender == "LSO" then
@@ -16720,7 +16569,7 @@ function AIRBOSS:_Number2Sound( playerData, sender, number, delay )
   end
 
   -- Split string into characters.
-  local numbers = _split( tostring(number) )
+  local numbers = UTILS.GetCharacters( tostring(number) ) -- Fix: was a local _split copy of UTILS.GetCharacters.
 
   local wait = 0
   for i = 1, #numbers do
@@ -16758,16 +16607,6 @@ end
 -- @return #number Duration of the call in seconds.
 function AIRBOSS:_Number2Radio( radio, number, delay, interval, pilotcall )
 
-  --- Split string into characters.
-  local function _split( str )
-    local chars = {}
-    for i = 1, #str do
-      local c = str:sub( i, i )
-      table.insert( chars, c )
-    end
-    return chars
-  end
-
   -- Sender.
   local Sender = ""
   if radio.alias == "LSO" then
@@ -16788,7 +16627,7 @@ function AIRBOSS:_Number2Radio( radio, number, delay, interval, pilotcall )
   end
 
   -- Split string into characters.
-  local numbers = _split( tostring(number) )
+  local numbers = UTILS.GetCharacters( tostring(number) ) -- Fix: was a local _split copy of UTILS.GetCharacters.
 
   local wait = 0
   for i = 1, #numbers do
@@ -19229,7 +19068,7 @@ function AIRBOSS:_MarkCaseZones( _unitName, flare )
         end
 
         -- Tarawa, LHA and LHD landing spots.
-        if self.carriertype == AIRBOSS.CarrierType.INVINCIBLE or self.carriertype == AIRBOSS.CarrierType.HERMES or self.carriertype == AIRBOSS.CarrierType.TARAWA or self.carriertype == AIRBOSS.CarrierType.AMERICA or self.carriertype == AIRBOSS.CarrierType.JCARLOS or self.carriertype == AIRBOSS.CarrierType.CANBERRA then
+        if self:_IsVSTOLCarrier() then -- Fix: was the inline list of V/STOL carrier types.
           text = text .. "\n* abeam landing stop with RED flares"
           -- Abeam landing spot zone.
           local ALSPT = self:_GetZoneAbeamLandingSpot()
