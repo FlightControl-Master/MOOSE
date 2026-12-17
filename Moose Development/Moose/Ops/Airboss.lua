@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.5"
+AIRBOSS.version = "1.5.6"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -6172,6 +6172,8 @@ function AIRBOSS:_CheckQueue()
       pcase = patternflight.case
 
       -- Number of airborne aircraft in this group. Count includes section members.
+      -- Note: this local shadows npunits above, so TpatternMin below is always 2 min regardless of the flight size.
+      -- Kept on purpose: 2 min per airborne unit would delay the next flight after a 4-ship by up to 8 min.
       local npunits = self:_GetFlightUnits( patternflight, false )
 
       -- Get time in pattern.
@@ -7915,7 +7917,8 @@ end
 function AIRBOSS:_RemoveDeadFlightGroups()
 
   -- Remove dead flights from all flights table.
-  for i = #self.flight, 1, -1 do
+  -- Fix: was #self.flight (nil), which raised an error. The function is currently not called.
+  for i = #self.flights, 1, -1 do
     local flight = self.flights[i] -- #AIRBOSS.FlightGroup
     if not flight.group:IsAlive() then
       self:T( string.format( "Removing dead flight group %s from ALL flights table.", flight.groupname ) )
@@ -7953,8 +7956,10 @@ function AIRBOSS:_GetLeadFlight( flight )
   local lead = flight
 
   -- Only human players can be section leads of other players.
+  -- Fix: if the section lead had left (not in self.players any more), nil was returned and callers like
+  -- _CheckSectionRecovered raised an error at lead.elements. Now the flight itself is returned in that case.
   if flight.name ~= flight.seclead then
-    lead = self.players[flight.seclead]
+    lead = self.players[flight.seclead] or flight
   end
 
   return lead
@@ -8027,9 +8032,10 @@ function AIRBOSS:_AddFlightToPatternQueue( flight )
   flight.time = timer.getAbsTime()
 
   -- Init recovered switch.
+  -- Fix: the element field was misspelled "recoverd", so recovered=true from an earlier landing was never reset.
   flight.recovered = false
   for _, elem in pairs( flight.elements ) do
-    elem.recoverd = false
+    elem.recovered = false
   end
 
   -- Set recovered for all section members.
@@ -8038,7 +8044,7 @@ function AIRBOSS:_AddFlightToPatternQueue( flight )
     sec.flag = -1
     sec.time = timer.getAbsTime()
     for _, elem in pairs( sec.elements ) do
-      elem.recoverd = false
+      elem.recovered = false -- Fix: was misspelled "recoverd".
     end
   end
 end
@@ -8089,21 +8095,27 @@ function AIRBOSS:_RemoveFlightFromMarshalQueue( flight, nopattern )
       -- Get free stack.
       local freestack = self:_GetFreeStack( nextflight.ai )
 
-      -- Send next flight to marshal stack.
-      if nextflight.ai then
+      -- Fix: if no stack was free (e.g. an AI needs an empty stack but the leaving flight shared its stack),
+      -- nil was passed to _MarshalAI/_MarshalPlayer and raised an error. Now the flight keeps waiting.
+      if freestack then
 
-        -- Send AI to Marshal Stack.
-        self:_MarshalAI( nextflight, freestack )
+        -- Send next flight to marshal stack.
+        if nextflight.ai then
 
-      else
+          -- Send AI to Marshal Stack.
+          self:_MarshalAI( nextflight, freestack )
 
-        -- Send player to Marshal stack.
-        self:_MarshalPlayer( nextflight, freestack )
+        else
+
+          -- Send player to Marshal stack.
+          self:_MarshalPlayer( nextflight, freestack )
+
+        end
+
+        -- Remove flight from waiting queue.
+        self:_RemoveFlightFromQueue( self.Qwaiting, nextflight )
 
       end
-
-      -- Remove flight from waiting queue.
-      self:_RemoveFlightFromQueue( self.Qwaiting, nextflight )
 
     end
   end
