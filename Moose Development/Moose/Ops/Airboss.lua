@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.11"
+AIRBOSS.version = "1.5.12"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -17299,7 +17299,8 @@ function AIRBOSS:_AddF10Commands( _unitName )
 
     -- Get group and ID.
     local group = _unit:GetGroup()
-    local gid = group:GetID()
+    -- Fix: group:GetID() was called before the nil check of group below.
+    local gid = group and group:GetID()
 
     if group and gid then
 
@@ -18108,6 +18109,9 @@ function AIRBOSS:_RequestRefueling( _unitName )
           elseif self.tanker:IsReturning() then
             -- Tanker is RTB.
             text = "negative, tanker is RTB. Request denied!\nWait for the tanker to be back on station if you can."
+          else
+            -- Fix: no else branch, text stayed nil and the player got no answer at all (e.g. tanker not started yet or stopped).
+            text = "negative, tanker is not on station. Request denied!"
           end
 
         else
@@ -18193,7 +18197,8 @@ function AIRBOSS:_SetSection( _unitName )
           local flight = _flight -- #AIRBOSS.FlightGroup
 
           -- Only human flight groups excluding myself. Also only flights that dont have a section itself (would get messy) or are part of another section (no double membership).
-          if flight.ai == false and flight.groupname ~= playerData.groupname and #flight.section == 0 and flight.seclead == flight.name then
+          -- Fix: added alive check, GetCoordinate() returns nil for a dead group and Get3DDistance raised an error.
+          if flight.ai == false and flight.groupname ~= playerData.groupname and #flight.section == 0 and flight.seclead == flight.name and flight.group:IsAlive() then
 
             -- Distance (3D) to other flight group.
             local distance = flight.group:GetCoordinate():Get3DDistance( mycoord )
@@ -18216,8 +18221,9 @@ function AIRBOSS:_SetSection( _unitName )
         playerData.seclead = playerData.name
 
         -- Loop over all flights in player's current section and inform those members that will be removed because they are not in range any more.
-        for _, _flight in pairs( playerData.section ) do
-          local flight = _flight -- #AIRBOSS.PlayerData
+        -- Fix: was pairs() while _RemoveSectionMember() removes entries from the same table, which skipped the next member. Now iterating backwards.
+        for j = #playerData.section, 1, -1 do
+          local flight = playerData.section[j] -- #AIRBOSS.PlayerData
 
           -- Loop over all potential new members and check if they were already part of the player's section.
           local gotit = false
@@ -18237,12 +18243,14 @@ function AIRBOSS:_SetSection( _unitName )
         end
 
         -- Remove all flights that are currently in the player's section already from scanned potential new section members.
-        for i, _new in pairs( section ) do
-          local newflight = _new.flight -- #AIRBOSS.PlayerData
+        -- Fix: was pairs() with table.remove() on the same table, which skipped the next entry. Now iterating backwards and removing once.
+        for i = #section, 1, -1 do
+          local newflight = section[i].flight -- #AIRBOSS.PlayerData
           for _, _flight in pairs( playerData.section ) do
             local currentflight = _flight -- #AIRBOSS.PlayerData
             if newflight.name == currentflight.name then
               table.remove( section, i )
+              break
             end
           end
         end
@@ -18376,7 +18384,8 @@ function AIRBOSS:_DisplayScoreBoard( _unitName )
 
     -- Send message.
     local playerData = self.players[_playername] -- #AIRBOSS.PlayerData
-    if playerData.client then
+    -- Fix: nil check for playerData.
+    if playerData and playerData.client then
       MESSAGE:New( text, 30, nil, true ):ToClient( playerData.client )
     end
 
@@ -18799,15 +18808,16 @@ function AIRBOSS:_SetDifficulty( _unitname, difficulty )
       playerData.difficulty = difficulty
       local text = string.format( "roger, your skill level is now: %s.", difficulty )
       self:MessageToPlayer( playerData, text, nil, playerData.name, 5 )
+
+      -- Set hints as well.
+      -- Fix: moved inside the nil check, was executed after the error branch with playerData=nil.
+      if playerData.difficulty == AIRBOSS.Difficulty.HARD then
+        playerData.showhints = false
+      else
+        playerData.showhints = true
+      end
     else
       self:E( self.lid .. string.format( "ERROR: Could not get player data for player %s.", playername ) )
-    end
-
-    -- Set hints as well.
-    if playerData.difficulty == AIRBOSS.Difficulty.HARD then
-      playerData.showhints = false
-    else
-      playerData.showhints = true
     end
 
   end
@@ -18972,7 +18982,8 @@ function AIRBOSS:_DisplayPlayerStatus( _unitName )
       -- Stack text.
       local stacktext = nil
       if stack > 0 then
-        local stackalt = self:_GetMarshalAltitude( stack )
+        -- Fix: pass the player's case, the default (current carrier case) gave a wrong altitude if the player is still in a stack of a different case.
+        local stackalt = self:_GetMarshalAltitude( stack, playerData.case )
         local angels = self:_GetAngels( stackalt )
         stacktext = string.format( "Marshal Stack %d, Angels %d\n", stack, angels )
 
@@ -19365,12 +19376,13 @@ function AIRBOSS:_SaveTrapSheet( playerData, grade )
     local groove = playerData.trapsheet[i]
     local t = groove.Time - T0
     local a = UTILS.MetersToNM( groove.Rho or 0 )
-    local b = -groove.X or 0
+    -- Fix: was "-groove.X or 0" (and "-groove.LUE or 0"). Unary minus binds stronger than "or", so a nil value raised an error instead of using 0.
+    local b = -(groove.X or 0)
     local c = groove.Z or 0
     local d = UTILS.MetersToFeet( groove.Alt or 0 )
     local e = groove.AoA or 0
     local f = groove.GSE or 0
-    local g = -groove.LUE or 0
+    local g = -(groove.LUE or 0)
     local h = UTILS.MpsToKnots( groove.Vel or 0 )
     local i = (groove.Vy or 0) * 196.85
     local j = groove.Gamma or 0
