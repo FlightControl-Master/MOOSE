@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.10"
+AIRBOSS.version = "1.5.11"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -16302,7 +16302,8 @@ function AIRBOSS:_RadioSubtitle( radio, call, loud )
   -- Append ! or .
   if loud then
     if lastchar == "." or lastchar == "!" then
-      subtitle = string.sub( subtitle, 1, -1 )
+      -- Fix: was string.sub( subtitle, 1, -1 ), which returns the whole string, so loud subtitles ended with ".!" or "!!".
+      subtitle = string.sub( subtitle, 1, -2 )
     end
     subtitle = subtitle .. "!"
   else
@@ -16334,10 +16335,11 @@ function AIRBOSS:_RadioFilename( call, loud, channel )
   local path = self.soundfolder or "l10n/DEFAULT/"
 
   -- Check for special LSO and Marshal sound folders.
-  if string.find( call.file, "LSO-" ) and channel and (channel == "LSO" or channel == "LSOCall") then
+  -- Fix: used call.file (error if nil, prefix already defaults to "") and pattern matching, where "-" is a quantifier ("LSO-" matched any "LS"). Now plain find on prefix.
+  if string.find( prefix, "LSO-", 1, true ) and channel and (channel == "LSO" or channel == "LSOCall") then
     path = self.soundfolderLSO or path
   end
-  if string.find( call.file, "MARSHAL-" ) and channel and (channel == "MARSHAL" or channel == "MarshalCall") then
+  if string.find( prefix, "MARSHAL-", 1, true ) and channel and (channel == "MARSHAL" or channel == "MarshalCall") then
     path = self.soundfolderMSH or path
   end
 
@@ -16837,7 +16839,8 @@ function AIRBOSS:_MarshallInboundCall(unit, modex)
   -- Y.
   self:_Number2Radio(self.MarshalRadio, FS[2], nil, nil, true)
   -- CLICK!
-  self:RadioTransmission(self.MarshalRadio, self.MarshalRadio.CLICK, nil, nil, nil, nil, true)
+  -- Fix: was self.MarshalRadio.CLICK, which does not exist (nil), so the closing click was never transmitted.
+  self:RadioTransmission(self.MarshalRadio, self.MarshalCall.CLICK, nil, nil, nil, nil, true)
 
 end
 
@@ -16862,7 +16865,8 @@ function AIRBOSS:_CommencingCall(unit, modex)
   -- Commencing
   self:RadioTransmission(self.MarshalRadio, self.PilotCall.COMMENCING, nil, nil, nil, nil, true)
   -- CLICK!
-  self:RadioTransmission(self.MarshalRadio, self.MarshalRadio.CLICK, nil, nil, nil, nil, true)
+  -- Fix: was self.MarshalRadio.CLICK, which does not exist (nil), so the closing click was never transmitted.
+  self:RadioTransmission(self.MarshalRadio, self.MarshalCall.CLICK, nil, nil, nil, nil, true)
 
 end
 
@@ -16886,7 +16890,8 @@ function AIRBOSS:_LSOCallAircraftBall( modex, nickname, fuelstate )
   local FS = UTILS.Split( string.format( "%.1f", fuelstate ), "." )
 
   -- Create new call to display complete subtitle.
-  local call = self:_NewRadioCall( self.PilotCall[NICKNAME], modex, text, self.Tmessage, nil, modex )
+  -- Fix: there is no pilot call for every nickname (e.g. Rhino, Growler, Goshawk, unknown). _NewRadioCall(nil) raised an error. Fall back to a click, the subtitle carries the text.
+  local call = self:_NewRadioCall( self.PilotCall[NICKNAME] or self.LSOCall.CLICK, modex, text, self.Tmessage, nil, modex )
 
   -- Hornet ..
   self:RadioTransmission( self.LSORadio, call, nil, nil, nil, nil, true )
