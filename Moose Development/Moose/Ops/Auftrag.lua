@@ -2363,6 +2363,9 @@ function AUFTRAG:NewRESCUEHELO(Carrier, OffsetVector)
   -- Fix: no radius set, so OPSGROUP put the mission waypoint at a random point up to 1000 m around it. With the carrier moving on,
   -- the helo first flew to a point up to 2-3 km behind the carrier (DCS test). Now the waypoint is exactly where it is computed.
   mission.missionWaypointRadius=0
+  -- Fix: no mission altitude, so the mission waypoint got the current/cruise altitude. An AIRWING helo taking the mission while
+  -- inbound flew to the station at 450 m first (DCS test). Now the waypoint is at the station altitude (meters).
+  mission.missionAltitude=mission.followVec3.y or 70
   mission.optionROE=ENUMS.ROE.WeaponHold
   mission.optionROT=ENUMS.ROT.NoReaction
 

@@ -12,6 +12,7 @@
 local CARRIER_UNIT  = "USS Stennis"   -- ME unit name of the carrier (also the warehouse of the airwing)
 local HELO_TEMPLATE = "Rescue Helo"   -- ME group name of the late activated helo template
 local LOG_EVERY     = 10              -- seconds, status line in dcs.log
+local FUEL_LOW      = 90              -- squadron fuel low threshold in % (test: 90 = real low fuel after a few min; normal 25)
 
 local function msg(text, dur)
   MESSAGE:New(text, dur or 15, "TEST"):ToAll()
@@ -31,7 +32,7 @@ local sq=SQUADRON:New(HELO_TEMPLATE, 4, "HSM Angels")
 sq:SetGrouping(1)
 sq:AddMissionCapability({AUFTRAG.Type.RESCUEHELO}, 100)
 sq:SetTakeoffHot()
-sq:SetFuelLowThreshold(25)
+sq:SetFuelLowThreshold(FUEL_LOW)
 sq:SetDespawnAfterLanding()
 
 local aw=AIRWING:New(CARRIER_UNIT, "Carrier Air Wing")
@@ -84,7 +85,8 @@ TIMER:New(function() env.info("RHTEST | AW "..status()) end):Start(5, LOG_EVERY)
 ---------------------------------------------------------------------------------------------------
 local top=MENU_MISSION:New("AIRWING Rescue Test")
 MENU_MISSION_COMMAND:New("Status", top, function() msg(status(), 30) end)
-MENU_MISSION_COMMAND:New("Fuel low now", top, function()
+-- Note: a fake FuelLow at high fuel is reset by the next FLIGHTGROUP status, and the AIRWING may give the helo the mission again.
+MENU_MISSION_COMMAND:New("Fuel low now (fake)", top, function()
   local fg=currenthelo()
   if fg and fg:IsAlive() then
     fg:FuelLow()

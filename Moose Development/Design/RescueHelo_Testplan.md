@@ -57,7 +57,7 @@ and 305 (Marshal/CATCC).
 | # | Test | Setup | Expected | Result |
 |---|------|-------|----------|--------|
 | T17 | AI recoveries, Delta | Start Case III (Delta), AI 2-ship to carrier; repeat with Case I (close) | AI aircraft land; no wave-offs/go-arounds caused by the helo | |
-| T18 | Strike group | Carrier as unit #2 of a group with destroyers; then destroy unit #1 | Warning "carrier not lead" in the log; helo station relative to the lead (known limit). After loss of #1: does Follow switch to the carrier? (→ decides plan B 3c) | |
+| T18 | Strike group | Carrier as unit #2 of a group with destroyers; then destroy unit #1 | Warning "carrier not lead" in the log; helo station relative to the lead (known limit). After loss of #1: does Follow switch to the carrier? (→ decides plan B 3c) | DCS 12/2026: helo at the lead (cruiser); after removing #1 the running Follow switched to the carrier within ~10 s, "on station". Plan B 3c not needed. Use "Destroy carrier group lead" (no blast: an explosion also kills the helo) |
 | T23 | AIRWING | AIRWING with `AUFTRAG.RESCUEHELO` instead of RESCUEHELO | Start, station keeping, RTB on low fuel, relief by the AIRWING | |
 
 ## Log checks
