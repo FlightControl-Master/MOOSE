@@ -1775,7 +1775,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.12"
+AIRBOSS.version = "1.5.13"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2602,7 +2602,8 @@ function AIRBOSS:AddRecoveryWindow( starttime, stoptime, case, holdingoffset, tu
     return self
   end
   if Tstop <= Tnow then
-      string.format( "WARNING: Recovery stop time %s already over. Tnow=%s! Recovery window rejected.", UTILS.SecondsToClock( Tstop ), UTILS.SecondsToClock( Tnow ) )
+    -- Fix: the warning was only formatted (string.format without self:E), so it never appeared in the log.
+    self:E( self.lid .. string.format( "WARNING: Recovery stop time %s already over. Tnow=%s! Recovery window rejected.", UTILS.SecondsToClock( Tstop ), UTILS.SecondsToClock( Tnow ) ) )
     return self
   end
 
@@ -2925,7 +2926,8 @@ function AIRBOSS:SetSoundfilesFolder( FolderPath )
   self.soundfolder = FolderPath
 
   -- Info message.
-  self:I( self.lid .. string.format( "Setting sound files folder to: %s", self.soundfolder ) )
+  -- Fix: tostring, a nil folder path raised a string.format error.
+  self:I( self.lid .. string.format( "Setting sound files folder to: %s", tostring( self.soundfolder ) ) )
 
   return self
 end
@@ -3258,7 +3260,11 @@ end
 --    myairboss:SetAirbossRadio({127.5,243},{radio.modulation.AM,radio.modulation.AM},MSRS.Voices.Google.Standard.en_GB_Standard_F)
 function AIRBOSS:SetAirbossRadio( Frequency, Modulation, Voice, Gender, Culture )
 
-  self.AirbossFreq = Frequency or self:_GetTowerFrequency() or 127.5
+  -- Fix: _GetTowerFrequency() returns nothing (it sets self.TowerFreq), so the documented default "Tower frequency" was never used and it was always 127.5 MHz.
+  if not Frequency then
+    self:_GetTowerFrequency()
+  end
+  self.AirbossFreq = Frequency or ( self.TowerFreq and self.TowerFreq > 0 and self.TowerFreq ) or 127.5
   Modulation = Modulation or "AM"
 
   if type(Modulation) == "table" then
@@ -4852,6 +4858,10 @@ function AIRBOSS:_InitEnterprise()
   self.carrierparam.wire3 = 79.5
   self.carrierparam.wire4 = 90.0
 
+  -- Landing distance.
+  -- Fix: was not recomputed, so the Forrestal value (other stern distance and wire 3) was used (e.g. sent to FunkMan).
+  self.carrierparam.landingdist = self.carrierparam.sterndist+self.carrierparam.wire3
+
 end
 
 --- Init parameters for Essec class carriers.
@@ -4918,6 +4928,10 @@ function AIRBOSS:_InitBonHommeRichard()
   self.carrierparam.wire2 = 45
   self.carrierparam.wire3 = 51
   self.carrierparam.wire4 = 58.1
+
+  -- Landing distance.
+  -- Fix: was not recomputed, so the Essex wire 3 value was used.
+  self.carrierparam.landingdist = self.carrierparam.sterndist+self.carrierparam.wire3
 end
 
 --- Init parameters for Generic Essex SC125 class carriers.
@@ -5613,10 +5627,13 @@ end
 -- @param #string filename (Optional) Name of the voice over sound file.
 -- @param #string suffix (Optional) Extention of file. Default ".ogg".
 function AIRBOSS:SetVoiceOver( radiocall, duration, subtitle, subduration, filename, suffix )
-  radiocall.duration = duration
+  -- Fix: optional parameters overwrote the call: file was set to nil and suffix to ".ogg" (with dot, giving "file..ogg" in _RadioFilename),
+  -- so the documented usage SetVoiceOver(call, 0.6) broke the sound file. subduration was ignored. Now unset parameters keep the current values.
+  radiocall.duration = duration or radiocall.duration
   radiocall.subtitle = subtitle or radiocall.subtitle
-  radiocall.file = filename
-  radiocall.suffix = suffix or ".ogg"
+  radiocall.subduration = subduration or radiocall.subduration
+  radiocall.file = filename or radiocall.file
+  radiocall.suffix = suffix and suffix:gsub( "^%.", "" ) or radiocall.suffix or "ogg"
 end
 
 --- Get optimal aircraft AoA parameters..
