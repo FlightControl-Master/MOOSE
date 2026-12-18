@@ -51,6 +51,8 @@
 --    * [T-45C Goshawk](https://forum.dcs.world/topic/203816-vnao-t-45-goshawk/) (VNAO mod) (Player & AI)
 --    * [FE/A-18E/F/G Superhornet](https://forum.dcs.world/topic/316971-cjs-super-hornet-community-mod-v20-official-thread/) (CJS mod) (Player & AI)
 --    * [F4U-1D Corsair](https://forum.dcs.world/forum/781-f4u-1d/) (Player & AI)
+--    * A-7E Corsair II (mod) (Player & AI)
+--    * F-8E Crusader (mod) (Player & AI)
 --    * F/A-18C Hornet (AI)
 --    * F-14A Tomcat (AI)
 --    * E-2D Hawkeye (AI)
@@ -1295,6 +1297,8 @@ AIRBOSS = {
 -- @field #string GROWLER FEA-18G Superhornet (mod).
 -- @field #string CORSAIR F4U-1D Corsair.
 -- @field #string CORSAIR_CW F4U-1D Corsair Mk.4 (clipped wing).
+-- @field #string A7E A-7E Corsair II (mod).
+-- @field #string F8E F-8E Crusader (mod).
 AIRBOSS.AircraftCarrier={
   AV8B="AV8BNA",
   HORNET="FA-18C_hornet",
@@ -1315,6 +1319,8 @@ AIRBOSS.AircraftCarrier={
   GROWLER="EA-18G",
   CORSAIR="F4U-1D",
   CORSAIR_CW="F4U-1D CW",
+  A7E="A-7E-Corsair-II", -- Fix: new. A-7E Corsair II mod.
+  F8E="F-8E-Crusader",   -- Fix: new. F-8E Crusader mod.
   RAFALE="Rafale-M",  
 }
 
@@ -1775,7 +1781,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.15"
+AIRBOSS.version = "1.5.16"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -5574,6 +5580,8 @@ function AIRBOSS:_GetAircraftAoA( playerData )
   local harrier = playerData.actype == AIRBOSS.AircraftCarrier.AV8B
   local tomcat  = self:_IsTomcat( playerData.actype )
   local corsair = playerData.actype == AIRBOSS.AircraftCarrier.CORSAIR or playerData.actype == AIRBOSS.AircraftCarrier.CORSAIR_CW
+  local corsair2 = playerData.actype == AIRBOSS.AircraftCarrier.A7E -- Fix: new. A-7E Corsair II.
+  local crusader = playerData.actype == AIRBOSS.AircraftCarrier.F8E -- Fix: new. F-8E Crusader.
 
   -- Table with AoA values.
   local aoa = {} -- #AIRBOSS.AircraftAoA
@@ -5635,6 +5643,24 @@ function AIRBOSS:_GetAircraftAoA( playerData )
     aoa.OnSpeedMin =  9.5
     aoa.Fast       =  8.0
     aoa.FAST       =  7.5
+  elseif corsair2 then
+    -- Fix: new. A-7E Corsair II (mod). Same bands as the cockpit indexer of the mod (units): on speed 17.2-17.8, slow from 18.9, fast below 16.1.
+    aoa.SLOW       = self:_AoAUnit2Deg( playerData, 19.9 )
+    aoa.Slow       = self:_AoAUnit2Deg( playerData, 18.9 )
+    aoa.OnSpeedMax = self:_AoAUnit2Deg( playerData, 17.8 )
+    aoa.OnSpeed    = self:_AoAUnit2Deg( playerData, 17.5 )
+    aoa.OnSpeedMin = self:_AoAUnit2Deg( playerData, 17.2 )
+    aoa.Fast       = self:_AoAUnit2Deg( playerData, 16.1 )
+    aoa.FAST       = self:_AoAUnit2Deg( playerData, 15.1 )
+  elseif crusader then
+    -- Fix: new. F-8E Crusader (mod). Same bands as the cockpit indexer of the mod (units): on speed 13.0-13.5, slow from 14.0, fast below 12.5.
+    aoa.SLOW       = self:_AoAUnit2Deg( playerData, 14.5 )
+    aoa.Slow       = self:_AoAUnit2Deg( playerData, 14.0 )
+    aoa.OnSpeedMax = self:_AoAUnit2Deg( playerData, 13.5 )
+    aoa.OnSpeed    = self:_AoAUnit2Deg( playerData, 13.25 )
+    aoa.OnSpeedMin = self:_AoAUnit2Deg( playerData, 13.0 )
+    aoa.Fast       = self:_AoAUnit2Deg( playerData, 12.5 )
+    aoa.FAST       = self:_AoAUnit2Deg( playerData, 12.0 )
   else
     -- Unknown carrier-capable type: _IsCarrierAircraft() is enum-driven, so a type can
     -- reach here with no AoA branch. Returning an empty table nil-propagates into
@@ -5690,6 +5716,16 @@ function AIRBOSS:_AoAUnit2Deg( playerData, aoaunits )
     -- A-4E-C source code suggests a simple factor of 1/2 for conversion.
     degrees = 0.5 * aoaunits
 
+  elseif playerData.actype == AIRBOSS.AircraftCarrier.A7E then
+
+    -- Fix: new. A-7E mod (instruments.lua, flight-bench FM): units = 17.5 + (alpha - 12.84) / 1.14.
+    degrees = 12.84 + 1.14 * ( aoaunits - 17.5 )
+
+  elseif playerData.actype == AIRBOSS.AircraftCarrier.F8E then
+
+    -- Fix: new. F-8E mod (display_controls.lua): units = 13.25 + (alpha - 6.2) / 1.5.
+    degrees = 6.2 + 1.5 * ( aoaunits - 13.25 )
+
   end
 
   return degrees
@@ -5732,6 +5768,16 @@ function AIRBOSS:_AoADeg2Units( playerData, degrees )
     -- A-4E source code suggests a simple factor of two as conversion.
     aoaunits = 2 * degrees
 
+  elseif playerData.actype == AIRBOSS.AircraftCarrier.A7E then
+
+    -- Fix: new. A-7E mod, inverse of _AoAUnit2Deg.
+    aoaunits = 17.5 + ( degrees - 12.84 ) / 1.14
+
+  elseif playerData.actype == AIRBOSS.AircraftCarrier.F8E then
+
+    -- Fix: new. F-8E mod, inverse of _AoAUnit2Deg.
+    aoaunits = 13.25 + ( degrees - 6.2 ) / 1.5
+
   end
 
   return aoaunits
@@ -5760,6 +5806,8 @@ function AIRBOSS:_GetAircraftParameters( playerData, step )
   local harrier = playerData.actype == AIRBOSS.AircraftCarrier.AV8B
   local goshawk = playerData.actype == AIRBOSS.AircraftCarrier.T45C
   local corsair = playerData.actype == AIRBOSS.AircraftCarrier.CORSAIR or playerData.actype == AIRBOSS.AircraftCarrier.CORSAIR_CW
+  local corsair2 = playerData.actype == AIRBOSS.AircraftCarrier.A7E -- Fix: new. A-7E Corsair II.
+  local crusader = playerData.actype == AIRBOSS.AircraftCarrier.F8E -- Fix: new. F-8E Crusader.
 
   -- Return values.
   local alt
@@ -5810,7 +5858,7 @@ function AIRBOSS:_GetAircraftParameters( playerData, step )
 
   elseif step == AIRBOSS.PatternStep.INITIAL then
 
-    if hornet or tomcat or harrier then
+    if hornet or tomcat or harrier or corsair2 or crusader then -- Fix: A-7E and F-8E fly the jet pattern. Before, they had no altitude/speed at these steps.
       alt = UTILS.FeetToMeters( 800 )
       speed = UTILS.KnotsToMps( 350 )
     elseif skyhawk then
@@ -5826,7 +5874,7 @@ function AIRBOSS:_GetAircraftParameters( playerData, step )
 
   elseif step == AIRBOSS.PatternStep.BREAKENTRY then
 
-    if hornet or tomcat or harrier then
+    if hornet or tomcat or harrier or corsair2 or crusader then -- Fix: A-7E and F-8E fly the jet pattern. Before, they had no altitude/speed at these steps.
       alt = UTILS.FeetToMeters( 800 )
       speed = UTILS.KnotsToMps( 350 )
     elseif skyhawk then
@@ -5842,7 +5890,7 @@ function AIRBOSS:_GetAircraftParameters( playerData, step )
 
   elseif step == AIRBOSS.PatternStep.EARLYBREAK then
 
-    if hornet or tomcat or harrier or goshawk then
+    if hornet or tomcat or harrier or goshawk or corsair2 or crusader then -- Fix: A-7E and F-8E fly the jet pattern. Before, they had no altitude/speed at these steps.
       alt = UTILS.FeetToMeters( 800 )
     elseif skyhawk then
       alt = UTILS.FeetToMeters( 600 )
@@ -5853,7 +5901,7 @@ function AIRBOSS:_GetAircraftParameters( playerData, step )
 
   elseif step == AIRBOSS.PatternStep.LATEBREAK then
 
-    if hornet or tomcat or harrier or goshawk then
+    if hornet or tomcat or harrier or goshawk or corsair2 or crusader then -- Fix: A-7E and F-8E fly the jet pattern. Before, they had no altitude/speed at these steps.
       alt = UTILS.FeetToMeters( 800 )
     elseif skyhawk then
       alt = UTILS.FeetToMeters( 600 )
@@ -5864,7 +5912,7 @@ function AIRBOSS:_GetAircraftParameters( playerData, step )
 
   elseif step == AIRBOSS.PatternStep.ABEAM then
 
-    if hornet or tomcat or harrier or goshawk then
+    if hornet or tomcat or harrier or goshawk or corsair2 or crusader then -- Fix: A-7E and F-8E fly the jet pattern. Before, they had no altitude/speed at these steps.
       alt = UTILS.FeetToMeters( 600 )
     elseif skyhawk then
       alt = UTILS.FeetToMeters( 500 )
@@ -5887,7 +5935,7 @@ function AIRBOSS:_GetAircraftParameters( playerData, step )
 
   elseif step == AIRBOSS.PatternStep.NINETY then
 
-    if hornet or tomcat then
+    if hornet or tomcat or corsair2 or crusader then -- Fix: A-7E and F-8E fly the jet pattern. Before, they had no altitude/speed at these steps.
       alt = UTILS.FeetToMeters( 500 )
     elseif goshawk then
       alt = UTILS.FeetToMeters( 450 )
@@ -5904,7 +5952,7 @@ function AIRBOSS:_GetAircraftParameters( playerData, step )
 
   elseif step == AIRBOSS.PatternStep.WAKE then
 
-    if hornet or goshawk then
+    if hornet or goshawk or corsair2 or crusader then -- Fix: A-7E and F-8E fly the jet pattern. Before, they had no altitude/speed at these steps.
       alt = UTILS.FeetToMeters( 370 )
     elseif tomcat then
       alt = UTILS.FeetToMeters( 430 ) -- Tomcat should be a bit higher as it intercepts the GS a bit higher.
@@ -5919,7 +5967,7 @@ function AIRBOSS:_GetAircraftParameters( playerData, step )
 
   elseif step == AIRBOSS.PatternStep.FINAL then
 
-    if hornet or goshawk then
+    if hornet or goshawk or corsair2 or crusader then -- Fix: A-7E and F-8E fly the jet pattern. Before, they had no altitude/speed at these steps.
       alt = UTILS.FeetToMeters( 300 )
     elseif tomcat then
       alt = UTILS.FeetToMeters( 360 )
@@ -6715,7 +6763,9 @@ function AIRBOSS:_RefuelAI( flight )
      actype==AIRBOSS.AircraftCarrier.GROWLER   or
      actype==AIRBOSS.AircraftCarrier.FA18C     or
      actype==AIRBOSS.AircraftCarrier.S3B       or
-     actype==AIRBOSS.AircraftCarrier.S3BTANKER then
+     actype==AIRBOSS.AircraftCarrier.S3BTANKER or
+     actype==AIRBOSS.AircraftCarrier.A7E       or -- Fix: A-7E and F-8E have a refueling probe.
+     actype==AIRBOSS.AircraftCarrier.F8E       then
      refuelac=true
   end
 
@@ -15226,6 +15276,10 @@ function AIRBOSS:_GetACNickname( actype )
     nickname = "Growler"
   elseif actype == AIRBOSS.AircraftCarrier.S3B or actype == AIRBOSS.AircraftCarrier.S3BTANKER then
     nickname = "Viking"
+  elseif actype == AIRBOSS.AircraftCarrier.A7E then
+    nickname = "Corsair II" -- Fix: new. A-7E. No pilot sound file, the ball call falls back to a click.
+  elseif actype == AIRBOSS.AircraftCarrier.F8E then
+    nickname = "Crusader" -- Fix: new. F-8E. No pilot sound file, the ball call falls back to a click.
   end
 
   return nickname
