@@ -591,7 +591,7 @@ RAT.id="RAT | "
 --- RAT version.
 -- @list version
 RAT.version={
-  version = "3.2.0",
+  version = "3.2.1",
   print = true,
 }
 
@@ -2344,9 +2344,23 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
     return nil
   end
 
+  -- Fix: SPAWN:SpawnWithIndex() applies InitUnControlled() or the uncontrolled value of the ME template (SPAWN, Dec 2026).
+  -- This overwrote SpawnTemplate.uncontrolled=true set in _ModifySpawnTemplate, so RAT:Uncontrolled() and the FLIGHTCONTROL
+  -- airbases spawned controlled aircraft. Set the SPAWN value for this spawn only. nil keeps the template value as before.
+  local SpawnUnControlled=self.SpawnUnControlled
+  self.SpawnUnControlled=(self.uncontrolled or uncontrolled) and true or nil
+
   -- Actually spawn the group.
   local group=self:SpawnWithIndex(self.SpawnIndex) -- Wrapper.Group#GROUP
-  
+
+  self.SpawnUnControlled=SpawnUnControlled
+
+  -- Fix: SPAWN returns nil if DCS could not spawn the group (or a limit prevents it). groupname below would raise an error.
+  if not group then
+    self:E(self.lid..string.format("ERROR: Spawning RAT group %s failed!", tostring(self.SpawnTemplatePrefix)))
+    return nil
+  end
+
   -- Group name.
   local groupname=group:GetName()
   
@@ -5382,8 +5396,7 @@ function RAT:_ModifySpawnTemplate(waypoints, livery, spawnplace, departure, take
 
       -- Spawn aircraft in uncontrolled state.
       if self.uncontrolled or uncontrolled then
-        -- This is used in the SPAWN:SpawnWithIndex() function. Some values are overwritten there!
-        --self.SpawnUnControlled=true
+        -- SPAWN:SpawnWithIndex() applies self.SpawnUnControlled, which _SpawnWithRoute sets for this spawn.
         SpawnTemplate.uncontrolled=true
       end
 
