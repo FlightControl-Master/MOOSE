@@ -1371,7 +1371,23 @@ function EVENT:onEvent( Event )
       self.MissionEnd = true
     end
 
-    if self and self.Events and self.Events[Event.id] and MissionEnded==false and (Event.initiator~=nil or (Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit)) then
+    -- Fix: new. Before, the EVENTDATA was filled (many DCS calls) even if nobody was subscribed any more, e.g. after all subscriptions
+    -- of an event were removed or collected. A Birth is still processed while subscriptions are kept for Reset().
+    local HasSubscriber = false
+    local EventPriorities = self.Events and self.Events[Event.id]
+    if EventPriorities then
+      for _, EventClasses in pairs( EventPriorities ) do
+        if next( EventClasses ) ~= nil then
+          HasSubscriber = true
+          break
+        end
+      end
+    end
+    if Event.id == EVENTS.Birth and self.EventsDead then
+      HasSubscriber = true
+    end
+
+    if HasSubscriber and MissionEnded==false and (Event.initiator~=nil or (Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit)) then
     
       if Event.initiator then
         
@@ -1668,32 +1684,36 @@ function EVENT:onEvent( Event )
       -- Collect the subscriptions of all priorities before the first handler is called.
       -- Handlers may subscribe, unsubscribe or change the priority of classes while the event is processed.
       -- New subscriptions get the next event. Changing a table during a pairs() traversal would skip or repeat classes.
-      local Subscriptions = {}
+      -- Fix: was one new table per subscription and event (garbage for every shot and hit). Now four parallel lists per event.
+      local SubClasses, SubDatas, SubTables, SubPriorities = {}, {}, {}, {}
+      local NSubscriptions = 0
+      local EventPriorityTables = self.Events[Event.id] or {}
       for EventPriority = PriorityBegin, PriorityEnd, PriorityOrder do
-        local EventClasses = self.Events[Event.id][EventPriority]
+        local EventClasses = EventPriorityTables[EventPriority]
         if EventClasses then
-          for EventClass in pairs( EventClasses ) do
-            Subscriptions[#Subscriptions + 1] = { EventClasses = EventClasses, EventClass = EventClass, EventData = EventClasses[EventClass], EventPriority = EventPriority }
+          for EventClass, EventData in pairs( EventClasses ) do
+            NSubscriptions = NSubscriptions + 1
+            SubClasses[NSubscriptions] = EventClass
+            SubDatas[NSubscriptions] = EventData
+            SubTables[NSubscriptions] = EventClasses
+            SubPriorities[NSubscriptions] = EventPriority
           end
         end
       end
 
-      for _, Subscription in ipairs( Subscriptions ) do
+      -- Fix: the groups were looked up again for every subscription inside the loop. Now once per event.
+      Event.IniGroup = Event.IniGroup or GROUP:FindByName( Event.IniDCSGroupName )
+      Event.TgtGroup = Event.TgtGroup or GROUP:FindByName( Event.TgtDCSGroupName )
+
+      for SubscriptionIndex = 1, NSubscriptions do
 
         -- Skip subscriptions that an earlier handler of this event removed or moved to another priority.
         -- A subscription that is removed or moved and then made again during this event is a new one and gets the next event.
         -- HandleEvent() for an existing subscription on the same priority keeps the subscription and only updates its callback,
         -- which then already applies to this event.
-        local EventClass = Subscription.EventClass
-        local EventData = Subscription.EventData
-        if Subscription.EventClasses[EventClass] == EventData then
-
-          --if Event.IniObjectCategory ~= Object.Category.STATIC then
-          --  self:E( { "Evaluating: ", EventClass:GetClassNameAndID() } )
-          --end
-
-          Event.IniGroup = Event.IniGroup or GROUP:FindByName( Event.IniDCSGroupName )
-          Event.TgtGroup = Event.TgtGroup or GROUP:FindByName( Event.TgtDCSGroupName )
+        local EventClass = SubClasses[SubscriptionIndex]
+        local EventData = SubDatas[SubscriptionIndex]
+        if SubTables[SubscriptionIndex][EventClass] == EventData then
 
           -- If the EventData is for a UNIT, the call directly the EventClass EventFunction for that UNIT.
           if EventData.EventUnit then
@@ -1736,7 +1756,7 @@ function EVENT:onEvent( Event )
               end
             else
               -- The EventClass is not alive anymore, we remove it from the EventHandlers and keep it for Reset().
-              self:_RemoveDeadEvent( EventClass, Event.id, Subscription.EventPriority )
+              self:_RemoveDeadEvent( EventClass, Event.id, SubPriorities[SubscriptionIndex] )
             end
 
           else

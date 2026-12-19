@@ -2089,7 +2089,7 @@ PLAYERTASKCONTROLLER.Messages = {
   
 --- PLAYERTASKCONTROLLER class version.
 -- @field #string version
-PLAYERTASKCONTROLLER.version="0.1.74"
+PLAYERTASKCONTROLLER.version="0.1.75"
 
 --- Create and run a new TASKCONTROLLER instance.
 -- @param #PLAYERTASKCONTROLLER self
@@ -5075,9 +5075,12 @@ function PLAYERTASKCONTROLLER:SetSRS(Frequency,Modulation,PathToSRS,Gender,Cultu
   end
    -- Pre-configured Google?
   if (not PathToGoogleKey) and self.SRS:GetProvider() == MSRS.Provider.GOOGLE then
-    self.PathToGoogleKey = MSRS.poptions.gcloud.credentials
-    self.Voice = Voice or MSRS.poptions.gcloud.voice
-    self.AccessKey = AccessKey or MSRS.poptions.gcloud.key
+    -- Fix: MSRS.poptions.gcloud errored if Google is the provider without Google options (e.g. Hound backend without config file).
+    -- Now the options of the MSRS object are read nil-safe, and without a Google voice the voice set above is kept instead of nil.
+    local GoogleOptions = self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+    self.PathToGoogleKey = GoogleOptions.credentials
+    self.Voice = Voice or GoogleOptions.voice or self.Voice
+    self.AccessKey = AccessKey or GoogleOptions.key
   end
   if Provider then
     self.SRS:SetProvider(Provider)

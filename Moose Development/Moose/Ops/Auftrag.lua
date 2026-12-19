@@ -242,6 +242,7 @@
 -- * @{#AUFTRAG.NewCAP}: Combat air patrol. Detected targets inside a zone are engaged.
 -- * @{#AUFTRAG.NewCAPGROUP}: Combat air patrol over a moving group, *e.g.* a carrier strike group.
 -- * @{#AUFTRAG.NewESCORT}: Escort another group and engage threats. Can also be used to simply follow the group.
+-- * @{#AUFTRAG.NewFOLLOW}: Follow another group at a fixed relative position, without engaging anything.
 -- * @{#AUFTRAG.NewGCICAP}: Ground controlled CAP. Does not engage on its own but waits until a CHIEF assigns a target.
 -- * @{#AUFTRAG.NewINTERCEPT}: Intercept a specific group or unit.
 --
@@ -278,7 +279,7 @@
 -- * @{#AUFTRAG.NewGROUNDESCORT}: Escort a ground group (helicopters).
 -- * @{#AUFTRAG.NewHOVER}: Hover at a coordinate (helicopters).
 -- * @{#AUFTRAG.NewLANDATCOORDINATE}: Land at a coordinate (helicopters).
--- * @{#AUFTRAG.NewRESCUEHELO}: Fly in formation with a carrier (helicopters).
+-- * @{#AUFTRAG.NewRESCUEHELO}: Plane guard next to a carrier (helicopters), via the DCS Follow task.
 -- * @{#AUFTRAG.NewTROOPTRANSPORT}: Transport infantry (helicopters).
 --
 -- ## Ground and Naval Groups
@@ -627,6 +628,7 @@ AUFTRAG.Type={
   FAC="FAC",
   FACA="FAC-A",
   FERRY="Ferry Flight",
+  FOLLOW="Follow",
   GROUNDESCORT="Ground Escort",
   INTERCEPT="Intercept",
   ORBIT="Orbit",
@@ -833,7 +835,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.5"
+AUFTRAG.version="1.4.10"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -2290,19 +2292,80 @@ function AUFTRAG:NewESCORT(EscortGroup, OffsetVector, EngageMaxDistance, TargetT
   return mission
 end
 
---- **[AIR ROTARY]** Create a RESCUE HELO mission. The helicopter flies next to the carrier. The mission fails only if all helicopters are lost.
+--- **[AIR, AIR ROTARY]** Create a FOLLOW mission. The flight keeps a fixed position relative to the lead unit of another group,
+-- using the DCS [Follow](https://wiki.hoggitworld.com/view/DCS_task_follow) task. Nothing is engaged (ROE weapon hold).
+-- Unlike @{#AUFTRAG.NewESCORT} with an empty target list, this is its own mission type: no escort payloads/capabilities,
+-- and ROE/ROT suitable for pure station keeping.
+--
+-- The mission is cancelled (and counts as failed) if the followed group is destroyed. Without `LastWaypointIndex`
+-- the follow never ends by itself, so set a duration with @{#AUFTRAG.SetDuration} or cancel it when done.
+--
+-- Followers can be airplanes or helicopters. The followed group can be airborne or a surface group (ground, naval).
+-- DCS notes: wingmen of both groups stay in their own formation. Hoggit documents that the AI orbits overhead if the
+-- followed group is on the ground; station keeping on ships still has to be verified in DCS.
+-- @param #AUFTRAG self
+-- @param Wrapper.Group#GROUP FollowGroup The group to follow (air, ground or naval). Can also be given by its name, if the group is not alive yet.
+-- @param DCS#Vec3 OffsetVector (Optional) Position relative to the lead unit of `FollowGroup`, in meters, in a frame aligned
+-- with its course: x forward, y up, z right. Default `{x=-100, y=0, z=200}`, i.e. 100 m behind, same altitude, 200 m right.
+-- @param #number LastWaypointIndex (Optional) Waypoint index of `FollowGroup` at which the follow ends. Default: never.
+-- @return #AUFTRAG self
+function AUFTRAG:NewFOLLOW(FollowGroup, OffsetVector, LastWaypointIndex)
+
+  local mission=AUFTRAG:New(AUFTRAG.Type.FOLLOW)
+
+  -- If only a string is passed we set a variable and check later if the group exists (same mechanism as ESCORT).
+  if type(FollowGroup)=="string" then
+    mission.escortGroupName=FollowGroup
+    mission:_TargetFromObject()
+  else
+    mission:_TargetFromObject(FollowGroup)
+  end
+
+  -- DCS task parameters:
+  mission.followVec3=OffsetVector or {x=-100, y=0, z=200}
+  mission.followLastWaypoint=LastWaypointIndex
+
+  -- Mission options:
+  mission.missionTask=ENUMS.MissionTask.NOTHING
+  mission.missionFraction=0.1
+  mission.optionROE=ENUMS.ROE.WeaponHold
+  mission.optionROT=ENUMS.ROT.PassiveDefense
+
+  mission.categories={AUFTRAG.Category.AIRCRAFT}
+
+  mission.DCStask=mission:GetDCSMissionTask()
+
+  return mission
+end
+
+--- **[AIR ROTARY]** Create a RESCUE HELO mission. The helicopter keeps station next to the carrier (plane guard) using the
+-- DCS Follow task, like @{#AUFTRAG.NewFOLLOW}. The mission fails only if all helicopters are lost.
 -- @param #AUFTRAG self
 -- @param Wrapper.Unit#UNIT Carrier The carrier unit.
+-- @param DCS#Vec3 OffsetVector (Optional) Station relative to the carrier in meters, course frame (x forward, y up, z right).
+-- Default `{x=-200, y=70, z=240}`: 200 m behind, 70 m above, 240 m to starboard (same as the former FORMATION values).
 -- @return #AUFTRAG self
-function AUFTRAG:NewRESCUEHELO(Carrier)
+function AUFTRAG:NewRESCUEHELO(Carrier, OffsetVector)
 
   local mission=AUFTRAG:New(AUFTRAG.Type.RESCUEHELO)
 
   mission:_TargetFromObject(Carrier)
 
+  -- Plane guard station.
+  mission.followVec3=OffsetVector or {x=-200, y=70, z=240}
+
   -- Mission options:
   mission.missionTask=ENUMS.MissionTask.NOTHING
-  mission.missionFraction=0.9
+  -- Fix: the mission waypoint was at 90% of the way to the carrier. The carrier moves on, so the helo flew to a point behind the stern
+  -- (up to 1.8 km behind when repositioning) before the Follow task started. Now the waypoint is close to the helo (as for FOLLOW),
+  -- and DCS Follow flies to the moving station right away.
+  mission.missionFraction=0.1
+  -- Fix: no radius set, so OPSGROUP put the mission waypoint at a random point up to 1000 m around it. With the carrier moving on,
+  -- the helo first flew to a point up to 2-3 km behind the carrier (DCS test). Now the waypoint is exactly where it is computed.
+  mission.missionWaypointRadius=0
+  -- Fix: no mission altitude, so the mission waypoint got the current/cruise altitude. An AIRWING helo taking the mission while
+  -- inbound flew to the station at 450 m first (DCS test). Now the waypoint is at the station altitude (meters).
+  mission.missionAltitude=mission.followVec3.y or 70
   mission.optionROE=ENUMS.ROE.WeaponHold
   mission.optionROT=ENUMS.ROT.NoReaction
 
@@ -4626,7 +4689,7 @@ function AUFTRAG:onafterStatus(From, Event, To)
     if group and group:IsAlive() then
 
       -- Debug info.
-      self:T(self.lid..string.format("ESCORT group %s is now alive. Updating DCS task and adding group to TARGET", tostring(self.escortGroupName)))
+      self:T(self.lid..string.format("ESCORT/FOLLOW group %s is now alive. Updating DCS task and adding group to TARGET", tostring(self.escortGroupName)))
 
       -- Add TARGET object.
       self.engageTarget:AddObject(group)
@@ -4821,9 +4884,9 @@ function AUFTRAG:Evaluate()
     ---
 
     -- Check if failed.
-    if self.type==AUFTRAG.Type.TROOPTRANSPORT or self.type==AUFTRAG.Type.ESCORT then
+    if self.type==AUFTRAG.Type.TROOPTRANSPORT or self.type==AUFTRAG.Type.ESCORT or self.type==AUFTRAG.Type.FOLLOW then
 
-      -- Transported or escorted groups have to survive.
+      -- Transported, escorted or followed groups have to survive.
       if Ntargets<Ntargets0 then
         failed=true
       end
@@ -5236,32 +5299,11 @@ function AUFTRAG:CheckGroupsDone()
     end
   end
 
-  -- Check status of all LEGIONs.
-  for _,_legion in pairs(self.legions) do
-    local legion=_legion --Ops.Legion#LEGION
-    local status=self:GetLegionStatus(legion)
-    if not status==AUFTRAG.Status.CANCELLED then
-      -- At least one LEGION has not CANCELLED.
-      self:T2(self.lid..string.format("CheckGroupsDone: LEGION %s is not CANCELLED but in state %s. Mission NOT DONE!", legion.alias, status))
-      return false
-    end
-  end
-
-  -- Check commander status.
-  if self.commander then
-    if not self.statusCommander==AUFTRAG.Status.CANCELLED then
-      self:T2(self.lid..string.format("CheckGroupsDone: COMMANDER is not CANCELLED but in state %s. Mission NOT DONE!", self.statusCommander))
-      return false
-    end
-  end
-
-  -- Check chief status.
-  if self.chief then
-    if not self.statusChief==AUFTRAG.Status.CANCELLED then
-      self:T2(self.lid..string.format("CheckGroupsDone: CHIEF is not CANCELLED but in state %s. Mission NOT DONE!", self.statusChief))
-      return false
-    end
-  end
+  -- Fix: removed the status checks of LEGIONs, COMMANDER and CHIEF ("if not status==AUFTRAG.Status.CANCELLED then return false").
+  -- "not status==X" is "(not status)==X", always false, so these checks never fired. They must not be "fixed" to
+  -- "status~=CANCELLED": while a mission runs, LEGION/COMMANDER/CHIEF are REQUESTED/SCHEDULED/STARTED/EXECUTING and only
+  -- get DONE in onafterDone, i.e. after this function returned true. Every mission via an AIRWING, COMMANDER or CHIEF
+  -- would then never be done. Behaviour is unchanged by this removal.
 
   -- These are early stages, where we might not even have a opsgroup defined to be checked. If there were any groups, we checked above.
   if self:IsPlanned() or self:IsQueued() or self:IsRequested() then
@@ -6695,6 +6737,20 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 
     table.insert(DCStasks, DCStask)
     
+  elseif self.type==AUFTRAG.Type.FOLLOW then
+
+    --------------------
+    -- FOLLOW Mission --
+    --------------------
+
+    -- Group might not be alive yet if only its name was given. The task is created in onafterStatus once it is.
+    local FollowGroup=self.engageTarget and self.engageTarget:GetObject() or nil
+    if FollowGroup then
+      -- Called on the followed group itself: TaskFollow logs via self, so it cannot be called with self=nil.
+      local DCStask=FollowGroup:TaskFollow(FollowGroup, self.followVec3, self.followLastWaypoint)
+      table.insert(DCStasks, DCStask)
+    end
+
   elseif self.type==AUFTRAG.Type.GROUNDESCORT then
 
     --------------------
@@ -6956,21 +7012,25 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
     -- RESCUE HELO Mission --
     -------------------------
 
-    local DCStask={}
-
-    DCStask.id=AUFTRAG.SpecialTask.FORMATION
-
-    -- We create a "fake" DCS task and pass the parameters to the OPSGROUP.
-    local param={}
-    param.unitname=self:GetTargetName()
-    param.offsetX=200
-    param.offsetZ=240
-    param.altitude=70
-    param.dtFollow=1.0
-
-    DCStask.params=param
-
-    table.insert(DCStasks, DCStask)
+    -- Follow the carrier's group (DCS Follow works on groups). Replaces the former FORMATION special task,
+    -- which created a RESCUEHELO FSM inside OPSGROUP that steered the helo via FORMATION/SetTask every second.
+    local carrier=self.engageTarget and self.engageTarget:GetObject() or nil
+    local carriergroup=carrier
+    if carrier and carrier.IsInstanceOf and carrier:IsInstanceOf("UNIT") then
+      carriergroup=carrier:GetGroup()
+      -- DCS Follow only takes a group and forms up on its lead unit. If the carrier is not the lead of its group
+      -- (e.g. a strike group with a destroyer as unit #1, or after unit #1 was lost), the helo guards the wrong ship.
+      local lead=carriergroup and carriergroup:GetUnit(1)
+      if lead and lead:GetName()~=carrier:GetName() and not self.rescueheloLeadWarned then
+        self.rescueheloLeadWarned=true
+        self:E(self.lid..string.format("WARNING: RESCUEHELO carrier %s is not the lead unit of group %s (lead is %s). DCS Follow forms up on the lead unit! Make the carrier unit #1 of its group.",
+          carrier:GetName(), carriergroup:GetName(), lead:GetName()))
+      end
+    end
+    if carriergroup then
+      local DCStask=carriergroup:TaskFollow(carriergroup, self.followVec3 or {x=-200, y=70, z=240})
+      table.insert(DCStasks, DCStask)
+    end
 
   elseif self.type==AUFTRAG.Type.ARTY then
 
@@ -7524,6 +7584,8 @@ function AUFTRAG:GetMissionTaskforMissionType(MissionType)
   elseif MissionType==AUFTRAG.Type.FAC then
     mtask=ENUMS.MissionTask.AFAC    
   elseif MissionType==AUFTRAG.Type.FERRY then
+    mtask=ENUMS.MissionTask.NOTHING
+  elseif MissionType==AUFTRAG.Type.FOLLOW then
     mtask=ENUMS.MissionTask.NOTHING
   elseif MissionType==AUFTRAG.Type.GROUNDESCORT then
     mtask=ENUMS.MissionTask.GROUNDESCORT

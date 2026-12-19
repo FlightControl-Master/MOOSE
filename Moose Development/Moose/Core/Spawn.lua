@@ -560,6 +560,9 @@ end
 -- If the time interval must be short, but there should not be more Units or Groups alive than a maximum amount of units, then this method should be used...
 -- When the limit of the amount of units alive would be exceeded by the next group, then no new spawn will happen of the group, until some of these units of the spawn object will be destroyed.
 -- The size of the next group is counted after @{#SPAWN.InitGrouping}() and the template selection of @{#SPAWN.InitRandomizeTemplate}().
+-- If a single group is larger than the unit limit (e.g. limit 2 with 4-ship templates), it is still spawned when no unit of this
+-- SPAWN object is alive, i.e. one group at a time. This keeps missions working that set the limit below the group size; a warning is logged once.
+-- Set the unit limit to the real group size (or a multiple of it) to get the intended behaviour without the warning.
 -- A spawn attempt that is rejected by a limit returns nil and does not use up a spawn index.
 -- A positive group limit prepares the group templates in advance. Set @{#SPAWN.InitKeepUnitNames}(),
 -- red or randomized callsigns, speed, @{#SPAWN.InitSTN}() and @{#SPAWN.InitSADL}() before this method.
@@ -4146,7 +4149,19 @@ function SPAWN:_GetSpawnIndex( SpawnIndex )
   end
 
   local SpawnUnits = #self.SpawnGroups[SpawnIndex].SpawnTemplate.units
-  if (self.SpawnMaxUnitsAlive ~= 0) and (self.AliveUnits + SpawnUnits > self.SpawnMaxUnitsAlive) then
+
+  -- Fix: compatibility. Up to 2.9.19 the limit was checked with the unit count of the base template, while the randomized
+  -- template (InitRandomizeTemplate) or InitGrouping could spawn more units. Missions with a unit limit below the group size
+  -- (e.g. InitLimit(2,0) with 4-ship templates) then got one group at a time. With the real group size counted, such a group
+  -- would never spawn. A single group larger than the limit is therefore allowed while no unit is alive.
+  local oversize = (self.SpawnMaxUnitsAlive ~= 0) and (SpawnUnits > self.SpawnMaxUnitsAlive)
+  if oversize and not self.SpawnLimitWarned then
+    self.SpawnLimitWarned = true
+    self:E( string.format( "WARNING: SPAWN %s: unit limit %d is smaller than the group size %d. Spawning one group at a time. Set InitLimit() to the number of units per group (or a multiple).",
+      tostring( self.SpawnAliasPrefix or self.SpawnTemplatePrefix ), self.SpawnMaxUnitsAlive, SpawnUnits ) )
+  end
+
+  if (self.SpawnMaxUnitsAlive ~= 0) and (self.AliveUnits + SpawnUnits > self.SpawnMaxUnitsAlive) and not (oversize and self.AliveUnits <= 0) then
     -- The prepared group of a new index is kept for the next attempt. The index is not used up.
     return nil
   end

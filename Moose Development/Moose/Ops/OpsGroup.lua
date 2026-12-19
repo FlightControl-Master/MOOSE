@@ -4384,27 +4384,9 @@ function OPSGROUP:_UpdateTask(Task, Mission)
   Mission=Mission or self:GetMissionByTaskID(self.taskcurrent)
 
   if Task.dcstask.id==AUFTRAG.SpecialTask.FORMATION then
-      
-    if Mission.type == AUFTRAG.Type.RESCUEHELO then
-      self:T("**********")
-      self:T("** RESCUEHELO USED")
-      self:T("**********")
-      local param=Task.dcstask.params
-      local followUnit=UNIT:FindByName(param.unitname)
-      local helogroupname = self:GetGroup():GetName()
-      Task.formation = RESCUEHELO:New(followUnit,helogroupname)
-      Task.formation:SetRespawnOnOff(false)
-      Task.formation.respawninair=false
-      Task.formation:SetTakeoffCold()
-      Task.formation:SetHomeBase(followUnit)
-      Task.formation.helo = self:GetGroup() 
-      -- Start formation FSM.
-      Task.formation:Start()
-      if self:IsFlightgroup() then
-        self:SetDespawnAfterLanding()
-      end
-    else  
-      
+
+    -- Note: RESCUEHELO missions no longer use this special task (DCS Follow task instead, see AUFTRAG:NewRESCUEHELO).
+
     -- Set of group(s) to follow Mother.
     local followSet=SET_GROUP:New():AddGroup(self.group)
 
@@ -4421,14 +4403,9 @@ function OPSGROUP:_UpdateTask(Task, Mission)
     -- Set follow time interval.
     Task.formation:SetFollowTimeInterval(param.dtFollow)
 
-    -- Formation mode.
-    --Task.formation:SetFlightModeFormation(self.group)
-
     -- Start formation FSM.
     Task.formation:Start()
-    
-    end
-    
+
   elseif Task.dcstask.id==AUFTRAG.SpecialTask.PATROLZONE then
 
     ---
@@ -5445,9 +5422,9 @@ function OPSGROUP:_GetNextMission()
     -- TODO: One could think of opsgroup specific start conditions. A legion also checks if "ready" but it can be other criteria for the group to actually start the mission.
     --       Good example is the above transport. The legion should start the mission but the group should only start after the transport is finished.
 
-    -- Escort mission. Check that escorted group is alive.
+    -- Escort/follow mission. Check that escorted/followed group is alive.
     local isEscort=true
-    if mission.type==AUFTRAG.Type.ESCORT then
+    if mission.type==AUFTRAG.Type.ESCORT or mission.type==AUFTRAG.Type.FOLLOW then
       local target=mission:GetTargetData()
       if not target:IsAlive() then
         isEscort=false
