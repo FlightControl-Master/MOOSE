@@ -32,6 +32,23 @@
 -- On filter methods that take `Clear`, passing `true` replaces the previous values of that criterion with the supplied values.
 -- `SET_SCENERY:FilterOnce()` filters the entries already collected in the set. Use `SET_SCENERY:New(ZoneSet)` or `SET_SCENERY:NewFromZone(Zone)` to find scenery.
 --
+-- ## Custom filter conditions
+--
+-- `FilterFunction()` adds your own condition to a set. The function receives the object, followed by the optional arguments.
+-- The object is only accepted if the function returns a value other than `false` or `nil`.
+--
+-- **Note:** A function that ends without a `return` returns `nil` and rejects the object. Up to MOOSE 2.9.19, `nil` accepted the object.
+-- If your function only rejects some objects, finish it with `return true`. Otherwise the set stays empty.
+--
+--     local groups = SET_GROUP:New():FilterCoalitions("blue"):FilterFunction(
+--       function(group)
+--         if group:GetName() == "Exclude Me" then
+--           return false
+--         end
+--         return true -- required, without it no group is accepted
+--       end
+--     ):FilterOnce()
+--
 -- Various types of SET_ classes are available:
 --
 --   * @{#SET_GROUP}: Defines a collection of @{Wrapper.Group}s filtered by filter criteria.
@@ -184,6 +201,8 @@ do -- SET_BASE
   end
   
   --- Adds a custom filter condition. An object must pass all registered conditions.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
+  -- Up to MOOSE 2.9.19, `nil` accepted the object.
   -- @param #SET_BASE self
   -- @param #function ConditionFunction Receives the object followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Optional arguments passed after the object.
@@ -1565,6 +1584,7 @@ do
   end
   
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_GROUP] FilterFunction
   -- @param #SET_GROUP self
   -- @param #function ConditionFunction Receives the GROUP followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -2923,6 +2943,7 @@ do -- SET_UNIT
   end
 
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_UNIT] FilterFunction
   -- @param #SET_UNIT self
   -- @param #function ConditionFunction Receives the UNIT followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -3907,6 +3928,7 @@ do -- SET_STATIC
   end
   
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_STATIC] FilterFunction
   -- @param #SET_STATIC self
   -- @param #function ConditionFunction Receives the STATIC followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -5068,6 +5090,7 @@ do -- SET_CLIENT
   end
 
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_CLIENT] FilterFunction
   -- @param #SET_CLIENT self
   -- @param #function ConditionFunction Receives the CLIENT followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -8734,6 +8757,7 @@ do -- SET_DYNAMICCARGO
   end
   
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_DYNAMICCARGO] FilterFunction
   -- @param #SET_DYNAMICCARGO self
   -- @param #function ConditionFunction Receives the DYNAMICCARGO followed by the optional arguments. Any return value other than `false` or `nil` passes.
