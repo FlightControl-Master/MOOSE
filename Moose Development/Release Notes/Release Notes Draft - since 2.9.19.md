@@ -1,6 +1,6 @@
 # MOOSE release notes (draft) - changes since 2.9.19
 
-Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU.
+Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE.
 
 ## Behaviour changes - please check your mission scripts
 
@@ -64,7 +64,26 @@ Functions that only return `true` for the wanted objects had no effect before. T
 
 ### ZONE
 
-- `ZONE_UNIT:GetRandomVec2()` and `ZONE_GROUP:GetRandomVec2()` distribute the points evenly over the area. They were clustered around the center before.
+- `GetRandomVec2()` and the functions based on it, e.g. `GetRandomCoordinate()`, distribute the points of circular zones evenly over the area. They were clustered around the center before, so units spawned in a zone now appear further out on average.
+- `GetRandomPointVec2(inner, outer)` of `ZONE_GROUP` and `ZONE_AIRBASE` uses the inner and outer radius. Both were ignored before.
+- `GetVec3(Height)` and `GetCoordinate(Height)` of polygon and oval zones return the land height plus `Height`. Before, the land height was missing. Circular zones already worked like this.
+- `ZONE_OVAL` takes the angle in degrees, clockwise from north. The calculation used radians before. Scripts passing radians to `ZONE_OVAL:New()` must be changed.
+- `ZONE_OVAL:NewFromDrawing()` needs the exact name of the drawing. A part of the name was enough before.
+- `ZONE_POLYGON:NewFromDrawing()` and `ZONE_OVAL:NewFromDrawing()` return `nil` and log an error if there is no matching drawing.
+- `ZONE_OVAL:GetBoundingSquare()` returns a table with `x1`, `y1`, `x2` and `y2`.
+- Polygons drop duplicate points and a closing point equal to the first one. Polygons with crossing edges are reported in the log.
+- `ZONE_POLYGON:RemoveJunk()` works now. The search box had no size before.
+- `Trigger()` keeps its state in the zone. The field `TriggerInZone` of the objects no longer exists.
+
+### COORDINATE
+
+- `IsInSteepArea()` and `IsInFlatArea()` measure the real slope in percent. A slope across the whole diameter was counted twice before, so more places now count as flat with the same limit.
+- `GetAlt()` returns the altitude. It returned `true` before, unless the altitude was 0.
+- `GetRandomVec3InRadius()` keeps the altitude of the coordinate. It added a random height before.
+- `GetMinutesToSunrise()` and `GetMinutesToSunset()` return the time to the next event, also if it is still today. They return `nil` if there is none.
+- `NewFromLLDD()` without altitude uses the land height at the new point.
+- Magnetic bearings are correct in `BR`, `BRA` and `BULLS` texts when the result passes north. `ToStringAspect()` is correct there too.
+- Text output: wind is shown in m/s or kts, speed in km/h or kts. The values or units were wrong before.
 
 ## Removed
 
