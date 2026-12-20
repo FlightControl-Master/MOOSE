@@ -1,0 +1,296 @@
+# Air defense emission control – specification (draft)
+
+Status: draft for discussion. Scope: SEAD, SHORAD, MANTIS (ground air defense). Not: naval per-unit control (own arbiter
+`_ApplyNavalAlarmState`), CTLD/CSAR.
+
+Trigger: bug report "after recent updates SAMs defend for a comically short time, drive ~2 m, switch back on and die".
+Analysis: SEAD 0.5.x (tracked weapons) switches off at `tgo <= Margin` (3–15 s) when the crew reaction time exceeds the
+time of flight, and back on 15 s after the weapon is gone. Dark time 18–30 s, no real relocation. Before (2.9.19): dark
+for `delay + tti + Padding` (typ. 1.5–2 min). Plus a structural problem: three classes switch the same groups.
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 1. Goals and non-goals
+
+Goals
+- G1 One place decides whether a group is LIT (radar on, alarm RED) or DARK (radar off / alarm GREEN). No class switches a
+  group directly any more.
+- G2 SEAD reaction follows an explicit model with named inputs and parameters, implemented as a pure function that can be
+  tested without DCS.
+- G3 Behaviour that makes tactical sense: going dark only when it helps, staying dark long enough to relocate, not
+  switching back on into the next shot of a salvo.
+- G4 Every state change is logged once, with the reason.
+- G5 Existing mission scripts keep working (public API of SEAD/SHORAD/MANTIS unchanged, defaults close to 2.9.19).
+
+Non-goals
+- Simulating pack-up/emplacement times DCS does not have (we model them as delays, see 4.3).
+- Changing MANTIS detection logic, SHORAD zone logic, CTLD.
+- Naval groups (keep `_ApplyNavalAlarmState`, may use the arbiter later).
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 2. Terms
+
+| Term | Meaning |
+|---|---|
+| Group | DCS ground group managed by at least one of SEAD/SHORAD/MANTIS. |
+| LIT / DARK | Resulting emission state. LIT = `EnableEmission(true)` or alarm RED; DARK = emission off or alarm GREEN (depending on `UseEmOnOff` of the owner). |
+| Lease | Time limited request `{source, want, prio, untilT, reason}` for one group. |
+| Arbiter | Per mission singleton (`AIRDEFENSE_ARBITER`, name TBD) that resolves leases into LIT/DARK and applies it. |
+| Threat | A tracked weapon (WEAPON object) whose predicted impact zone contains the group. |
+| `tgo` | Time to go of a threat, re-estimated every track step (distance / max(speed, 0.5·nominal)). |
+| `R` | Crew reaction time (skill dependent, random in a window). |
+| `T_move` | Time the group needs to leave the lethal zone: `T_start + D_evade / v`. |
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 3. Arbiter
+
+### 3.1 Interface
+
+```lua
+ARBITER:Request(group, source, want, prio, untilT, reason)  -- add or replace the lease of (group, source)
+ARBITER:Release(group, source)                               -- remove the lease of (group, source)
+ARBITER:Get(group) -> want, source, reason                   -- current resolved state
+ARBITER:IsDarkBy(group, source) -> boolean                   -- e.g. "is SEAD holding this group dark?"
+```
+One lease per (group, source). Sources: `SEAD`, `SHORAD`, `MANTIS_DETECT`, `MANTIS_ARMESCORT`, `MANTIS_SCOOT`,
+`MANTIS_JAMMER`, `MANTIS_HIT`, `MANTIS_AMMO`, `USER` (script / callback).
+
+### 3.2 Resolution
+
+1. Drop expired leases (`untilT <= now`).
+2. Highest `prio` wins. Equal prio: DARK wins over LIT (safe side), then newest lease.
+3. No lease: baseline of the owner (MANTIS: DARK; SHORAD: DARK; SEAD only: LIT = mission default).
+4. Apply only on change. Re-apply once after 1 s if DCS did not take it (alarm state is sometimes ignored right after spawn
+   or route change) – verify in DCS, see T-A9.
+
+### 3.3 Priorities (proposal)
+
+| Prio | Source | Want | Rationale |
+|---|---|---|---|
+| 100 | `MANTIS_AMMO` (radar lost / empty and may sleep) | DARK | A site without radar or missiles must not radiate. |
+| 90 | `SEAD` suppression | DARK | Evasion beats everything else that wants LIT. |
+| 80 | `MANTIS_SCOOT`, `MANTIS_JAMMER` | DARK | Relocating / jammed. |
+| 70 | `SEAD` fight (doctrine FIGHT, 4.5) | LIT | Stay up to engage the ARM. |
+| 60 | `MANTIS_ARMESCORT` | LIT | Escort for a neighbour under ARM attack. |
+| 50 | `SHORAD` wake | LIT | Point defence on alert. |
+| 40 | `MANTIS_HIT` (site hit / unit lost) | LIT | Hold RED after a hit. |
+| 30 | `MANTIS_DETECT` | LIT | Contact in range. |
+| 10 | `USER` | any | Explicit script control (can be raised by the script). |
+
+Open: does `MANTIS_HIT` beat a running SEAD suppression? Today: no (suppressed check). Keep.
+
+### 3.4 Invariants (tested)
+
+- I-A1 While a SEAD DARK lease is valid, the group is DARK. No other source (except prio ≥ 90) can switch it on.
+- I-A2 The applied state always equals `Resolve(leases, now)` within 1 s.
+- I-A3 A dead group has no leases (cleanup on Dead/RemoveUnit).
+- I-A4 Stopping SEAD/SHORAD/MANTIS releases all its leases (no stale DARK after Stop).
+- I-A5 Exactly one log line per state change: `group: LIT->DARK by SEAD (reason)`.
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 4. SEAD timing model
+
+### 4.1 Inputs
+
+| Input | Source |
+|---|---|
+| Weapon class | Table per weapon type (4.2). |
+| `tgo(t)` | WEAPON track, every `TrackInterval` (0.5 s). Untracked: estimate `distance / nominal speed`. |
+| Skill | Unit skill of the group leader (`Random` → random per event). |
+| `R` | `random(DelayOn[skill])`. |
+| Mobility | Per group, 4.3. |
+| Escort capacity | MANTIS ARM capacity of own group + layered escorts (existing `SeadAllowSuppression`). |
+| Doctrine | Per SEAD object, 4.5. |
+
+### 4.2 Weapon classes
+
+| Class | Examples (DCS types in `HarmData`) | Going dark helps? | Moving helps? |
+|---|---|---|---|
+| ARM_MEMORY | AGM_88, X_58, X_31, LD-10, ALARM (TBV) | No (flies to last known position) | Yes |
+| ARM_NOMEMORY | AGM_45, AGM_122, X_28, X_25/Kh25 MPU (TBV) | Yes | Yes |
+| STANDOFF | AGM_84, AGM_154, BGM_109, HY-2, AGM_65 | No | Yes |
+| DECOY | ADM_141A (TALD) | No – reacting is what the decoy wants | No |
+
+TBV = to be verified in DCS (T-D3). New field in `HarmData`: `class`. Unknown types → ARM_MEMORY (safe default).
+
+### 4.3 Mobility
+
+Per group, determined once (and after unit loss):
+- STATIC: any emitter-relevant unit (search/track radar, launcher) has `GetSpeedMax() == 0` → only emission control,
+  no relocation.
+- MOBILE: all units can move → relocation.
+- Parameters per mobility class (defaults, settable):
+  - `T_start` (crew stops emitting, starts moving): MOBILE 10 s (Excellent) … 20 s (Average).
+  - `D_evade` lethal radius + margin: 150 m (HARM warhead ~ 30 m; position error of memory guidance).
+  - `v` relocation speed: 40 km/h off road (`RelocateGroundRandomInRadius` speed is km/h).
+  - `T_move = T_start + D_evade / v` → ~ 25–35 s.
+  - `MinDark` minimum dark time after switching off: MOBILE 90 s, STATIC 30 s.
+
+### 4.4 Switch-off decision
+
+At detection time `tD = t0 + R'` with `R' = min(R, tgo0 / 2)` (old speed-up rule, now for tracked weapons too), except
+far shots (`tgo0 > FarShot`, default 600 s): `tD` = first track step with `tgo <= StayActive` (90 s).
+
+Decision at `tD` with current `tgo`:
+
+| Case | Condition | Action |
+|---|---|---|
+| D1 | class DECOY | no reaction (log only). Optional: `Decoy=react` for 2.9.19 behaviour. |
+| D2 | class ARM_NOMEMORY | DARK now (moving optional if MOBILE). |
+| D3 | class ARM_MEMORY or STANDOFF, MOBILE, `tgo > T_move` | DARK + relocate. |
+| D4 | class ARM_MEMORY or STANDOFF, `tgo <= T_move` or STATIC | Doctrine (4.5). |
+| D5 | Callback / ARM capacity says "defend yourself" (existing `SeadAllowSuppression` = false) | FIGHT lease (LIT) until threat over. |
+
+Last moment rule stays as safety net: at `tgo <= Margin` a group that should be DARK and is not yet → DARK.
+
+### 4.5 Doctrine when evasion is too late (D4)
+
+| Doctrine | Behaviour | Default for |
+|---|---|---|
+| FIGHT | Stay LIT, engage the weapon (needs missiles; otherwise falls back to DUCK). | Excellent, High |
+| DUCK | DARK anyway (helps only vs ARM_NOMEMORY; for ARM_MEMORY at least no re-acquisition by a second ARM). | Good, Average |
+| LEGACY | 2.9.19 timing: off at `min(R, tti/2)`, on at `2R + tti + Padding`. | `SEAD:SetLegacyTiming(true)` |
+
+Settable per SEAD object, optionally per skill.
+
+### 4.6 Switch-on decision
+
+The SEAD DARK lease ends when ALL hold:
+- E1 No threat left for this group: all attached weapons gone (impact, shot down, lost) + `Padding` (15 s).
+- E2 `now >= tOff + MinDark`.
+- E3 MOBILE: relocation finished (group speed < 1 km/h for 5 s, or `T_relocMax` = 180 s elapsed – stuck vehicles).
+- E4 (optional, `HoldWhileShooterInRange`) no known ARM shooter within its weapon range of the group, max `T_holdMax`
+  (300 s) – avoids "switch on into the next shot".
+
+Fallback end (watchdog): `tOff + max(MinDark, 2·tti0 + R + Padding)` if no impact is reported (track lost).
+Each new threat for the same group extends the lease (salvo), never shortens it.
+
+### 4.7 Pure decision function
+
+```lua
+-- No DCS calls. All inputs as plain values; returns a plan.
+SEAD.Plan(input) -> { action = "DARK"|"FIGHT"|"NONE", offAt = t, relocate = bool, minOnAt = t, reason = "..." }
+SEAD.CanEnd(state, now) -> boolean, reason
+```
+The DCS side (events, WEAPON track, arbiter calls) only feeds inputs and executes plans.
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 5. Interplay
+
+| Situation | Expected |
+|---|---|
+| ARM at A, A suppressed; SHORAD wake around A | SHORAD neighbours LIT (prio 50); A stays DARK (SEAD 90). Today: neighbour that is itself SEAD-suppressed is woken (bug). |
+| ARM at A, layered escorts B, C | B, C LIT via `MANTIS_ARMESCORT` until threat over; A per 4.4/4.5 (FIGHT if capacity suffices). |
+| Shoot & scoot after own shot | `MANTIS_SCOOT` DARK lease for hold time; SEAD threat during scoot extends via SEAD lease. |
+| Jammer | `MANTIS_JAMMER` DARK; SEAD does not plan (existing veto). |
+| Radar unit lost (`trLost`) | `MANTIS_AMMO` DARK forever (prio 100). |
+| Group respawned (same name) | Leases bound to the DCS group ID, new group starts clean. |
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 6. Logging
+
+One line per decision, one per state change:
+```
+SEAD  | SA-6 #1 | AGM_88 ARM_MEMORY | tgo0 48s R 35s->24s | MOBILE T_move 30s | D3 DARK+relocate off@+24 minOn@+114
+ARBIT | SA-6 #1 | LIT->DARK by SEAD (D3 AGM_88)
+SEAD  | SA-6 #1 | threat gone (impact) | E1 ok, E2 wait 41s, E3 moving
+ARBIT | SA-6 #1 | DARK->LIT by MANTIS_DETECT (SEAD lease ended: E1-E3)
+```
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 7. Test cases
+
+### 7.1 Stub tests (pure functions, no DCS)
+
+Plan function, table driven: distance × skill × weapon class × mobility × doctrine.
+
+| ID | Input | Expected |
+|---|---|---|
+| T-P1 | AGM_88, 40 km (tgo0 ≈ 40 s), Average (R 40–60), MOBILE | `R' = 20` → off at +20, tgo 20 < T_move 30 → D4 → DUCK (Average) → DARK at +20. Not "3 s before impact" as today. |
+| T-P2 | AGM_88, 80 km (tgo0 ≈ 80 s), Good (R 30–50), MOBILE | `R' ≤ 40` → tgo ≥ 40 > 30 → D3 DARK + relocate. |
+| T-P3 | AGM_88, 130 km (tgo0 ≈ 130 s), Excellent | not far (< 600 s): `R' = R` (10–30) → D3. |
+| T-P4 | Far shot: AGM_84 260 km (tgo0 ≈ 1000 s) | waits until tgo ≤ 90, then D3/D4. |
+| T-P5 | AGM_45 Shrike 10 km (tgo0 ≈ 15 s), Average | `R' = 7` → D2 DARK at +7. |
+| T-P6 | ADM_141A | D1 no reaction. |
+| T-P7 | AGM_88 at STATIC SA-10 | D4 → doctrine (High → FIGHT if missiles, else DUCK). |
+| T-P8 | `SetLegacyTiming(true)` | off/on exactly as 2.9.19 formula. |
+| T-P9 | tgo0 = 0 (shot point blank / bad data) | No division by zero, DARK immediately (last moment rule). |
+| T-P10 | Unknown weapon type | Treated as ARM_MEMORY with AGM_88 data. |
+
+End function:
+
+| ID | Situation | Expected |
+|---|---|---|
+| T-E1 | Impact at +30, off at +20, MOBILE, still moving at +130 | ends at E3 (stopped 5 s) or +200 (`T_relocMax`). |
+| T-E2 | Impact at +30, off at +20, STATIC | ends at max(+45 Padding, +50 MinDark) = +50. |
+| T-E3 | ARM shot down by escort at +10 (before off) | No DARK at all if not yet off; if off: MinDark applies. |
+| T-E4 | Second ARM of the salvo launched at +25 (during Padding of the first) | Lease extended, no LIT between. |
+| T-E5 | Second ARM launched at +200 (after LIT) | New evaluation, normal reaction (R again). |
+| T-E6 | Track lost (no impact callback) | Watchdog fallback end. |
+| T-E7 | Shooter still in range (E4 on) | Hold until shooter out of range or `T_holdMax`. |
+
+Arbiter:
+
+| ID | Situation | Expected |
+|---|---|---|
+| T-A1 | SEAD DARK 90 + MANTIS_DETECT LIT 30 | DARK. |
+| T-A2 | SEAD DARK expires, MANTIS_DETECT still valid | LIT, one log line. |
+| T-A3 | SHORAD wake (50) for a group under SEAD DARK (90) | stays DARK (regression test for the found bug). |
+| T-A4 | Two equal prio leases DARK/LIT | DARK. |
+| T-A5 | Stop MANTIS during SEAD suppression | MANTIS leases gone, SEAD lease stays, DARK until SEAD end. |
+| T-A6 | Stop SEAD during suppression | SEAD lease gone → baseline/other leases decide. |
+| T-A7 | Group dead | leases removed, no apply on dead group, no error. |
+| T-A8 | `MANTIS_AMMO` DARK 100 + SEAD FIGHT 70 | DARK. |
+| T-A9 | Apply ignored by DCS (verify) | re-apply after 1 s, then log a warning. |
+| T-A10 | 200 groups, 1000 lease changes | no per-frame work; resolve only on change (performance). |
+
+### 7.2 DCS scenarios (test mission, F10 menu)
+
+| ID | Scenario | Pass criterion |
+|---|---|---|
+| T-D1 | F-16 AI fires single AGM-88 at SA-6 from 40/80/130 km, skills Average/Excellent | Dark ≥ MinDark, site moved ≥ D_evade when tgo allowed it; log matches plan. |
+| T-D2 | Salvo of 4 AGM-88 at SA-11 at 5 s interval | no LIT between missiles. |
+| T-D3 | One shot per weapon type of `HarmData`, radar off at tgo = 20 s | Record hit/miss → fill the `class` column (memory or not). |
+| T-D4 | SA-10 (STATIC parts) + SA-15 escort, layered ARM defense on | SA-15 LIT, shoots ARMs; SA-10 per doctrine. |
+| T-D5 | Two SHORAD-set SAMs, ARM at each | No re-lighting of the suppressed one by the neighbour's wake (bug regression). |
+| T-D6 | SA-6 relocating into a river / cliff | E3 timeout ends the hold, no endless DARK. |
+| T-D7 | TALD (ADM-141A) wave followed by AGM-88 | No reaction to TALD (D1), normal reaction to AGM-88. |
+| T-D8 | Shoot & scoot + ARM during scoot | stays DARK, hold extended. |
+| T-D9 | MANTIS Stop/Start during an active suppression | no stale DARK, no LIT during SEAD hold. |
+| T-D10 | Player-controlled (Combined Arms) SAM | not touched (or documented if it is). |
+| T-D11 | Mission designer's mission ("Battle for Hue" style, MANTIS + SEAD + CSAR) 1 h | No errors in dcs.log, SAMs survive single HARMs from far, die to good shots inside T_move. |
+
+### 7.3 Edge cases checklist
+
+- tgo0 shorter than any reaction (point blank) → last moment rule only.
+- tgo grows (weapon turns away, hit zone prediction moved) → threat removed for this group when the predicted zone no
+  longer contains it; no immediate LIT before `MinDark`.
+- Weapon without target data (PB/TOO) → hit zone candidates; every candidate gets a threat; impact ends all.
+- Same weapon tracked by SEAD and SHORAD and MANTIS (three WEAPON objects) → arbiter makes double handling harmless.
+- Weapon gone before first track step → treated as impact at t0 (no DARK if not yet off).
+- Group partially destroyed during relocation → mobility re-evaluated; dead radar → `MANTIS_AMMO` DARK.
+- Group out of missiles → FIGHT impossible → DUCK.
+- Mixed skills in a group → leader's skill (document).
+- `Random` skill → one draw per threat, not per track step.
+- Relocation route conflicts with designer's route → after the hold, the original route is not restored (today's
+  behaviour) – keep, document; option `RestoreRoute` later.
+- Mission time acceleration → all times via `timer.getTime()`, no os.time.
+- Multiple SEAD objects with overlapping prefixes → same source `SEAD`: leases merge (latest untilT wins).
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 8. Open questions
+
+1. Weapon classes (memory or not) for DCS ARMs – measure (T-D3) or known from ED/Heatblur docs?
+2. Doctrine defaults per skill (FIGHT for High/Excellent?) – or simply DUCK everywhere, FIGHT only via MANTIS capacity?
+3. `MinDark` / `T_relocMax` defaults: realistic pack-up times are minutes (SA-11 ~5 min real), gameplay wants less.
+4. E4 "shooter still in range" – default off (gameplay: SEAD flights would keep sites dark forever).
+5. Arbiter as own class in `Functional/` or inside MANTIS (SEAD/SHORAD standalone users also need it → own class).
+6. Migration: step 1 arbiter as a thin wrapper with identical behaviour (all sources, no timing change), step 2 SEAD
+   timing model, step 3 remove the old flag tables (`SuppressedGroups` copies, `SHORAD_ACTIVE` as decision input).
