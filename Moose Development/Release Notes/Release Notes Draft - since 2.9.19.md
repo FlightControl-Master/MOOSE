@@ -1,6 +1,6 @@
 # MOOSE release notes (draft) - changes since 2.9.19
 
-Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER, GROUP, UNIT, CONTROLLABLE, POSITIONABLE, CLIENT, STATIC, AIRBASE, MANTIS, SEAD, SHORAD.
+Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER, GROUP, UNIT, CONTROLLABLE, POSITIONABLE, CLIENT, STATIC, AIRBASE, MANTIS, SEAD, SHORAD, AUFTRAG, TARGET, OPSGROUP, FLIGHTGROUP, ARMYGROUP, NAVYGROUP, OPSTRANSPORT, LEGION, AIRWING, OPSZONE, OPERATION, CSAR, CTLD, RAT.
 
 ## Behaviour changes - please check your mission scripts
 
@@ -175,6 +175,83 @@ Functions that only return `true` for the wanted objects had no effect before. T
 - `SwitchHARMDefense(false)` and `SwitchAGMDefense(false)` now work, they were ignored before.
 - `SetUsingEmOnOff` can be changed while SHORAD is running.
 - A missile aimed at a static object counts as a shot at the closest SAM or SHORAD group, but only within 3000 m of the static.
+
+### AUFTRAG
+
+- `NewHOVER` and `NewLANDATCOORDINATE` now set speed and altitude of their own mission. Before, the values were ignored for that mission and used as default for all missions created afterwards (e.g. 150 knots and 1000 ft). Set speed and altitude of your other missions explicitly if you relied on that.
+- Formation, "ad infinitum" and "randomly" settings (GROUNDATTACK, PATROLZONE, RECON, CAPTUREZONE, ...) are kept if a mission is repeated. ARMORATTACK missions can be repeated.
+- `NewPATROL_RACETRACK` without a leg length now uses the default of 10 NM.
+- If a mission is cancelled, a legion now also removes its queued asset request.
+- RESCUEHELO missions now use the DCS "Follow" task. The carrier must be the first unit of its group.
+- New: `AUFTRAG:NewFOLLOW`.
+
+### OPSGROUP
+
+- `GetThreat` now returns the target with the highest threat level. Before, it never returned a target.
+- Transports only load cargo groups that are inside the embark zone (default: the pickup zone) and not moving, as documented. Before, groups anywhere on the map were ordered to board. Carriers no longer wait for groups that are dead or outside of the zone.
+- `SetCarrierLoaderAllAspect` and `SetCarrierUnloaderAllAspect` now really use all sides. The default is "front", which is what was used before.
+- Enroute tasks of a mission (e.g. the engage zone of a CAP mission) are removed when the mission is done. Before, the group kept them for its next missions.
+- EPLRS, emission, invisible and immortal set to `false` in a mission are now applied.
+- Aircraft with a TACAN on X band now use the X band system. Before, the Y band system was always used.
+- `IsOutOfA2GAmmo` is now calculated from the current ammo and is also `true` for groups that never had air-to-ground ammo.
+- Cancelling HOVER, AIRDEFENSE, EWR, PATROLRACETRACK and CAPTUREZONE missions now works.
+- Ground and naval groups look for a patrol or recon point on suitable terrain (land or water).
+- Destroyed units of a transported group are no longer alive again after unloading.
+
+### FLIGHTGROUP
+
+- `Wait` with a duration now lasts that long. Before, flights without a mission returned to base early.
+- `FindNearestAirbase` works and only looks within the given radius (default 50 NM). Before, it never found an airbase.
+- `AddWaypointLanding` now uses the speed in knots as documented. Before, it was taken as km/h, i.e. flights were slower.
+- `EngageTarget` works with SET_UNIT and SET_GROUP.
+- `CanAirToGround` also counts anti-ship and cruise missiles.
+- Helicopters and fighters can now use all parking spots suitable for them, not only those for big aircraft.
+
+### ARMYGROUP and NAVYGROUP
+
+- `SwitchFormation` now changes the formation right away. `SetSuppressionOn` now uses the average time you specify.
+- The message "Group ... has recovered!" is only shown if the verbosity level is 1 or higher.
+- Groups disengage when their attack task is done, and engaging, rearming, retreating or returning ends a `Wait`.
+- `NAVYGROUP:AddTurnIntoWind` returns `nil` if the times are invalid. Before, it returned the NAVYGROUP.
+- `NAVYGROUP:IsDiving` works. Ships can be hit (event `Hit`) and follow a moving target when engaging.
+- Turning into the wind now also works with a positive deck offset angle and with almost no wind. Results for the usual carriers (negative offset) are unchanged.
+
+### OPSTRANSPORT, LEGION, OPSZONE and OPERATION
+
+- A LEGION that respawns after its warehouse was destroyed (`SetRespawnAfterDestroyed`) keeps its cohorts. Before, they were stopped for good.
+- AIRWING tankers now only use patrol points that were added for their refueling system (boom or probe) or for any system.
+- OPSZONE: if capturing is interrupted, or the other coalition takes over, the capture time starts again. Before, the old start time was kept and the zone could be captured immediately.
+- New in OPSZONE: `SetCaptureGroups`, `SetCaptureStatics`, `SetCaptureFunction` and `SetCaptureSuperiority` (all optional).
+- `OPERATION:AddConditonOverAny(Function, ...)`: the unused `Phase` argument was removed. Old calls still work.
+
+### CSAR
+
+- `allowDownedPilotCAcontrol` is now applied. The default is `false`, i.e. players can no longer drive downed pilots with Combined Arms unless you set it to `true`. Before, only the "Player can drive" checkbox of the template group counted.
+- The internal table `downedPilots` is now a FIFO stack. If your script reads it directly, use the new functions `GetDownedPilots()` and `CountDownedPilots()`.
+- AI pilots are now listed as "AI Pilot of ..." instead of "Pilot AI MIA".
+- With `csarUsePara`, a pilot landing with a parachute is now matched to the player and aircraft that ejected. With `enableForAI = false`, only player pilots are created.
+- The FSM event `Returning` is triggered at most every 10 seconds per helicopter. Before, it was triggered every 5 seconds for each pilot on board.
+- The message after a successful rescue is now "... have been taken to the medical clinic" instead of "Open the door to let me out!".
+- Descriptions of pilots are kept when loading a saved state, and the radio beacon stops when a pilot is picked up.
+- `Stop` now also stops the beacons and the automatic saving.
+
+### CTLD
+
+- Packing a vehicle no longer destroys it if the crates cannot be created.
+- Repair crates are now only loaded from a save file if `loadSavedCrates` is on.
+- `__Save(delay, path, filename)` now uses the given path. Before, it was replaced by `filepath` or the default folder.
+- Cargo with unlimited stock stays unlimited.
+- A destroyed ship or a wrong zone name no longer stops the check of all other zones.
+- The "loaded" message shows the number of troops that really got on board.
+- Engineers go to the closest crate, and search again if they cannot reach it within 5 minutes.
+- `Stop` now removes all event handlers and stops the automatic saving.
+
+### RAT
+
+- `RadioOFF` now works, it was ignored before.
+- RATMANAGER counts aircraft that are about to respawn. Before, it could spawn more aircraft than requested.
+- RAT ATC no longer waits for aircraft that were destroyed or removed.
+- New: `RAT:SetRoute` for a fixed sequence of airports, and the class RATCHATTER for radio chatter between pilots and towers (`RAT:SetRadioChatter`, `RATMANAGER:SetRadioChatter`). Both are optional.
 
 ## Removed
 
