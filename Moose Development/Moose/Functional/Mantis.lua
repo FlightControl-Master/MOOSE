@@ -1124,7 +1124,6 @@ do
     -- Inject NAVYGROUP:SetMANTIS convenience API (safe if NAVYGROUP not loaded/already done)
     MANTIS._InjectNavyGroupAPI()
     
-    
     -- Inherit everything from BASE class.
     local self = BASE:Inherit(self, FSM:New()) -- #MANTIS
     
