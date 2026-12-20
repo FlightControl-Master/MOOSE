@@ -1,6 +1,6 @@
 # MOOSE release notes (draft) - changes since 2.9.19
 
-Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER, GROUP, UNIT, CONTROLLABLE, POSITIONABLE, CLIENT, STATIC, AIRBASE, MANTIS, SEAD, SHORAD, AUFTRAG, TARGET, OPSGROUP, FLIGHTGROUP, ARMYGROUP, NAVYGROUP, OPSTRANSPORT, LEGION, AIRWING, OPSZONE, OPERATION, CSAR, CTLD, RAT.
+Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER, GROUP, UNIT, CONTROLLABLE, POSITIONABLE, CLIENT, STATIC, AIRBASE, MANTIS, SEAD, SHORAD, AUFTRAG, TARGET, OPSGROUP, FLIGHTGROUP, ARMYGROUP, NAVYGROUP, OPSTRANSPORT, LEGION, AIRWING, OPSZONE, OPERATION, CSAR, CTLD, RAT, UTILS, ENUMS, MESSAGE, SPAWNSTATIC, MSRS, STORAGE, SCENERY, WEAPON, MARKER, NET, DYNAMICCARGO, BEACON, RADIO, RADIOQUEUE, SPOT, USERFLAG, CONDITION, VELOCITY, VECTOR, MARKEROPS_BASE and the other small Core, Utilities and Sound classes.
 
 ## Behaviour changes - please check your mission scripts
 
@@ -252,6 +252,67 @@ Functions that only return `true` for the wanted objects had no effect before. T
 - RATMANAGER counts aircraft that are about to respawn. Before, it could spawn more aircraft than requested.
 - RAT ATC no longer waits for aircraft that were destroyed or removed.
 - New: `RAT:SetRoute` for a fixed sequence of airports, and the class RATCHATTER for radio chatter between pilots and towers (`RAT:SetRadioChatter`, `RATMANAGER:SetRadioChatter`). Both are optional.
+
+### SPAWNSTATIC
+
+- A name given to `Spawn()`, `SpawnFromCoordinate()` etc. is only used for this one static. Before, the same spawner kept the name, and the next spawn without a name replaced the first static. Now it creates an additional static with a numbered name. To replace a static, pass the same name again.
+- The spawn functions return `nil` if DCS could not create the static. Before, you got a STATIC object without a DCS object. Check the result before you use it.
+- `InitHiddenOnMap(false)` is now applied. Before, the static was hidden.
+- `AddCargoResource` keeps several items of the same type.
+
+### MESSAGE
+
+- `ToSet` now works. Before, it never sent anything.
+- Line breaks at the end of a text are removed.
+
+### MSRS
+
+- `MSRS:New()` uses the default backend `MSRS.backend`. Before, it was always the SRS exe if no config file was loaded.
+- A speech speed other than 1 is now passed to the SRS exe, rounded to a whole number. Before, it was ignored.
+- With the gRPC backend, a given coordinate, gender and culture are now used.
+
+### UTILS
+
+- `ClockHeadingString` returns the closest hour: straight ahead is "12 o'clock" (was "0 o'clock") and 10 degrees to the right is also "12 o'clock" (was "1 o'clock").
+- `CalculateInterceptBearing` returns the bearing from north. Before, it was measured from east.
+- `ShuffleTable` no longer empties the table you pass in.
+- `BearingToCardinal` also works for values with decimals. Before, some of them returned nothing.
+- `SaveSetOfGroups` saves the correct template name for groups with "_AID" in their name.
+- `string.contains` and `string.split` take the search text literally and not as a Lua pattern. `string.contains` returns `true` or `false`.
+- `table.slice` is for lists only, and the result starts at index 1.
+
+### STORAGE
+
+- `SaveToFile` writes the complete stock of the limited categories in a new file format. `LoadFromFile` sets items that are not in such a file to 0, so items that were used up stay at 0. Files from older versions can still be loaded and work as before. If an older MOOSE version loads a new file, items that were used up keep the stock of the mission editor.
+- An incomplete or damaged file in the new format is rejected, and the stock stays unchanged.
+- `ENUMS.Storage.weapons.containers._` and `ENUMS.Storage.weapons.droptanks._` (empty names) are removed.
+
+### BEACON, RADIO and RADIOQUEUE
+
+- `ActivateTACAN` and `ActivateICLS` with a duration now work. Before, this caused a script error. Starting a beacon again cancels the old stop timer.
+- `RADIO:Broadcast` from a static or via trigger now uses the correct frequency. Before, 251 MHz was sent as 251 Hz. `StopBroadcast` only stops its own transmission.
+- `RADIOQUEUE` skips characters without a sound file instead of raising an error.
+
+### SPOT
+
+- Lasing is refused with a log entry if the lasing unit or the target is not alive, or if the laser code is not a number (e.g. "1688" as text).
+- The laser is switched off when the target or the lasing unit is gone. `Destroyed` is also triggered if the Dead event is missing.
+- The field `Lasing` is renamed to `LasingActive`. Please use `IsLasing()`.
+
+### Other basic classes
+
+- VELOCITY: with imperial settings, the text shows knots ("kts") instead of miles per hour.
+- MARKEROPS_BASE: tag and keywords are taken literally and not as Lua patterns. Markers are only handled while the object is running, i.e. from 1 second after `New()`. `OnAfterMarkDeleted` now gets the same arguments as the other events.
+- CONDITION: conditions added with `AddFunction` are now evaluated even if there are no "All" or "Any" conditions. An error in a condition function is logged and the result is `false`.
+- USERFLAG: `Is(true)` and `Is(false)` work. A value that is not a number or boolean is rejected.
+- WEAPON: `GetImpactCoordinate` returns the calculated impact point. Before, it was the last tracked position.
+- SCENERY: `FindByName` and `FindByZoneName` can find objects by part of the type name, with the zone property "SKey".
+- DYNAMICCARGO: sling loading is now detected.
+- FIFO and LIFO: `Push` with an existing ID replaces the object instead of adding it twice.
+- NET: the event `PlayerBlocked` gets the default block time if no time was given. Before, it got `nil`.
+- TEXTANDSOUND: locales are not case sensitive ("EN" = "en").
+- VECTOR: several functions returned wrong results and are fixed, e.g. `NewFromPolar`, `NewFromSpherical`, `Rot`, `GetHeadingDelta` (now -180 to 180) and `GetWindVector`.
+- ZONE_DETECTION: bounding, smoking and flaring is done around each detected item.
 
 ## Removed
 
