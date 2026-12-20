@@ -44,6 +44,72 @@ Non-goals
 
 ---------------------------------------------------------------------------------------------------------------------
 
+## 2a. Command level: doctrine
+
+Up to now MANTIS had the last word (IADS), SEAD/SHORAD reacted locally, and conflicts were resolved by flags. The new model
+separates three layers:
+
+```
+  DOCTRINE  (division command, owned by MANTIS; default doctrine for SEAD/SHORAD standalone)
+     | policy: who may decide what, posture, ARM response per site class, escalation
+     v
+  TACTICS   (site level: SEAD timing model, SHORAD wake, MANTIS detection, scoot)
+     | proposals: "SA-6 #1: DARK+relocate for 114 s (D3, AGM_88)"
+     v
+  DOCTRINE FILTER  approve / modify / veto, with reason  (today's SeadAllowSuppression is the embryonic form)
+     | leases
+     v
+  ARBITER   mechanical resolution and apply (chapter 3)
+```
+
+MANTIS keeps the last word, but as explicit policy instead of scattered checks.
+
+### 2a.1 Doctrine parameters
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `Control` | CENTRAL / AUTONOMOUS | CENTRAL: a site goes LIT only by command (MANTIS detection, escort order). AUTONOMOUS: sites may light up on own detection / when hit. |
+| `SelfPreservation` | ALWAYS / UNLESS_TASKED / NEVER | May a site go DARK against an ARM on its own? UNLESS_TASKED: not while it is the only LIT site covering a protected asset / escort duty. |
+| `Coverage` | min LIT sites per sector or per protected zone | Before a site goes DARK, command lights a replacement if available (hand-over), else applies `SelfPreservation`. |
+| `ARMResponse[class]` | FIGHT / DUCK / RELOCATE (+ MinDark, T_relocMax) per LONG/MEDIUM/SHORT/POINT | Replaces the per-skill doctrine of 4.5; skill still drives reaction time. |
+| `EmissionDiscipline` | max continuous LIT time, blink pattern | Reduce exposure (optional, later). |
+| `Escalation` | rules: n ARM launches in t s, n sites lost in t s → posture | Posture changes automatically, see 2a.2. |
+| `ProtectedZones` | zones / HVAs with priority | Coverage and UNLESS_TASKED refer to these. |
+
+### 2a.2 Postures (escalation states)
+
+| Posture | Typical trigger | Effect |
+|---|---|---|
+| NORMAL | start | Doctrine as configured. |
+| SEAD_THREAT | ≥ n ARM launches in window | ARMResponse one step more defensive (FIGHT→RELOCATE for MEDIUM), escorts LIT, MinDark × 1.5. |
+| SURVIVAL | ≥ n sites lost in window | CENTRAL, only POINT/SHORT LIT autonomously, LONG/MEDIUM lit only for confirmed shots (MANTIS "ambush"). |
+| Back to NORMAL | no ARM launch / loss for t s | hysteresis to avoid flapping. |
+
+### 2a.3 Presets
+
+| Preset | Control | SelfPreservation | ARMResponse LONG / MEDIUM / SHORT / POINT | Notes |
+|---|---|---|---|---|
+| `PVO` (Soviet style) | CENTRAL | UNLESS_TASKED | DUCK / RELOCATE / RELOCATE / FIGHT | EWR/GCI driven, strict EMCON. |
+| `NATO` | AUTONOMOUS | ALWAYS | FIGHT / RELOCATE / RELOCATE / FIGHT | Decentralized, Patriot/NASAMS style. |
+| `LEGACY` | AUTONOMOUS | ALWAYS | LEGACY timing everywhere | 2.9.19 behaviour, default for existing missions. |
+
+Default without explicit doctrine: `LEGACY` (G5). MANTIS users opt in with `MANTIS:SetDoctrine("PVO")` or a table.
+
+### 2a.4 Doctrine test cases
+
+| ID | Situation | Expected |
+|---|---|---|
+| T-C1 | PVO, ARM at SA-10 that is the only LIT site over a protected airbase, SA-15 escort available | SA-10 stays LIT (UNLESS_TASKED), SA-15 escort LIT; SA-10 DARK only if escort capacity < inbound ARMs. |
+| T-C2 | PVO, ARM at SA-10, a second SA-10 covers the same zone | hand-over: second site LIT first, then first DARK (no coverage gap > 5 s). |
+| T-C3 | NATO, ARM at Patriot | Patriot FIGHT (stays LIT, engages). |
+| T-C4 | 3 ARM launches within 60 s | posture SEAD_THREAT, logged once; back to NORMAL after quiet time with hysteresis. |
+| T-C5 | 2 sites lost within 5 min | posture SURVIVAL; LONG sites dark until confirmed shot. |
+| T-C6 | LEGACY preset | identical timing to 2.9.19 (T-P8) for all sites. |
+| T-C7 | SEAD standalone (no MANTIS) | default doctrine LEGACY, same results as today's SEAD without callback. |
+| T-C8 | Doctrine veto of a SEAD proposal | proposal, decision and reason in the log; no lease from the vetoed proposal. |
+
+---------------------------------------------------------------------------------------------------------------------
+
 ## 3. Arbiter
 
 ### 3.1 Interface
@@ -147,6 +213,9 @@ Decision at `tD` with current `tgo`:
 Last moment rule stays as safety net: at `tgo <= Margin` a group that should be DARK and is not yet → DARK.
 
 ### 4.5 Doctrine when evasion is too late (D4)
+
+Note: with a command doctrine (2a) the response comes from `ARMResponse[site class]`; the per-skill table below is the
+default for the LEGACY/standalone case.
 
 | Doctrine | Behaviour | Default for |
 |---|---|---|
@@ -289,6 +358,8 @@ Arbiter:
 
 1. Weapon classes (memory or not) for DCS ARMs – measure (T-D3) or known from ED/Heatblur docs?
 2. Doctrine defaults per skill (FIGHT for High/Excellent?) – or simply DUCK everywhere, FIGHT only via MANTIS capacity?
+2a. Doctrine presets (PVO/NATO/LEGACY) and their values; default LEGACY for existing missions?
+2b. Hand-over (T-C2): may command light a replacement site that has no contact of its own (pure coverage)?
 3. `MinDark` / `T_relocMax` defaults: realistic pack-up times are minutes (SA-11 ~5 min real), gameplay wants less.
 4. E4 "shooter still in range" – default off (gameplay: SEAD flights would keep sites dark forever).
 5. Arbiter as own class in `Functional/` or inside MANTIS (SEAD/SHORAD standalone users also need it → own class).
