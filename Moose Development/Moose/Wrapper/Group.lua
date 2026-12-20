@@ -2158,7 +2158,7 @@ end
 --
 --   * `true`: Units are placed at their current positions and headings (or translated to the respawn zone/coordinate, keeping the template formation).
 --     Destroyed units are restored at their template formation position relative to the new group position.
---   * `false`: The template formation is translated to the respawn zone/coordinate or, if none is set, to the current group position.
+--   * `false`: The template formation is translated to the respawn zone/coordinate or, if none is set, the units are placed at their template positions.
 --   * `nil`: Units are placed at their current positions and headings.
 --
 -- @return Wrapper.Group#GROUP self
@@ -2209,6 +2209,13 @@ function GROUP:Respawn( Template, Reset )
     -- while group position and route used the zone/current position. Now InitCoord is the new group centre.
     local Vec3 =(self.InitCoord and self.InitCoord:GetVec3()) or (Zone and Zone:GetVec3()) or self:GetVec3()
 
+    -- Fix: Respawn(nil, false) without zone/coordinate placed the group at its current position since the fix of the doubled offsets.
+    -- Up to 2.9.19 it was the template position. Now it is the template position again and the route is not moved.
+    local AtTemplate = Reset==false and not (Zone or self.InitCoord) and Template.x~=nil and Template.y~=nil
+    if AtTemplate then
+      Vec3 = { x = Template.x, y = Vec3.y, z = Template.y }
+    end
+
     -- Randomized position in a circle band around the respawn position.
     -- Fix: Previously the fields InitRespawnRandomizePosition*s*Outer/Inner (typo) were read, which are never set,
     -- so the radii were nil and InitRandomizePositionRadius() never worked. Also the band was centred at the old
@@ -2224,7 +2231,7 @@ function GROUP:Respawn( Template, Reset )
     Template.x = Vec3.x
     Template.y = Vec3.z
     
-    local NewPos = { x = Vec3.x, y = Vec3.z }
+    local NewPos = AtTemplate and OldPos or { x = Vec3.x, y = Vec3.z }
 
     --Template.x = nil
     --Template.y = nil
@@ -2304,7 +2311,8 @@ function GROUP:Respawn( Template, Reset )
 
         -- Fix: Previously the default was the template unit position itself. Combined with the translation
         -- ((x - From.x) + x) this gave 2*x - From.x, i.e. wrong positions for Respawn(nil, false) without zone.
-        -- Now the template formation is translated to the new group position, or the randomized position is used directly (see _UnitVec3).
+        -- Now the template formation is translated to the zone/coordinate, or the randomized position is used directly (see _UnitVec3).
+        -- Without zone/coordinate, the units are placed at their template positions.
         local GroupUnitVec3 = _UnitVec3(TemplateUnitData)
 
         -- Set altitude.
