@@ -75,6 +75,7 @@
 -- Settings can be adapted by the Players through **radio menus, which are automatically available in the mission**.
 -- The F10 menu is named `Settings "<player name>"`.
 -- The **Default settings** can only be changed by the mission script, using the \_SETTINGS object.
+-- The "System Settings" menu no longer exists. `SetSystemMenu()` only logs a warning, so that older mission scripts keep running.
 -- To migrate from `SetSystemMenu()`, configure the default settings directly on `_SETTINGS` in the mission script.
 -- Use setters such as @{#SETTINGS.SetMetric}() and @{#SETTINGS.SetMessageTime}().
 --
@@ -646,6 +647,21 @@ do -- SETTINGS
   --   _SETTINGS:SetPlayerMenuOff() -- will disable the player menus.
   function SETTINGS:SetPlayerMenuOff()
     self.ShowPlayerMenu = false
+    return self
+  end
+
+  --- **[Deprecated]** Formerly created the "System Settings" menu for a group. This menu no longer exists, the function only logs a warning once.
+  -- Configure the default settings on `_SETTINGS` in the mission script instead, e.g. with @{#SETTINGS.SetMetric}() or @{#SETTINGS.SetA2G_MGRS}().
+  -- @param #SETTINGS self
+  -- @param Wrapper.Group#GROUP MenuGroup (Optional) Not used.
+  -- @param #table RootMenu (Optional) Not used.
+  -- @return #SETTINGS self
+  function SETTINGS:SetSystemMenu( MenuGroup, RootMenu )
+    -- Fix: new. The function was removed together with the system menu, so older mission scripts stopped with a nil error.
+    if not SETTINGS.SystemMenuWarned then
+      SETTINGS.SystemMenuWarned = true
+      self:E( "SETTINGS:SetSystemMenu() is deprecated and has no effect. Configure the default settings on _SETTINGS in the mission script instead, e.g. _SETTINGS:SetMetric()." )
+    end
     return self
   end
 

@@ -32,6 +32,23 @@
 -- On filter methods that take `Clear`, passing `true` replaces the previous values of that criterion with the supplied values.
 -- `SET_SCENERY:FilterOnce()` filters the entries already collected in the set. Use `SET_SCENERY:New(ZoneSet)` or `SET_SCENERY:NewFromZone(Zone)` to find scenery.
 --
+-- ## Custom filter conditions
+--
+-- `FilterFunction()` adds your own condition to a set. The function receives the object, followed by the optional arguments.
+-- The object is only accepted if the function returns a value other than `false` or `nil`.
+--
+-- **Note:** A function that ends without a `return` returns `nil` and rejects the object. Up to MOOSE 2.9.19, `nil` accepted the object.
+-- If your function only rejects some objects, finish it with `return true`. Otherwise the set stays empty.
+--
+--     local groups = SET_GROUP:New():FilterCoalitions("blue"):FilterFunction(
+--       function(group)
+--         if group:GetName() == "Exclude Me" then
+--           return false
+--         end
+--         return true -- required, without it no group is accepted
+--       end
+--     ):FilterOnce()
+--
 -- Various types of SET_ classes are available:
 --
 --   * @{#SET_GROUP}: Defines a collection of @{Wrapper.Group}s filtered by filter criteria.
@@ -58,7 +75,8 @@
 -- `FilterPrefixes()` searches for a match anywhere in the name. It uses Lua patterns and escapes hyphens by default.
 -- For example, `FilterPrefixes("UH-1H Al-Assad")` matches names containing that text with the default settings.
 -- Use `FilterSetRegex(true):FilterPrefixes("UH-1H Al-Assad")` to treat every character in the search as literal text.
--- Use `FilterSetRegex(false, false)` to leave patterns as supplied, for example when providing an explicit `%-`.
+-- An already escaped hyphen `%-` is kept, so `FilterPrefixes("UH%-1H")` finds the same names as `FilterPrefixes("UH-1H")`.
+-- Use `FilterSetRegex(false, false)` to leave patterns as supplied, for example when using `-` as a pattern modifier.
 -- Only hyphens are escaped. Other magic characters such as `.`, `%`, `(`, `)`, `[`, `]`, `+`, `*`, `?`, `^` and `$` keep their pattern meaning.
 -- For example, `FilterPrefixes("F.A")` also matches `F-A` and `FXA`. Use `FilterSetRegex(true)` to search for such characters as literal text.
 --
@@ -183,6 +201,8 @@ do -- SET_BASE
   end
   
   --- Adds a custom filter condition. An object must pass all registered conditions.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
+  -- Up to MOOSE 2.9.19, `nil` accepted the object.
   -- @param #SET_BASE self
   -- @param #function ConditionFunction Receives the object followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Optional arguments passed after the object.
@@ -283,7 +303,12 @@ do -- SET_BASE
     if ReplaceDash == nil then ReplaceDash = self.filterReplaceDash end
     if ReplaceDash==true and NoRegex ~= true then
       -- Treat hyphens in names as literal characters when using Lua patterns.
-      Pattern=Pattern:gsub("-", "%%-")
+      -- Fix: a hyphen already escaped by the caller was escaped twice ("UH%-1H" became "UH%%-1H") and never matched. It is now kept as it is.
+      if Pattern:find("%", 1, true) then
+        Pattern=Pattern:gsub("(%%?)(.)", function(Escape, Char) if Char == "-" then return "%-" end end)
+      else
+        Pattern=Pattern:gsub("-", "%%-")
+      end
     end
     local contain=string.find(Name, Pattern, 1, NoRegex)
     return contain
@@ -1559,6 +1584,7 @@ do
   end
   
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_GROUP] FilterFunction
   -- @param #SET_GROUP self
   -- @param #function ConditionFunction Receives the GROUP followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -2917,6 +2943,7 @@ do -- SET_UNIT
   end
 
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_UNIT] FilterFunction
   -- @param #SET_UNIT self
   -- @param #function ConditionFunction Receives the UNIT followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -3901,6 +3928,7 @@ do -- SET_STATIC
   end
   
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_STATIC] FilterFunction
   -- @param #SET_STATIC self
   -- @param #function ConditionFunction Receives the STATIC followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -5062,6 +5090,7 @@ do -- SET_CLIENT
   end
 
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_CLIENT] FilterFunction
   -- @param #SET_CLIENT self
   -- @param #function ConditionFunction Receives the CLIENT followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -8728,6 +8757,7 @@ do -- SET_DYNAMICCARGO
   end
   
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_DYNAMICCARGO] FilterFunction
   -- @param #SET_DYNAMICCARGO self
   -- @param #function ConditionFunction Receives the DYNAMICCARGO followed by the optional arguments. Any return value other than `false` or `nil` passes.
