@@ -1,6 +1,6 @@
 # MOOSE release notes (draft) - changes since 2.9.19
 
-Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER, GROUP, UNIT, CONTROLLABLE, POSITIONABLE, CLIENT, STATIC, AIRBASE, MANTIS, SEAD, SHORAD, AUFTRAG, TARGET, OPSGROUP, FLIGHTGROUP, ARMYGROUP, NAVYGROUP, OPSTRANSPORT, LEGION, AIRWING, OPSZONE, OPERATION, CSAR, CTLD, RAT, UTILS, ENUMS, MESSAGE, SPAWNSTATIC, MSRS, STORAGE, SCENERY, WEAPON, MARKER, NET, DYNAMICCARGO, BEACON, RADIO, RADIOQUEUE, SPOT, USERFLAG, CONDITION, VELOCITY, VECTOR, MARKEROPS_BASE and the other small Core, Utilities and Sound classes.
+Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER, GROUP, UNIT, CONTROLLABLE, POSITIONABLE, CLIENT, STATIC, AIRBASE, MANTIS, SEAD, SHORAD, AUFTRAG, TARGET, OPSGROUP, FLIGHTGROUP, ARMYGROUP, NAVYGROUP, OPSTRANSPORT, LEGION, AIRWING, OPSZONE, OPERATION, CSAR, CTLD, RAT, UTILS, ENUMS, MESSAGE, SPAWNSTATIC, MSRS, STORAGE, SCENERY, WEAPON, MARKER, NET, DYNAMICCARGO, BEACON, RADIO, RADIOQUEUE, SPOT, USERFLAG, CONDITION, VELOCITY, VECTOR, MARKEROPS_BASE, the other small Core, Utilities and Sound classes, PLAYERTASK, INTEL, EASYGCICAP, EASYA2G, AWACS, ATIS, AIRBOSS, RESCUEHELO, RANGE, SCORING, ZONE_CAPTURE_COALITION, ZONE_GOAL, DETECTION, DESIGNATE, AUTOLASE, AICSAR, AMMOTRUCK, TIRESIAS, STRATEGO, ESCORT, FORMATION, PLAYERRECCE, TARS, ATC_GROUND, PSEUDOATC, FLIGHTCONTROL, CHIEF, CLIENTWATCH, CTLD_HERCULES and the Shapes classes.
 
 ## Behaviour changes - please check your mission scripts
 
@@ -313,6 +313,163 @@ Functions that only return `true` for the wanted objects had no effect before. T
 - TEXTANDSOUND: locales are not case sensitive ("EN" = "en").
 - VECTOR: several functions returned wrong results and are fixed, e.g. `NewFromPolar`, `NewFromSpherical`, `Rot`, `GetHeadingDelta` (now -180 to 180) and `GetWindVector`.
 - ZONE_DETECTION: bounding, smoking and flaring is done around each detected item.
+
+### PLAYERTASK and PLAYERTASKCONTROLLER
+
+- A target set that contains at least one air defense unit or group is now a SEAD task. Before, only the first object of the set was checked.
+- `PLAYERTASK:New()` with `Repeat = true` and no valid number of repeats repeats the task once. Before, it was not repeated.
+- The success conditions for static objects, scenery and OPSZONEs now work. Before, they were never fulfilled. `CheckClientInZone = false` is now respected.
+- The time limit of `AddTimeLimitFailureCondition` starts when the task is executed, and starts again when the task is repeated.
+- Persistence finds tasks by type and menu name and not by task number. Two tasks with the same type and name cannot both be saved. Existing files can still be used.
+- The menu "Illuminate" now fires illumination. Before, it fired flares.
+- Menus of task types without open tasks are removed.
+
+### INTEL
+
+- `Stop` now really stops the detection.
+- The predicted position, speed and direction of clusters with more than one group are now correct. Before, the position was too far ahead.
+- With radar blur, close targets are now detected more easily and not less.
+- New: `SetStatusInterval` and `SetDetectionBatching`.
+
+### EASYGCICAP and EASYA2G
+
+- Each wing only gets the CAP, tanker, AWACS and recon flights for its own points. Before, a second wing without points also started these flights. With one tanker squadron, only the tanker type that the squadron can provide is requested.
+- Tankers, AWACS and recon flights now return at the low fuel threshold (default 25 percent). Before, the value was 0.3 percent, i.e. they practically never returned because of low fuel.
+- A destroyed wing respawns after the time from `SetDefaultResurrection` (default 900 seconds). Before, it respawned at once.
+- If an intercept or attack fails, a new one is started while the target is still there.
+- Escort and SEAD flights only engage the target types of their mission, and not everything in the air.
+- EASYA2G: the default target types are now "Ground Units" instead of "Ground", which is no valid DCS type. EASYA2G no longer starts an additional CAP instance.
+- The radio modulation of tanker and AWACS squadrons is now used.
+- Status messages about intercepts and attacks are only written to the log in debug mode. Warnings about missing wings are still logged.
+
+### AWACS
+
+- Range calls (TAC, meld, threat, merged) are made once per range and contact, and not again and again.
+- The reassignment pause is now applied in seconds. Before, it was compared with minutes, so a player who did not react kept the task for 3 hours instead of 3 minutes.
+- "Bypass and Escape" (default) is now really used for the AI CAP. Before, it was set to "Passive Defense", and "Open Fire" and "Return Fire" were set to "Bypass and Escape".
+- AI CAP returns at 20 percent fuel (was 0.2 percent).
+- If the radar loses a group, it is reported as "Faded" and intercept and VID tasks on it are cancelled. Before, the contact was kept until the group was dead.
+- Without players, waiting radio messages are deleted.
+
+### ATIS
+
+- ATIS only transmits if there are players in an aircraft. This is now the default, also for sound files. Use `SetTransmitOnlyWithPlayers(false)` to transmit permanently, e.g. for controllers who only use SRS.
+- The weather is read every 15 minutes and not for each broadcast. Use `SetWeatherUpdateInterval(0)` for the old behaviour.
+
+### AIRBOSS
+
+- The default Airboss radio frequency is now the frequency of the carrier in the mission editor, as documented. Before, it was always 127.5 MHz. Use `SetAirbossRadio(127.5)` for the old behaviour.
+- `Stop` now really stops the Airboss.
+- The groove time of the AV-8B is graded correctly. Before, it was always `_LIG_`.
+- The switch between Case I, II and III and the zones of Case II and III are fixed.
+- `SetVoiceOver`: optional parameters that are not given keep their old values.
+- A foul deck wave off no longer counts as -1 in the average of the player.
+- New: the aircraft A-7E Corsair II and F-8E Crusader, and the functions `SetRescueHelo` and `GetRescueHelo`.
+
+### RESCUEHELO
+
+The class is rewritten. It now uses FLIGHTGROUP and AUFTRAG instead of FORMATION.
+
+- The carrier must be the lead unit of its group.
+- A rescue only starts for pilots who eject and land in the water. Before, a crash without ejection also started a rescue.
+- `SetRescueDuration` is now the hoist time. The default is 1.5 minutes (was 5).
+- A relief helo is sent at 15 percent fuel (`SetReliefFuelThreshold`). The helo returns at the low fuel threshold (default 5 percent).
+- `SetFollowTimeInterval` and `SetRescueStopBoatOn` have no effect any more. Use `SetRescueCarrierStop` to stop the carrier during a rescue.
+- New: `AddSurvivor`, `SetAirboss`, `SetStationByCase` and the events `Rescued` and `RescueFailed`.
+
+### RANGE
+
+- If the path in `SetTargetSheet` has no backslash at the end, the result file is now written into this folder. Before, it was written next to it, with the folder name in front of the file name. Move and rename an old file if you want to keep the results.
+- The CSV file has the additional column "OS Date".
+- `EnableRangeCeiling(false)` and "Reset All Stats" work.
+- Wrong or missing target names are logged and no longer cause an error.
+- New: `Stop`.
+
+### SCORING
+
+- **Scoring of scenery objects is disabled.** `AddScoreScenery`, `AddScoreSetScenery` and `EnableSceneryHitsinZones` only write a message to the log.
+- The penalty for a coalition change is no longer counted twice in the report.
+- `AddGoalScore` also works for players who are not known to the scoring yet.
+
+### ZONE_CAPTURE_COALITION and ZONE_GOAL
+
+- Polygon zones (quad zones in the mission editor) are used with their real shape. Before, a circle around the zone was used. Units in the circle but outside the polygon no longer count.
+- A zone in the state "Captured" can be attacked or captured again before it is guarded.
+- Old hits no longer delay the state "Guarded".
+- When the smoke is changed or stopped, the existing smoke is removed. `SetMarkZone(false)` removes the marks.
+- `New()` returns `nil` if the zone or group does not exist.
+
+### DETECTION
+
+- The event `Detected` (`OnAfterDetected`) only gets units that are detected at this moment. Before, it also got units that were detected earlier and still exist.
+- `SetDistanceProbability`, `SetAlphaAngleProbability` and `SetZoneProbability` now work. Before, they had no effect. If you use them, you will get fewer detections.
+- With radar blur, close targets are now detected more easily and not less.
+- A recce that is far away no longer removes the contacts of other recces.
+- DETECTION_ZONES: units that left the zone are removed.
+- New: `SetFriendlyCategories`.
+
+### DESIGNATE
+
+- `SetMaximumDesignations` is used. Before, the limit was always 5.
+- The requested laser code is used, and the flash settings are also used for groups that join later.
+- The status report no longer causes an error.
+
+### AUTOLASE
+
+- The cooldown only starts after a laser timeout. `SetLaserCoolDown()` without parameters switches it on.
+- `Cancel` stops all lasers. Contacts that are static objects are ignored.
+- A group keeps its laser code when its lead unit changes.
+- New: `SetRoundingPrecision`.
+
+### AICSAR
+
+- Helos are despawned 60 seconds after they landed within 1000 m of the FARP. Change this with `SetHeloDespawn`.
+- Only ejections of the own coalition are used. The automatic on/off switch only counts helicopter players of the own coalition.
+- If the pilot is killed before the pickup, the mission is cancelled.
+
+### AMMOTRUCK
+
+- Trucks return if their target is lost. Only one truck is sent to each artillery group.
+
+### TIRESIAS
+
+- TIRESIAS now really works. Before, ground units were not switched off and on as documented. Now ground groups without aircraft nearby are invisible and their AI is off. Both are switched on again when an aircraft comes near. SAM groups are only invisible, their AI stays on.
+- `Stop` restores all groups. Existing OPSGROUPs are not touched.
+
+### STRATEGO
+
+- Neutral nodes are now cheaper than enemy nodes by `SetNeutralBenefit` (default 25 points), as documented. Before, they were 100 points more expensive.
+- `FindStrategicTargets` now finds targets.
+- The weights of nodes, ports and points of interest are whole numbers between 1 and the maximum number of runways.
+- The default budget of `SetUsingBudget` is 500. The strategic zone also filters ports and points of interest.
+
+### ESCORT and FORMATION
+
+- ROE and evasion options of an escort are set when the player selects them in the menu. Before, all options were set when the menu was built, so the escort was always on "Weapon Free", and the menu had no effect. An escort now starts with "Open Fire".
+- The default hold altitude is 3000 m (was 30 m).
+- FORMATION only sets ROE and ROT once for each group, so your own settings stay.
+
+### PLAYERRECCE
+
+- The menu for the laser code works. The threat levels "High" and "Medium" are no longer mixed up.
+- If there is no laser target, smoke is set on the targets of the camera.
+- `Stop` now stops the class. The reference point is used in all messages.
+
+### TARS
+
+- `TARS:New(locale, Scoring)` has two optional parameters. The settings belong to the instance and not to the class. Settings on the class are still used as defaults.
+- The film limit is respected. Gun ammunition is always allowed.
+
+### Shapes and ATC_GROUND
+
+- `Find` of `CIRCLE`, `LINE`, `OVAL` and `POLYGON` works. Before, it caused an error.
+- `FindOnMap` of `CIRCLE` and `OVAL` needs the exact name and returns `nil` if the drawing has a different shape.
+- Bounding boxes and the angle of an `OVAL` are correct. Random points are evenly distributed.
+- ATC_GROUND shows the speed in the units of the player.
+
+## New classes
+
+- `REDGCI`, `REDGCI2v2` and `REDGCIDISPATCHER`: ground controlled intercept in Warsaw Pact style for AI and human pilots.
 
 ## Removed
 
