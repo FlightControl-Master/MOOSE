@@ -58,7 +58,8 @@
 -- `FilterPrefixes()` searches for a match anywhere in the name. It uses Lua patterns and escapes hyphens by default.
 -- For example, `FilterPrefixes("UH-1H Al-Assad")` matches names containing that text with the default settings.
 -- Use `FilterSetRegex(true):FilterPrefixes("UH-1H Al-Assad")` to treat every character in the search as literal text.
--- Use `FilterSetRegex(false, false)` to leave patterns as supplied, for example when providing an explicit `%-`.
+-- An already escaped hyphen `%-` is kept, so `FilterPrefixes("UH%-1H")` finds the same names as `FilterPrefixes("UH-1H")`.
+-- Use `FilterSetRegex(false, false)` to leave patterns as supplied, for example when using `-` as a pattern modifier.
 -- Only hyphens are escaped. Other magic characters such as `.`, `%`, `(`, `)`, `[`, `]`, `+`, `*`, `?`, `^` and `$` keep their pattern meaning.
 -- For example, `FilterPrefixes("F.A")` also matches `F-A` and `FXA`. Use `FilterSetRegex(true)` to search for such characters as literal text.
 --
@@ -283,7 +284,12 @@ do -- SET_BASE
     if ReplaceDash == nil then ReplaceDash = self.filterReplaceDash end
     if ReplaceDash==true and NoRegex ~= true then
       -- Treat hyphens in names as literal characters when using Lua patterns.
-      Pattern=Pattern:gsub("-", "%%-")
+      -- Fix: a hyphen already escaped by the caller was escaped twice ("UH%-1H" became "UH%%-1H") and never matched. It is now kept as it is.
+      if Pattern:find("%", 1, true) then
+        Pattern=Pattern:gsub("(%%?)(.)", function(Escape, Char) if Char == "-" then return "%-" end end)
+      else
+        Pattern=Pattern:gsub("-", "%%-")
+      end
     end
     local contain=string.find(Name, Pattern, 1, NoRegex)
     return contain
