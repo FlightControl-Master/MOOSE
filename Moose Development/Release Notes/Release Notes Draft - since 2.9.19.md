@@ -1,6 +1,6 @@
 # MOOSE release notes (draft) - changes since 2.9.19
 
-Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER, GROUP, UNIT, CONTROLLABLE, POSITIONABLE, CLIENT, STATIC, AIRBASE.
+Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER, GROUP, UNIT, CONTROLLABLE, POSITIONABLE, CLIENT, STATIC, AIRBASE, MANTIS, SEAD, SHORAD.
 
 ## Behaviour changes - please check your mission scripts
 
@@ -147,6 +147,34 @@ Functions that only return `true` for the wanted objects had no effect before. T
 ### ARTY
 
 - `Stop` now really ceases fire. The group kept firing before.
+
+### MANTIS
+
+- Layered ARM defense is now on by default (radius 5000 m). SAM sites near a targeted site that can shoot down anti-radiation missiles (e.g. SA-15) are woken up, and the targeted site stays active as long as their combined capacity is enough. SEAD is harder than before where such sites stand close together. Old behaviour: `mymantis:SetARMLayeredDefense(false)`.
+- Ships wake up for inbound enemy missiles by default, and stay active for at least 60 seconds. Switch off with `mymantis:SetNavalMissileDefense(false)`.
+- NAVYGROUPs managed by MANTIS are set to ROE "Open Fire" by default. Use `mymantis:SetNavalROE(false)` to leave the ROE alone.
+- If more sites are in range than allowed to be active (default: 1 long, 2 medium, 2 short, 6 point defense, 6 classic), the sites closest to a target (relative to their range) are now switched on. Before, the order of the internal table decided.
+- SAM types are recognized from the group name by the longest match, e.g. a group named "SA-20" is no longer taken for an SA-2. If the name does not match, the unit types in the group decide.
+- The blind spot of a SAM site is now handled in kilometers as intended. SHORADs linked to a site are woken up for targets inside its blind spot.
+- If all EWRs are lost, MANTIS now really switches on a random search or tracking radar.
+- `Stop` now really stops MANTIS, including its event handlers.
+- `AddShorad` without a time now uses the default of 600 seconds.
+- New, off by default: `SetSAMShootAndScoot` lets mobile SAM sites relocate after firing.
+- New: `AddDecoyGroup` and `SetDecoyHold`, `SetNavalMissileSensorMode`, `SetNavalRedHold`, and the FSM events `SAMShootAndScoot` and `DecoyActivated`.
+
+### SEAD
+
+- A site under attack by several anti-radiation missiles now stays dark until the last one is down, plus the padding time (default 15 seconds). Before, each missile had its own timer, and the radar could come back too early.
+- Missiles shot from far away (more than 600 seconds to impact) only cause a reaction about 90 seconds before impact.
+- Missiles launched without a target (e.g. pre-briefed HARMs) now only affect emitting sites in a corridor along the flight path. Before, sites in a random zone reacted. Adjust with `SetHitZoneCorridor`. The AGM-45 is included.
+- If a missile is aimed at a static object, the closest site only reacts if it is within 3000 m of the static. Before, it reacted at any distance.
+
+### SHORAD
+
+- SHORADs go back to sleep after the active time (75 to 100 % of it, default 600 seconds). Before, they stayed active longer the later in the mission they were woken up. Another wake-up extends the time. Use a longer active time if you relied on them staying awake.
+- `SwitchHARMDefense(false)` and `SwitchAGMDefense(false)` now work, they were ignored before.
+- `SetUsingEmOnOff` can be changed while SHORAD is running.
+- A missile aimed at a static object counts as a shot at the closest SAM or SHORAD group, but only within 3000 m of the static.
 
 ## Removed
 
