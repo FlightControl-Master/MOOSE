@@ -1,6 +1,6 @@
 # MOOSE release notes (draft) - changes since 2.9.19
 
-Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE.
+Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER.
 
 ## Behaviour changes - please check your mission scripts
 
@@ -84,6 +84,34 @@ Functions that only return `true` for the wanted objects had no effect before. T
 - `NewFromLLDD()` without altitude uses the land height at the new point.
 - Magnetic bearings are correct in `BR`, `BRA` and `BULLS` texts when the result passes north. `ToStringAspect()` is correct there too.
 - Text output: wind is shown in m/s or kts, speed in km/h or kts. The values or units were wrong before.
+
+### Events
+
+- `UNIT:HandleEvent()` and `GROUP:HandleEvent()` now work for `Kill`, `Score`, `UnitLost`, `RemoveUnit`, `PlayerEnterAircraft`, `LandingQualityMark`, `WeaponAdd` and `BDA`. These handlers were never called before. If you handle both `Dead` and `UnitLost` of the same unit, make sure you do not count the loss twice.
+- `UNIT` handlers work again after the unit respawns with the same name. They were lost before if an event came in while the unit was dead. Use `UnHandleEvent()` to remove a handler for good.
+- Event priorities 6 to 10 work. Handlers with these priorities were never called before. This also affects `CLIENTMENUMANAGER:InitAutoPropagation()`, which now builds the menus when a player joins.
+- A handler added while an event is being processed gets the next event, not the current one.
+- Calling `HandleEvent()` again after a changed priority replaces the handler. It was called twice before.
+- No events are passed on after `MissionEnd`, even if nobody handles `MissionEnd`.
+
+### Spawning and DATABASE
+
+- If DCS cannot create a group, `SPAWN:Spawn()` and the other spawn functions return `nil` and log an error. Before, you got a `GROUP` object without a DCS group. Check the result before you use it.
+- Closed line drawings from the mission editor include the closing segment. Their `PATHLINE` has one more point, which is the same as the first one.
+- Zones from drawings use the fill colour of the drawing. The line colour was used for both before.
+
+### FSM
+
+- A negative delay, e.g. `__Status(-10)`, keeps only one pending call, also if you call `Status()` directly in between. A second chain was started before. Use a positive delay if you want several pending calls.
+- `nil` arguments of events keep their position. They could get lost before, together with the arguments after them.
+- `FSM_CONTROLLABLE` (`ARTY`, `SUPPRESSION`): `Stop` always cancels the pending events, also if you define your own `OnAfterStop()`. Events that you schedule in `onafterStop()` or `OnAfterStop()` now run.
+
+### BASE, SCHEDULER and TIMER
+
+- `GetState(Object, Key)` returns `nil` for a key that was never set. It returned `false` if another key of the object was set. Use `if not value` instead of `if value == false`.
+- The log lines have a new format: `[I] CLASS#ID.function [L123 <- caller:L456] | text`. Tools that read MOOSE lines from `dcs.log` must be adapted.
+- A `SCHEDULER` with several schedules passes the right master object to each function. All functions got the last one before.
+- `TIMER`: a second `Start()` restarts the timer instead of running it twice. `Stop(Delay)` stops at the given time, not at the next call. The call counter starts at 0 again after a restart. An error in the function is logged and stops the timer.
 
 ## Removed
 
