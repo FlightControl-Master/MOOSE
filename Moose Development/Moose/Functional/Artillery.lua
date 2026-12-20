@@ -754,7 +754,7 @@ ARTY.db={
 
 --- Arty script version.
 -- @field #string version
-ARTY.version="1.3.4"
+ARTY.version="1.3.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -3601,9 +3601,11 @@ function ARTY:onafterStop(Controllable, From, Event, To)
   -- Debug info.
   self:I(self.lid..string.format("Stopping ARTY FSM for group %s.", tostring(Controllable:GetName())))
 
-    -- Cease Fire on current target.
+  -- Cease Fire on current target.
+  -- Fix: the "CeaseFire" event is only allowed in state "Firing" and was denied here, because the state is already "Stopped".
+  -- So the group kept firing. Now the cease fire function is called directly.
   if self.currentTarget then
-    self:CeaseFire(self.currentTarget)
+    self:onafterCeaseFire(Controllable, From, Event, To, self.currentTarget)
   end
 
   -- Remove all targets.

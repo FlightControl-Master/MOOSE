@@ -1,6 +1,6 @@
 # MOOSE release notes (draft) - changes since 2.9.19
 
-Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER.
+Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZONE, EVENT, DATABASE, FSM, BASE, SCHEDULER, TIMER, GROUP, UNIT, CONTROLLABLE, POSITIONABLE, CLIENT, STATIC, AIRBASE.
 
 ## Behaviour changes - please check your mission scripts
 
@@ -112,6 +112,41 @@ Functions that only return `true` for the wanted objects had no effect before. T
 - The log lines have a new format: `[I] CLASS#ID.function [L123 <- caller:L456] | text`. Tools that read MOOSE lines from `dcs.log` must be adapted.
 - A `SCHEDULER` with several schedules passes the right master object to each function. All functions got the last one before.
 - `TIMER`: a second `Start()` restarts the timer instead of running it twice. `Stop(Delay)` stops at the given time, not at the next call. The call counter starts at 0 again after a restart. An error in the function is logged and stops the timer.
+
+### GROUP and UNIT
+
+- `GROUP:Respawn()`:
+  - `InitCoordinate()` keeps the formation and moves the route along. With `Respawn(nil, true)`, all units were placed on the same point before.
+  - `Respawn(nil, false)` without a zone or coordinate places the units at their template positions. The distances between the units were doubled before.
+  - `InitRandomizePositionRadius()` works, and `InitHeading()` is used in degrees with `Respawn(nil, false)` too.
+- `UNIT:ReSpawnAt(Coordinate, Heading)` takes the heading in degrees. It was used as radians before.
+- `GROUP:GetHeading()` returns the correct mean, e.g. 0 for units with headings of 350 and 10 degrees. It returned 180 before.
+- `GROUP:GetFuelMin()` returns 0 if no unit is alive. It returned 65535 before, so a check for low fuel can now be true for a dead group. Check `IsAlive()` first.
+- `GROUP:GetMaxVelocity()` returns the real speed. The values were up to 73 % too high before.
+- `GROUP:GetMinHeight()` and `GetMaxHeight()` work. They raised an error before.
+- `GROUP:IsAirborne()` checks all units, not only the first one.
+- `GetYaw()` returns degrees, not radians.
+- `GetRelativeVelocity()` returns the difference of the two velocities. It added them before.
+- `GetGroundSpeed()` returns the horizontal speed. It mixed in the climb rate before.
+- `IDENTIFIABLE:GetCategoryName()` returns "Ground Unit", not "Ground Identifiable".
+
+### CONTROLLABLE
+
+- `RelocateGroundRandomInRadius()` uses km/h off road too. The speed was taken as m/s before, so groups with the same value now drive 3.6 times slower. Ships are not moved any more.
+- `PatrolRoute()` uses the speed of the first waypoint correctly. The first leg was 3.6 times too slow before.
+- `EnRouteTaskEngageGroup()` takes the direction in degrees, like all other attack tasks.
+- `EnRouteTaskFAC_EngageGroup()` uses the datalink by default, as documented. Pass `false` to switch it off. This also works for `TaskFAC_AttackGroup()` now.
+- The last waypoint in `TaskCondition()` works. DCS ignored it before.
+- `SetOptionJettisonEmptyTanks(false)` switches the option off.
+
+### AIRBASE
+
+- `FindFreeParkingSpotForAircraft()` takes more static and scenery objects into account. It can find fewer free spots than before.
+- `SetActiveRunway()` and the automatic selection with `PreferLeft` first pick the best runway for the wind, then the left or right one of this direction.
+
+### ARTY
+
+- `Stop` now really ceases fire. The group kept firing before.
 
 ## Removed
 
