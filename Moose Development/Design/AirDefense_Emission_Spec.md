@@ -281,6 +281,32 @@ Per group, determined once (and after unit loss):
   - `T_move = T_start + D_evade / v` → ~ 25–35 s.
   - `MinDark` minimum dark time after switching off: MOBILE 90 s, STATIC 30 s.
 
+### 4.3a DCS unit data (Quaggles datamine, DCS 2.9.34.31370)
+
+Extracted with `Design/extract_airdefense_units.lua` into `Design/AirDefense_Units_DCS_2.9.34.csv` (107 air defense units:
+type, roles, MaxSpeed, detection/threat range, sensors, `mount_before_move`, `fire_on_march`,
+`toggle_alarm_state_interval`, `depends_on_unit`). Core DCS only, no mods (HDS, CHAP partly included).
+
+Findings that change the model:
+- **`toggle_alarm_state_interval`** – DCS has a per-unit delay for switching the alarm state: SA-11 SR 60 s, SA-10 CP
+  60 s, Roland radar 60 s, IRIS-T SLM STR 30 s, SA-11 CP 20 s, SA-11 LN 15 s, SA-6 STR 10 s, SA-15 10 s, SA-8/SA-13/
+  Gepard/Linebacker 5 s, Shilka/Pantsir 4 s, Tor M2 3 s. The group is only as fast as its slowest emitter in the kill
+  chain. Consequences:
+  - `T_engage(type)` (RED → first launch) contains this delay; T-D12 measures the total.
+  - Switching DARK is delayed too (TBV in T-D12: does the interval apply both ways?). `tOff` in 4.4 must be planned
+    `toggle` seconds earlier, otherwise an SA-11 (60 s) cannot go dark in time at all.
+  - Short LIT windows (P1, P5, EmissionDiscipline) are impossible for SA-10/SA-11/Roland: toggling costs a minute.
+- **`mount_before_move`** (stow before moving): SA-6, SA-11, SA-15, HQ-7, IRIS-T SLM → `T_start` larger; SA-8, SA-13,
+  SA-19, Pantsir, Gepard, Shilka (no flag, several `fire_on_march`) can move at once.
+- **MaxSpeed 0 (STATIC)**: SA-2, SA-3, SA-5, Hawk, Patriot LN/STR, NASAMS, Rapier, SON-9, 55G6, FPS-117, P-19.
+  **1L13 EWR has MaxSpeed 75** in the data although it does not move in game today (per user) – mobility must be
+  verified in DCS, not only read from the DB (T-D12 extension: give each unit a short move order).
+- **OPTIC sensor** in the DB: SA-8, SA-11 LN, SA-15, Tor M2, SA-19, Pantsir, HQ-7, Roland, Gepard, Shilka, PGZ-09,
+  Linebacker, Avenger, Rapier OTR, Dog Ear, Japanese AAA. Whether the AI engages optically while the radar is DARK is
+  open (in game only few units do, per user) – test, do not assume.
+- **`depends_on_unit`** gives the kill chain (LN → TR → CP → SR). The measuring mission can compose complete groups
+  from this automatically (no ME templates needed).
+
 ### 4.4 Switch-off decision
 
 At detection time `tD = t0 + R'` with `R' = min(R, tgo0 / 2)` (old speed-up rule, now for tracked weapons too), except
@@ -419,7 +445,7 @@ Arbiter:
 | T-D8 | Shoot & scoot + ARM during scoot | stays DARK, hold extended. |
 | T-D9 | MANTIS Stop/Start during an active suppression | no stale DARK, no LIT during SEAD hold. |
 | T-D10 | Player-controlled (Combined Arms) SAM | not touched (or documented if it is). |
-| T-D12 | Engagement timeline per SAM type (SA-2, SA-3, SA-6, SA-8, SA-10, SA-11, SA-15, Hawk, Patriot, NASAMS, …): target at 50 % and 80 % of max range, group switched GREEN→RED by script | Measure `T_engage` = RED → first launch, and time to impact. Result table feeds the LIT windows (P1, P5, EmissionDiscipline) and `T_engage` defaults per type. |
+| T-D12 | (systems composed automatically from `depends_on_unit`, see 4.3a) Engagement timeline per SAM type (SA-2, SA-3, SA-6, SA-8, SA-10, SA-11, SA-15, Hawk, Patriot, NASAMS, …): target at 50 % and 80 % of max range, group switched GREEN→RED by script | Measure `T_engage` = RED → first launch, and time to impact. Result table feeds the LIT windows (P1, P5, EmissionDiscipline) and `T_engage` defaults per type. |
 | T-D11 | Mission designer's mission ("Battle for Hue" style, MANTIS + SEAD + CSAR) 1 h | No errors in dcs.log, SAMs survive single HARMs from far, die to good shots inside T_move. |
 
 ### 7.3 Edge cases checklist
