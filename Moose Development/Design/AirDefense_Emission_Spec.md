@@ -146,6 +146,50 @@ Play test cases
 | T-K7 | P5 with an aircraft hot from another direction (second flight) | P5 not started (only if no hot ARM-capable aircraft in range of the site). |
 | T-K8 | All plays off (LEGACY) | no `MANTIS_PLAY` leases at all. |
 
+### 2a.6 Doctrine red / blue: sources and derived parameters
+
+Sources (public, approved for release):
+- FM 100-2-1 *The Soviet Army: Operations and Tactics* (US Army, 1984) – https://irp.fas.org/doddir/army/fm100-2-1.pdf
+- USREDCOM Pam 525-3 / TRADOC TT 100-44-1 *J-SEAD* (1982), chapter on Soviet air defense doctrine –
+  https://apps.dtic.mil/sti/pdfs/ADA393443.pdf
+- HERO/Sandia *The Development of Soviet Air Defense Doctrine and Practice* (1981) –
+  https://apps.dtic.mil/sti/tr/pdf/ADA166753.pdf
+- Zimin (ed.) *Air Defense Officer's Handbook* (JPRS translation) – https://www.cia.gov/readingroom/node/1860084
+- Vikhor, *Features of the combat employment of SAM troops by the Vietnamese People's Army* (CIA translation, 1973)
+- Lambeth, *Kosovo and the Continuing SEAD Challenge* (APJ 2002, RAND MR-1365) – https://ausairpower.net/APJ-Lambeth-Mirror.html
+- JP 3-01 *Countering Air and Missile Threats* – https://irp.fas.org/doddir/dod/jp3_01.pdf
+- FM 3-01 *U.S. Army Air and Missile Defense Operations* (2020) – https://irp.fas.org/doddir/army/fm3_01.pdf
+- MCWP 3-22 *Antiair Warfare* (emission control, engagement zones)
+- USAF Doctrine Advisory *Point Defense of Air Bases* (ADWC, WCS, fire control orders)
+
+Red (PVO style) – findings → parameters
+| Finding (source) | Parameter / play |
+|---|---|
+| Rigid central control, target priorities from remote command posts (J-SEAD) | `Control = CENTRAL` |
+| Early Vietnam: ambush employment, wide-ranging moves of SAM battalions (Vikhor) | P1 Ambush, relocation after action |
+| Serbia: dispersed and mobile, radars activated only selectively (Lambeth) | P1, `EmissionDiscipline` |
+| Serbia: emit ~20 s, then shut down to avoid HARM shots (EA-6B commander, Lambeth) | `EmissionDiscipline.maxLit = 20 s` in SEAD_THREAT |
+| Serbia: network cued SAMs/MANPADS/AAA at sites without own active radar; passive EO tracking (Lambeth) | Cueing from EWR/neighbours (MANTIS DLINK/INTEL); EO engagement TBV in DCS |
+| Serbia: majority of fixed-SAM launches unguided, ~1/3 guided (Lambeth, estimate) | optional "barrage" play (launch without own radar) – DCS feasibility TBV |
+| Serbia: fired at the last aircraft of departing strike formations (Lambeth) | **P5 shoot at cold aircraft** (historical) |
+| Serbia: tried to draw aircraft down into MANPADS/AAA envelopes (Lambeth) | P3 Flak trap (historical) |
+| Serbia: well over half of 743 HARMs were pre-emptive shots (Lambeth) | SEAD must handle ARMs without target data (hit zone prediction) – already in SEAD 0.5 |
+| Serbia: NATO confirmed only 3 of ~25 mobile SA-6 batteries destroyed (Lambeth) | Survivability target for tests: mobile sites survive single HARMs when tgo > T_move |
+
+Blue (NATO/US style) – doctrine → parameters
+| Doctrine element (JP 3-01, FM 3-01, AF point defense advisory) | Parameter |
+|---|---|
+| Air defense warning condition (ADWC) white / yellow / red | Posture NORMAL / SEAD_THREAT(alert) / attack imminent |
+| Weapons control status (WCS) free / tight / hold | `Control`: free = autonomous engage, tight = engage confirmed hostiles, hold = self-defense only |
+| Fire control orders from the control and reporting center / AWACS | Command LIT orders (escort, hand-over) |
+| Engagement zones MEZ / FEZ / JEZ, base defense zone (MCWP 3-22) | `ProtectedZones`, coverage; no LIT outside the site's MEZ |
+| Emission control (MCWP 3-22) | `EmissionDiscipline`, rotation (P4) |
+| Point defense of air bases / HVAs | `SelfPreservation = UNLESS_TASKED` for point defense sites |
+
+Preset values derived from this (to be confirmed):
+- `PVO`: CENTRAL, UNLESS_TASKED, plays P1, P2, P3, P4, P5, P6, `maxLit` 20 s in SEAD_THREAT, MOBILE sites RELOCATE.
+- `NATO`: WCS tight (confirmed hostiles), ALWAYS, plays P4, P6, ARMResponse FIGHT for LONG (Patriot), POINT FIGHT.
+
 ---------------------------------------------------------------------------------------------------------------------
 
 ## 3. Arbiter
