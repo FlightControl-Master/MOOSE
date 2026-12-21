@@ -13,6 +13,9 @@
 --   lock2fire  shot - track
 -- and at the end a mobility test (move order 300 m, once in GREEN, once in RED): time until each unit moves.
 --
+-- T.PATTERN = "INBOUND": the target flies straight at the site, the site goes GREEN->RED when its target crosses
+-- the measuring distance; all times are then counted from that moment (closing target).
+--
 -- v2 (after the first DCS run): the target flies a closed polygon AROUND the site at constant ground distance instead
 -- of a race-track in front of it (the race-track was mostly outside the small SHORAD envelopes). Shots and hits are
 -- attributed by the shooter group (raw events as TEV lines), so foreign or gun hits no longer distort the times.
@@ -41,6 +44,10 @@ T.SKILL        = "Excellent"
 T.TARGET_TYPE  = "F-15C"
 T.TARGET_SPEED = 130                -- m/s, slow enough for tight circles around SHORAD sites
 T.CIRCLE_PTS   = 12                 -- waypoints of the target polygon around the site
+T.PATTERN      = "CIRCLE"           -- "CIRCLE": target circles the site at constant distance (all sites RED together)
+                                    -- "INBOUND": target flies straight at the site; each site goes RED when its target
+                                    --   crosses the measuring distance (closing target, needed for SA-3/Hawk/long range)
+T.INBOUND_LEAD = 20000              -- m, INBOUND: target starts this far outside the measuring distance
 T.ROW_WIDTH    = 400000             -- m, width of a row of sites (east)
 T.MARGIN       = 30000              -- m, extra separation between sites
 T.LAND_SEARCH  = 60000              -- m, search radius for land if the nominal site position is water
@@ -156,6 +163,15 @@ local function radarDiag(site)
   end
 end
 
+-- Horizontal distance site centre - own target (m), huge if no target.
+local function targetRange(site)
+  local g = Group.getByName(site.target or "")
+  local u = g and g:getUnit(1)
+  if not (u and u:isExist()) then return math.huge end
+  local p = u:getPoint()
+  return math.sqrt((p.x - site.x) ^ 2 + (p.z - site.y) ^ 2)
+end
+
 -- Target inside the envelope: slant range from the site centre <= threat range and line of sight.
 local function inEnvelope(site)
   local g = Group.getByName(site.target or "")
@@ -266,15 +282,25 @@ local function spawnTarget(s, frac)
   s.target = "TENG TGT " .. s.name
   local old = Group.getByName(s.target)
   if old and old:isExist() then old:destroy() end
-  -- closed polygon around the site at ground distance d, last point jumps back to the first
   local pts, n = {}, T.CIRCLE_PTS
+  if T.PATTERN == "INBOUND" then
+    -- straight line from the north over the site and out to the south
+    local r0 = d + T.INBOUND_LEAD
+    local function wp(x) return { x = x, y = s.y, alt = s.alt, alt_type = "BARO", speed = T.TARGET_SPEED,
+      type = "Turning Point", action = "Turning Point", task = { id = "ComboTask", params = { tasks = {} } } } end
+    pts = { wp(s.x + r0), wp(s.x), wp(s.x - r0) }
+    n = 0
+  end
+  -- CIRCLE: closed polygon around the site at ground distance d, last point jumps back to the first
   for i = 1, n do
     local a = 2 * math.pi * (i - 1) / n
     pts[i] = { x = s.x + d * math.cos(a), y = s.y + d * math.sin(a), alt = s.alt, alt_type = "BARO",
       speed = T.TARGET_SPEED, type = "Turning Point", action = "Turning Point", task = { id = "ComboTask", params = { tasks = {} } } }
   end
-  pts[n].task.params.tasks[1] = { number = 1, auto = false, enabled = true, id = "WrappedAction",
-    params = { action = { id = "SwitchWaypoint", params = { fromWaypointIndex = n, goToWaypointIndex = 1 } } } }
+  if n > 0 then
+    pts[n].task.params.tasks[1] = { number = 1, auto = false, enabled = true, id = "WrappedAction",
+      params = { action = { id = "SwitchWaypoint", params = { fromWaypointIndex = n, goToWaypointIndex = 1 } } } }
+  end
   local hdg = math.atan2(pts[2].y - pts[1].y, pts[2].x - pts[1].x)
   local tpl = {
     name = s.target, task = "Nothing",
@@ -324,7 +350,7 @@ function handler:onEvent(e)
   if e.weapon_name then wpn = e.weapon_name end
   log("TEV;%.1f;%s;%s;%s;%s", now(), evname[e.id], g and g:getName() or "-", wpn, tg and tg:getName() or "-")
   local r = s and run[s.name]
-  if not r then return end
+  if not (r and r.t0) then return end
   if e.id ~= world.event.S_EVENT_HIT then
     if not r.shot then r.shot = now() - r.t0 end
   elseif tg and tg:getName() == s.target and not r.hit then
@@ -344,6 +370,7 @@ local function runComplete(t)
   for _, s in ipairs(sites) do
     if not s.failed then
       local r = run[s.name]
+      if not r.t0 then return false end
       if not r.hit and not (r.shot and t - (r.t0 + r.shot) >= T.HIT_WAIT) then return false end
     end
   end
@@ -469,17 +496,27 @@ local function step()
     log("TENGAGE;INFO;targets at %.0f%% of threat range", T.DISTANCES[di] * 100)
     state, tstate = "SETTLE", t
   elseif state == "SETTLE" then
-    if t - tstate >= T.SETTLE then
+    if t - tstate >= (T.PATTERN == "INBOUND" and 5 or T.SETTLE) then
       run = {}
       for _, s in ipairs(sites) do
-        if not s.failed then run[s.name] = { t0 = t }; setAlarm(s, true) end
+        if not s.failed then
+          if T.PATTERN == "INBOUND" then
+            run[s.name] = {} -- armed when the target crosses the measuring distance
+          else
+            run[s.name] = { t0 = t }; setAlarm(s, true)
+          end
+        end
       end
       state, tstate = "RUN", t
     end
   elseif state == "RUN" then
     for _, s in ipairs(sites) do
-      if not s.failed then
-        local r = run[s.name]
+      local r = not s.failed and run[s.name]
+      if r and not r.t0 and targetRange(s) <= s.dist then
+        r.t0 = t
+        setAlarm(s, true)
+      end
+      if r and r.t0 then
         local active, tracking = radarState(s)
         local env = inEnvelope(s)
         r.polls = (r.polls or 0) + 1
@@ -497,7 +534,8 @@ local function step()
         end
       end
     end
-    if runComplete(t) or t - tstate >= T.TIMEOUT then
+    local timeout = T.TIMEOUT + (T.PATTERN == "INBOUND" and (T.INBOUND_LEAD / T.TARGET_SPEED) or 0)
+    if runComplete(t) or t - tstate >= timeout then
       for _, s in ipairs(sites) do
         if not s.failed and not run[s.name].t1 then
           run[s.name].t1 = t
@@ -536,6 +574,8 @@ local function step()
         else
           state = "SETUP"
         end
+      elseif T.PATTERN == "INBOUND" then
+        state = "SETUP" -- the target has flown past: new one at the start point
       else
         run = {}
         for _, s in ipairs(sites) do
