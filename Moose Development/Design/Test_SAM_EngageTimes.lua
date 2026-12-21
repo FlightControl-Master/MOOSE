@@ -55,6 +55,7 @@ T.DIAG_AT      = 75                 -- s after GREEN->RED of the first run (or a
 T.MOVE_DIST    = 300                -- m, mobility test
 T.MOVE_TIME    = 120                -- s, mobility test duration per alarm state
 T.MOVE_ALARMS  = { "GREEN", "RED" } -- mobility tests in this order, each with fresh sites and no targets
+T.MOVE_REISSUE = 45                 -- s, re-issue the move order once if no unit of the group has moved
 T.MOVE_SETTLE  = 75                 -- s between respawn/alarm state and the move order (> longest alarm toggle)
 T.SITE_COUNTRY   = country.id.CJTF_RED
 T.TARGET_COUNTRY = country.id.CJTF_BLUE
@@ -417,11 +418,12 @@ local function mobilityStart()
       end
       local n = math.max(1, #(g and g:getUnits() or {}))
       cx, cy = cx / n, cy / n
-      if g then
-        g:getController():setTask({ id = "Mission", params = { route = { points = {
-          { x = cx, y = cy, type = "Turning Point", action = "Off Road", speed = 10 },
-          { x = cx + dir * T.MOVE_DIST, y = cy, type = "Turning Point", action = "Off Road", speed = 10 } } } } })
-      end
+      s.movetask = { id = "Mission", params = { route = { points = {
+        { x = cx, y = cy, type = "Turning Point", action = "Off Road", speed = 10 },
+        { x = cx + dir * T.MOVE_DIST, y = cy, type = "Turning Point", action = "Off Road", speed = 10 } } } } }
+      -- alarm state again right before the order (v2.2 did this and its groups moved, v2.3 without it did not)
+      setAlarm(s, T.MOVE_ALARMS[mi] == "RED")
+      if g then g:getController():setTask(s.movetask) end
       s.move = { t0 = now(), first = {} }
     end
   end
@@ -431,13 +433,19 @@ local function mobilityPoll(final)
   for _, s in ipairs(sites) do
     if not s.failed and s.move then
       local g = Group.getByName(s.group)
+      if not final and not s.move.reissued and next(s.move.first) == nil and now() - s.move.t0 >= T.MOVE_REISSUE and g then
+        s.move.reissued = now() - s.move.t0
+        g:getController():setTask(s.movetask)
+        log("TMOVE;INFO;%s;%s;no movement after %.0f s, move order re-issued", s.name, T.MOVE_ALARMS[mi], s.move.reissued)
+      end
       for _, u in ipairs(g and g:getUnits() or {}) do
         local name = u:getName()
         local p0, p = s.start[name], u:getPoint()
         local d = p0 and math.sqrt((p.x - p0.x) ^ 2 + (p.z - p0.z) ^ 2) or 0
         if d > 2 and not s.move.first[name] then s.move.first[name] = now() - s.move.t0 end
         if final then
-          log("TMOVE;%s;%s;%s;start=%s;moved=%.0f", s.name, T.MOVE_ALARMS[mi], u:getTypeName(), fmt(s.move.first[name]), d)
+          log("TMOVE;%s;%s;%s;start=%s;moved=%.0f;reissued=%s", s.name, T.MOVE_ALARMS[mi], u:getTypeName(),
+            fmt(s.move.first[name]), d, fmt(s.move.reissued))
         end
       end
     end

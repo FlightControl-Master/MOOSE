@@ -377,8 +377,11 @@ ammo (see below). Times in s after GREEN → RED:
 | NASAMS, Patriot | placed on water – invalid | | | | | |
 
 - `det` = 0.5 everywhere: the controller "detects" the target from the first poll even while GREEN (datalink /
-  EWR picture), so `det` is not a radar-on indicator. `getRadar` works for SHORAD and SA-11, not for SA-2/3/5/6/10,
-  Hawk, NASAMS, Patriot, IRIS-T (`hasSensors(RADAR)` = false there).
+  EWR picture), so `det` is not a radar-on indicator.
+- `hasSensors(Unit.SensorType.RADAR)` is false at runtime for SA-2/3/5/6/10, Hawk, NASAMS, Patriot, IRIS-T (and
+  SA-13), although the DB lists a RADAR sensor. Up to v2.3 the script queried `getRadar` only behind this check –
+  "getRadar silent" was a script artefact. v2.4 queries every unit: SA-13 then reports radar on after 5.5 s and a
+  track after 5.5 s (lock → fire 6 s). Consequence for MOOSE code: never gate `getRadar` with `hasSensors(RADAR)`.
 - Radar SHORAD: lock → fire 4–12 s; SA-8 is the outlier with 22 s. IR systems fire 5–12 s after RED.
 - **T_engage (RED → first launch) for the defaults:** SHORAD 10–35 s, SA-8 27 s, IRIS-T 35 s, SA-2 45 s, SA-5 62 s,
   SA-11 85 s, SA-6 150 s (to be confirmed: very slow). SA-3, SA-10 and Hawk did not fire at a target circling at
@@ -393,7 +396,7 @@ Batch SHORT, script v2.2 (Iraq, respawn before every run, 3 runs per distance, a
 | System | radar_on | track | first fire | lock → fire | **T_engage default** |
 |---|---|---|---|---|---|
 | SA-8 | 5.5 | 5.5 / 8.3 | 26.6 / 28.2 | 21.1 / 19.8 | **28** |
-| SA-13 (IR) | – | – | 11.6 / 11.7 | – | **12** |
+| SA-13 | 5.5 (v2.4) | 5.5 (v2.4) | 11.6 / 11.7 | 6.0 / 6.3 (v2.4) | **12** |
 | SA-15 | 10.5 | 10.5 | 19.3 / 21.1 | 8.8 / 10.6 | **21** |
 | SA-19 | 2.5 | 2.5 | 9.3 / 9.7 | 6.8 / 7.2 | **10** |
 | Roland | 2.5 | 2.5 | 13.3 / 14.6 | 10.8 / 12.1 | **15** |
@@ -412,7 +415,28 @@ Batch SHORT, script v2.2 (Iraq, respawn before every run, 3 runs per distance, a
 - SA-8 lock → fire ~20 s, twice as slow as SA-15/Tor.
 - Mobility test of this run is not usable (targets still alive, units engaged while moving; GREEN lines missing).
   v2.3: targets removed, fresh sites, 75 s settle in the alarm state, then the move order.
+- SHORT repeated with v2.4: all values within ±1 s of the table – reproducible.
+- v2.3 mobility test: no unit moved at all (GREEN and RED); v2.4 sets the alarm state again right before the
+  move order and re-issues it once after 45 s.
 - TRADAR was logged after the site had already gone GREEN (all `on=false`); v2.3 logs it at the first shot.
+
+Batch MEDIUM, script v2.3 (Iraq, respawn, 3 runs per distance). First fire in s, 50 % / 80 %:
+
+| System | 50 % (3 runs) | 80 % (3 runs) | **T_engage default** | Remark |
+|---|---|---|---|---|
+| HQ-7 | 13.0 / 13.5 / 12.9 | 14.5 / 43.4 / 34.7 | **14** | at 80 % track sometimes late (24–34 s) |
+| IRIS-T SLM (CHAP) | 34.5 / 34.7 / 35.1 | 34.1 / 34.2 / 34.2 | **35** | most constant system of all |
+| SA-6 | 149.9 / 198.1 / 37.6 | 47.1 / 37.0 / 50.2 | **50** | bimodal: 37–50 s or 150–200 s |
+| SA-2 | 45.1 / 81.4 / 49.5 | – / – / – | **50** (80) | no launch at 34 km crossing target |
+| NASAMS | 67.9 / 68.6 / 70.0 | – / – / – | **70** | no launch at 12 km |
+| SA-11 | 83.0 / 37.8 / 86.8 | – / – / – | **87** | radar_on 58–60 s, in run 2 28 s (twice now, also with respawn); no launch at 40 km |
+| SA-3, Hawk | – | – | open | no launch in any run |
+
+- Long-range systems do not fire at 80 % on a target that only crosses at constant distance (SA-2, SA-11,
+  NASAMS), SA-3/Hawk not even at 50 %: the launch logic wants a closing target. v3 option: inbound target.
+- SA-6 bimodal: the slow runs probably wait for a favourable aspect; the default uses the fast mode, the slow
+  mode is a margin for LIT windows.
+- SA-11 run 2 with 28 s instead of 60 s: not a left-over timer (respawn), cause open.
 
 Invalid in run 1 (fixed in script v2):
 - track/shot/hit times of 100–200 s: the race-track in front of the site was mostly outside the small SHORAD envelopes
