@@ -116,10 +116,12 @@ local function radarState(site)
   local g = Group.getByName(site.group)
   if not (g and g:isExist()) then return false, false end
   for _, u in ipairs(g:getUnits()) do
-    if u:isExist() and u:hasSensors(Unit.SensorType.RADAR) then
-      local on, tgt = u:getRadar()
-      if on then active = true end
-      if tgt then tracking = true end
+    -- getRadar for every unit: hasSensors(RADAR) is false at runtime for SA-2/3/6, Hawk, NASAMS, IRIS-T although
+    -- the DB lists a RADAR sensor, so it must not gate the query.
+    if u:isExist() then
+      local ok, on, tgt = pcall(u.getRadar, u)
+      if ok and on then active = true end
+      if ok and tgt then tracking = true end
     end
   end
   return active, tracking
@@ -144,9 +146,12 @@ local function radarDiag(site)
   local g = Group.getByName(site.group)
   for _, u in ipairs(g and g:getUnits() or {}) do
     local has = u:hasSensors(Unit.SensorType.RADAR)
-    local on, tgt = false, nil
-    if has then on, tgt = u:getRadar() end
-    log("TRADAR;%s;%s;hasRadar=%s;on=%s;target=%s", site.name, u:getTypeName(), tostring(has), tostring(on), tostring(tgt ~= nil))
+    local ok, on, tgt = pcall(u.getRadar, u)
+    local keys = {}
+    local okS, sens = pcall(u.getSensors, u)
+    if okS and type(sens) == "table" then for k in pairs(sens) do keys[#keys + 1] = tostring(k) end end
+    log("TRADAR;%s;%s;hasRadar=%s;getRadar=%s;on=%s;target=%s;sensors=%s", site.name, u:getTypeName(), tostring(has),
+      tostring(ok), tostring(ok and on), tostring(ok and tgt ~= nil), table.concat(keys, ","))
   end
 end
 
