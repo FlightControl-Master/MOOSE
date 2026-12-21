@@ -257,6 +257,12 @@
 --        mybluemantis:AddDecoyGroup("Red Decoy P-19", 10000)
 --        mybluemantis:SetDecoyHold(300)
 --
+-- ### 2.1.8 Measured engagement data
+--
+--        -- Switch sites on according to measured ranges and reaction times instead of the database range (default off).
+--        -- The optional second parameter is the assumed closing speed of the targets in m/s (250).
+--        mybluemantis:SetUseSamTiming(true, 250)
+--
 -- # 3. Default settings [both modes unless stated otherwise]
 --
 -- By default, the following settings are active:
@@ -397,7 +403,7 @@
 MANTIS = {
   ClassName             = "MANTIS",
   name                  = "mymantis",
-  version               = "0.9.49",
+  version               = "0.9.50",
   SAM_Templates_Prefix  = "",
   SAM_Group             = nil,
   EWR_Templates_Prefix  = "",
@@ -509,6 +515,7 @@ MANTIS.SamData = {
   ["SA-19"] = { Range=8, Blindspot=0, Height=3, Type="Short", Radar="Tunguska" },
   ["SA-15"] = { Range=11, Blindspot=0, Height=6, Type="Point", Radar="Tor 9A331", Point="true", ARMCapacity=2 },
   ["SA-13"] = { Range=5, Blindspot=0, Height=3, Type="Point", Radar="Strela-10M3", Point="true" },
+  ["SA-18"] = { Range=5.2, Blindspot=0.5, Height=3.5, Type="Point", Radar="SA-18 Igla" }, -- MANPADS Igla and Igla-S, IR only
   ["Avenger"] = { Range=4, Blindspot=0, Height=3, Type="Short", Radar="Avenger" },
   ["Chaparral"] = { Range=8, Blindspot=0, Height=3, Type="Short", Radar="Chaparral" },
   ["Linebacker"] = { Range=4, Blindspot=0, Height=3, Type="Point", Radar="Linebacker", Point="true" },
@@ -575,6 +582,76 @@ MANTIS.SamDataHDS = {
   ["SAMPT Block 1 HDS"] = { Range=120, Blindspot=1, Height=20, Type="Long", Radar="SAMPT_MLT_Blk1" }, -- Block 1 Launcher
   ["SAMPT Block 1INT HDS"] = { Range=150, Blindspot=1, Height=25, Type="Long", Radar="SAMPT_MLT_Blk1NT" }, -- Block 1-INT Launcher
   ["SAMPT Block 2 HDS"] = { Range=200, Blindspot=10, Height=70, Type="Long", Radar="SAMPT_MLT_Blk2" }, -- Block 2 Launcher
+}
+
+--- Measured engagement data, used by #MANTIS.SetUseSamTiming. Keys are the keys of #MANTIS.SamData and #MANTIS.SamDataHDS.
+-- Measured in DCS 2026-12-21 against a single F-15C, 130 m/s, not maneuvering, no ECM, no flares, 0.5 to 10 km above the site,
+-- skill Excellent. HDS types measured with the High Digit SAMs Ultimate Compilation 1.4.5. Other targets will differ.
+-- @type MANTIS.SamTiming
+-- @field #number EffRange Target distance in km at which the site fired (and hit, unless noted).
+-- @field #boolean Limit true: the site waited for this range. false: it fired at once, the real limit is further out.
+-- @field #number OnToFire Seconds from switch-on (alarm state GREEN to RED) to the first shot, target in range.
+-- @field #number OnToFireNear (Optional) Same, for a target already deep inside the envelope.
+-- @field #number Warning Seconds from the first radar emission to the first shot. 0 = no radar.
+-- @field #number MoveGreen Seconds until all units of the site drive when ordered in GREEN. false: not all units can drive.
+-- @field #number MoveRed Same, ordered in RED.
+-- @field #boolean PartialMove (Optional) true: a move order tears the site apart, the track radar stays behind.
+-- @field #boolean HoldFire (Optional) true: the site fires far beyond the range at which it hits, do not switch it on early.
+MANTIS.SamTiming = {
+  ["SA-2"] = { EffRange=30, Limit=false, OnToFire=32, Warning=32, MoveGreen=false, MoveRed=false },
+  ["SA-3"] = { EffRange=12.7, Limit=false, OnToFire=13, Warning=13, MoveGreen=false, MoveRed=false, OnToFireNear=44 }, -- inside 9 km the track came late (44 s)
+  ["SA-6"] = { EffRange=13.3, Limit=false, OnToFire=52, Warning=42, MoveGreen=17.5, MoveRed=false },
+  ["SA-11"] = { EffRange=28.6, Limit=false, OnToFire=88, Warning=27, MoveGreen=41, MoveRed=false },
+  ["Hawk"] = { EffRange=22, Limit=true, OnToFire=32, Warning=32, MoveGreen=false, MoveRed=false },
+  ["NASAMS"] = { EffRange=7.5, Limit=false, OnToFire=65, Warning=5, MoveGreen=false, MoveRed=false }, -- range from the CIRCLE run, no shot at 12 km crossing
+  ["HQ-7"] = { EffRange=10, Limit=false, OnToFire=14.5, Warning=12, MoveGreen=19.5, MoveRed=false },
+  ["IRIS-T SLM"] = { EffRange=27.5, Limit=false, OnToFire=34.5, Warning=4, MoveGreen=66.5, MoveRed=false },
+  ["SA-10"] = { EffRange=60, Limit=true, OnToFire=106, Warning=16, MoveGreen=false, MoveRed=false }, -- 90 s until the first radar is on
+  ["Patriot"] = { EffRange=78, Limit=false, OnToFire=14.5, Warning=14.5, MoveGreen=false, MoveRed=false },
+  ["SA-5"] = { EffRange=194, Limit=false, OnToFire=80, Warning=80, MoveGreen=false, MoveRed=false },
+  ["SA-8"] = { EffRange=8.2, Limit=false, OnToFire=29, Warning=24, MoveGreen=7, MoveRed=7.5 },
+  ["SA-13"] = { EffRange=4, Limit=false, OnToFire=12, Warning=6.5, MoveGreen=6.5, MoveRed=7.5 },
+  ["SA-15"] = { EffRange=9.6, Limit=false, OnToFire=21, Warning=10.5, MoveGreen=7, MoveRed=7.5 },
+  ["SA-19"] = { EffRange=6.4, Limit=false, OnToFire=10, Warning=7.5, MoveGreen=8, MoveRed=7.5 },
+  ["Roland"] = { EffRange=6.4, Limit=false, OnToFire=14.5, Warning=12, MoveGreen=10.5, MoveRed=false, PartialMove=true }, -- in RED the ADS drives off, the radar stays
+  ["Rapier"] = { EffRange=5.4, Limit=false, OnToFire=36, Warning=35.5, MoveGreen=false, MoveRed=false },
+  ["Chaparral"] = { EffRange=4.2, Limit=true, OnToFire=11.5, Warning=0, MoveGreen=12.5, MoveRed=12.5 }, -- IR. Never fired at 6.8 km (6 runs)
+  ["SA-18"] = { EffRange=4.2, Limit=false, OnToFire=6, Warning=0, MoveGreen=10.5, MoveRed=false }, -- IR, Igla-S
+  ["Avenger"] = { EffRange=3.6, Limit=false, OnToFire=6.5, Warning=0, MoveGreen=12.5, MoveRed=12.5 }, -- IR
+  ["Linebacker"] = { EffRange=3.6, Limit=false, OnToFire=10, Warning=0, MoveGreen=13.5, MoveRed=13.5 }, -- IR
+  ["Gepard"] = { EffRange=3.2, Limit=false, OnToFire=10, Warning=4.5, MoveGreen=12.5, MoveRed=13.5 },
+  ["Shilka"] = { EffRange=2, Limit=false, OnToFire=12, Warning=7.5, MoveGreen=17.5, MoveRed=16.5 },
+  ["Pantsir S1"] = { EffRange=16, Limit=false, OnToFire=12.5, Warning=8, MoveGreen=17.5, MoveRed=16.5 },
+  ["Tor M2"] = { EffRange=12.8, Limit=false, OnToFire=12.5, Warning=9, MoveGreen=17.5, MoveRed=17 },
+  ["HQ-2"] = { EffRange=36.5, Limit=false, OnToFire=27, Warning=27, MoveGreen=false, MoveRed=false }, -- HDS launcher
+  ["TAMIR IDFA"] = { EffRange=55, Limit=false, OnToFire=6, Warning=6, MoveGreen=false, MoveRed=false }, -- HDS Ultimate Compilation. MANTIS.SamData has 20 km
+  ["STUNNER IDFA"] = { EffRange=230, Limit=true, OnToFire=6, Warning=6, MoveGreen=false, MoveRed=false }, -- OnToFire estimated from Iron Dome (same radar)
+  ["S-300VM"] = { EffRange=158, Limit=false, OnToFire=15, Warning=15, MoveGreen=false, MoveRed=false }, -- 9A82ME
+  ["S-300V4"] = { EffRange=248, Limit=false, OnToFire=12, Warning=12, MoveGreen=false, MoveRed=false, HoldFire=true }, -- 9A82M-2E. Fires at 364 km but misses, hits from 248 km
+  ["S-400"] = { EffRange=258, Limit=true, OnToFire=11, Warning=11, MoveGreen=false, MoveRed=false, PartialMove=true }, -- 40N6E. OnToFire estimated from the other S-400 launchers (same radar)
+  ["SA-20A"] = { EffRange=100, Limit=true, OnToFire=12.5, Warning=12.5, MoveGreen=false, MoveRed=false, PartialMove=true },
+  ["SA-20B"] = { EffRange=151, Limit=true, OnToFire=11, Warning=11, MoveGreen=false, MoveRed=false, PartialMove=true },
+  -- High Digit SAMs
+  ["SA-2 HDS"] = { EffRange=36, Limit=false, OnToFire=29, Warning=29, MoveGreen=false, MoveRed=false }, -- first missile missed in several runs
+  ["SA-3 HDS"] = { EffRange=13, Limit=false, OnToFire=11, Warning=11, MoveGreen=false, MoveRed=false, OnToFireNear=39 },
+  ["HQ-2 HDS"] = { EffRange=36.5, Limit=false, OnToFire=27, Warning=27, MoveGreen=false, MoveRed=false },
+  ["SA-17 HDS"] = { EffRange=28, Limit=false, OnToFire=90.5, Warning=30, MoveGreen=41.5, MoveRed=false },
+  ["SA-7 HDS"] = { EffRange=2.6, Limit=false, OnToFire=10, Warning=0, MoveGreen=7.5, MoveRed=false }, -- IR
+  ["SA-7b HDS"] = { EffRange=3.4, Limit=false, OnToFire=5.5, Warning=0, MoveGreen=9.5, MoveRed=false }, -- IR, 2 runs without a hit
+  ["SA-14 HDS"] = { EffRange=3.6, Limit=false, OnToFire=5.5, Warning=0, MoveGreen=8.5, MoveRed=false }, -- IR
+  ["SA-12A HDS"] = { EffRange=58, Limit=false, OnToFire=17.5, Warning=17.5, MoveGreen=false, MoveRed=false },
+  ["SA-12 HDS"] = { EffRange=76.5, Limit=true, OnToFire=17.5, Warning=17.5, MoveGreen=false, MoveRed=false },
+  ["SA-23A HDS"] = { EffRange=70, Limit=false, OnToFire=15, Warning=15, MoveGreen=false, MoveRed=false },
+  ["SA-23 HDS"] = { EffRange=158, Limit=false, OnToFire=15, Warning=15, MoveGreen=false, MoveRed=false },
+  ["SAMPT Block 1 HDS"] = { EffRange=81, Limit=true, OnToFire=7, Warning=7, MoveGreen=false, MoveRed=false },
+  ["SAMPT Block 1INT HDS"] = { EffRange=106, Limit=true, OnToFire=7, Warning=7, MoveGreen=false, MoveRed=false },
+  ["Pantsir SM HDS"] = { EffRange=23.6, Limit=false, OnToFire=3.5, Warning=1, MoveGreen=6, MoveRed=6 },
+  ["SA-10A HDS"] = { EffRange=33.5, Limit=true, OnToFire=20.5, Warning=20.5, MoveGreen=false, MoveRed=false, PartialMove=true }, -- 5V55K
+  ["SA-10C HDS"] = { EffRange=48.5, Limit=true, OnToFire=20.5, Warning=20.5, MoveGreen=false, MoveRed=false, PartialMove=true }, -- 5V55R
+  ["SA-10B HDS"] = { EffRange=62.5, Limit=true, OnToFire=20.5, Warning=20.5, MoveGreen=false, MoveRed=false, PartialMove=true }, -- 5V55RUD
+  ["SA-21 HDS"] = { EffRange=198, Limit=false, OnToFire=11, Warning=11, MoveGreen=false, MoveRed=false, PartialMove=true }, -- 48N6DM
+  ["SA-21 9M96E2 HDS"] = { EffRange=94.5, Limit=false, OnToFire=11, Warning=11, MoveGreen=false, MoveRed=false, PartialMove=true }, -- slow missile: 120 s to 95 km
+  ["SA-23A V4 HDS"] = { EffRange=118, Limit=false, OnToFire=12.5, Warning=12.5, MoveGreen=false, MoveRed=false },
 }
 
 --- SAM data SMA
@@ -991,6 +1068,7 @@ do
   p["SA-23A V4 HDS"]     = p["S-300V4"]
   p["SA-23B V4 HDS"]     = p["S-300V4"]
   p["Pantsir SM HDS"]    = p["Pantsir S1"]
+  p["SA-18"] = p["SA-9"]
   p["SA-7 HDS"] = p["SA-9"]
   p["SA-7b HDS"] = p["SA-9"]
   p["SA-14 HDS"] = p["SA-9"]
@@ -1240,6 +1318,9 @@ do
     self.ARMLayered = true -- layered ARM defense, see SetARMLayeredDefense
     self.ARMLayerRadius = 5000 -- meters
     self._armDefenseUntil = {} -- [group name] = mission time until which an ARM escort stays active
+    self.UseSamTiming = false -- measured switch-on ranges, see SetUseSamTiming
+    self.SamTimingClosure = 250 -- m/s
+    self._samTimingKey = {} -- [group name] = key of MANTIS.SamTiming
     self.SAMScoot = false -- shoot and scoot for mobile SAM sites, see SetSAMShootAndScoot
     self.SAMScootDelay = 90 -- seconds after the last own shot before the site moves
     self.SAMScootRadius = 1500 -- meters
@@ -1872,6 +1953,53 @@ do
     local radius = radius or 25000
     self.checkradius = radius
     return self
+  end
+
+  --- Use the measured engagement data in #MANTIS.SamTiming. Default: DISABLED. Set this before the start of MANTIS.
+  -- When enabled, for ground SAM sites with measured data:
+  --
+  --  * Sites that wait for a shorter range than their database value (e.g. SA-10, SA-20, S-400) are switched on later, so that they
+  --    fire when the target reaches the measured range. They radiate for a shorter time before the shot.
+  --  * Sites with a long reaction time (e.g. SA-11) are switched on earlier, never later than without this option.
+  --  * Shoot and scoot (see #MANTIS.SetSAMShootAndScoot) skips sites on which not all units can drive.
+  --
+  -- @param #MANTIS self
+  -- @param #boolean onoff Enable (true) or disable (false).
+  -- @param #number closure (Optional) Assumed closing speed of the targets in m/s, defaults to 250.
+  -- @return #MANTIS self
+  function MANTIS:SetUseSamTiming(onoff, closure)
+    self:T(self.lid .. "SetUseSamTiming")
+    self.UseSamTiming = onoff and true or false
+    if closure then self.SamTimingClosure = closure end
+    return self
+  end
+
+  --- [Internal] Measured data of a SAM group. Only valid after #MANTIS._GetSAMRange has classified the group.
+  -- @param #MANTIS self
+  -- @param #string grpname Name of the group
+  -- @return #MANTIS.SamTiming data or nil if the option is off or the type has not been measured.
+  function MANTIS:_GetSamTiming(grpname)
+    if not self.UseSamTiming then return nil end
+    local key = self._samTimingKey[grpname]
+    return key and self.SamTiming[key] or nil
+  end
+
+  --- [Internal] Switch-on range from the measured data: engagement range plus the way the target flies until the first shot.
+  -- @param #MANTIS self
+  -- @param #string grpname Name of the group
+  -- @param #number range Switch-on range in meters from the database range and radiusscale.
+  -- @return #number range Switch-on range in meters
+  function MANTIS:_GetSamTimingRange(grpname, range)
+    local data = self:_GetSamTiming(grpname)
+    if not data then return range end
+    local lead = data.OnToFire * self.SamTimingClosure
+    if data.Limit or data.HoldFire then
+      return data.EffRange * 1000 + lead
+    end
+    -- the real limit is not known: use the database range and never switch on later than without the option
+    local key = self._samTimingKey[grpname]
+    local entry = self.SamData[key] or self.SamDataHDS[key]
+    return math.max(range, entry.Range * 1000 + lead)
   end
 
   --- Function to set SAM firing engage range, 0-100 percent, e.g. 85
@@ -2628,6 +2756,7 @@ do
         -- Fix: Blindspot (km) was multiplied by 100, the group-name and naval paths used the raw value; _CheckLoop compares it with distances in meters. Now km -> m everywhere.
         blind = _entry.Blindspot * 1000 -- blind spot range in meters
         ARMCapacity = _entry.ARMCapacity
+        self._samTimingKey[grpname] = bestidx
         self:T(string.format("Match: %s - %s",string.lower(_entry.Radar),type))
         -- Stash the jammer curve by DESIGNATION (table key), so groups named
         -- without a designation remain jammable. Reuses _ResolveJammerParams
@@ -2967,6 +3096,7 @@ do
           height = _entry.Height * 1000 -- max firing height        
           blind = _entry.Blindspot * 1000 -- Fix: raw km value was used as meters; now converted to meters
           ARMCapacity = _entry.ARMCapacity or 0
+          self._samTimingKey[grpname] = bestidx
           self:T("Matching Groupname = " .. grpname .. " Range= " .. range)
           found = true
       end
@@ -2984,6 +3114,7 @@ do
     end
     --- Tertiary filter if not found
     if (not found) or HDSmod or SMAMod or CHMod then
+      self._samTimingKey[grpname] = nil
       range, height, type, blind, ARMCapacity = self:_GetSAMDataFromUnits(grpname,HDSmod,SMAMod,CHMod,group,DCSGroup,Units)
     elseif not found then
       self:E(self.lid .. string.format("*****Could not match radar data for %s! Will default to midrange values!",grpname))
@@ -2991,6 +3122,7 @@ do
     if found and string.find(grpname,"SHORAD",1,true) then
       type = MANTIS.SamType.POINT -- force short on match
     end
+    range = self:_GetSamTimingRange(grpname, range)
     return range, height, type, blind, ARMCapacity
   end
   
@@ -3512,6 +3644,9 @@ function MANTIS:_SAMScootShot(EventData)
     end
   end
   if not (samtype and self.SAMScootTypes[samtype]) then return self end
+  -- the track radar would stay behind, or the site would only go dark without moving
+  local timing = self:_GetSamTiming(grpname)
+  if timing and not timing.MoveGreen then return self end
   self._scootPending[grpname] = timer.getTime() + self.SAMScootDelay
   -- every shot schedules a check; earlier checks see the postponed time and do nothing
   self:ScheduleOnce(self.SAMScootDelay + 1, MANTIS._SAMScootMove, self, grpname)
