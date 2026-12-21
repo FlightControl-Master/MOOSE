@@ -7,6 +7,7 @@
 --   shot       GREEN->RED until the first missile/shell is fired               (S_EVENT_SHOT)
 --   hit        GREEN->RED until the first hit on its own target               (S_EVENT_HIT)
 --   radar_off  RED->GREEN until all radars of the group are inactive (0.0 = already off in the same tick)
+--   det        GREEN->RED until the group controller detects its target by radar (getDetectedTargets)
 --   env        GREEN->RED until the target is inside the envelope (slant range <= threat range and line of sight)
 --   react      first fire (own shot, or own hit for guns without shot event) - max(radar_on, env)
 --   lock2fire  shot - track
@@ -48,6 +49,7 @@ T.HIT_WAIT     = 90                 -- s after the first shot to wait for a hit
 T.OFF_TIMEOUT  = 120                -- s to wait for radars off
 T.COOLDOWN     = 90                 -- s between runs (missiles gone)
 T.POLL         = 0.5                -- s
+T.DIAG_AT      = 75                 -- s after GREEN->RED of the first run: TRADAR diagnosis line per unit
 T.MOVE_DIST    = 300                -- m, mobility test
 T.MOVE_TIME    = 120                -- s, mobility test duration per alarm state
 T.MOVE_ALARMS  = { "GREEN", "RED" } -- mobility tests in this order (second one drives back)
@@ -118,6 +120,31 @@ local function radarState(site)
     end
   end
   return active, tracking
+end
+
+-- Group controller sees its own target via radar (independent of Unit.getRadar, which is silent for many types).
+local function radarDetects(site)
+  local g = Group.getByName(site.group)
+  local tg = Group.getByName(site.target or "")
+  local tu = tg and tg:getUnit(1)
+  if not (g and tu) then return false end
+  local ok, list = pcall(function() return g:getController():getDetectedTargets(Controller.Detection.RADAR) end)
+  if not ok or not list then return false end
+  for _, d in ipairs(list) do
+    if d.object and d.object == tu then return true end
+  end
+  return false
+end
+
+-- One-time diagnosis per site: which units report a radar and whether getRadar says it is on.
+local function radarDiag(site)
+  local g = Group.getByName(site.group)
+  for _, u in ipairs(g and g:getUnits() or {}) do
+    local has = u:hasSensors(Unit.SensorType.RADAR)
+    local on, tgt = false, nil
+    if has then on, tgt = u:getRadar() end
+    log("TRADAR;%s;%s;hasRadar=%s;on=%s;target=%s", site.name, u:getTypeName(), tostring(has), tostring(on), tostring(tgt ~= nil))
+  end
 end
 
 -- Target inside the envelope: slant range from the site centre <= threat range and line of sight.
@@ -296,8 +323,8 @@ local function logRun(frac)
       if fire and r.env then r.react = fire - math.max(r.radar_on or 0, r.env) end
       if r.shot and r.track then r.lock2fire = r.shot - r.track end
       r.envpct = r.polls and r.polls > 0 and 100 * (r.envpolls or 0) / r.polls or nil
-      log("TENGAGE;%s;%.1f;%.1f;%d;radar_on=%s;env=%s;envpct=%s;track=%s;shot=%s;hit=%s;react=%s;lock2fire=%s;radar_off=%s",
-        s.name, frac, (s.dist or 0) / 1000, ri, fmt(r.radar_on), fmt(r.env), fmt(r.envpct), fmt(r.track), fmt(r.shot),
+      log("TENGAGE;%s;%.1f;%.1f;%d;radar_on=%s;env=%s;envpct=%s;det=%s;track=%s;shot=%s;hit=%s;react=%s;lock2fire=%s;radar_off=%s",
+        s.name, frac, (s.dist or 0) / 1000, ri, fmt(r.radar_on), fmt(r.env), fmt(r.envpct), fmt(r.det), fmt(r.track), fmt(r.shot),
         fmt(r.hit), fmt(r.react), fmt(r.lock2fire), fmt(r.radar_off))
       results[s.name] = results[s.name] or {}
       results[s.name][frac] = results[s.name][frac] or {}
@@ -316,11 +343,11 @@ local function summary()
     if n == 0 then return "-" end
     return string.format("%.1f/%.1f/%.1f(%d)", mn, sum / n, mx, n)
   end
-  log("TSUMMARY;system;dist_frac;radar_on min/avg/max(n);env;track;shot;hit;react;lock2fire;radar_off")
+  log("TSUMMARY;system;dist_frac;radar_on min/avg/max(n);env;det;track;shot;hit;react;lock2fire;radar_off")
   for _, s in ipairs(sites) do
     for _, frac in ipairs(T.DISTANCES) do
       local list = results[s.name] and results[s.name][frac] or {}
-      log("TSUMMARY;%s;%.1f;%s;%s;%s;%s;%s;%s;%s;%s", s.name, frac, stat(list, "radar_on"), stat(list, "env"),
+      log("TSUMMARY;%s;%.1f;%s;%s;%s;%s;%s;%s;%s;%s;%s", s.name, frac, stat(list, "radar_on"), stat(list, "env"), stat(list, "det"),
         stat(list, "track"), stat(list, "shot"), stat(list, "hit"), stat(list, "react"), stat(list, "lock2fire"),
         stat(list, "radar_off"))
     end
@@ -395,6 +422,8 @@ local function step()
         r.polls = (r.polls or 0) + 1
         if env then r.envpolls = (r.envpolls or 0) + 1 end
         if env and not r.env then r.env = t - r.t0 end
+        if not r.det and radarDetects(s) then r.det = t - r.t0 end
+        if not s.diag and t - r.t0 >= T.DIAG_AT then s.diag = true; radarDiag(s) end
         if active and not r.radar_on then r.radar_on = t - r.t0 end
         if tracking and not r.track then r.track = t - r.t0 end
       end
@@ -403,6 +432,7 @@ local function step()
       for _, s in ipairs(sites) do
         if not s.failed then
           run[s.name].t1 = t
+          if not s.diag then s.diag = true; radarDiag(s) end
           setAlarm(s, false)
           if not radarState(s) then run[s.name].radar_off = 0 end
         end
@@ -487,6 +517,6 @@ timer.scheduleFunction(function()
   for _, s in ipairs(sites) do if not s.failed then setAlarm(s, false) end end
 end, nil, now() + 2)
 log("TENGAGE;INFO;batch %s, %d systems, %d distances x %d runs", T.BATCH, #sites, #T.DISTANCES, T.RUNS)
-log("TENGAGE;system;dist_frac;dist_km;run;radar_on;env;envpct;track;shot;hit;react;lock2fire;radar_off")
+log("TENGAGE;system;dist_frac;dist_km;run;radar_on;env;envpct;det;track;shot;hit;react;lock2fire;radar_off")
 timer.scheduleFunction(step, nil, now() + 10)
 trigger.action.outText(string.format("T-D12 measurement started: batch %s, %d systems.", T.BATCH, #sites), 30)

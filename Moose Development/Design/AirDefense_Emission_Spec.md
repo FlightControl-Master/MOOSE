@@ -332,6 +332,23 @@ Valid results:
   Roland Radar covered only half the distance of the ADS. `T_start` ≥ 40 s is a strong constraint on scoot (D2/D3).
   Chaparral 0.5 s is probably an artefact (baseline was the spawn position). TBV in run 2: RED vs GREEN.
 
+Batch MEDIUM (same script v1, partial log, 5 runs):
+
+| System | DB interval | radar_on | track | shot | track → shot |
+|---|---|---|---|---|---|
+| SA-11 | SR 60, CC 20, LN 15 | 58.5–60.5 (5 runs) | 80.5 / 82.0 | 85.8 / 86.7 | ≈ 5 |
+| HQ-7 | – | 2.5 | 171 / 212 (geometry) | 181.3 / 222.4 | 10.3 / 10.4 |
+| IRIS-T SLM (CHAP) | STR 30 | (not reported) | – | 34.2 / 34.9 / 34.2 | – |
+
+- SA-11: the 60 s of the search radar dominate, track follows ~20 s later (= CC interval: the chain may switch
+  sequentially, TBV), first launch after ~86 s. **`T_engage(SA-11) ≈ 86 s`** – a LIT window for SA-11 is 1.5 min.
+- IRIS-T: 34 s in three runs and at both distances = STR 30 s + ~4 s. Very reproducible.
+- `Unit.getRadar` reports nothing for SA-2, SA-3, SA-6, Hawk, NASAMS, IRIS-T (and Shilka), although they fire.
+  v2 adds `det` (group controller detects the target by radar) and a `TRADAR` line per unit (hasSensors/getRadar).
+  For the arbiter this means: the emission state must be taken from the commanded alarm state plus `T_on`,
+  not from `getRadar`.
+- SA-2 never fired in five runs, Hawk once: kill chain or geometry, to be clarified with v2 (`TEV`, `TRADAR`).
+
 Invalid in run 1 (fixed in script v2):
 - track/shot/hit times of 100–200 s: the race-track in front of the site was mostly outside the small SHORAD envelopes
   (legs shorter than the F-15 turn radius). v2: polygon around the site at constant distance, 130 m/s, envelope time
