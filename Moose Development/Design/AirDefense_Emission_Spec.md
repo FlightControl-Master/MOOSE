@@ -46,6 +46,10 @@ Non-goals
 
 ## 2a. Command level: doctrine
 
+Scope: **opt-in for large installations / IADS networks** (several sites, EWR, escorts, decoys). Small setups (a few SAM
+sites, SEAD/SHORAD standalone) keep `LEGACY` and need no configuration. The doctrine is what makes tactical play possible:
+decoys, ambush, hand-over, shooting at cold aircraft (playbook 2a.5).
+
 Up to now MANTIS had the last word (IADS), SEAD/SHORAD reacted locally, and conflicts were resolved by flags. The new model
 separates three layers:
 
@@ -107,6 +111,40 @@ Default without explicit doctrine: `LEGACY` (G5). MANTIS users opt in with `MANT
 | T-C6 | LEGACY preset | identical timing to 2.9.19 (T-P8) for all sites. |
 | T-C7 | SEAD standalone (no MANTIS) | default doctrine LEGACY, same results as today's SEAD without callback. |
 | T-C8 | Doctrine veto of a SEAD proposal | proposal, decision and reason in the log; no lease from the vetoed proposal. |
+
+### 2a.5 Playbook (tactical plays of the network)
+
+Each play = trigger, action, end, and the leases it creates. Plays are enabled per doctrine / preset.
+
+| Play | Trigger | Action | End |
+|---|---|---|---|
+| P1 Ambush | Contact reported by EWR/neighbours, site has no own LIT need | Site stays DARK (CENTRAL), lights up only when the target is deep inside its envelope (e.g. ≤ 60 % of max range, inside no-escape zone), fires, goes DARK right after the shot (scoot if MOBILE). | Target gone / dead, or shot fired + guidance time. |
+| P2 Decoys | ARM threat or SEAD_THREAT posture near a site | Decoy emitters (`AddDecoyGroup`) LIT, real site DARK; real site fires from the dark via P1 when a target comes close. | Threat over + hold time. |
+| P3 Flak trap | Bait site LIT (visible), aircraft attack it | Hidden SHORAD/AAA around the bait DARK until attackers are inside their envelope, then LIT. | Attackers gone. |
+| P4 Hand-over / rotation | Site must go DARK (ARM, scoot) while it is the coverage of a protected zone; or continuous emission > `EmissionDiscipline` | Light the next site first, then switch off the first (gap ≤ 5 s). Under continuous threat: rotate emitters so none radiates long enough for a clean ARM solution. | Threat over / posture NORMAL. |
+| P5 Shoot at cold aircraft | Aircraft inside the envelope, aspect **cold** to the site (flying away, e.g. aspect angle ≥ 120° relative to the line of sight; no ARM can be launched from that geometry) | Site lights up and fires at the departing aircraft (tail chase within kinematic range), goes DARK again before the aircraft can turn hot. Pairs well with P1: let them pass DARK, shoot in the back. | Aircraft turns hot (aspect < 90°) → DARK immediately; or out of range / dead. |
+| P6 Escalation | ≥ n ARM launches in window / ≥ n sites lost | Posture change (2a.2): fewer, shorter emissions, P1/P5 instead of continuous LIT. | Quiet time with hysteresis. |
+
+Notes
+- P5 needs the aircraft heading/velocity vector from the detection (DETECTION/INTEL contacts, or unit velocity of the
+  detected object), aspect angle = angle between the aircraft velocity and the line aircraft→site. Hot = pointing at the
+  site (< 60°), beam (60–120°), cold (> 120°). Thresholds settable.
+- P5 "turns hot" check every detection cycle and on every shot event of that aircraft (an ARM launch ends P5 at once).
+- P1/P5 lease: `MANTIS_PLAY` LIT with short `untilT`, renewed while the play runs; DARK between plays is the baseline.
+- Plays must respect the arbiter priorities: SEAD DARK (90) and `MANTIS_AMMO` (100) beat every play.
+
+Play test cases
+
+| ID | Situation | Expected |
+|---|---|---|
+| T-K1 | P1: flight passes a DARK SA-11 at 60 % range (EWR contact) | SA-11 stays DARK until inside the threshold, LIT, shot, DARK within guidance time + 5 s. |
+| T-K2 | P2: HARM shooter approaches a site with 2 decoys | decoys LIT, site DARK; HARMs go for the decoys; site LIT only for P1 shot. |
+| T-K3 | P3: Strike flight attacks the bait AAA | hidden SHORAD LIT when attackers are inside its envelope, not before. |
+| T-K4 | P4: ARM at the coverage site of an airbase, second site available | second LIT before first DARK, gap ≤ 5 s. |
+| T-K5 | P5: F-16 overflies a DARK SA-6 and egresses (cold, inside range) | SA-6 LIT, fires at the tail, DARK again; if the F-16 turns hot → DARK at the next cycle. |
+| T-K6 | P5: aircraft cold but launches an ARM backwards (unlikely, e.g. off-boresight) | ARM shot event ends P5 immediately, SEAD rules apply. |
+| T-K7 | P5 with an aircraft hot from another direction (second flight) | P5 not started (only if no hot ARM-capable aircraft in range of the site). |
+| T-K8 | All plays off (LEGACY) | no `MANTIS_PLAY` leases at all. |
 
 ---------------------------------------------------------------------------------------------------------------------
 
@@ -360,6 +398,7 @@ Arbiter:
 2. Doctrine defaults per skill (FIGHT for High/Excellent?) – or simply DUCK everywhere, FIGHT only via MANTIS capacity?
 2a. Doctrine presets (PVO/NATO/LEGACY) and their values; default LEGACY for existing missions?
 2b. Hand-over (T-C2): may command light a replacement site that has no contact of its own (pure coverage)?
+2c. Playbook: which plays per preset (PVO: P1, P2, P4, P5, P6? NATO: P4, P6?), and the P5 aspect thresholds.
 3. `MinDark` / `T_relocMax` defaults: realistic pack-up times are minutes (SA-11 ~5 min real), gameplay wants less.
 4. E4 "shooter still in range" – default off (gameplay: SEAD flights would keep sites dark forever).
 5. Arbiter as own class in `Functional/` or inside MANTIS (SEAD/SHORAD standalone users also need it → own class).
