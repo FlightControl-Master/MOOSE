@@ -445,7 +445,7 @@ Arbiter:
 | T-D8 | Shoot & scoot + ARM during scoot | stays DARK, hold extended. |
 | T-D9 | MANTIS Stop/Start during an active suppression | no stale DARK, no LIT during SEAD hold. |
 | T-D10 | Player-controlled (Combined Arms) SAM | not touched (or documented if it is). |
-| T-D12 | (systems composed automatically from `depends_on_unit`, see 4.3a) Engagement timeline per SAM type (SA-2, SA-3, SA-6, SA-8, SA-10, SA-11, SA-15, Hawk, Patriot, NASAMS, …): target at 50 % and 80 % of max range, group switched GREEN→RED by script | Measure `T_engage` = RED → first launch, and time to impact. Result table feeds the LIT windows (P1, P5, EmissionDiscipline) and `T_engage` defaults per type. |
+| T-D12 | (systems composed automatically from `depends_on_unit`, see 4.3a) Script: `Design/Test_SAM_EngageTimes.lua` (standalone, batches SHORT/MEDIUM/LONG). Engagement timeline per SAM type (SA-2, SA-3, SA-6, SA-8, SA-10, SA-11, SA-15, Hawk, Patriot, NASAMS, …): target at 50 % and 80 % of max range, group switched GREEN→RED by script | Measure `T_engage` = RED → first launch, and time to impact. Result table feeds the LIT windows (P1, P5, EmissionDiscipline) and `T_engage` defaults per type. |
 | T-D11 | Mission designer's mission ("Battle for Hue" style, MANTIS + SEAD + CSAR) 1 h | No errors in dcs.log, SAMs survive single HARMs from far, die to good shots inside T_move. |
 
 ### 7.3 Edge cases checklist
