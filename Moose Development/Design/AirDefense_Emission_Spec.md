@@ -270,6 +270,10 @@ Per group, determined once (and after unit loss):
 - STATIC: any emitter-relevant unit (search/track radar, launcher) has `GetSpeedMax() == 0` → only emission control,
   no relocation.
 - MOBILE: all units can move → relocation.
+- EWR: red EWRs (e.g. 1L13, 55G6) are currently static in DCS; ED has announced to make them mobile. Mobility is
+  therefore determined at runtime (`GetSpeedMax()`), never from a type list – mobile EWRs then automatically get
+  RELOCATE. Until then an EWR under ARM attack can only go DARK; command (2a) should then hand over the picture to a
+  neighbour EWR / AWACS (P4) instead of losing coverage.
 - Parameters per mobility class (defaults, settable):
   - `T_start` (crew stops emitting, starts moving): MOBILE 10 s (Excellent) … 20 s (Average).
   - `D_evade` lethal radius + margin: 150 m (HARM warhead ~ 30 m; position error of memory guidance).
