@@ -168,8 +168,8 @@ Red (PVO style) – findings → parameters
 | Rigid central control, target priorities from remote command posts (J-SEAD) | `Control = CENTRAL` |
 | Early Vietnam: ambush employment, wide-ranging moves of SAM battalions (Vikhor) | P1 Ambush, relocation after action |
 | Serbia: dispersed and mobile, radars activated only selectively (Lambeth) | P1, `EmissionDiscipline` |
-| Serbia: emit ~20 s, then shut down to avoid HARM shots (EA-6B commander, Lambeth) | `EmissionDiscipline.maxLit = 20 s` in SEAD_THREAT |
-| Serbia: network cued SAMs/MANPADS/AAA at sites without own active radar; passive EO tracking (Lambeth) | Cueing from EWR/neighbours (MANTIS DLINK/INTEL); EO engagement TBV in DCS |
+| Serbia: emit ~20 s, then shut down to avoid HARM shots (EA-6B commander, Lambeth) | `EmissionDiscipline`: short LIT windows – but in DCS no SAM can acquire, lock and fire within 20 s, older systems are slow. Window per type = `T_engage(type)` + guidance time + margin, measured (T-D12), not a fixed 20 s. |
+| Serbia: network cued SAMs/MANPADS/AAA at sites without own active radar; passive EO tracking (Lambeth) | Cueing from EWR/neighbours decides WHEN a site lights up; the DCS AI still has to acquire with its own radar (no track hand-over). EO tracking exists only for few DCS units (e.g. MT-LB based systems) → EO plays only for those, determined per unit. |
 | Serbia: majority of fixed-SAM launches unguided, ~1/3 guided (Lambeth, estimate) | optional "barrage" play (launch without own radar) – DCS feasibility TBV |
 | Serbia: fired at the last aircraft of departing strike formations (Lambeth) | **P5 shoot at cold aircraft** (historical) |
 | Serbia: tried to draw aircraft down into MANPADS/AAA envelopes (Lambeth) | P3 Flak trap (historical) |
@@ -187,7 +187,7 @@ Blue (NATO/US style) – doctrine → parameters
 | Point defense of air bases / HVAs | `SelfPreservation = UNLESS_TASKED` for point defense sites |
 
 Preset values derived from this (to be confirmed):
-- `PVO`: CENTRAL, UNLESS_TASKED, plays P1, P2, P3, P4, P5, P6, `maxLit` 20 s in SEAD_THREAT, MOBILE sites RELOCATE.
+- `PVO`: CENTRAL, UNLESS_TASKED, plays P1, P2, P3, P4, P5, P6, LIT windows per type from `T_engage` (T-D12), MOBILE sites RELOCATE.
 - `NATO`: WCS tight (confirmed hostiles), ALWAYS, plays P4, P6, ARMResponse FIGHT for LONG (Patriot), POINT FIGHT.
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -419,6 +419,7 @@ Arbiter:
 | T-D8 | Shoot & scoot + ARM during scoot | stays DARK, hold extended. |
 | T-D9 | MANTIS Stop/Start during an active suppression | no stale DARK, no LIT during SEAD hold. |
 | T-D10 | Player-controlled (Combined Arms) SAM | not touched (or documented if it is). |
+| T-D12 | Engagement timeline per SAM type (SA-2, SA-3, SA-6, SA-8, SA-10, SA-11, SA-15, Hawk, Patriot, NASAMS, …): target at 50 % and 80 % of max range, group switched GREEN→RED by script | Measure `T_engage` = RED → first launch, and time to impact. Result table feeds the LIT windows (P1, P5, EmissionDiscipline) and `T_engage` defaults per type. |
 | T-D11 | Mission designer's mission ("Battle for Hue" style, MANTIS + SEAD + CSAR) 1 h | No errors in dcs.log, SAMs survive single HARMs from far, die to good shots inside T_move. |
 
 ### 7.3 Edge cases checklist
