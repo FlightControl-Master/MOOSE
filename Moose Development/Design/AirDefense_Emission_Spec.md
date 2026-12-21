@@ -349,6 +349,44 @@ Batch MEDIUM (same script v1, partial log, 5 runs):
   not from `getRadar`.
 - SA-2 never fired in five runs, Hawk once: kill chain or geometry, to be clarified with v2 (`TEV`, `TRADAR`).
 
+Batch ALL, script v2.1 (target circles the site, attribution by shooter), first run at 50 % – the only run with full
+ammo (see below). Times in s after GREEN → RED:
+
+| System | radar_on | det | track | first fire | react | lock → fire |
+|---|---|---|---|---|---|---|
+| SA-8 | 5.5 | 0.5 | 5.5 | 27.1 | 21.6 | 21.6 |
+| SA-13 (IR) | – | – | – | 12.5 | 12.0 | – |
+| SA-15 | 10.5 | 0.5 | 10.5 | 19.3 | 8.8 | 8.8 |
+| SA-19 | 2.5 | 0.5 | 2.5 | 10.0 | 7.5 | 7.5 |
+| Roland | 2.5 | 0.5 | 2.5 | 14.4 | 11.9 | 11.9 |
+| Rapier | 0.5 | 11.0 | 31.5 | 35.0 | 34.5 | 3.5 |
+| Chaparral (IR) | – | – | – | 10.5 | 10.0 | – |
+| Avenger (IR) | – | – | – | 6.8 / 4.8 | 6.3 / 4.3 | – |
+| Linebacker (IR) | – | – | – | 10.6 | 10.1 | – |
+| Gepard | 5.5 | 0.5 | 5.5 | 9.7 | 4.2 | 4.2 |
+| Shilka | 4.5 | 0.5 | 4.5 | 10.6 | 6.1 | 6.1 |
+| Pantsir (CHAP) | 4.5 | 0.5 | 4.5 | 11.5 | 7.0 | 7.0 |
+| Tor M2 (CHAP) | 3.5 | 0.5 | 3.5 | 10.7 | 7.2 | 7.2 |
+| HQ-7 | 2.5 | 0.5 | 3.0 | 14.4 | 11.9 | 11.4 |
+| SA-11 | 58.0 | 0.5 | 79.0 | 84.7 | 26.7 | 5.7 |
+| IRIS-T SLM (CHAP) | (n/a) | 0.5 | – | 34.6 / 34.6 | 34.1 | – |
+| SA-2 | (n/a) | 0.5 | – | 45.3 | 44.8 | – |
+| SA-5 | (n/a) | 0.5 | – | 62.4 | 61.9 | – |
+| SA-6 | (n/a) | 0.5 | – | 152.2 | 151.7 | – |
+| SA-3, SA-10, Hawk | (n/a) | 0.5 | – | no launch in 370 s | – | – |
+| NASAMS, Patriot | placed on water – invalid | | | | | |
+
+- `det` = 0.5 everywhere: the controller "detects" the target from the first poll even while GREEN (datalink /
+  EWR picture), so `det` is not a radar-on indicator. `getRadar` works for SHORAD and SA-11, not for SA-2/3/5/6/10,
+  Hawk, NASAMS, Patriot, IRIS-T (`hasSensors(RADAR)` = false there).
+- Radar SHORAD: lock → fire 4–12 s; SA-8 is the outlier with 22 s. IR systems fire 5–12 s after RED.
+- **T_engage (RED → first launch) for the defaults:** SHORAD 10–35 s, SA-8 27 s, IRIS-T 35 s, SA-2 45 s, SA-5 62 s,
+  SA-11 85 s, SA-6 150 s (to be confirmed: very slow). SA-3, SA-10 and Hawk did not fire at a target circling at
+  constant distance – v3 test with an inbound target needed (crossing geometry vs. launch logic).
+- Runs 2/3 and 80 %: almost no launches – the sites had emptied their launchers on the immortal target during run 1
+  (300 s timeout). Script v2.2 sets each site GREEN as soon as it is done and respawns all sites before every run.
+- SA-11 run 2: radar_on 28 s instead of 60 s – left-over alarm-state timer from run 1? Respawn removes this effect.
+
 Invalid in run 1 (fixed in script v2):
 - track/shot/hit times of 100–200 s: the race-track in front of the site was mostly outside the small SHORAD envelopes
   (legs shorter than the F-15 turn radius). v2: polygon around the site at constant distance, 130 m/s, envelope time

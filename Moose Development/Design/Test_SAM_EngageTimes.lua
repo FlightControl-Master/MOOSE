@@ -43,6 +43,8 @@ T.TARGET_SPEED = 130                -- m/s, slow enough for tight circles around
 T.CIRCLE_PTS   = 12                 -- waypoints of the target polygon around the site
 T.ROW_WIDTH    = 400000             -- m, width of a row of sites (east)
 T.MARGIN       = 30000              -- m, extra separation between sites
+T.LAND_SEARCH  = 60000              -- m, search radius for land if the nominal site position is water
+T.RESPAWN      = true               -- respawn all sites before every run (full ammo, defined start state)
 T.SETTLE       = 60                 -- s after (re)spawning targets
 T.TIMEOUT      = 300                -- s per run until all sites have fired
 T.HIT_WAIT     = 90                 -- s after the first shot to wait for a hit
@@ -163,6 +165,32 @@ end
 -- Layout: rows along east (y), rows stacked north (x). Target north of its site at distance d.
 -- Horizontal spacing R_i + R_j + margin, row spacing maxR(row) + maxR(next row) + margin, so no site reaches a foreign target.
 ---------------------------------------------------------------------------------------------------
+-- Land under the whole site (centre and 4 points at 300 m) and no foreign site that could reach its target.
+local placed = {}
+local function siteOK(s, x, y)
+  if not isLand(x, y) then return false end
+  for _, d in ipairs({ { 300, 0 }, { -300, 0 }, { 0, 300 }, { 0, -300 } }) do
+    if not isLand(x + d[1], y + d[2]) then return false end
+  end
+  for _, o in ipairs(placed) do
+    local dist = math.sqrt((o.x - x) ^ 2 + (o.y - y) ^ 2)
+    if dist < s.threat + o.threat + 5000 then return false end
+  end
+  return true
+end
+
+-- Nominal position first, then search east/west/north/south in 3 km steps up to T.LAND_SEARCH.
+local function place(s, x, y)
+  if siteOK(s, x, y) then s.x, s.y = x, y return true end
+  for k = 1, math.floor(T.LAND_SEARCH / 3000) do
+    local d = k * 3000
+    for _, o in ipairs({ { 0, d }, { 0, -d }, { d, 0 }, { -d, 0 }, { d, d }, { -d, d }, { d, -d }, { -d, -d } }) do
+      if siteOK(s, x + o[1], y + o[2]) then s.x, s.y = x + o[1], y + o[2] return true end
+    end
+  end
+  return false
+end
+
 local function layout(systems, ox, oy)
   local rows, row, width = {}, {}, 0
   for _, s in ipairs(systems) do
@@ -181,13 +209,13 @@ local function layout(systems, ox, oy)
     local maxr = 0
     for _, s in ipairs(r) do maxr = math.max(maxr, s.threat) end
     for _, s in ipairs(r) do
-      s.x, s.y = x, oy + s.dy
-      -- find land, shift east in 3 km steps
-      for _ = 1, 20 do
-        if isLand(s.x, s.y) then break end
-        s.y = s.y + 3000
+      if not place(s, x, oy + s.dy) then
+        s.failed = true
+        log("TENGAGE;ERROR;%s: no land within %.0f km of x=%.0f y=%.0f with enough separation - skipped", s.name,
+          T.LAND_SEARCH / 1000, x, oy + s.dy)
+      else
+        placed[#placed + 1] = s
       end
-      if not isLand(s.x, s.y) then log("TENGAGE;WARNING;%s placed on water at x=%.0f y=%.0f", s.name, s.x, s.y) end
     end
     local nextmax = 0
     if rows[i + 1] then for _, s in ipairs(rows[i + 1]) do nextmax = math.max(nextmax, s.threat) end end
@@ -399,6 +427,16 @@ local function mobilityPoll(final)
   end
 end
 
+-- Fresh sites (full ammo, no leftover alarm-state timers), GREEN 2 s later.
+local function respawnSites()
+  for _, s in ipairs(sites) do
+    if not s.failed then spawnSite(s); byGroup[s.group] = s end
+  end
+  timer.scheduleFunction(function()
+    for _, s in ipairs(sites) do if not s.failed then setAlarm(s, false) end end
+  end, nil, now() + 2)
+end
+
 local function step()
   local t = now()
   if state == "SETUP" then
@@ -426,11 +464,17 @@ local function step()
         if not s.diag and t - r.t0 >= T.DIAG_AT then s.diag = true; radarDiag(s) end
         if active and not r.radar_on then r.radar_on = t - r.t0 end
         if tracking and not r.track then r.track = t - r.t0 end
+        -- done (hit, or HIT_WAIT after the first shot): GREEN at once, no more ammo wasted on the immortal target
+        if not r.t1 and (r.hit or (r.shot and t - (r.t0 + r.shot) >= T.HIT_WAIT)) then
+          r.t1 = t
+          setAlarm(s, false)
+          if not radarState(s) then r.radar_off = 0 end
+        end
       end
     end
     if runComplete(t) or t - tstate >= T.TIMEOUT then
       for _, s in ipairs(sites) do
-        if not s.failed then
+        if not s.failed and not run[s.name].t1 then
           run[s.name].t1 = t
           if not s.diag then s.diag = true; radarDiag(s) end
           setAlarm(s, false)
@@ -452,6 +496,7 @@ local function step()
     if alloff or t - tstate >= T.OFF_TIMEOUT then
       logRun(T.DISTANCES[di])
       run = nil
+      if T.RESPAWN then respawnSites() end
       state, tstate = "COOL", t
     end
   elseif state == "COOL" then
@@ -506,7 +551,7 @@ for _, s in ipairs(T.SYSTEMS) do
 end
 layout(sites, zone.point.x, zone.point.z)
 for _, s in ipairs(sites) do
-  spawnSite(s)
+  if not s.failed then spawnSite(s) end
   if not s.failed then
     byGroup[s.group] = s
     log("TENGAGE;SITE;%s;x=%.0f;y=%.0f;threat=%.0f", s.name, s.x, s.y, s.threat)
