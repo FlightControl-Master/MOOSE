@@ -438,6 +438,23 @@ Batch MEDIUM, script v2.3 (Iraq, respawn, 3 runs per distance). First fire in s,
   mode is a margin for LIT windows.
 - SA-11 run 2 with 28 s instead of 60 s: not a left-over timer (respawn), cause open.
 
+Batch LONG, script v2.4 (getRadar fix, CIRCLE, Iraq). Times in s, 50 % / 80 %:
+
+| System | radar_on | track | first fire | lock → fire | Remark |
+|---|---|---|---|---|---|
+| SA-5 | 0.5 (RPC 5N62V, RLS 19J6) | 7.5–89 | 61 / 63 / 126 – 79 / 144 | **54–57, very constant** | **T_engage ≈ 62 s** with early track |
+| Patriot | 0.5 (STR) | 4.0 (1 of 6) | 13.9 (1 of 6) | 9.9 | 5 of 6 runs no track – CIRCLE geometry? |
+| SA-10 | 58–90 (64H6E SR) | – | – | – | no track in 6 runs, 40B6M TR never on |
+
+- getRadar fix confirmed: Patriot STR, SA-5 RPC/RLS and SA-10 SR report `on=true` although `hasSensors(RADAR)` is
+  false. `getSensors()` returns an empty table for these units.
+- SA-10 radar_on varies 58–90 s (DB: CP 60 s) – more than the SHORAD toggles, maybe chained (CP → SR).
+- SA-5: the launch waits ~55 s after track regardless of distance – the slowest kill chain measured.
+- Patriot and SA-10 have to be repeated with `T.PATTERN = "INBOUND"`.
+- Mobility (v2.3 logic): GREEN – SA-10 launchers start after 19.5 / 23 s, CP after 31.5 s, TR and SR do not move;
+  Patriot and SA-5 static (as DB). RED – nothing moves. Together with SHORT v2.3 (nothing at all) the mobility test
+  is not yet reliable; v2.4 move logic to be run.
+
 Invalid in run 1 (fixed in script v2):
 - track/shot/hit times of 100–200 s: the race-track in front of the site was mostly outside the small SHORAD envelopes
   (legs shorter than the F-15 turn radius). v2: polygon around the site at constant distance, 130 m/s, envelope time
