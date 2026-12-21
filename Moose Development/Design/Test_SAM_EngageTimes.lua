@@ -51,10 +51,11 @@ T.HIT_WAIT     = 90                 -- s after the first shot to wait for a hit
 T.OFF_TIMEOUT  = 120                -- s to wait for radars off
 T.COOLDOWN     = 90                 -- s between runs (missiles gone)
 T.POLL         = 0.5                -- s
-T.DIAG_AT      = 75                 -- s after GREEN->RED of the first run: TRADAR diagnosis line per unit
+T.DIAG_AT      = 75                 -- s after GREEN->RED of the first run (or at the first shot): TRADAR line per unit
 T.MOVE_DIST    = 300                -- m, mobility test
 T.MOVE_TIME    = 120                -- s, mobility test duration per alarm state
-T.MOVE_ALARMS  = { "GREEN", "RED" } -- mobility tests in this order (second one drives back)
+T.MOVE_ALARMS  = { "GREEN", "RED" } -- mobility tests in this order, each with fresh sites and no targets
+T.MOVE_SETTLE  = 75                 -- s between respawn/alarm state and the move order (> longest alarm toggle)
 T.SITE_COUNTRY   = country.id.CJTF_RED
 T.TARGET_COUNTRY = country.id.CJTF_BLUE
 
@@ -384,12 +385,23 @@ end
 
 local mi = 0 -- index into T.MOVE_ALARMS
 
-local function mobilityStart()
+-- Before each mobility test: no targets (nothing to engage), fresh sites in the alarm state of the test.
+local function mobilityPrep()
   local alarm = T.MOVE_ALARMS[mi]
-  local dir = (mi % 2 == 1) and 1 or -1 -- out and back
+  for _, s in ipairs(sites) do
+    local tg = s.target and Group.getByName(s.target)
+    if tg and tg:isExist() then tg:destroy() end
+    if not s.failed then spawnSite(s); byGroup[s.group] = s end
+  end
+  timer.scheduleFunction(function()
+    for _, s in ipairs(sites) do if not s.failed then setAlarm(s, alarm == "RED") end end
+  end, nil, now() + 2)
+end
+
+local function mobilityStart()
+  local dir = 1
   for _, s in ipairs(sites) do
     if not s.failed then
-      setAlarm(s, alarm == "RED")
       local g = Group.getByName(s.group)
       s.start = {}
       local cx, cy = 0, 0
@@ -461,7 +473,7 @@ local function step()
         if env then r.envpolls = (r.envpolls or 0) + 1 end
         if env and not r.env then r.env = t - r.t0 end
         if not r.det and radarDetects(s) then r.det = t - r.t0 end
-        if not s.diag and t - r.t0 >= T.DIAG_AT then s.diag = true; radarDiag(s) end
+        if not s.diag and (r.shot or t - r.t0 >= T.DIAG_AT) then s.diag = true; radarDiag(s) end
         if active and not r.radar_on then r.radar_on = t - r.t0 end
         if tracking and not r.track then r.track = t - r.t0 end
         -- done (hit, or HIT_WAIT after the first shot): GREEN at once, no more ammo wasted on the immortal target
@@ -506,8 +518,8 @@ local function step()
         ri, di = 1, di + 1
         if di > #T.DISTANCES then
           mi = 1
-          mobilityStart()
-          state, tstate = "MOVE", t
+          mobilityPrep()
+          state, tstate = "MPREP", t
         else
           state = "SETUP"
         end
@@ -519,14 +531,19 @@ local function step()
         state, tstate = "RUN", t
       end
     end
+  elseif state == "MPREP" then
+    if t - tstate >= T.MOVE_SETTLE then
+      mobilityStart()
+      state, tstate = "MOVE", t
+    end
   elseif state == "MOVE" then
     mobilityPoll(false)
     if t - tstate >= T.MOVE_TIME then
       mobilityPoll(true)
       if mi < #T.MOVE_ALARMS then
         mi = mi + 1
-        mobilityStart()
-        tstate = t
+        mobilityPrep()
+        state, tstate = "MPREP", t
         return t + T.POLL
       end
       summary()

@@ -387,6 +387,33 @@ ammo (see below). Times in s after GREEN → RED:
   (300 s timeout). Script v2.2 sets each site GREEN as soon as it is done and respawns all sites before every run.
 - SA-11 run 2: radar_on 28 s instead of 60 s – left-over alarm-state timer from run 1? Respawn removes this effect.
 
+Batch SHORT, script v2.2 (Iraq, respawn before every run, 3 runs per distance, all runs valid). Mean values in s,
+50 % / 80 % of the threat range:
+
+| System | radar_on | track | first fire | lock → fire | **T_engage default** |
+|---|---|---|---|---|---|
+| SA-8 | 5.5 | 5.5 / 8.3 | 26.6 / 28.2 | 21.1 / 19.8 | **28** |
+| SA-13 (IR) | – | – | 11.6 / 11.7 | – | **12** |
+| SA-15 | 10.5 | 10.5 | 19.3 / 21.1 | 8.8 / 10.6 | **21** |
+| SA-19 | 2.5 | 2.5 | 9.3 / 9.7 | 6.8 / 7.2 | **10** |
+| Roland | 2.5 | 2.5 | 13.3 / 14.6 | 10.8 / 12.1 | **15** |
+| Rapier | 0.5 | 31.0 | 35.3 / 35.8 | 4.3 / 4.8 | **36** |
+| Chaparral (IR) | – | – | 8.2 / none at 6.8 km | – | **9** (short IR acquisition) |
+| Avenger (IR) | – | – | 5.7 / 6.2 | – | **7** |
+| Linebacker (IR) | – | – | 9.0 / 10.0 | – | **10** |
+| Gepard | 5.5 | 5.5 | 9.2 / 9.6 | 3.7 / 4.1 | **10** |
+| Shilka | 4.5 | 4.5 | 11.0 / 11.7 | 6.5 / 7.2 | **12** |
+| Pantsir (CHAP) | 4.0–4.5 | 4.5 | 12.6 / 10.9 | 8.1 / 6.4 | **13** |
+| Tor M2 (CHAP) | 3.5 | 3.5 | 11.7 / 11.4 | 8.2 / 7.9 | **12** |
+
+- Spread between runs is ±2 s, distance barely matters: **`T_engage` is a constant per type**, the default table
+  above (max of the means, rounded up) goes into the timing model. Radar systems: `T_engage ≈ T_on + T_lock2fire`.
+- Rapier: radar on after 0.5 s, but track only after 31 s (optical tracker chain) – slowest SHORAD.
+- SA-8 lock → fire ~20 s, twice as slow as SA-15/Tor.
+- Mobility test of this run is not usable (targets still alive, units engaged while moving; GREEN lines missing).
+  v2.3: targets removed, fresh sites, 75 s settle in the alarm state, then the move order.
+- TRADAR was logged after the site had already gone GREEN (all `on=false`); v2.3 logs it at the first shot.
+
 Invalid in run 1 (fixed in script v2):
 - track/shot/hit times of 100–200 s: the race-track in front of the site was mostly outside the small SHORAD envelopes
   (legs shorter than the F-15 turn radius). v2: polygon around the site at constant distance, 130 m/s, envelope time
