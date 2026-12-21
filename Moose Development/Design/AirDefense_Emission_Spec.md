@@ -293,19 +293,51 @@ Findings that change the model:
   Gepard/Linebacker 5 s, Shilka/Pantsir 4 s, Tor M2 3 s. The group is only as fast as its slowest emitter in the kill
   chain. Consequences:
   - `T_engage(type)` (RED → first launch) contains this delay; T-D12 measures the total.
-  - Switching DARK is delayed too (TBV in T-D12: does the interval apply both ways?). `tOff` in 4.4 must be planned
-    `toggle` seconds earlier, otherwise an SA-11 (60 s) cannot go dark in time at all.
+  - Switching DARK is **not** delayed (T-D12 run 1, see 4.3b: radar off within one poll, 0.5 s, for all types). The
+    interval applies only to GREEN → RED. `tOff` in 4.4 needs no lead time for the toggle.
   - Short LIT windows (P1, P5, EmissionDiscipline) are impossible for SA-10/SA-11/Roland: toggling costs a minute.
 - **`mount_before_move`** (stow before moving): SA-6, SA-11, SA-15, HQ-7, IRIS-T SLM → `T_start` larger; SA-8, SA-13,
   SA-19, Pantsir, Gepard, Shilka (no flag, several `fire_on_march`) can move at once.
 - **MaxSpeed 0 (STATIC)**: SA-2, SA-3, SA-5, Hawk, Patriot LN/STR, NASAMS, Rapier, SON-9, 55G6, FPS-117, P-19.
   **1L13 EWR has MaxSpeed 75** in the data although it does not move in game today (per user) – mobility must be
-  verified in DCS, not only read from the DB (T-D12 extension: give each unit a short move order).
+  verified in DCS, not only read from the DB (T-D12 mobility test, first results in 4.3b).
 - **OPTIC sensor** in the DB: SA-8, SA-11 LN, SA-15, Tor M2, SA-19, Pantsir, HQ-7, Roland, Gepard, Shilka, PGZ-09,
   Linebacker, Avenger, Rapier OTR, Dog Ear, Japanese AAA. Whether the AI engages optically while the radar is DARK is
   open (in game only few units do, per user) – test, do not assume.
 - **`depends_on_unit`** gives the kill chain (LN → TR → CP → SR). The measuring mission can compose complete groups
   from this automatically (no ME templates needed).
+
+### 4.3b T-D12 measurement, run 1 (batch SHORT, DCS, 2026-12-21)
+
+Valid results:
+
+| System | `toggle_alarm_state_interval` (DB) | radar_on measured (3+3 runs) | track → shot (single runs) |
+|---|---|---|---|
+| SA-8 | 5 | 5.5 | – |
+| SA-15 | 10 | 10.5 | 6.1 |
+| SA-19 | – | 2.5 | 7.0 / 6.2 |
+| Roland (ADS) | – (Roland Radar 60, does not gate) | 2.5 | 10.6 / 9.7 / 10.7 |
+| Rapier | – | 0.5 | 1.9 |
+| Gepard | 5 | 5.0–5.5 | (shot before track: optical?) |
+| Pantsir (CHAP) | 4 | 4.5 | 7.0 |
+| Tor M2 (CHAP) | 3 | 3.5 | 5.8 / 6.2 |
+| Shilka | 4 | never reported by `getRadar` | – |
+
+- **Switch-on = DB interval + ≤ 0.5 s poll.** `T_on(type)` = max interval of the emitters of the kill chain can be taken
+  from the database; it does not need to be measured per type. To confirm for MEDIUM/LONG (above all SA-11 60 s, SA-10).
+- **Switch-off is instant** (radar_off = 0.5 s = first poll, every type, every run). Asymmetry: going DARK is free,
+  coming back costs `T_on`. This favours early DARK and makes re-lighting the expensive decision (E1–E4).
+- **Lock → launch ≈ 6–11 s** for radar SHORAD (Rapier 2 s). Model: `T_engage = T_on + T_acq(geometry) + T_lock2fire`.
+- **Mobility:** every mobile unit started moving ~40–44 s after the move order (GREEN), Rapier immobile (as DB),
+  Roland Radar covered only half the distance of the ADS. `T_start` ≥ 40 s is a strong constraint on scoot (D2/D3).
+  Chaparral 0.5 s is probably an artefact (baseline was the spawn position). TBV in run 2: RED vs GREEN.
+
+Invalid in run 1 (fixed in script v2):
+- track/shot/hit times of 100–200 s: the race-track in front of the site was mostly outside the small SHORAD envelopes
+  (legs shorter than the F-15 turn radius). v2: polygon around the site at constant distance, 130 m/s, envelope time
+  `env` and `react = first fire − max(radar_on, env)` logged.
+- hits before shots and hits without shots (SA-13, Shilka, SA-19, Avenger, Linebacker): hits were attributed by target
+  only, gun fire produced no shot event. v2: attribution by shooter group, raw events as `TEV` lines.
 
 ### 4.4 Switch-off decision
 

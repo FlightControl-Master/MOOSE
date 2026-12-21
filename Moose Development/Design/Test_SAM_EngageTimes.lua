@@ -6,8 +6,15 @@
 --   track      GREEN->RED until a radar of the group tracks a target
 --   shot       GREEN->RED until the first missile/shell is fired               (S_EVENT_SHOT)
 --   hit        GREEN->RED until the first hit on its own target               (S_EVENT_HIT)
---   radar_off  RED->GREEN until all radars of the group are inactive
--- and at the end a mobility test (GREEN, move order 300 m): time until the first unit moves, distance after 60 s.
+--   radar_off  RED->GREEN until all radars of the group are inactive (0.0 = already off in the same tick)
+--   env        GREEN->RED until the target is inside the envelope (slant range <= threat range and line of sight)
+--   react      first fire (own shot, or own hit for guns without shot event) - max(radar_on, env)
+--   lock2fire  shot - track
+-- and at the end a mobility test (move order 300 m, once in GREEN, once in RED): time until each unit moves.
+--
+-- v2 (after the first DCS run): the target flies a closed polygon AROUND the site at constant ground distance instead
+-- of a race-track in front of it (the race-track was mostly outside the small SHORAD envelopes). Shots and hits are
+-- attributed by the shooter group (raw events as TEV lines), so foreign or gun hits no longer distort the times.
 --
 -- Systems are composed from the DCS unit database (kill chain from depends_on_unit, see
 -- AirDefense_Units_DCS_2.9.34.csv). Sites are placed so that no site can engage the target of another site.
@@ -31,7 +38,8 @@ T.DISTANCES    = { 0.5, 0.8 }       -- target distance as fraction of the threat
 T.RUNS         = 3                  -- runs per distance
 T.SKILL        = "Excellent"
 T.TARGET_TYPE  = "F-15C"
-T.TARGET_SPEED = 200                -- m/s
+T.TARGET_SPEED = 130                -- m/s, slow enough for tight circles around SHORAD sites
+T.CIRCLE_PTS   = 12                 -- waypoints of the target polygon around the site
 T.ROW_WIDTH    = 400000             -- m, width of a row of sites (east)
 T.MARGIN       = 30000              -- m, extra separation between sites
 T.SETTLE       = 60                 -- s after (re)spawning targets
@@ -41,7 +49,8 @@ T.OFF_TIMEOUT  = 120                -- s to wait for radars off
 T.COOLDOWN     = 90                 -- s between runs (missiles gone)
 T.POLL         = 0.5                -- s
 T.MOVE_DIST    = 300                -- m, mobility test
-T.MOVE_TIME    = 120                -- s, mobility test duration
+T.MOVE_TIME    = 120                -- s, mobility test duration per alarm state
+T.MOVE_ALARMS  = { "GREEN", "RED" } -- mobility tests in this order (second one drives back)
 T.SITE_COUNTRY   = country.id.CJTF_RED
 T.TARGET_COUNTRY = country.id.CJTF_BLUE
 
@@ -109,6 +118,18 @@ local function radarState(site)
     end
   end
   return active, tracking
+end
+
+-- Target inside the envelope: slant range from the site centre <= threat range and line of sight.
+local function inEnvelope(site)
+  local g = Group.getByName(site.target or "")
+  local u = g and g:getUnit(1)
+  if not (u and u:isExist()) then return false end
+  local p = u:getPoint()
+  local h = land.getHeight({ x = site.x, y = site.y })
+  local o = { x = site.x, y = h + 5, z = site.y }
+  local r = math.sqrt((p.x - o.x) ^ 2 + (p.y - o.y) ^ 2 + (p.z - o.z) ^ 2)
+  return r <= site.threat and land.isVisible(o, p)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -180,21 +201,25 @@ end
 
 local function spawnTarget(s, frac)
   local d = s.threat * frac
-  local half = math.min(0.3 * d, 10000)
-  local tx, ty = s.x + d, s.y
   s.target = "TENG TGT " .. s.name
   local old = Group.getByName(s.target)
   if old and old:isExist() then old:destroy() end
-  local p1 = { x = tx, y = ty - half }
-  local p2 = { x = tx, y = ty + half }
+  -- closed polygon around the site at ground distance d, last point jumps back to the first
+  local pts, n = {}, T.CIRCLE_PTS
+  for i = 1, n do
+    local a = 2 * math.pi * (i - 1) / n
+    pts[i] = { x = s.x + d * math.cos(a), y = s.y + d * math.sin(a), alt = s.alt, alt_type = "BARO",
+      speed = T.TARGET_SPEED, type = "Turning Point", action = "Turning Point", task = { id = "ComboTask", params = { tasks = {} } } }
+  end
+  pts[n].task.params.tasks[1] = { number = 1, auto = false, enabled = true, id = "WrappedAction",
+    params = { action = { id = "SwitchWaypoint", params = { fromWaypointIndex = n, goToWaypointIndex = 1 } } } }
+  local hdg = math.atan2(pts[2].y - pts[1].y, pts[2].x - pts[1].x)
   local tpl = {
     name = s.target, task = "Nothing",
-    units = { { type = T.TARGET_TYPE, name = s.target .. " #1", skill = "Average", x = p1.x, y = p1.y, alt = s.alt,
-      alt_type = "BARO", speed = T.TARGET_SPEED, heading = math.pi / 2, payload = { pylons = {}, fuel = 6103, flare = 0, chaff = 0, gun = 0 },
+    units = { { type = T.TARGET_TYPE, name = s.target .. " #1", skill = "Average", x = pts[1].x, y = pts[1].y, alt = s.alt,
+      alt_type = "BARO", speed = T.TARGET_SPEED, heading = hdg, payload = { pylons = {}, fuel = 6103, flare = 0, chaff = 0, gun = 0 },
       callsign = { 1, 1, 1, name = "Enfield11" }, onboard_num = "010" } },
-    route = { points = { { x = p1.x, y = p1.y, alt = s.alt, alt_type = "BARO", speed = T.TARGET_SPEED, type = "Turning Point",
-      action = "Turning Point", task = { id = "ComboTask", params = { tasks = { { number = 1, auto = false, enabled = true,
-      id = "Orbit", params = { pattern = "Race-Track", point = p1, point2 = p2, speed = T.TARGET_SPEED, altitude = s.alt } } } } } } } },
+    route = { points = pts },
   }
   local ok, err = pcall(coalition.addGroup, T.TARGET_COUNTRY, Group.Category.AIRPLANE, tpl)
   if not ok then log("TENGAGE;ERROR;target for %s: %s", s.name, tostring(err)) return end
@@ -218,19 +243,30 @@ end
 local sites, byGroup, byTarget = {}, {}, {}
 local run = nil -- current run record per site: run[s.name] = {t0=, radar_on=, track=, shot=, hit=, radar_off=}
 
+local evname = { [world.event.S_EVENT_SHOT] = "SHOT", [world.event.S_EVENT_SHOOTING_START] = "GUN",
+  [world.event.S_EVENT_HIT] = "HIT" }
+
+local function groupOf(o)
+  local ok, g = pcall(function() return o and o.getGroup and o:getGroup() end)
+  return ok and g or nil
+end
+
 local handler = {}
 function handler:onEvent(e)
-  if not run then return end
-  if e.id == world.event.S_EVENT_SHOT or e.id == world.event.S_EVENT_SHOOTING_START then
-    local u = e.initiator
-    local g = u and u.getGroup and u:getGroup()
-    local s = g and byGroup[g:getName()]
-    if s and run[s.name] and not run[s.name].shot then run[s.name].shot = now() - run[s.name].t0 end
-  elseif e.id == world.event.S_EVENT_HIT then
-    local tgt = e.target
-    local tg = tgt and tgt.getGroup and tgt:getGroup()
-    local s = tg and byTarget[tg:getName()]
-    if s and run[s.name] and not run[s.name].hit then run[s.name].hit = now() - run[s.name].t0 end
+  if not run or not evname[e.id] then return end
+  local g = groupOf(e.initiator)
+  local s = g and byGroup[g:getName()]
+  local tg = groupOf(e.target)
+  local wpn = "-"
+  if e.weapon then pcall(function() wpn = e.weapon:getTypeName() end) end
+  if e.weapon_name then wpn = e.weapon_name end
+  log("TEV;%.1f;%s;%s;%s;%s", now(), evname[e.id], g and g:getName() or "-", wpn, tg and tg:getName() or "-")
+  local r = s and run[s.name]
+  if not r then return end
+  if e.id ~= world.event.S_EVENT_HIT then
+    if not r.shot then r.shot = now() - r.t0 end
+  elseif tg and tg:getName() == s.target and not r.hit then
+    r.hit = now() - r.t0
   end
 end
 world.addEventHandler(handler)
@@ -256,8 +292,13 @@ local function logRun(frac)
   for _, s in ipairs(sites) do
     if not s.failed then
       local r = run[s.name]
-      log("TENGAGE;%s;%.1f;%.1f;%d;radar_on=%s;track=%s;shot=%s;hit=%s;radar_off=%s", s.name, frac, (s.dist or 0) / 1000, ri,
-        fmt(r.radar_on), fmt(r.track), fmt(r.shot), fmt(r.hit), fmt(r.radar_off))
+      local fire = r.shot or r.hit
+      if fire and r.env then r.react = fire - math.max(r.radar_on or 0, r.env) end
+      if r.shot and r.track then r.lock2fire = r.shot - r.track end
+      r.envpct = r.polls and r.polls > 0 and 100 * (r.envpolls or 0) / r.polls or nil
+      log("TENGAGE;%s;%.1f;%.1f;%d;radar_on=%s;env=%s;envpct=%s;track=%s;shot=%s;hit=%s;react=%s;lock2fire=%s;radar_off=%s",
+        s.name, frac, (s.dist or 0) / 1000, ri, fmt(r.radar_on), fmt(r.env), fmt(r.envpct), fmt(r.track), fmt(r.shot),
+        fmt(r.hit), fmt(r.react), fmt(r.lock2fire), fmt(r.radar_off))
       results[s.name] = results[s.name] or {}
       results[s.name][frac] = results[s.name][frac] or {}
       table.insert(results[s.name][frac], r)
@@ -275,25 +316,39 @@ local function summary()
     if n == 0 then return "-" end
     return string.format("%.1f/%.1f/%.1f(%d)", mn, sum / n, mx, n)
   end
-  log("TSUMMARY;system;dist_frac;radar_on min/avg/max(n);track;shot;hit;radar_off")
+  log("TSUMMARY;system;dist_frac;radar_on min/avg/max(n);env;track;shot;hit;react;lock2fire;radar_off")
   for _, s in ipairs(sites) do
     for _, frac in ipairs(T.DISTANCES) do
       local list = results[s.name] and results[s.name][frac] or {}
-      log("TSUMMARY;%s;%.1f;%s;%s;%s;%s;%s", s.name, frac, stat(list, "radar_on"), stat(list, "track"), stat(list, "shot"),
-        stat(list, "hit"), stat(list, "radar_off"))
+      log("TSUMMARY;%s;%.1f;%s;%s;%s;%s;%s;%s;%s;%s", s.name, frac, stat(list, "radar_on"), stat(list, "env"),
+        stat(list, "track"), stat(list, "shot"), stat(list, "hit"), stat(list, "react"), stat(list, "lock2fire"),
+        stat(list, "radar_off"))
     end
   end
 end
 
+local mi = 0 -- index into T.MOVE_ALARMS
+
 local function mobilityStart()
+  local alarm = T.MOVE_ALARMS[mi]
+  local dir = (mi % 2 == 1) and 1 or -1 -- out and back
   for _, s in ipairs(sites) do
     if not s.failed then
-      setAlarm(s, false)
+      setAlarm(s, alarm == "RED")
       local g = Group.getByName(s.group)
+      s.start = {}
+      local cx, cy = 0, 0
+      for _, u in ipairs(g and g:getUnits() or {}) do
+        local p = u:getPoint()
+        s.start[u:getName()] = p
+        cx, cy = cx + p.x, cy + p.z
+      end
+      local n = math.max(1, #(g and g:getUnits() or {}))
+      cx, cy = cx / n, cy / n
       if g then
         g:getController():setTask({ id = "Mission", params = { route = { points = {
-          { x = s.x, y = s.y, type = "Turning Point", action = "Off Road", speed = 10 },
-          { x = s.x + T.MOVE_DIST, y = s.y, type = "Turning Point", action = "Off Road", speed = 10 } } } } })
+          { x = cx, y = cy, type = "Turning Point", action = "Off Road", speed = 10 },
+          { x = cx + dir * T.MOVE_DIST, y = cy, type = "Turning Point", action = "Off Road", speed = 10 } } } } })
       end
       s.move = { t0 = now(), first = {} }
     end
@@ -307,10 +362,10 @@ local function mobilityPoll(final)
       for _, u in ipairs(g and g:getUnits() or {}) do
         local name = u:getName()
         local p0, p = s.start[name], u:getPoint()
-        local d = math.sqrt((p.x - p0.x) ^ 2 + (p.z - p0.z) ^ 2)
+        local d = p0 and math.sqrt((p.x - p0.x) ^ 2 + (p.z - p0.z) ^ 2) or 0
         if d > 2 and not s.move.first[name] then s.move.first[name] = now() - s.move.t0 end
         if final then
-          log("TMOVE;%s;%s;start=%s;moved=%.0f", s.name, u:getTypeName(), fmt(s.move.first[name]), d)
+          log("TMOVE;%s;%s;%s;start=%s;moved=%.0f", s.name, T.MOVE_ALARMS[mi], u:getTypeName(), fmt(s.move.first[name]), d)
         end
       end
     end
@@ -336,13 +391,21 @@ local function step()
       if not s.failed then
         local r = run[s.name]
         local active, tracking = radarState(s)
+        local env = inEnvelope(s)
+        r.polls = (r.polls or 0) + 1
+        if env then r.envpolls = (r.envpolls or 0) + 1 end
+        if env and not r.env then r.env = t - r.t0 end
         if active and not r.radar_on then r.radar_on = t - r.t0 end
         if tracking and not r.track then r.track = t - r.t0 end
       end
     end
     if runComplete(t) or t - tstate >= T.TIMEOUT then
       for _, s in ipairs(sites) do
-        if not s.failed then run[s.name].t1 = t; setAlarm(s, false) end
+        if not s.failed then
+          run[s.name].t1 = t
+          setAlarm(s, false)
+          if not radarState(s) then run[s.name].radar_off = 0 end
+        end
       end
       state, tstate = "OFF", t
     end
@@ -367,6 +430,7 @@ local function step()
       if ri > T.RUNS then
         ri, di = 1, di + 1
         if di > #T.DISTANCES then
+          mi = 1
           mobilityStart()
           state, tstate = "MOVE", t
         else
@@ -384,6 +448,12 @@ local function step()
     mobilityPoll(false)
     if t - tstate >= T.MOVE_TIME then
       mobilityPoll(true)
+      if mi < #T.MOVE_ALARMS then
+        mi = mi + 1
+        mobilityStart()
+        tstate = t
+        return t + T.POLL
+      end
       summary()
       trigger.action.outText("T-D12 measurement finished. See TENGAGE/TMOVE/TSUMMARY lines in dcs.log.", 60)
       state = "DONE"
@@ -417,6 +487,6 @@ timer.scheduleFunction(function()
   for _, s in ipairs(sites) do if not s.failed then setAlarm(s, false) end end
 end, nil, now() + 2)
 log("TENGAGE;INFO;batch %s, %d systems, %d distances x %d runs", T.BATCH, #sites, #T.DISTANCES, T.RUNS)
-log("TENGAGE;system;dist_frac;dist_km;run;radar_on;track;shot;hit;radar_off")
+log("TENGAGE;system;dist_frac;dist_km;run;radar_on;env;envpct;track;shot;hit;react;lock2fire;radar_off")
 timer.scheduleFunction(step, nil, now() + 10)
 trigger.action.outText(string.format("T-D12 measurement started: batch %s, %d systems.", T.BATCH, #sites), 30)
