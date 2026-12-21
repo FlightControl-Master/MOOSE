@@ -61,6 +61,7 @@
 -- @field #boolean jettisonWeapons Allow (true) or disallow (false) AI to jettison weapons if in danger.
 -- @field #number holdtime Time [s] flight is holding before going on final. Set to nil for indefinitely.
 -- @field #boolean waitOrdered If `true`, flight was ordered to wait for a certain duration.
+-- @field #boolean waitIdle If `true`, the current wait is the idle wait of a flight with nothing left to do. It does not block RTB.
 --
 -- @extends Ops.OpsGroup#OPSGROUP
 
@@ -278,7 +279,7 @@ FLIGHTGROUP.Players={}
 
 --- FLIGHTGROUP class version.
 -- @field #string version
-FLIGHTGROUP.version="1.0.8"
+FLIGHTGROUP.version="1.0.10"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -1427,7 +1428,9 @@ function FLIGHTGROUP:Status()
         -- Heading change?
         local hdgchange=false
         if mission.orbitLeg then
-          if UTILS.HdgDiff(hdg, mission.targetHeading)>0 then
+          -- Fix: any tiny heading change of the target (e.g. a carrier turning into the wind) reset the orbit task at every status update.
+          -- The race-track was never flown and tanker contacts broke off. Now 5 degrees as in RECOVERYTANKER (Hupdate).
+          if UTILS.HdgDiff(hdg, mission.targetHeading)>=5 then
             hdgchange=true
           end
         end
@@ -3062,6 +3065,8 @@ function FLIGHTGROUP:_CheckGroupDone(delay, waittime)
             if waittime then
               self:T(self.lid..string.format("Passed Final WP and No current and/or future missions/tasks/transports. Waittime given ==> Waiting for %d sec!", waittime))
               self:Wait(waittime)
+              -- Fix: mark this as idle wait (nothing to do). Before, it blocked every RTB call for its duration, i.e. an RTB ordered right after spawn was lost.
+              self.waitIdle=true
             elseif destbase then
               if self.currbase and self.currbase.AirbaseName==destbase.AirbaseName and self:IsParking() then
                 self:T(self.lid.."Passed Final WP and No current and/or future missions/tasks/transports AND parking at destination airbase ==> Arrived!")
@@ -3194,7 +3199,8 @@ function FLIGHTGROUP:onbeforeRTB(From, Event, To, airbase, SpeedTo, SpeedHold, S
         allowed=false
       end
       
-      if self.Twaiting and self.dTwait then
+      -- Fix: the idle wait of _CheckGroupDone() does not block RTB, only a wait ordered with a duration.
+      if self.Twaiting and self.dTwait and not self.waitIdle then
         self:T(self.lid..string.format("WARNING: Group is Waiting for a specific duration ==> RTB event is canceled", Nwp))
         allowed=false
       end
@@ -3335,6 +3341,8 @@ function FLIGHTGROUP:_LandAtAirbase(airbase, SpeedTo, SpeedHold, SpeedLand)
   -- Not waiting any more.
   self.Twaiting=nil
   self.dTwait=nil
+  self.waitIdle=nil -- Fix: new flag, see _CheckGroupDone().
+  self.waitOrdered=nil -- Fix: the ordered wait is over, too.
 
   -- Defaults:
   SpeedTo=SpeedTo or UTILS.KmphToKnots(self.speedCruise)
@@ -3567,6 +3575,9 @@ function FLIGHTGROUP:onafterWait(From, Event, To, Duration, Altitude, Speed)
   
   -- Set speed.
   Speed=Speed or (self.isHelo and 20 or 250)
+
+  -- Fix: a new wait is no idle wait, see _CheckGroupDone().
+  self.waitIdle=nil
 
   -- Debug message.
   local text=string.format("Group set to wait/orbit at altitude %d m and speed %.1f knots for %s seconds", Altitude, Speed, tostring(Duration))
