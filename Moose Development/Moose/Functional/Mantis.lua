@@ -520,8 +520,8 @@ MANTIS.SamData = {
   ["SA-20A"] = { Range=150, Blindspot=5, Height=27, Type="Long" , Radar="S-300PMU1", ARMCapacity=16},
   ["SA-20B"] = { Range=200, Blindspot=4, Height=27, Type="Long" , Radar="S-300PMU2", ARMCapacity=18},
   ["S-300VM"] = { Range=200, Blindspot=5, Height=30, Type="Long" , Radar="S-300VM 9A82ME", ARMCapacity=4},  -- SA-23 Gladiator/Giant
-  ["S-300V4"] = { Range=380, Blindspot=5, Height=30, Type="Long" , Radar="9S32M-1E", ARMCapacity=4},  -- SA-23B
-  ["S-400"] = { Range=380, Blindspot=5, Height=30, Type="Long" , Radar="92N6E", ARMCapacity=4},  -- SA-21 Growler
+  ["S-300V4"] = { Range=380, Blindspot=5, Height=30, Type="Long" , Radar="S-300V4 9A82M-2E", ARMCapacity=4},  -- SA-23B
+  ["S-400"] = { Range=380, Blindspot=5, Height=30, Type="Long" , Radar="S-400 51P6A (40N6E)", ARMCapacity=4},  -- SA-21 Growler
   ["HQ-2"] = { Range=50, Blindspot=6, Height=35, Type="Medium", Radar="HQ_2_Guideline_LN" },
   ["TAMIR IDFA"] = { Range=20, Blindspot=0.6, Height=12.3, Type="Short", Radar="IRON_DOME_LN" },
   ["STUNNER IDFA"] = { Range=250, Blindspot=1, Height=45, Type="Long", Radar="DAVID_SLING_LN" },
@@ -551,8 +551,10 @@ MANTIS.SamDataHDS = {
   -- group name MUST contain HDS to ID launcher type correctly!
   ["SA-2 HDS"] = { Range=50, Blindspot=7, Height=30, Type="Medium", Radar="S_75M_Volhov_V759" }, -- full type name, "V759" lost against the longer key "S_75M_Volhov"
   ["SA-3 HDS"] = { Range=18, Blindspot=6, Height=18, Type="Short", Radar="V-601P" },
-  ["SA-10B HDS"] = { Range=90, Blindspot=5, Height=25, Type="Long" , Radar="S-300PS 5P85CE ln", ARMCapacity=8}, -- V55RUD, HDS 1.x only. "5P85CE ln" also matched the SA-20A launcher "S-300PMU1 5P85CE ln"
-  ["SA-10C HDS"] = { Range=75, Blindspot=5, Height=25, Type="Long" , Radar="S-300PS 5P85SE_mod ln", ARMCapacity=3}, -- V55RUD, HDS 1.x only
+  -- "5P85CE ln" also matched the SA-20A launcher "S-300PMU1 5P85CE ln", hence the full type names
+  ["SA-10A HDS"] = { Range=47, Blindspot=1, Height=27, Type="Medium" , Radar="S-300PS 5P85_1_mod", ARMCapacity=3}, -- 5V55K
+  ["SA-10B HDS"] = { Range=90, Blindspot=5, Height=25, Type="Long" , Radar="S-300PS 5P85DE ln", ARMCapacity=8}, -- 5V55RUD
+  ["SA-10C HDS"] = { Range=75, Blindspot=5, Height=25, Type="Long" , Radar="S-300PS 5P85S", ARMCapacity=3}, -- 5V55R, 5P85SE_mod and 5P85SU_mod
   ["SA-17 HDS"] = { Range=50, Blindspot=3, Height=50, Type="Medium", Radar="SA-17", ARMCapacity=4 },
   ["SA-12 HDS"] = { Range=100, Blindspot=6, Height=30, Type="Long" , Radar="S-300V 9A82 l", ARMCapacity=12},
   ["SA-12A HDS"] = { Range=75, Blindspot=6, Height=25, Type="Long" , Radar="S-300V 9A83 l", ARMCapacity=12}, -- site with 9A83 launchers only. Mixed sites: put the 9A82 first in the group
@@ -562,6 +564,12 @@ MANTIS.SamDataHDS = {
   ["SA-7b HDS"] = { Range=4.2, Blindspot=0.8, Height=2.3, Type="Point", Radar="SA-7b Strela-2M manpad" }, -- MANPADS, IR only
   ["SA-14 HDS"] = { Range=4.5, Blindspot=0.5, Height=3, Type="Point", Radar="SA-14 Strela-3 manpad" }, -- MANPADS, IR only
   ["SA-24 HDS"] = { Range=5.5, Blindspot=0.5, Height=3.5, Type="Point", Radar="SA-24 Igla-S manpad" }, -- MANPADS, IR only
+  -- HDS Ultimate Compilation: S-400 and S-300V4 by launcher. The 40N6E and 9A82M-2E launchers are in MANTIS.SamData
+  ["SA-21 HDS"] = { Range=250, Blindspot=4, Height=36, Type="Long", Radar="S-400 51P6A ln", ARMCapacity=4 }, -- 48N6DM
+  ["SA-21 9M96E2 HDS"] = { Range=120, Blindspot=1, Height=30, Type="Long", Radar="S-400 51P6A (9M96E2)", ARMCapacity=4 },
+  ["SA-23A V4 HDS"] = { Range=150, Blindspot=5, Height=25, Type="Long", Radar="S-300V4 9A83M-2E", ARMCapacity=4 },
+  ["SA-23B V4 HDS"] = { Range=380, Blindspot=5, Height=30, Type="Long", Radar="S-300V4 9A84M-2E", ARMCapacity=4 },
+  ["Pantsir SM HDS"] = { Range=30, Blindspot=1.5, Height=14, Type="Medium", Radar="Pantsir_SM", ARMCapacity=4 },
   ["HQ-2 HDS"] = { Range=50, Blindspot=6, Height=35, Type="Medium", Radar="HQ_2_Guideline_LN" },
   -- Fix: Type was "long" (lower case); radiusscale["long"] is nil, so classifying a SAMPT group raised an arithmetic error. Now "Long" like MANTIS.SamType.LONG.
   ["SAMPT Block 1 HDS"] = { Range=120, Blindspot=1, Height=20, Type="Long", Radar="SAMPT_MLT_Blk1" }, -- Block 1 Launcher
@@ -977,6 +985,12 @@ do
   p["Lvkv9040M CHM"]= p["Lvkv9040M SMA"]
   -- IR MANPADS (all near-zero, different systems but share params)
   p["LAV-AD CHM"]           = p["SA-9"]
+  p["SA-10A HDS"]        = p["SA-10B"]
+  p["SA-21 HDS"]         = p["S-400"]
+  p["SA-21 9M96E2 HDS"]  = p["S-400"]
+  p["SA-23A V4 HDS"]     = p["S-300V4"]
+  p["SA-23B V4 HDS"]     = p["S-300V4"]
+  p["Pantsir SM HDS"]    = p["Pantsir S1"]
   p["SA-7 HDS"] = p["SA-9"]
   p["SA-7b HDS"] = p["SA-9"]
   p["SA-14 HDS"] = p["SA-9"]
