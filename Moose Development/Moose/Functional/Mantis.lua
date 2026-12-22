@@ -403,7 +403,7 @@
 MANTIS = {
   ClassName             = "MANTIS",
   name                  = "mymantis",
-  version               = "0.9.50",
+  version               = "0.9.51",
   SAM_Templates_Prefix  = "",
   SAM_Group             = nil,
   EWR_Templates_Prefix  = "",
@@ -1242,6 +1242,7 @@ do
     -- DONE: Added reaction on HIT and UNIT LOST events.
     -- DONE: Endless loop with layered ARM defense: waking the SHORAD escorts re-ran the SHORAD alert and called SeadAllowSuppression again (fix by Lekaa, 0.9.47).
     -- DONE: Groups of the same SHORAD alert are no ARM escorts for each other (by Lekaa, 0.9.47).
+    -- DONE: Inbound ARMs are counted per weapon, not per 0.1s time window (0.9.51, #2728).
     
     self.name = name or "mymantis"
     self.SAM_Templates_Prefix = samprefix or "Red SAM"
@@ -3838,7 +3839,10 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   ----------------------------------------------------------------
   -- TRACK SEAD THREATS (PER TARGET)
   ----------------------------------------------------------------
+  -- One entry per ARM, identified by the unique DCS name of the weapon, so an ARM evaluated by both SEAD and SHORAD counts once and ARMs
+  -- fired in the same instant count separately (#2728). The time window is only used for calls without a weapon.
   local THREAT_WINDOW = 0.1  -- seconds 
+  local armkey = weaponWrapper and weaponWrapper.name
   
   self.LastThreatEval = self.LastThreatEval or {}
   self.InboundARMs    = self.InboundARMs or {}
@@ -3847,17 +3851,28 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   local last = self.LastThreatEval[targetName] or 0
   
   -- Fix: InboundARMs[targetName] was a counter that was only reset at SeadSuppressionEnd, so denied ARMs (shot down, missed) added up over
-  -- the whole mission and single ARMs hours apart eventually reached ARMCapacity. Now it holds one expiry time per ARM (now + tti + 30s,
+  -- the whole mission and single ARMs hours apart eventually reached ARMCapacity. Now it holds one entry { expires, key } per ARM (expires = now + tti + 30s,
   -- 300s without tti); only ARMs that can still be in the air count as inbound.
   local arms = self.InboundARMs[targetName] or {}
   self.InboundARMs[targetName] = arms
   for i = #arms, 1, -1 do
-    if arms[i] <= now then table.remove(arms, i) end
+    if arms[i].expires <= now then table.remove(arms, i) end
   end
 
-  if (now - last) >= THREAT_WINDOW then
-    local flighttime = (type(tti) == "number" and tti > 0) and (tti + 30) or 300
-    table.insert(arms, now + flighttime)
+  local known = nil
+  if armkey then
+    for _,arm in ipairs(arms) do
+      if arm.key == armkey then known = arm break end
+    end
+  end
+
+  -- tti can be 0 for a weapon about to hit
+  local flighttime = type(tti) == "number" and (math.max(tti, 0) + 30) or 300
+  if known then
+    if type(tti) == "number" then known.expires = now + flighttime end -- newer estimate
+    self:T(string.format("MANTIS:SeadAllowSuppression ARM %s already counted",tostring(armkey)))
+  elseif armkey or (now - last) >= THREAT_WINDOW then
+    table.insert(arms, { expires = now + flighttime, key = armkey })
     self.LastThreatEval[targetName] = now
     self:_DecoyAlert(targetName) -- Fix: new. ARMs inbound: decoys around the site light up for the follow-up shots.
     self:T(string.format("MANTIS:SeadAllowSuppression NEW threat accepted | Δt=%.3f | counted for %ds",now - last, flighttime))
@@ -3878,8 +3893,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
     local layercap, protectors = self:_GetARMProtectors(targetName, targetGroup, alertTargets)
     if layercap > 0 then
       local untiltime = now
-      for _,t in ipairs(arms) do
-        if t > untiltime then untiltime = t end
+      for _,arm in ipairs(arms) do
+        if arm.expires > untiltime then untiltime = arm.expires end
       end
       self:_WakeARMProtectors(targetName, protectors, untiltime, wakeDurations)
       self:T(string.format("MANTIS:SeadAllowSuppression LAYERED | target=%s | own cap=%s | escort cap=%d | escorts=%d",
@@ -4568,7 +4583,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   function MANTIS:onafterSeadSuppressionEnd(From, Event, To, Group, Name)
     self:T({From, Event, To, Name})
     self.SuppressedGroups[Name] = false
-    self.InboundARMs[Name] = nil -- Fix: was reset to 0; InboundARMs now holds a list of ARM expiry times per target, nil clears it
+    self.InboundARMs[Name] = nil -- Fix: was reset to 0; InboundARMs now holds a list of ARM entries per target, nil clears it
     local ammo = Group:GetProperty("MANTIS_AMMO") -- #table
     if ammo and (ammo.trLost or ammo.canSleep and ammo.empty) and Group:IsAlive() then
       if self.UseEmOnOff then Group:EnableEmission(false) else Group:OptionAlarmStateGreen() end
