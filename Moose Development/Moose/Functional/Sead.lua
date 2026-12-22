@@ -492,8 +492,9 @@ end
 -- @param #number Tshot (Optional) Mission time of the shot.
 -- @param #number LastHeading (Internal) Ground track of the previous check, 1 second ago.
 -- @param #number Tries (Internal) Number of checks so far.
+-- @param #boolean DrawOnly (Internal) The shot had a target at launch. Draw the corridor without reacting again.
 -- @return #SEAD self
-function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,LastHeading,Tries)
+function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,LastHeading,Tries,DrawOnly)
   self:T("**** Calculating hit zone for " .. (SEADWeaponName or "None"))
   if SEADWeapon and SEADWeapon:isExist() and pos0 then
 
@@ -506,11 +507,9 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
     if not origin then return self end
     Tries = Tries or 0
     if (not settled) and Tries < 10 then
-      self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,wph,Tries+1)
+      self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,wph,Tries+1,DrawOnly)
       return self
     end
-
-    local WeaponWrapper = WEAPON:New(SEADWeapon)
 
     -- Candidates: emitting SEAD groups in the seeker corridor ahead of the weapon along its flight path, same selection as SHORAD.
     -- The primary target (closest to the track line) reacts for sure, the others with a probability falling with their
@@ -523,7 +522,9 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
       SEAD.DrawHitZone(origin, wph, remaining, self.SeekerHalfAngle, self.CorridorMinWidth, candidates,
         string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d", tostring(SEADWeaponName), mheight, wph, mveloc, Ropt, Tries+1))
     end
+    if DrawOnly then return self end
 
+    local WeaponWrapper = WEAPON:New(SEADWeapon)
     -- time offset = seconds since the shot (TTI is estimated from the launch position);
     -- was fixed 20, too much for the AGM-45 (calculated after 3s), i.e. its TTI was 17s short
     local timeoffset = Tshot and (timer.getTime() - Tshot) or SEAD.HitZoneDelay(SEADWeaponName)
@@ -866,13 +867,15 @@ function SEAD:HandleEventShot( EventData )
     local _targetskill = "Random"
     local _targetgroupname = "none"
     local _target = EventData.Weapon:getTarget() -- Identify target
-    if not _target or self.debug  then -- AGM-88, 45 or 154 w/o target data
-      self:T("***** SEAD - No target data for " .. (SEADWeaponName or "None")) -- was self:E, i.e. an error log line for every shot without target data
+    if not _target or self.debug then
+      if not _target then
+        self:T("***** SEAD - No target data for " .. (SEADWeaponName or "None"))
+      end
       if string.find(SEADWeaponName,"AGM_88",1,true) or string.find(SEADWeaponName,"AGM_154",1,true) or string.find(SEADWeaponName,"AGM_45",1,true) then
-        self:T("**** Tracking AGM-45/88/154 with no target data.")
+        self:T("**** Tracking "..SEADWeaponName..(_target and " for debug drawing only." or " with no target data."))
         local pos0 = SEADPlane:GetCoordinate()
         local fheight = SEADPlane:GetHeight()
-        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName,timer.getTime())
+        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName,timer.getTime(),nil,nil,_target ~= nil)
       end
       -- Before, debug mode returned here for ALL shots, i.e. the normal path never ran in debug mode (fixed in SHORAD 0.3.7 already).
       if not _target then

@@ -546,7 +546,6 @@ do
   -- @return #boolean Returns true for a detection, else false
   function SHORAD:_ShotIsDetected()
     self:T(self.lid .. " _ShotIsDetected")
-    if self.debug then return true end
     local IsDetected = false
     local DetectionProb = math.random(self.DefenseLowProb, self.DefenseHighProb)  -- reference value
     local ActualDetection = math.random(1,100) -- value for this shot
@@ -780,8 +779,9 @@ do
   -- @param #string SEADWeaponName (Optional) Weapon type name, defaults to AGM-88 data.
   -- @param #number LastHeading (Internal) Ground track of the previous check, 1 second ago.
   -- @param #number Tries (Internal) Number of checks so far.
+  -- @param #boolean DrawOnly (Internal) The shot had a target at launch. Draw the corridor without reacting again.
   -- @return #SHORAD self
-  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,LastHeading,Tries)
+  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,LastHeading,Tries,DrawOnly)
     self:T("**** Calculating hit zone for "..tostring(SEADWeaponName))
     if SEADWeapon and SEADWeapon:isExist() and pos0 and height then
 
@@ -796,7 +796,7 @@ do
       if not origin then return self end
       Tries = Tries or 0
       if (not settled) and Tries < 10 then
-        self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,wph,Tries+1)
+        self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,wph,Tries+1,DrawOnly)
         return self
       end
 
@@ -821,6 +821,7 @@ do
         SEAD.DrawHitZone(origin, wph, remaining, self.SeekerHalfAngle, self.CorridorMinWidth, candidates,
           string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d", tostring(SEADWeaponName), mheight, wph, mveloc, Ropt, Tries+1))
       end
+      if DrawOnly then return self end
       local targets = {}
       for _,_cand in ipairs(candidates) do
         if math.random() <= _cand.prob then
@@ -910,10 +911,10 @@ do
         local ishitzone = string.find(ShootingWeaponName,"AGM_88",1,true) or string.find(ShootingWeaponName,"AGM_45",1,true)
                           or string.find(ShootingWeaponName,"AGM_154",1,true)
         if (not targetdata or self.debug) and ishitzone and EventData.IniUnit then
-          self:T("**** Tracking "..ShootingWeaponName.." with no target data.")
+          self:T("**** Tracking "..ShootingWeaponName..(targetdata and " for debug drawing only." or " with no target data."))
           local pos0 = EventData.IniUnit:GetCoordinate()
           local fheight = EventData.IniUnit:GetHeight()
-          self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName)
+          self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName,nil,nil,targetdata ~= nil)
         end
         if not targetdata then
           return self
