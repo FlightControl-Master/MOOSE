@@ -25,6 +25,7 @@
 
 -- DONE: WakeUpShorad with groups selected by MANTIS (ARM escorts) wakes only these, without zone scan and MANTIS callback - ends an endless loop (fix by Lekaa, 0.3.9).
 -- DONE: A group woken twice in one alert keeps the longer wake time and the same random percentage (by Lekaa, 0.3.9).
+-- DONE: Debug mode only draws the hit zone corridor of weapons with target data, before the same ARM was evaluated twice (found by Lekaa, 0.3.10, #2728).
 
 -------------------------------------------------------------------------
 --- **SHORAD** class, extends Core.Base#BASE
@@ -120,7 +121,7 @@
 -- @field #SHORAD
 SHORAD = {
   ClassName = "SHORAD",
-  version = "0.3.9",
+  version = "0.3.10",
   StaticTargetRadius = 3000, -- a weapon targeting a static object is treated as shot at the nearest SAM/SHORAD group within this radius (m), same as SEAD
   GlideRatio = 10, -- AGM-154 without target data: assumed range = release height x this ratio, same as SEAD
   SeekerHalfAngle = 10, -- weapons without target data: seeker half-angle (degrees) of the target corridor, same as SEAD
@@ -780,8 +781,9 @@ do
   -- @param #string SEADWeaponName (Optional) Weapon type name, defaults to AGM-88 data.
   -- @param #number LastHeading (Internal) Ground track of the previous check, 1 second ago.
   -- @param #number Tries (Internal) Number of checks so far.
+  -- @param #boolean DrawOnly (Internal) Debug: only draw the corridor, no reaction (the weapon has target data and is handled by the normal path).
   -- @return #SHORAD self
-  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,LastHeading,Tries)
+  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,LastHeading,Tries,DrawOnly)
     self:T("**** Calculating hit zone for "..tostring(SEADWeaponName))
     if SEADWeapon and SEADWeapon:isExist() and pos0 and height then
 
@@ -796,7 +798,7 @@ do
       if not origin then return self end
       Tries = Tries or 0
       if (not settled) and Tries < 10 then
-        self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,wph,Tries+1)
+        self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,wph,Tries+1,DrawOnly)
         return self
       end
 
@@ -821,6 +823,8 @@ do
         SEAD.DrawHitZone(origin, wph, remaining, self.SeekerHalfAngle, self.CorridorMinWidth, candidates,
           string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d", tostring(SEADWeaponName), mheight, wph, mveloc, Ropt, Tries+1))
       end
+      -- Weapon with target data in debug mode: already evaluated at the shot, do not count it twice (#2728).
+      if DrawOnly then return self end
       local targets = {}
       for _,_cand in ipairs(candidates) do
         if math.random() <= _cand.prob then
@@ -913,7 +917,7 @@ do
           self:T("**** Tracking "..ShootingWeaponName.." with no target data.")
           local pos0 = EventData.IniUnit:GetCoordinate()
           local fheight = EventData.IniUnit:GetHeight()
-          self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName)
+          self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName,nil,nil,targetdata ~= nil)
         end
         if not targetdata then
           return self
