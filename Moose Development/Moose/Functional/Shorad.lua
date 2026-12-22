@@ -557,6 +557,29 @@ do
     return IsDetected
   end
   
+  --- [Internal] Estimate the time to impact of a weapon on a group, for the callback.
+  -- @param #SHORAD self
+  -- @param Wrapper.Weapon#WEAPON Weapon The weapon.
+  -- @param Wrapper.Group#GROUP Group The target group.
+  -- @return #number Time to impact in seconds, nil if the weapon or the group has no position.
+  function SHORAD:_GetTimeToImpact(Weapon, Group)
+    local wpos = Weapon and Weapon:IsExist() and Weapon:GetVec3()
+    local gpos = Group and Group:GetVec3()
+    if not (wpos and gpos) then return nil end
+    -- Nominal speed, same data as SEAD. At the shot event the weapon still flies at launcher speed, so a measured speed
+    -- is only used when it is plausible.
+    local speed = 666
+    for name,data in pairs(SEAD.HarmData) do
+      if string.find(Weapon.typeName or "",name,1,true) then
+        speed = data[2] * 340.29
+        break
+      end
+    end
+    local vnow = Weapon:GetSpeed() or 0
+    if vnow > 0.5 * speed then speed = vnow end
+    return math.floor(UTILS.VecDist3D(wpos, gpos) / speed)
+  end
+  
   --- Wake up #SHORADs in a zone with diameter Radius for ActiveTimer seconds
   -- @param #SHORAD self
   -- @param #string TargetGroup Name of the target group used to build the #ZONE. Can also be a list of names (all handled in one pass).
@@ -567,6 +590,7 @@ do
   -- @param #boolean TargetedShot (Optional) If true, the detected weapon directly targeted a SHORAD group
   -- @param #table selectedProtectors (Optional) Groups selected by MANTIS for this wake-up.
   -- @param #table wakeDurations (Optional) Wake durations by group for this alert.
+  -- @param Wrapper.Weapon#WEAPON Weapon (Optional) The weapon that caused the alert. Passed to the callback, so MANTIS counts each ARM once.
   -- @return #SHORAD self 
   -- @usage Use this function to integrate with other systems, example   
   -- 
@@ -576,7 +600,7 @@ do
   -- mymantis = MANTIS:New("BlueMantis","Blue SAM","Blue EWR",nil,"blue",false,"Blue Awacs")
   -- mymantis:AddShorad(myshorad,720)
   -- mymantis:Start()
-  function SHORAD:onafterWakeUpShorad(From, Event, To, TargetGroup, Radius, ActiveTimer, TargetCat, ShotAt, TargetedShot, selectedProtectors, wakeDurations)
+  function SHORAD:onafterWakeUpShorad(From, Event, To, TargetGroup, Radius, ActiveTimer, TargetCat, ShotAt, TargetedShot, selectedProtectors, wakeDurations, Weapon)
     self:T(self.lid .. " WakeUpShorad")
     --self:T({TargetGroup, Radius, ActiveTimer, TargetCat})
     
@@ -745,7 +769,7 @@ do
         else
           local allow = false
           if self.CallBack and self.UseCallBack == true then
-            allow = self.CallBack:SeadAllowSuppression(_group, groupname, nil, nil, nil, nil, nil, targetnames, wakeDurations)
+            allow = self.CallBack:SeadAllowSuppression(_group, groupname, nil, Weapon and Weapon.typeName, Weapon, self:_GetTimeToImpact(Weapon, _group), nil, targetnames, wakeDurations)
           end
           if allow == true then
             if TargetedShot and ammo then
@@ -835,7 +859,7 @@ do
       end
       -- one pass for all, see onafterWakeUpShorad()
       if #targets > 0 then
-        self:WakeUpShorad(targets, self.Radius, self.ActiveTimer, Object.Category.UNIT, true)
+        self:WakeUpShorad(targets, self.Radius, self.ActiveTimer, Object.Category.UNIT, true, nil, nil, nil, WEAPON:New(SEADWeapon))
       end
     end
     return self
@@ -971,7 +995,7 @@ do
           -- if being shot at, find closest SHORADs to activate
           if shotatsams or shotatus then
             self:T({shotatsams=shotatsams,shotatus=shotatus})
-            self:WakeUpShorad(targetgroupname, self.Radius, self.ActiveTimer, targetcat, true, shotatus)
+            self:WakeUpShorad(targetgroupname, self.Radius, self.ActiveTimer, targetcat, true, shotatus, nil, nil, WEAPON:New(ShootingWeapon))
           end
         end  
       end
