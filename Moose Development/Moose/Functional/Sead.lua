@@ -4,7 +4,7 @@
 --
 -- ## Features:
 --
---   * When SAM sites are being fired upon, the SAMs will take evasive action will reposition themselves when possible.
+--   * By default, mobile SAM sites relocate when suppression starts.
 --   * When SAM sites are being fired upon, the SAMs will take defensive action by shutting down their radars.
 --   * SEAD calculates the time it takes for a HARM to reach the target - and will attempt to minimize the shut-down time.
 --   * Detection and evasion of shots has a random component based on the skill level of the SAM groups.
@@ -34,6 +34,7 @@
 -- @field #table SuppressedGroups Table of currently suppressed groups.
 -- @field #number EngagementRange Engagement Range.
 -- @field #number Padding Padding in seconds.
+-- @field #boolean RelocateOnSuppression Order mobile SAM sites to relocate when suppression starts. Defaults to true.
 -- @field #function CallBack Callback function for suppression plans.
 -- @field #boolean UseCallBack Switch for callback function to be used.
 -- @field #boolean debug Debug switch.
@@ -52,7 +53,7 @@
 --- Make SAM sites execute evasive and defensive behaviour when being fired upon.
 --
 -- This class is very easy to use. Just setup a SEAD object by using @{#SEAD.New}() and SAMs will evade and take defensive action when being fired upon.
--- Once a HARM attack is detected, SEAD will shut down the radars of the attacked SAM site and take evasive action by moving the SAM
+-- By default, once a HARM attack is detected, SEAD will shut down the radars of the attacked SAM site and take evasive action by moving the SAM
 -- vehicles around (*if* they are driveable, that is). There's a component of randomness in detection and evasion, which is based on the
 -- skill set of the SAM set (the higher the skill, the more likely). When a missile is fired from far away, the SAM will stay active for a 
 -- period of time to stay defensive, before it takes evasive actions.
@@ -89,6 +90,7 @@ SEAD = {
   StaticTargetRadius = 3000,
   EngagementRange = 75, --  default 75% engagement range Feature Request #1355
   Padding = 15,
+  RelocateOnSuppression = true,
   CallBack = nil,
   UseCallBack = false,
   debug = false,
@@ -563,13 +565,15 @@ function SEAD:_SuppressionStart(Rec)
   if Rec.started or Rec.stopped then return end
   Rec.started = true
   local grp = Rec.group -- Wrapper.Group#GROUP
-  self:T(string.format("*** SEAD - %s Radar Off & Relocating", Rec.name))
+  self:T(string.format("*** SEAD - %s Radar Off%s", Rec.name, self.RelocateOnSuppression and " & Relocating" or ""))
   if grp and grp:IsAlive() then
     if self.UseEmissionsOnOff then
       grp:EnableEmission(false)
     end
     grp:OptionAlarmStateGreen() -- needed else we cannot move around
-    grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
+    if self.RelocateOnSuppression then
+      grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
+    end
   end
   if self.UseCallBack then
     self.CallBack:SeadSuppressionStart(grp, Rec.name, Rec.attacker)
