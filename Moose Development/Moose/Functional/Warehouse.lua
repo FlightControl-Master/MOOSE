@@ -1778,7 +1778,7 @@ _WAREHOUSEDB  = {
 
 --- Warehouse class version.
 -- @field #string version
-WAREHOUSE.version="2.0.0"
+WAREHOUSE.version="2.0.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO: Warehouse todo list.
@@ -7818,7 +7818,23 @@ function WAREHOUSE:_FindParkingForAssets(airbase, assets)
 
   -- Get parking spot data table. This contains all free and "non-free" spots.
   local parkingdata=airbase.parking --airbase:GetParkingSpotsTable()
-  
+
+  -- Fix: new. Option of AIRWING:SetParkingNearRunway(). Take the spots closest to the start of the takeoff runway first.
+  -- Sorted copy, airbase.parking itself is not changed.
+  if self.parkingNearRunway and airbase:GetAirbaseCategory()==Airbase.Category.AIRDROME then
+    local runway=airbase:GetActiveRunwayTakeoff()
+    local start=runway and (runway.position or runway.center)
+    if start then
+      local sorted={}
+      for _,spot in ipairs(parkingdata or {}) do
+        sorted[#sorted+1]={spot=spot, dist=spot.Coordinate:Get2DDistance(start)}
+      end
+      table.sort(sorted, function(a, b) return a.dist<b.dist end)
+      parkingdata={}
+      for i,entry in ipairs(sorted) do parkingdata[i]=entry.spot end
+    end
+  end
+
   ---
   -- Find all obstacles
   ---
@@ -7901,7 +7917,8 @@ function WAREHOUSE:_FindParkingForAssets(airbase, assets)
   
         -- Loop over all parking spots.
         local gotit=false
-        for _,_parkingspot in pairs(parkingdata) do
+        -- Fix: ipairs, the order of the spots matters (see AIRWING:SetParkingNearRunway()). parkingdata is an array.
+        for _,_parkingspot in ipairs(parkingdata) do
           local parkingspot=_parkingspot --Wrapper.Airbase#AIRBASE.ParkingSpot
           
           -- Parking valid?
