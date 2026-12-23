@@ -49,6 +49,7 @@
 -- @field #number detectinterval Interval in seconds for the target detection
 -- @field #number engagerange Firing engage range of the SAMs, see [https://wiki.hoggitworld.com/view/DCS_option_engagementRange]
 -- @field #boolean autorelocate Relocate HQ and EWR groups in random intervals. Note: You need to select units for this which are *actually mobile*
+-- @field #boolean SEADRelocation Move mobile SAM sites when SEAD suppression starts. Enabled by default.
 -- @field #boolean advanced Use advanced mode, will decrease reactivity of MANTIS, if HQ and/or EWR network dies. Set SAMs to RED state if both are dead. Requires usage of an HQ object
 -- @field #number adv_ratio Percentage to use for advanced mode, defaults to 100%
 -- @field #number adv_state Advanced mode state tracker
@@ -275,6 +276,7 @@
 --  * engagerange = 95 (percent) - SAMs will only fire if flights are inside of a 95% radius of their max firerange - `MANTIS:SetSAMRange(range)`
 --  * dynamic = false - Group filtering is set to once, i.e. newly added groups will not be part of the setup by default - `MANTIS:New(name,samprefix,ewrprefix,hq,coalition,dynamic)`
 --  * autorelocate = false - HQ and (mobile) EWR system will not relocate in random intervals between 30mins and 1 hour - `MANTIS:SetAutoRelocate(hq, ewr)`
+--  * SEADRelocation = true - Mobile SAM sites relocate when suppressed - `MANTIS:SetSEADRelocation(onoff)`
 --  * debug = false - Debugging reports on screen are set to off - `MANTIS:Debug(onoff)`
 --
 -- # 4. Advanced Mode
@@ -288,11 +290,15 @@
 -- # 5. Integrated SEAD
 --  
 --  MANTIS is using @{Functional.Sead#SEAD} internally to both detect and evade HARM attacks. No extra efforts needed to set this up! 
---  Once a HARM attack is detected, MANTIS (via SEAD) will shut down the radars of the attacked SAM site and take evasive action by moving the SAM
---  vehicles around (*if they are __drivable__*, that is). There's a component of randomness in detection and evasion, which is based on the
+--  By default, MANTIS shuts down the radars of a suppressed SAM site and orders mobile vehicles to relocate.
+--  There's a component of randomness in detection and evasion, which is based on the
 --  skill set of the SAM set (the higher the skill, the more likely). When a missile is fired from far away, the SAM will stay active for a 
 --  period of time to stay defensive, before it takes evasive actions.
 --  
+--  To let SAM sites shut down their radars without ordering them to move, use @{#MANTIS.SetSEADRelocation}:
+--
+--        mymantis:SetSEADRelocation(false)
+--
 --  You can link into the SEAD driven events of MANTIS like so:
 --  
 --        function mymantis:OnAfterSeadSuppressionPlanned(From, Event, To, Group, Name, SuppressionStartTime, SuppressionEndTime)
@@ -403,7 +409,7 @@
 MANTIS = {
   ClassName             = "MANTIS",
   name                  = "mymantis",
-  version               = "0.9.50",
+  version               = "0.9.51",
   SAM_Templates_Prefix  = "",
   SAM_Group             = nil,
   EWR_Templates_Prefix  = "",
@@ -1242,6 +1248,7 @@ do
     -- DONE: Added reaction on HIT and UNIT LOST events.
     -- DONE: Endless loop with layered ARM defense: waking the SHORAD escorts re-ran the SHORAD alert and called SeadAllowSuppression again (fix by Lekaa, 0.9.47).
     -- DONE: Groups of the same SHORAD alert are no ARM escorts for each other (by Lekaa, 0.9.47).
+    -- DONE: Inbound ARMs are counted per weapon, not per 0.1s time window (0.9.51, #2728).
     
     self.name = name or "mymantis"
     self.SAM_Templates_Prefix = samprefix or "Red SAM"
@@ -1297,6 +1304,7 @@ do
     self.SamStateTracker = {} -- table to hold alert states, so we don't trigger state changes twice in adv mode
     self.DLink = false
     self.Padding = Padding or 10
+    self.SEADRelocation = true
     self.SuppressedGroups = {}
     -- 0.8 additions
     self.automode = true
@@ -3329,6 +3337,7 @@ do
      -- make SAMs evasive
      local mysead = SEAD:New( SEAD_Grps, self.Padding ) -- Functional.Sead#SEAD
      mysead:SetEngagementRange(engagerange)
+     mysead.RelocateOnSuppression = self.SEADRelocation
      mysead:AddCallBack(self)
      if self.UseEmOnOff then
       mysead:SwitchEmissions(true)
@@ -3584,6 +3593,20 @@ function MANTIS:_ARMDefenseActive(name)
   return false
 end
 
+--- Enable or disable relocation when SEAD suppression starts. Enabled by default.
+-- Radar shutdown and reactivation are unchanged. This option is independent of #MANTIS.SetSAMShootAndScoot.
+-- Changes apply to future suppression events and leave existing movement orders in place.
+-- @param #MANTIS self
+-- @param #boolean onoff Enable (true) or disable (false) relocation.
+-- @return #MANTIS self
+function MANTIS:SetSEADRelocation(onoff)
+  self.SEADRelocation = onoff and true or false
+  if self.mysead then
+    self.mysead.RelocateOnSuppression = self.SEADRelocation
+  end
+  return self
+end
+
 --- Configure shoot and scoot for mobile SAM sites. Default: DISABLED.
 -- After a site fires a missile it keeps guiding for SAMScootDelay seconds (every new shot restarts this timer), then goes dark and
 -- drives to a random point within the radius. While moving (hold time) MANTIS does not switch it on. This mirrors the SA-6/SA-11
@@ -3664,7 +3687,7 @@ function MANTIS:_SAMScootMove(name)
   if self:Is("Stopped") then return self end
   local grp = GROUP:FindByName(name)
   if not (grp and grp:IsAlive()) then return self end
-  if self.SuppressedGroups[name] then return self end -- SEAD suppression already darkens and moves it
+  if self.SuppressedGroups[name] then return self end -- Leave suppressed sites under SEAD control.
   self._scootUntil[name] = timer.getTime() + self.SAMScootHold
   self:_SwitchSAMGroup(grp, false)
   if self.SamStateTracker[name] ~= "GREEN" then
@@ -3838,7 +3861,10 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   ----------------------------------------------------------------
   -- TRACK SEAD THREATS (PER TARGET)
   ----------------------------------------------------------------
+  -- One entry per ARM, identified by the unique DCS name of the weapon, so an ARM evaluated by both SEAD and SHORAD counts once and ARMs
+  -- fired in the same instant count separately (#2728). The time window is only used for calls without a weapon.
   local THREAT_WINDOW = 0.1  -- seconds 
+  local armkey = weaponWrapper and weaponWrapper.name
   
   self.LastThreatEval = self.LastThreatEval or {}
   self.InboundARMs    = self.InboundARMs or {}
@@ -3847,17 +3873,28 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   local last = self.LastThreatEval[targetName] or 0
   
   -- Fix: InboundARMs[targetName] was a counter that was only reset at SeadSuppressionEnd, so denied ARMs (shot down, missed) added up over
-  -- the whole mission and single ARMs hours apart eventually reached ARMCapacity. Now it holds one expiry time per ARM (now + tti + 30s,
+  -- the whole mission and single ARMs hours apart eventually reached ARMCapacity. Now it holds one entry { expires, key } per ARM (expires = now + tti + 30s,
   -- 300s without tti); only ARMs that can still be in the air count as inbound.
   local arms = self.InboundARMs[targetName] or {}
   self.InboundARMs[targetName] = arms
   for i = #arms, 1, -1 do
-    if arms[i] <= now then table.remove(arms, i) end
+    if arms[i].expires <= now then table.remove(arms, i) end
   end
 
-  if (now - last) >= THREAT_WINDOW then
-    local flighttime = (type(tti) == "number" and tti > 0) and (tti + 30) or 300
-    table.insert(arms, now + flighttime)
+  local known = nil
+  if armkey then
+    for _,arm in ipairs(arms) do
+      if arm.key == armkey then known = arm break end
+    end
+  end
+
+  -- tti can be 0 for a weapon about to hit
+  local flighttime = type(tti) == "number" and (math.max(tti, 0) + 30) or 300
+  if known then
+    if type(tti) == "number" then known.expires = now + flighttime end -- newer estimate
+    self:T(string.format("MANTIS:SeadAllowSuppression ARM %s already counted",tostring(armkey)))
+  elseif armkey or (now - last) >= THREAT_WINDOW then
+    table.insert(arms, { expires = now + flighttime, key = armkey })
     self.LastThreatEval[targetName] = now
     self:_DecoyAlert(targetName) -- Fix: new. ARMs inbound: decoys around the site light up for the follow-up shots.
     self:T(string.format("MANTIS:SeadAllowSuppression NEW threat accepted | Δt=%.3f | counted for %ds",now - last, flighttime))
@@ -3878,8 +3915,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
     local layercap, protectors = self:_GetARMProtectors(targetName, targetGroup, alertTargets)
     if layercap > 0 then
       local untiltime = now
-      for _,t in ipairs(arms) do
-        if t > untiltime then untiltime = t end
+      for _,arm in ipairs(arms) do
+        if arm.expires > untiltime then untiltime = arm.expires end
       end
       self:_WakeARMProtectors(targetName, protectors, untiltime, wakeDurations)
       self:T(string.format("MANTIS:SeadAllowSuppression LAYERED | target=%s | own cap=%s | escort cap=%d | escorts=%d",
@@ -4568,7 +4605,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   function MANTIS:onafterSeadSuppressionEnd(From, Event, To, Group, Name)
     self:T({From, Event, To, Name})
     self.SuppressedGroups[Name] = false
-    self.InboundARMs[Name] = nil -- Fix: was reset to 0; InboundARMs now holds a list of ARM expiry times per target, nil clears it
+    self.InboundARMs[Name] = nil -- Fix: was reset to 0; InboundARMs now holds a list of ARM entries per target, nil clears it
     local ammo = Group:GetProperty("MANTIS_AMMO") -- #table
     if ammo and (ammo.trLost or ammo.canSleep and ammo.empty) and Group:IsAlive() then
       if self.UseEmOnOff then Group:EnableEmission(false) else Group:OptionAlarmStateGreen() end

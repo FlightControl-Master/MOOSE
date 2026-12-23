@@ -4,7 +4,7 @@
 --
 -- ## Features:
 --
---   * When SAM sites are being fired upon, the SAMs will take evasive action will reposition themselves when possible.
+--   * By default, mobile SAM sites relocate when suppression starts.
 --   * When SAM sites are being fired upon, the SAMs will take defensive action by shutting down their radars.
 --   * SEAD calculates the time it takes for a HARM to reach the target - and will attempt to minimize the shut-down time.
 --   * Detection and evasion of shots has a random component based on the skill level of the SAM groups.
@@ -34,6 +34,7 @@
 -- @field #table SuppressedGroups Table of currently suppressed groups.
 -- @field #number EngagementRange Engagement Range.
 -- @field #number Padding Padding in seconds.
+-- @field #boolean RelocateOnSuppression Order mobile SAM sites to relocate when suppression starts. Defaults to true.
 -- @field #function CallBack Callback function for suppression plans.
 -- @field #boolean UseCallBack Switch for callback function to be used.
 -- @field #boolean debug Debug switch.
@@ -52,7 +53,7 @@
 --- Make SAM sites execute evasive and defensive behaviour when being fired upon.
 --
 -- This class is very easy to use. Just setup a SEAD object by using @{#SEAD.New}() and SAMs will evade and take defensive action when being fired upon.
--- Once a HARM attack is detected, SEAD will shut down the radars of the attacked SAM site and take evasive action by moving the SAM
+-- By default, once a HARM attack is detected, SEAD will shut down the radars of the attacked SAM site and take evasive action by moving the SAM
 -- vehicles around (*if* they are driveable, that is). There's a component of randomness in detection and evasion, which is based on the
 -- skill set of the SAM set (the higher the skill, the more likely). When a missile is fired from far away, the SAM will stay active for a 
 -- period of time to stay defensive, before it takes evasive actions.
@@ -89,6 +90,7 @@ SEAD = {
   StaticTargetRadius = 3000,
   EngagementRange = 75, --  default 75% engagement range Feature Request #1355
   Padding = 15,
+  RelocateOnSuppression = true,
   CallBack = nil,
   UseCallBack = false,
   debug = false,
@@ -179,7 +181,7 @@ function SEAD:New( SEADGroupPrefixes, Padding )
   self:AddTransition("*",             "ManageEvasion",                "*")
   self:AddTransition("*",             "CalculateHitZone",             "*")
   
-  self:I("*** SEAD - Started Version 0.5.2")
+  self:I("*** SEAD - Started Version 0.5.3")
   return self
 end
 
@@ -492,8 +494,9 @@ end
 -- @param #number Tshot (Optional) Mission time of the shot.
 -- @param #number LastHeading (Internal) Ground track of the previous check, 1 second ago.
 -- @param #number Tries (Internal) Number of checks so far.
+-- @param #boolean DrawOnly (Internal) Debug: only draw the corridor, no reaction (the weapon has target data and is handled by the normal path).
 -- @return #SEAD self
-function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,LastHeading,Tries)
+function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,LastHeading,Tries,DrawOnly)
   self:T("**** Calculating hit zone for " .. (SEADWeaponName or "None"))
   if SEADWeapon and SEADWeapon:isExist() and pos0 then
 
@@ -506,7 +509,7 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
     if not origin then return self end
     Tries = Tries or 0
     if (not settled) and Tries < 10 then
-      self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,wph,Tries+1)
+      self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,wph,Tries+1,DrawOnly)
       return self
     end
 
@@ -523,6 +526,8 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
       SEAD.DrawHitZone(origin, wph, remaining, self.SeekerHalfAngle, self.CorridorMinWidth, candidates,
         string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d", tostring(SEADWeaponName), mheight, wph, mveloc, Ropt, Tries+1))
     end
+    -- Weapon with target data in debug mode: already evaluated at the shot, do not count it twice (#2728).
+    if DrawOnly then return self end
 
     -- time offset = seconds since the shot (TTI is estimated from the launch position);
     -- was fixed 20, too much for the AGM-45 (calculated after 3s), i.e. its TTI was 17s short
@@ -560,13 +565,15 @@ function SEAD:_SuppressionStart(Rec)
   if Rec.started or Rec.stopped then return end
   Rec.started = true
   local grp = Rec.group -- Wrapper.Group#GROUP
-  self:T(string.format("*** SEAD - %s Radar Off & Relocating", Rec.name))
+  self:T(string.format("*** SEAD - %s Radar Off%s", Rec.name, self.RelocateOnSuppression and " & Relocating" or ""))
   if grp and grp:IsAlive() then
     if self.UseEmissionsOnOff then
       grp:EnableEmission(false)
     end
     grp:OptionAlarmStateGreen() -- needed else we cannot move around
-    grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
+    if self.RelocateOnSuppression then
+      grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
+    end
   end
   if self.UseCallBack then
     self.CallBack:SeadSuppressionStart(grp, Rec.name, Rec.attacker)
@@ -872,7 +879,7 @@ function SEAD:HandleEventShot( EventData )
         self:T("**** Tracking AGM-45/88/154 with no target data.")
         local pos0 = SEADPlane:GetCoordinate()
         local fheight = SEADPlane:GetHeight()
-        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName,timer.getTime())
+        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName,timer.getTime(),nil,nil,_target ~= nil)
       end
       -- Before, debug mode returned here for ALL shots, i.e. the normal path never ran in debug mode (fixed in SHORAD 0.3.7 already).
       if not _target then
