@@ -299,6 +299,12 @@
 --
 --        mymantis:SetSEADRelocation(false)
 --
+--  To keep selected groups in place while relocation is enabled, override @{#MANTIS.OnBeforeRelocate}:
+--
+--        function mymantis:OnBeforeRelocate(Group, Name, Attacker)
+--          return Group:GetProperty("FixedSite") ~= true
+--        end
+--
 --  You can link into the SEAD driven events of MANTIS like so:
 --  
 --        function mymantis:OnAfterSeadSuppressionPlanned(From, Event, To, Group, Name, SuppressionStartTime, SuppressionEndTime)
@@ -3605,6 +3611,18 @@ function MANTIS:SetSEADRelocation(onoff)
     self.mysead.RelocateOnSuppression = self.SEADRelocation
   end
   return self
+end
+
+--- Called directly by SEAD before ordering a group to relocate during suppression.
+-- Only an explicit false skips the default move. Suppression and recovery continue normally.
+-- This callback is skipped when relocation is disabled with #MANTIS.SetSEADRelocation.
+-- @param #MANTIS self
+-- @param Wrapper.Group#GROUP Group The suppressed group.
+-- @param #string Name The name of the suppressed group.
+-- @param Wrapper.Group#GROUP Attacker The attacking group, if known.
+-- @return #boolean Return false to skip the move. Defaults to true.
+function MANTIS:OnBeforeRelocate(Group, Name, Attacker)
+  return true
 end
 
 --- Configure shoot and scoot for mobile SAM sites. Default: DISABLED.

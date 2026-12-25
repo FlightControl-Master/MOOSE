@@ -1954,7 +1954,7 @@ do -- COORDINATE
     RoutePoint.type = "Turning Point"
 
     RoutePoint.action = Formation or "Off Road"
-    RoutePoint.formation_template= CustomFormationTemplate
+    RoutePoint.formation_template = CustomFormationTemplate or "" -- Fix: empty string as before if no template is given, was nil
 
     RoutePoint.ETA=0
     RoutePoint.ETA_locked=false
