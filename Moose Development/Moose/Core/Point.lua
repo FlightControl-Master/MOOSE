@@ -1938,8 +1938,9 @@ do -- COORDINATE
   -- @param #number Speed (Optional) Speed in km/h. The default speed is 20 km/h.
   -- @param #string Formation (Optional) The route point Formation, which is a text string that specifies exactly the Text in the Type of the route point, like "Vee", "Echelon Right".
   -- @param #table DCSTasks (Optional) A table of DCS tasks that are executed at the waypoints. Mind the curly brackets {}!
+  -- @param #string CustomFormationTemplate Name of the custom formation template to use at this waypoint. Must exist(!) in the mission-file inside of the miz!
   -- @return #table The route point.
-  function COORDINATE:WaypointGround( Speed, Formation, DCSTasks )
+  function COORDINATE:WaypointGround( Speed, Formation, DCSTasks, CustomFormationTemplate )
     self:F2( { Speed, Formation, DCSTasks } )
 
     local RoutePoint = {}
@@ -1953,7 +1954,7 @@ do -- COORDINATE
     RoutePoint.type = "Turning Point"
 
     RoutePoint.action = Formation or "Off Road"
-    RoutePoint.formation_template=""
+    RoutePoint.formation_template= CustomFormationTemplate
 
     RoutePoint.ETA=0
     RoutePoint.ETA_locked=false
