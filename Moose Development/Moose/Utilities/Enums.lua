@@ -486,7 +486,8 @@ ENUMS.Phonetic =
 }
 
 --- Reporting Names (NATO). See the [Wikipedia](https://en.wikipedia.org/wiki/List_of_NATO_reporting_names_for_fighter_aircraft).
--- DCS known aircraft types
+-- DCS known aircraft types, and types of some well-known mods. The value is a part of the DCS type name. Upper/lower case, blanks and
+-- the characters "-", "_", "/" and "." do not matter, the longest match wins, see @{Utilities.Utils#UTILS.GetReportingName}.
 -- 
 -- @type ENUMS.ReportingName
 ENUMS.ReportingName =
@@ -498,8 +499,10 @@ ENUMS.ReportingName =
     Farmer = "MiG-19", -- Shenyang J-6 and Mikoyan-Gurevich MiG-19
     Felon = "Su-57",
     Fencer = "Su-24",
+    Fresco = "MiG-17", -- Fix: added
     Fishbed = "MiG-21",
     Fitter = "Su-17", -- Sukhoi Su-7 and Su-17/Su-20/Su-22
+    Fitter_K = "Su-22", -- Fix: added, Su-22M4
     Flogger = "MiG-23",  --and MiG-27
     Flogger_D = "MiG-27",  --and MiG-23
     Flagon = "Su-15",
@@ -517,8 +520,9 @@ ENUMS.ReportingName =
     Frogfoot = "Su-25",
     Tomcat = "F-14", -- Iran
     Mirage = "Mirage", -- various non-NATO
+    Mirage_2000 = "M-2000", -- Fix: added, the type name M-2000C has no "Mirage" in it
     Codling = "Yak-40",
-    Maya = "L-39",
+    Maya = "L-29", -- Fix: was L-39, which is the Albatros below. Maya is the L-29.
     -- Fighters US/NATO
     Warthog = "A-10",
     --Mosquito = "A-20",
@@ -533,7 +537,7 @@ ENUMS.ReportingName =
     Mudhen = "F-15E",
     Viper = "F-16",
     Phantom = "F-4E",
-    Tiger = "F-5", -- was thinkg to name this MiG-25 ;)
+    Tiger = "F-5", -- was thinking to name this MiG-25 ;)
     Sabre = "F-86",
     Hornet = "A-18", -- avoiding the slash
     Hawk = "Hawk",
@@ -541,6 +545,32 @@ ENUMS.ReportingName =
     Goshawk = "T-45",
     Starfighter = "F-104",
     Tornado = "Tornado",
+    -- Fix: added Cold War types, DCS and mods
+    Crusader = "Crusader",
+    Corsair = "A-7E",
+    Super_Sabre = "F-100",
+    Voodoo = "F-101",
+    Dragonfly = "A-37",
+    Bronco = "OV-10",
+    Skyraider = "Skyraider",
+    Vigilante = "RA-5",
+    Canberra = "B-57",
+    Bird_Dog = "vwv_o-1",
+    Macchi = "MB-339",
+    -- Fix: added WW2 types
+    Corsair_F4U = "F4U",
+    Mustang = "51D", -- P-51D and TF-51D
+    Thunderbolt = "P-47",
+    Spitfire = "Spitfire",
+    Mosquito = "Mosquito",
+    Boston = "A-20",
+    Fortress = "B-17",
+    Skytrain = "C-47",
+    Messerschmitt = "Bf-109",
+    Focke_Wulf = "FW-190",
+    Junkers = "Ju-88",
+    Ishak = "I-16",
+    Lavochkin = "La-7",
     -- Transport / Bomber / Others
     Atlas = "A400",
     Lancer = "B-1B",
@@ -551,7 +581,9 @@ ENUMS.ReportingName =
     Globemaster = "C-17",
     Greyhound = "C-2A",
     Galaxy = "C-5",
-    Hawkeye = "E-2D",
+    Hawkeye = "E-2", -- Fix: was E-2D, the DCS type is E-2C
+    Warning_Star = "EC-121", -- Fix: added
+    Constellation = "L-1049", -- Fix: added
     Sentry = "E-3A",
     Stratotanker = "KC-135",
     Gasstation = "KC-135MPRS",
@@ -561,7 +593,8 @@ ENUMS.ReportingName =
     Osprey = "V-22",
     Intruder = "A6E",
     -- Bomber Rus
-    Badger = "H6-J",
+    Badger = "H-6J", -- Fix: was H6-J
+    Backfire = "Tu-22M", -- Fix: added, was reported as Blinder
     Bear_J = "Tu-142", -- also Tu-95
     Bear = "Tu-95", -- also Tu-142
     Blinder = "Tu-22",
@@ -589,13 +622,19 @@ ENUMS.ReportingName =
     Chinook = "CH-47",
     Sea_Stallion = "CH-53",
     Kiowa = "OH58D",
+    Loach = "OH-6", -- Fix: added
+    Killer_Egg = "AH-6J", -- Fix: added
+    Little_Bird = "MH-6J", -- Fix: added
+    Seasprite = "H-2", -- Fix: added, UH-2 and SH-2
+    Sea_Knight = "CH-46", -- Fix: added
+    Tiger_UHT = "TigerUHT", -- Fix: added
     Seahawk = "SH-60",
     Blackhawk = "UH-60",
-    Sea_King = "S-61",
+    Sea_King = "SH-3", -- Fix: was S-61, the DCS type is SH-3W
     -- Drones
     UCAV = "WingLoong",
     Reaper = "MQ-9",
-    Predator = "MQ-1A",
+    Predator = "Q-1A", -- Fix: was MQ-1A, the DCS type is RQ-1A Predator
   }
 }
 
