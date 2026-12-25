@@ -2039,7 +2039,7 @@ function UTILS.GetModulationName(Modulation)
 
 end
 
---- Get the NATO reporting name of a unit type name
+--- Get the NATO reporting name of a unit type name. The names are defined in @{Utilities.Enums#ENUMS.ReportingName}.
 -- @param #string Typename The type name.
 -- @return #string The Reporting name or "Bogey".
 function UTILS.GetReportingName(Typename)
@@ -2049,23 +2049,24 @@ function UTILS.GetReportingName(Typename)
     return "Bogey"
   end
 
-  local typename = string.lower(Typename)
-  
-  -- special cases - Shark and Manstay have "A-50" in the name
-  if string.find(typename,"ka-50",1,true) then
-    return "Shark"
-  elseif string.find(typename,"a-50",1,true) then
-    return "Mainstay"
+  -- Fix: compare without separators, DCS and mods write the types differently (OH-58D/OH58D, KC-130/KC130, vwv_mig21mf).
+  local function normalize(text)
+    return (string.gsub(string.lower(text),"[%s%-_/%.]",""))
   end
 
+  local typename = normalize(Typename)
+
+  -- Fix: the first match in the random order of pairs() was returned, e.g. "Herc" or "Hercules" for a C-130J-30.
+  -- Now the longest match wins (also Ka-50 over A-50, so no special cases any more), on a tie the first name in the alphabet.
+  local reportingname, length = "Bogey", 0
   for name, value in pairs(ENUMS.ReportingName.NATO) do
-    local svalue = string.lower(value)
-    if string.find(typename,svalue,1,true) then
-      return name
+    local svalue = normalize(value)
+    if string.find(typename,svalue,1,true) and (#svalue>length or (#svalue==length and name<reportingname)) then
+      reportingname, length = name, #svalue
     end
   end
 
-  return "Bogey"
+  return reportingname
 end
 
 --- Get the callsign name from its enumerator value
