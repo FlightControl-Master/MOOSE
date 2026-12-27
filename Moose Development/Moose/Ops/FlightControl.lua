@@ -49,6 +49,8 @@
 -- @field #number Tlanding Time stamp (abs.) when last flight got landing clearance.
 -- @field #number Nparkingspots Total number of parking spots.
 -- @field Core.Spawn#SPAWN parkingGuard Parking guard spawner.
+-- @field #number parkingGuardDistance Distance in meters between the nose of the aircraft and a parking guard vehicle. If `nil`, the parking guard is not a vehicle.
+-- @field #number parkingGuardDrive Distance in meters a parking guard vehicle drives before it is removed.
 -- @field #table holdingpatterns Holding points.
 -- @field #number hpcounter Counter for holding zones.
 -- @field Sound.SRS#MSRSQUEUE msrsqueue Queue for TTS transmissions using MSRS class.
@@ -134,6 +136,9 @@
 -- 
 -- You can activate the parking guard with the @{#FLIGHTCONTROL.SetParkingGuard}(*GroupName*) function, where the parameter `GroupName` is the name of a late activated template group.
 -- This should consist of only *one* unit, *e.g.* a single infantry soldier.
+-- 
+-- If you want to use a vehicle, *e.g.* a jeep, use the @{#FLIGHTCONTROL.SetParkingGuardVehicle}(*GroupName*, *Distance*, *DriveDistance*) function. The vehicle is parked crosswise in front of the aircraft.
+-- When the aircraft gets its taxi clearance, the vehicle drives away, if nothing is in its way, and is removed afterwards.
 -- 
 -- You can also use static objects as parking guards with the @{#FLIGHTCONTROL.SetParkingGuardStatic}(*StaticName*), where the parameter `StaticName` is the name of a static object placed
 -- somewhere in the mission editor.
@@ -302,6 +307,7 @@ FLIGHTCONTROL = {
 --- Parking spot data.
 -- @type FLIGHTCONTROL.ParkingSpot
 -- @field Wrapper.Group#GROUP ParkingGuard Parking guard for this spot.
+-- @field #table ParkingGuardHeadings Headings in degrees, in which a parking guard vehicle can drive away. The first one is the heading of the vehicle.
 -- @extends Wrapper.Airbase#AIRBASE.ParkingSpot
 
 --- Flight status.
@@ -332,7 +338,7 @@ FLIGHTCONTROL.FlightStatus={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.8.1"
+FLIGHTCONTROL.version="0.8.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -942,6 +948,25 @@ function FLIGHTCONTROL:SetParkingGuard(TemplateGroupName)
 
   -- Need spawn with alias for multiple FCs.  
   self.parkingGuard=SPAWN:NewWithAlias(TemplateGroupName, alias)
+  self.parkingGuardDistance=nil
+
+  return self
+end
+
+--- Set a vehicle, *e.g.* a jeep, as parking guard. It is parked crosswise in front of the aircraft. When the aircraft is cleared to taxi, the vehicle drives away and is removed afterwards.
+-- If something is in the way, *e.g.* another aircraft, a static object or a building, it is removed immediately.
+-- @param #FLIGHTCONTROL self
+-- @param #string TemplateGroupName Name of the late activated template group. It should contain of only one unit.
+-- @param #number Distance (Optional) Distance in meters between the nose of the aircraft and the vehicle. Default 8 m.
+-- @param #number DriveDistance (Optional) Distance in meters the vehicle drives. Default 60 m. Set to 0 to remove it without driving.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetParkingGuardVehicle(TemplateGroupName, Distance, DriveDistance)
+
+  -- Fix: new function. A vehicle was always facing the aircraft and very close to it.
+  self:SetParkingGuard(TemplateGroupName)
+
+  self.parkingGuardDistance=Distance or 8
+  self.parkingGuardDrive=DriveDistance or 60
 
   return self
 end
@@ -956,6 +981,7 @@ function FLIGHTCONTROL:SetParkingGuardStatic(TemplateStaticName)
 
   -- Need spawn with alias for multiple FCs.    
   self.parkingGuard=SPAWNSTATIC:NewFromStatic(TemplateStaticName):InitNamePrefix(alias)
+  self.parkingGuardDistance=nil
 
   return self
 end
@@ -4686,7 +4712,7 @@ function FLIGHTCONTROL:_SpawnParkingGuard(unit)
       -- Length of the unit + 3 meters.
       local size, x, y, z=unit:GetObjectSize()
       
-      local xdiff = 3
+      local xdiff = self.parkingGuardDistance or 3
       --Fix for hangars, puts the guy out front and not on top.
       if AIRBASE._CheckTerminalType(spot.TerminalType, AIRBASE.TerminalType.Shelter) then 
           xdiff = 27-(x*0.5)              
@@ -4704,6 +4730,21 @@ function FLIGHTCONTROL:_SpawnParkingGuard(unit)
       
       -- Let him face the aircraft.
       local lookat=heading-180
+
+      -- Fix: new. A vehicle is parked crosswise, on the side where it can drive away.
+      spot.ParkingGuardHeadings=nil
+      if self.parkingGuardDistance then
+        for _,side in ipairs({90, -90}) do
+          -- Straight ahead or slightly away from the aircraft.
+          local headings={heading+side, heading+side/3*2, heading+side/2}
+          spot.ParkingGuardHeadings=spot.ParkingGuardHeadings or headings
+          if self:_GetParkingGuardExit(Coordinate, headings) then
+            spot.ParkingGuardHeadings=headings
+            break
+          end
+        end
+        lookat=spot.ParkingGuardHeadings[1]
+      end
       
       -- Set heading and AI off to save resources.
       self.parkingGuard:InitHeading(lookat)
@@ -4747,12 +4788,109 @@ function FLIGHTCONTROL:RemoveParkingGuard(spot, delay)
   
     -- Fix: spot is nil if the ID does not belong to this airbase, which raised an error.
     if spot and spot.ParkingGuard then
-      spot.ParkingGuard:Destroy()
+
+      local guard=spot.ParkingGuard
+
+      -- Fix: new. A vehicle drives away if nothing is in the way.
+      local coordinate=spot.ParkingGuardHeadings and guard:IsAlive() and guard:GetCoordinate()
+      local exit=coordinate and self:_GetParkingGuardExit(coordinate, spot.ParkingGuardHeadings, guard)
+
+      if exit then
+        -- 20 km/h. The time includes some seconds to start.
+        guard:RouteGroundTo(exit, 20)
+        guard:Destroy(nil, 10+self.parkingGuardDrive/(20/3.6))
+      else
+        guard:Destroy()
+      end
+
       spot.ParkingGuard=nil
+      spot.ParkingGuardHeadings=nil
     end
     
   end
 
+end
+
+--- Get the coordinate a parking guard vehicle can drive to. The way must be free of units, static objects and scenery, and must not cross water or a runway.
+-- @param #FLIGHTCONTROL self
+-- @param Core.Point#COORDINATE Coordinate Position of the vehicle.
+-- @param #table Headings Possible headings in degrees. The first one with a free way is taken.
+-- @param Wrapper.Group#GROUP Guard (Optional) The parking guard, which is not considered as obstacle.
+-- @return Core.Point#COORDINATE Coordinate to drive to or `nil` if there is no free way.
+function FLIGHTCONTROL:_GetParkingGuardExit(Coordinate, Headings, Guard)
+
+  local distance=self.parkingGuardDrive or 0
+
+  if distance<=0 then
+    return nil
+  end
+
+  -- Space in meters left and right of the way (half width of the vehicle included).
+  local margin=2.5
+
+  -- Name of the guard unit.
+  local unit=Guard and Guard:GetUnit(1)
+  local guardname=unit and unit:GetName()
+
+  -- Get all obstacles with their bounding boxes.
+  local obstacles={}
+
+  local function _addObstacle(object)
+    if object and object:isExist() and object:getName()~=guardname then
+      local desc=object:getDesc()
+      local box=desc and desc.box
+      -- Flat objects do not matter.
+      if box and box.max.y>0.3 then
+        table.insert(obstacles, {pos=object:getPosition(), min=box.min, max=box.max})
+      end
+    end
+    return true
+  end
+
+  -- Search radius is larger because the position of an object is its center.
+  local sphere={id=world.VolumeType.SPHERE, params={point=Coordinate:GetVec3(), radius=distance+40}}
+  world.searchObjects({Object.Category.UNIT, Object.Category.STATIC, Object.Category.SCENERY}, sphere, _addObstacle)
+
+  -- Check if a coordinate is on the runway, in the water or inside of an obstacle.
+  local function _isBlocked(vec3)
+
+    -- Not using the surface type RUNWAY because it also includes parking areas and taxiways.
+    local surface=land.getSurfaceType({x=vec3.x, y=vec3.z})
+    if surface==land.SurfaceType.WATER or surface==land.SurfaceType.SHALLOW_WATER or self:IsCoordinateRunway(vec3) then
+      return true
+    end
+
+    for _,obstacle in pairs(obstacles) do
+      local pos=obstacle.pos
+      -- Vector from the obstacle to the point (1 m above ground) in the system of the obstacle.
+      local dx, dy, dz=vec3.x-pos.p.x, vec3.y+1-pos.p.y, vec3.z-pos.p.z
+      local x=dx*pos.x.x+dy*pos.x.y+dz*pos.x.z
+      local y=dx*pos.y.x+dy*pos.y.y+dz*pos.y.z
+      local z=dx*pos.z.x+dy*pos.z.y+dz*pos.z.z
+      if x>obstacle.min.x-margin and x<obstacle.max.x+margin and z>obstacle.min.z-margin and z<obstacle.max.z+margin and y>obstacle.min.y-1 and y<obstacle.max.y+1 then
+        return true
+      end
+    end
+
+    return false
+  end
+
+  for _,heading in ipairs(Headings) do
+
+    local free=true
+    for d=2,distance,2 do
+      if _isBlocked(Coordinate:Translate(d, heading)) then
+        free=false
+        break
+      end
+    end
+
+    if free then
+      return Coordinate:Translate(distance, heading)
+    end
+  end
+
+  return nil
 end
 
 --- Check if a flight is on a runway
