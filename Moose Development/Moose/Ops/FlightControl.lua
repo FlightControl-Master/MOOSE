@@ -155,8 +155,8 @@
 -- You can add a holding pattern with the @{#FLIGHTCONTROL.AddHoldingPattern}(*ArrivalZone, Heading, Length, FlightlevelMin, FlightlevelMax, Prio*) function, where
 -- 
 -- * `ArrivalZone` is the zone where the aircraft enter the pattern.
--- * `Heading` is the direction into which the aircraft have to fly from the arrival zone.
--- * `Length` is the length of the pattern.
+-- * `Heading` is the direction into which the aircraft have to fly from the center of the arrival zone. By default, this is the takeoff direction.
+-- * `Length` is the length of the pattern. Default is 10 NM.
 -- * `FlightLevelMin` is the lowest altitude at which aircraft can hold.
 -- * `FlightLevelMax` is the highest altitude at which aircraft can hold.
 -- * `Prio` is the priority of this holding stacks. If multiple patterns are defined, patterns with higher prio will be filled first.
@@ -419,7 +419,7 @@ FLIGHTCONTROL.Station={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.10.1"
+FLIGHTCONTROL.version="0.10.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -1355,8 +1355,8 @@ end
 -- This is a zone where the aircraft...
 -- @param #FLIGHTCONTROL self
 -- @param Core.Zone#ZONE ArrivalZone Zone where planes arrive.
--- @param #number Heading Heading in degrees.
--- @param #number Length (Optional) Length in nautical miles. Default 15 NM.
+-- @param #number Heading (Optional) True heading in degrees, in which the pattern leads away from the center of the zone. Default is the takeoff direction of the active runway.
+-- @param #number Length (Optional) Length in nautical miles. Default 10 NM.
 -- @param #number FlightlevelMin (Optional) Min flight level. Default 5.
 -- @param #number FlightlevelMax (Optional) Max flight level. Default 15.
 -- @param #number Prio (Optional) Priority. Lower is higher. Default 50.
@@ -1368,6 +1368,12 @@ function FLIGHTCONTROL:AddHoldingPattern(ArrivalZone, Heading, Length, Flightlev
     ArrivalZone=ZONE:New(ArrivalZone)
   end
   
+  -- Fix: new. Default is away from the airbase in takeoff direction.
+  if not Heading then
+    local runway=self:GetActiveRunwayTakeoff()
+    Heading=runway and runway.heading or 0
+  end
+
   -- Increase counter.
   self.hpcounter=self.hpcounter+1
 
@@ -1376,7 +1382,7 @@ function FLIGHTCONTROL:AddHoldingPattern(ArrivalZone, Heading, Length, Flightlev
   hp.arrivalzone=ArrivalZone  
   hp.name=string.format("%s-%d", ArrivalZone:GetName(), hp.uid)
   hp.pos0=ArrivalZone:GetCoordinate()
-  hp.pos1=hp.pos0:Translate(UTILS.NMToMeters(Length or 15), Heading)
+  hp.pos1=hp.pos0:Translate(UTILS.NMToMeters(Length or 10), Heading)
   hp.angelsmin=FlightlevelMin or 5
   hp.angelsmax=FlightlevelMax or 15
   hp.prio=Prio or 50
@@ -5899,7 +5905,8 @@ end
 -- @return #FLIGHTCONTROL self
 function FLIGHTCONTROL:_AddHoldingPatternBackup()
 
-  local runway=self:GetActiveRunway()
+  -- Fix: the pattern leads away in takeoff direction, which can differ from the landing direction.
+  local runway=self:GetActiveRunwayTakeoff()
   
   -- Fix: runway is nil for airbases without runway data, which raised an error.
   local heading=runway and runway.heading or 0
@@ -5911,7 +5918,7 @@ function FLIGHTCONTROL:_AddHoldingPatternBackup()
   local ArrivalZone=ZONE_RADIUS:New("Arrival Zone "..self.airbasename, Vec2, 5000)
 
   -- Add holding pattern with very low priority.
-  self.holdingBackup=self:AddHoldingPattern(ArrivalZone, heading, 15, 5, 25, 999)
+  self.holdingBackup=self:AddHoldingPattern(ArrivalZone, heading, 10, 5, 25, 999)
 
   return self
 end
