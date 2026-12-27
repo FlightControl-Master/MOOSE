@@ -42,6 +42,11 @@
 -- @field #number modulation ATC radio modulation, *e.g.* `radio.modulation.AM`.
 -- @field #table stations Frequencies and modulations of ground, approach and departure, if they do not use the tower frequency.
 -- @field #table awacs Frequency, modulation and callsign of the AWACS or GCI players are told to contact after takeoff.
+-- @field #number magvar Magnetic declination in degrees. Headings in messages are magnetic.
+-- @field #string pressureUnit Unit of QNH and QFE: "inHg", "hPa" or "mmHg".
+-- @field #boolean startupRequest If true, players can request startup in the F10 menu.
+-- @field #boolean overheadBreak If true, AI airplanes land with an overhead break.
+-- @field #table approachTexts Texts for the landing clearance. Key is the runway name or "all".
 -- @field #boolean taxiMonitor If true, players who leave the taxiway or enter the runway without clearance get a message.
 -- @field #number taxiInterval Time interval in seconds for the taxi monitor.
 -- @field Core.Timer#TIMER taxiTimer Timer of the taxi monitor.
@@ -153,6 +158,28 @@
 -- * `FlightLevelMin` is the lowest altitude at which aircraft can hold.
 -- * `FlightLevelMax` is the highest altitude at which aircraft can hold.
 -- * `Prio` is the priority of this holding stacks. If multiple patterns are defined, patterns with higher prio will be filled first.
+-- 
+-- Headings passed to functions are true headings but the headings in messages are magnetic. The declination is that of the map. You can change it with @{#FLIGHTCONTROL.SetMagneticDeclination}.
+-- 
+-- # Inbound Flights
+-- 
+-- Players have two options to call inbound in the F10 menu:
+-- 
+-- * *Inbound (Holding)*: The player is guided to a holding pattern and waits for the landing clearance.
+-- * *Inbound (Visual)*: The player gets the heading to the airbase, the active runway, QNH and QFE. There is no holding. With the airfield in sight, the player requests the landing at tower.
+--   The pattern is flown like in the Navy: downwind, 180, low upwind, final turn and landing. All turns are left turns and the runway is always on the left side of the aircraft.
+-- 
+-- The unit of QNH and QFE is set with @{#FLIGHTCONTROL.SetPressureUnit}.
+-- 
+-- With @{#FLIGHTCONTROL.SetApproachText}, players get additional information with their landing clearance, *e.g.* the approach chart or the ILS frequency. This is not used for visual approaches.
+-- 
+--      FC_BATUMI:SetApproachText("use approach chart ILS 13", "13")
+-- 
+-- AI airplanes land with an overhead break if you use @{#FLIGHTCONTROL.SetLandingOverheadBreak}().
+-- 
+-- # Startup
+-- 
+-- With @{#FLIGHTCONTROL.SetStartupRequest}(), the F10 menu has a "Request Startup" entry for parking players. They get the active runway and QNH. This is optional, nobody is stopped from starting the engines without it.
 -- 
 -- # Parking Guard
 -- 
@@ -385,7 +412,7 @@ FLIGHTCONTROL.Station={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.9.2"
+FLIGHTCONTROL.version="0.10.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -467,6 +494,9 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   self:SetLimitTaxi(2, false, 0)
   self:SetLandingInterval()
   self:SetTakeoffDistance()
+  self:SetMagneticDeclination()
+  self:SetPressureUnit()
+  self.approachTexts={}
   self:SetFrequency(Frequency, Modulation)
   self:SetMarkHoldingPattern(true)
   self:SetRunwayRepairtime()
@@ -868,6 +898,10 @@ function FLIGHTCONTROL:_GetStation(Flight)
     if status==FLIGHTCONTROL.FlightStatus.READYTO or status==FLIGHTCONTROL.FlightStatus.TAKEOFF or status==FLIGHTCONTROL.FlightStatus.LANDING then
       return FLIGHTCONTROL.Station.TOWER
     end
+    -- Players on a visual approach are told to contact tower with the airfield in sight.
+    if status==FLIGHTCONTROL.FlightStatus.INBOUND and Flight.visualApproach then
+      return FLIGHTCONTROL.Station.TOWER
+    end
   end
 
   if Flight:IsParking() or Flight:IsTaxiing() or Flight:IsLanded() or Flight:IsArrived() then
@@ -1129,6 +1163,126 @@ function FLIGHTCONTROL:SetTakeoffDistance(Distance)
   self.takeoffDistance=UTILS.NMToMeters(Distance or 5)
 
   return self
+end
+
+--- Set the magnetic declination. It is used for the headings in messages.
+-- @param #FLIGHTCONTROL self
+-- @param #number Declination (Optional) Declination in degrees, positive for east. Default is the value of the map.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetMagneticDeclination(Declination)
+
+  self.magvar=Declination or UTILS.GetMagneticDeclination()
+
+  return self
+end
+
+--- Set the unit of QNH and QFE.
+-- @param #FLIGHTCONTROL self
+-- @param #string Unit (Optional) Unit "inHg", "hPa" or "mmHg". Default "inHg".
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetPressureUnit(Unit)
+
+  self.pressureUnit=Unit or "inHg"
+
+  return self
+end
+
+--- Add a "Request Startup" entry to the F10 menu of parking players.
+-- @param #FLIGHTCONTROL self
+-- @param #boolean Switch (Optional) If `false`, there is no such entry. Default `true`.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetStartupRequest(Switch)
+
+  self.startupRequest=Switch~=false
+
+  return self
+end
+
+--- Let AI airplanes land with an overhead break. Flights that have another landing option, *e.g.* by @{Ops.FlightGroup#FLIGHTGROUP.SetOptionLandingStraightIn}, keep it.
+-- @param #FLIGHTCONTROL self
+-- @param #boolean Switch (Optional) If `false`, the landing option of AI flights is not changed. Default `true`.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetLandingOverheadBreak(Switch)
+
+  self.overheadBreak=Switch~=false
+
+  return self
+end
+
+--- Set a text that players get with their landing clearance, *e.g.* the approach chart or the ILS frequency. Not used for visual approaches.
+-- @param #FLIGHTCONTROL self
+-- @param #string Text Text, *e.g.* "use approach chart ILS 13". If `nil`, the text is removed.
+-- @param #string Runway (Optional) Name of the runway, *e.g.* "13" or "31L". Default is all runways that do not have their own text.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetApproachText(Text, Runway)
+
+  self.approachTexts[Runway or "all"]=Text
+
+  return self
+end
+
+--- Get the approach text of the active runway.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
+-- @return #string Text or an empty string for AI flights and if there is no text.
+function FLIGHTCONTROL:_GetApproachText(Flight)
+
+  if Flight.isAI or next(self.approachTexts)==nil then
+    return ""
+  end
+
+  local text=self.approachTexts[self.airbase:GetRunwayName(self:GetActiveRunwayLanding())] or self.approachTexts["all"]
+
+  return text and ", "..text or ""
+end
+
+--- Get a heading for messages.
+-- @param #FLIGHTCONTROL self
+-- @param #number Heading True heading in degrees.
+-- @return #string Magnetic heading with three digits, *e.g.* "007" or "360".
+function FLIGHTCONTROL:_GetHeadingText(Heading)
+
+  -- Fix: new. True headings were transmitted but pilots fly magnetic headings.
+  local heading=math.floor(Heading-self.magvar+0.5)%360
+
+  return string.format("%03d", heading==0 and 360 or heading)
+end
+
+--- Get the downwind heading of the active landing runway for messages.
+-- @param #FLIGHTCONTROL self
+-- @return #string Text, *e.g.* ", heading 306", or an empty string if there is no active runway.
+function FLIGHTCONTROL:_GetDownwindText()
+
+  local runway=self:GetActiveRunwayLanding()
+
+  return runway and runway.heading and ", heading "..self:_GetHeadingText(runway.heading+180) or ""
+end
+
+--- Get the pressure at the airbase for messages.
+-- @param #FLIGHTCONTROL self
+-- @param #boolean QFE If `true`, also add QFE.
+-- @return #string Text, *e.g.* "QNH 29.92, QFE 29.88".
+function FLIGHTCONTROL:_GetPressureText(QFE)
+
+  local coord=self:GetCoordinate()
+
+  local function _text(height)
+    local pressure=coord:GetPressure(height)
+    if self.pressureUnit=="hPa" then
+      return string.format("%.0f", pressure)
+    elseif self.pressureUnit=="mmHg" then
+      return string.format("%.0f", UTILS.hPa2mmHg(pressure))
+    else
+      return string.format("%.2f", UTILS.hPa2inHg(pressure))
+    end
+  end
+
+  local text="QNH ".._text(0)
+  if QFE then
+    text=text..", QFE ".._text(coord:GetLandHeight())
+  end
+
+  return text
 end
 
 --- Count landing flights that are close to the airbase.
@@ -1883,8 +2037,8 @@ function FLIGHTCONTROL:_CheckQueues()
           -- Message.
           local text=string.format("%s, %s, you are cleared to land, runway %s", callsign, self.alias, runway)
 
-          -- Fix: new. Tell players the next frequency, also below.
-          text=text..self:_GetContactText(flight, FLIGHTCONTROL.Station.APPROACH, FLIGHTCONTROL.Station.TOWER)
+          -- Fix: new. Tell players the approach text and the next frequency, also below.
+          text=text..self:_GetApproachText(flight)..self:_GetContactText(flight, FLIGHTCONTROL.Station.APPROACH, FLIGHTCONTROL.Station.TOWER)
                     
           -- Transmit message.
           self:TransmissionTower(text, flight)
@@ -2960,8 +3114,8 @@ function FLIGHTCONTROL:_CreatePlayerMenu(flight, mainmenu)
   local helpmenu=MENU_GROUP:New(group, "Help",  rootmenu)
   MENU_GROUP_COMMAND:New(group, "Radio Check",     helpmenu, self._PlayerRadioCheck,     self, groupname)
   MENU_GROUP_COMMAND:New(group, "Confirm Status",  helpmenu, self._PlayerConfirmStatus,  self, groupname)
-  if gotcontrol and flight:IsInbound() and flight.stack then
-  MENU_GROUP_COMMAND:New(group, "Vector Holding",  helpmenu, self._PlayerVectorInbound,  self, groupname)
+  if gotcontrol and flight:IsInbound() and (flight.stack or flight.visualApproach) then
+  MENU_GROUP_COMMAND:New(group, flight.visualApproach and "Vector Airbase" or "Vector Holding",  helpmenu, self._PlayerVectorInbound,  self, groupname)
   end  
 
   ---
@@ -2988,6 +3142,11 @@ function FLIGHTCONTROL:_CreatePlayerMenu(flight, mainmenu)
       -- Parking
       ---
       
+      -- Fix: new. Request startup, only before the engines are running.
+      if self.startupRequest and not flight.startupApproved and status==FLIGHTCONTROL.FlightStatus.PARKING and player.status~=OPSGROUP.ElementStatus.ENGINEON then
+        MENU_GROUP_COMMAND:New(group, "Request Startup", rootmenu, self._PlayerRequestStartup, self, groupname)
+      end
+
       -- Fix: the status is TAXIOUT once the taxi clearance was given.
       if status==FLIGHTCONTROL.FlightStatus.READYTX or status==FLIGHTCONTROL.FlightStatus.TAXIOUT then
         MENU_GROUP_COMMAND:New(group, "Cancel Taxi",    rootmenu, self._PlayerAbortTaxi,   self, groupname)
@@ -3031,8 +3190,12 @@ function FLIGHTCONTROL:_CreatePlayerMenu(flight, mainmenu)
         MENU_GROUP_COMMAND:New(group, "Confirm Landing!", rootmenu, self._PlayerConfirmLanding, self, groupname)
         MENU_GROUP_COMMAND:New(group, "Abort Landing",   rootmenu, self._PlayerAbortLanding,   self, groupname)
       else
-        MENU_GROUP_COMMAND:New(group, "Holding!",        rootmenu, self._PlayerHolding,        self, groupname)
-        MENU_GROUP_COMMAND:New(group, "Direct Approach", rootmenu, self._PlayerRequestDirectLanding, self, groupname)      
+        if flight.visualApproach then
+          MENU_GROUP_COMMAND:New(group, "Request Landing", rootmenu, self._PlayerRequestDirectLanding, self, groupname)
+        else
+          MENU_GROUP_COMMAND:New(group, "Holding!",        rootmenu, self._PlayerHolding,        self, groupname)
+          MENU_GROUP_COMMAND:New(group, "Direct Approach", rootmenu, self._PlayerRequestDirectLanding, self, groupname)      
+        end
         MENU_GROUP_COMMAND:New(group, "Abort Inbound",   rootmenu, self._PlayerAbortInbound,   self, groupname)
       end
       if player.parking then
@@ -3106,7 +3269,9 @@ function FLIGHTCONTROL:_CreatePlayerMenu(flight, mainmenu)
     ---
   
     if flight:IsAirborne() then
-      MENU_GROUP_COMMAND:New(group, "Inbound", rootmenu, self._PlayerRequestInbound, self, groupname)
+      -- Fix: the player can choose between holding and visual approach.
+      MENU_GROUP_COMMAND:New(group, "Inbound (Holding)", rootmenu, self._PlayerRequestInbound, self, groupname)
+      MENU_GROUP_COMMAND:New(group, "Inbound (Visual)",  rootmenu, self._PlayerRequestVisual,  self, groupname)
     end
     
   end
@@ -3387,7 +3552,8 @@ end
 --- Player calls inbound.
 -- @param #FLIGHTCONTROL self
 -- @param #string groupname Name of the flight group.
-function FLIGHTCONTROL:_PlayerRequestInbound(groupname)
+-- @param #boolean visual (Optional) If `true`, the player flies a visual approach without holding.
+function FLIGHTCONTROL:_PlayerRequestInbound(groupname, visual)
 
   -- Get flight group.
   local flight=_DATABASE:GetOpsGroup(groupname) --Ops.FlightGroup#FLIGHTGROUP
@@ -3403,7 +3569,7 @@ function FLIGHTCONTROL:_PlayerRequestInbound(groupname)
       local player=flight:GetPlayerElement()      
       
       -- Pilot calls inbound for landing.
-      local text=string.format("%s, %s, inbound for landing", self.alias, callsign)
+      local text=string.format("%s, %s, inbound for %s", self.alias, callsign, visual and "visual approach" or "landing")
       
       -- Radio message.
       self:TransmissionPilot(text, flight)
@@ -3424,9 +3590,34 @@ function FLIGHTCONTROL:_PlayerRequestInbound(groupname)
       if dist<UTILS.NMToMeters(50) then
       
         -- Get holding point.
-        local stack=self:_GetHoldingStack(flight)        
+        local stack=not visual and self:_GetHoldingStack(flight) or nil
         
-        if stack then
+        if visual then
+
+          -- Fix: new. Visual approach. The player gets the way to the airbase and requests the landing without holding.
+          flight:RTB(self.airbase)
+
+          -- Message text.
+          local text=string.format("%s, %s, roger, visual approach runway %s, Navy pattern, fly heading %s for %d nautical miles, %s. ",
+          callsign, self.alias, self:GetActiveRunwayText(), self:_GetHeadingText(flightcoord:HeadingTo(self:GetCoordinate())), UTILS.MetersToNM(dist), self:_GetPressureText(true))
+
+          -- Next frequency.
+          local contact=self:_GetContactText(flight, FLIGHTCONTROL.Station.APPROACH, FLIGHTCONTROL.Station.TOWER, "With the airfield in sight, ")
+          text=text..(contact~="" and contact.."." or "Report airfield in sight.")
+
+          -- Send message.
+          self:TransmissionTower(text, flight, 10, FLIGHTCONTROL.Station.APPROACH)
+
+          -- Set flightcontrol for this flight. This also updates the menu.
+          flight:SetFlightControl(self)
+
+          -- Remember that the player does not need a stack.
+          flight.visualApproach=true
+
+          -- Add flight to inbound queue.
+          self:SetFlightStatus(flight, FLIGHTCONTROL.FlightStatus.INBOUND)
+
+        elseif stack then
 
           -- Call RTB event. This only sets the FC for AI.
           -- Fix: RTB was called before the stack was checked. Without a free stack, the player was inbound but not controlled and could not call inbound again.
@@ -3437,6 +3628,7 @@ function FLIGHTCONTROL:_PlayerRequestInbound(groupname)
           
           -- Stack.
           flight.stack=stack
+          flight.visualApproach=nil
           
           -- Heading to holding point.
           local heading=flightcoord:HeadingTo(stack.pos0)
@@ -3447,8 +3639,9 @@ function FLIGHTCONTROL:_PlayerRequestInbound(groupname)
           local dist=UTILS.MetersToNM(distance)
       
           -- Message text.
-          local text=string.format("%s, %s, roger, fly heading %03d for %d nautical miles, hold at angels %d. Report entering the pattern.", 
-          callsign, self.alias, heading, dist, stack.angels)
+          -- Fix: magnetic heading. The direction of the pattern was missing.
+          local text=string.format("%s, %s, roger, fly heading %s for %d nautical miles, hold at angels %d on heading %s, left turns. Report entering the pattern.", 
+          callsign, self.alias, self:_GetHeadingText(heading), dist, stack.angels, self:_GetHeadingText(stack.heading))
           
           -- Send message.
           self:TransmissionTower(text, flight, 10)
@@ -3496,6 +3689,49 @@ function FLIGHTCONTROL:_PlayerRequestInbound(groupname)
 end
 
 
+--- Player calls inbound for a visual approach without holding.
+-- @param #FLIGHTCONTROL self
+-- @param #string groupname Name of the flight group.
+function FLIGHTCONTROL:_PlayerRequestVisual(groupname)
+  self:_PlayerRequestInbound(groupname, true)
+end
+
+--- Player requests startup.
+-- @param #FLIGHTCONTROL self
+-- @param #string groupname Name of the flight group.
+function FLIGHTCONTROL:_PlayerRequestStartup(groupname)
+
+  -- Fix: new function.
+  local flight=_DATABASE:GetOpsGroup(groupname) --Ops.FlightGroup#FLIGHTGROUP
+
+  if flight then
+
+    if flight:IsParking() or flight:IsArrived() then
+
+      -- Get callsign.
+      local callsign=self:_GetCallsignName(flight)
+
+      -- Pilot request.
+      self:TransmissionPilot(string.format("%s, %s, request startup.", self.alias, callsign), flight)
+
+      -- Message from ground.
+      local text=string.format("%s, %s, startup approved, runway in use %s, %s. Report ready to taxi.", callsign, self.alias, self:GetActiveRunwayText(true), self:_GetPressureText())
+      self:TransmissionTower(text, flight, 10)
+
+      -- Remove menu entry.
+      flight.startupApproved=true
+      flight:_UpdateMenu(0.5)
+
+    else
+      self:TextMessageToFlight("Negative, you must be PARKING to request STARTUP!", flight)
+    end
+
+  else
+    self:E(self.lid..string.format("Cannot find flight group %s.", tostring(groupname)))
+  end
+
+end
+
 --- Player vector to inbound
 -- @param #FLIGHTCONTROL self
 -- @param #string groupname Name of the flight group.
@@ -3507,7 +3743,7 @@ function FLIGHTCONTROL:_PlayerVectorInbound(groupname)
   if flight then
       
     -- Check if inbound, controlled and have a stack.
-    if flight:IsInbound() and self:IsControlling(flight) and flight.stack then
+    if flight:IsInbound() and self:IsControlling(flight) and (flight.stack or flight.visualApproach) then
     
       -- Call sign.
       local callsign=self:_GetCallsignName(flight)
@@ -3524,17 +3760,25 @@ function FLIGHTCONTROL:_PlayerVectorInbound(groupname)
       -- Call sign.
       local callsign=self:_GetCallsignName(flight)
 
-      -- Heading to holding point.
-      local heading=flightcoord:HeadingTo(flight.stack.pos0)
+      -- Target is the holding point or the airbase for a visual approach.
+      local target=flight.stack and flight.stack.pos0 or self:GetCoordinate()
+
+      -- Heading to target.
+      local heading=self:_GetHeadingText(flightcoord:HeadingTo(target))
       
-      -- Distance to holding point in meters.
-      local distance=flightcoord:Get2DDistance(flight.stack.pos0)
+      -- Distance to target in meters.
+      local distance=flightcoord:Get2DDistance(target)
       
       -- Distance in NM.
       local dist=UTILS.MetersToNM(distance)
   
       -- Message text.
-      local text=string.format("%s, fly heading %03d for %d nautical miles, hold at angels %d.", callsign, heading, dist, flight.stack.angels)
+      -- Fix: magnetic heading. More details about the holding pattern.
+      local text=string.format("%s, fly heading %s for %d nautical miles to the airfield. Navy pattern runway %s, all turns left, keep the runway on your left: downwind%s, 180, low upwind, final turn and land.", callsign, heading, dist, self:GetActiveRunwayText(), self:_GetDownwindText())
+      if flight.stack then
+        text=string.format("%s, fly heading %s for %d nautical miles to the arrival zone. Hold there at angels %d on heading %s, left turns. Report \"Holding!\" when you enter the pattern and wait for landing clearance.",
+        callsign, heading, dist, flight.stack.angels, self:_GetHeadingText(flight.stack.heading))
+      end
       
       -- Send message.
       self:TextMessageToFlight(text, flight)
@@ -3581,7 +3825,7 @@ function FLIGHTCONTROL:_PlayerAbortInbound(groupname)
       if flight.stack then
         flight.stack.flightgroup=nil
         flight.stack=nil
-      else
+      elseif not flight.visualApproach then
         self:E(self.lid.."ERROR: No stack!")
       end
             
@@ -3659,7 +3903,7 @@ function FLIGHTCONTROL:_PlayerHolding(groupname)
           if dist<dmax then
         
             -- Message to flight
-            local text=string.format("%s, roger, fly heading %d at angels %d and wait for landing clearance", callsign, stack.heading, stack.angels)
+            local text=string.format("%s, roger, fly heading %s at angels %d, left turns, and wait for landing clearance", callsign, self:_GetHeadingText(stack.heading), stack.angels)
             
             -- Radio message from tower.
             self:TransmissionTower(text, flight, 10)
@@ -3920,6 +4164,9 @@ function FLIGHTCONTROL:_PlayerRequestDirectLanding(groupname)
 
       -- Message.
       local text=string.format("%s, request direct approach.", callsign)
+      if flight.visualApproach then
+        text=string.format("%s, %s, airfield in sight, request landing.", self.alias, callsign)
+      end
                 
       -- Transmit message.
       self:TransmissionPilot(text, flight)      
@@ -3928,6 +4175,9 @@ function FLIGHTCONTROL:_PlayerRequestDirectLanding(groupname)
 
         -- Message text.
         local text=string.format("%s, negative! We have currently traffic taking off!",  callsign)
+        if flight.visualApproach then
+          text=text.." Continue approach and request again."
+        end
             
         -- Send message.
         self:TransmissionTower(text, flight, 10)
@@ -3938,7 +4188,11 @@ function FLIGHTCONTROL:_PlayerRequestDirectLanding(groupname)
         local runway=self:GetActiveRunwayText()      
 
         -- Message text.
-        local text=string.format("%s, affirmative, runway %s%s. Confirm approach!",  callsign, runway, self:_GetContactText(flight, FLIGHTCONTROL.Station.APPROACH, FLIGHTCONTROL.Station.TOWER))
+        local text=string.format("%s, affirmative, runway %s%s%s. Confirm approach!",  callsign, runway, self:_GetApproachText(flight), self:_GetContactText(flight, FLIGHTCONTROL.Station.APPROACH, FLIGHTCONTROL.Station.TOWER))
+        if flight.visualApproach then
+          -- Navy pattern: left turns, the runway is always on the left side of the aircraft.
+          text=string.format("%s, %s, join left downwind runway %s%s, one eighty to low upwind, right of the runway, then left turn to final. You are cleared to land.", callsign, self.alias, runway, self:_GetDownwindText())
+        end
             
         -- Send message.
         self:TransmissionTower(text, flight, 10)
@@ -4510,6 +4764,10 @@ function FLIGHTCONTROL:_RemoveFlight(Flight)
       -- Fix: new. The holding stack stayed occupied for the rest of the mission if the flight was dead or the player left.
       self:_ReleaseHoldingStack(Flight)
       
+      -- Reset options of the player.
+      Flight.visualApproach=nil
+      Flight.startupApproved=nil
+
       -- Remove myself.
       Flight.flightcontrol=nil
       
@@ -4822,6 +5080,11 @@ function FLIGHTCONTROL:_LandAI(flight, parking)
     
   else
        
+    -- Fix: new. Overhead break if the flight does not have another landing option.
+    if self.overheadBreak and not (flight.isHelo or flight.OptionLandingStraightIn or flight.OptionLandingForcePair or flight.OptionLandingRestrictPair) then
+      flight:SetOptionLandingOverheadBreak()
+    end
+
     -- Give signal to land.
     flight:ClearToLand()
     

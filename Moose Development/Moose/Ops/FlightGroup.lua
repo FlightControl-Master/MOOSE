@@ -279,7 +279,7 @@ FLIGHTGROUP.Players={}
 
 --- FLIGHTGROUP class version.
 -- @field #string version
-FLIGHTGROUP.version="1.0.12"
+FLIGHTGROUP.version="1.0.13"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -3728,7 +3728,8 @@ function FLIGHTGROUP:onafterHolding(From, Event, To)
       -- Fix: stack is nil if all holding stacks are occupied, which raised an error.
       local text=nil
       if self.stack then
-        text=string.format("%s, roger, fly heading %d and wait for landing clearance", callsign, self.stack.heading)
+        -- Fix: magnetic heading as for players.
+        text=string.format("%s, roger, fly heading %s and wait for landing clearance", callsign, self.flightcontrol:_GetHeadingText(self.stack.heading))
       else
         text=string.format("%s, roger, wait for landing clearance", callsign)
       end
