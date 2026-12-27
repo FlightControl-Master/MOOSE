@@ -514,7 +514,7 @@ OPSGROUP.CargoStatus={
 
 --- OpsGroup version.
 -- @field #string version
-OPSGROUP.version="1.0.12"
+OPSGROUP.version="1.0.13"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -13134,8 +13134,10 @@ end
 -- @param #boolean ShortCallsign If true, append major flight number only
 -- @param #boolean Keepnumber (Player only) If true, and using a customized callsign in the #GROUP name after an #-sign, use all of that information.
 -- @param #table CallsignTranslations (optional) Translation table between callsigns
+-- @param #func CustomFunction (Optional) For player names only(!). If given, this function will return the callsign. Needs to take the groupname and the playername as first arguments.
+-- @param #arg ... (Optional) Comma separated arguments to add to the CustomFunction call after groupname and playername.
 -- @return #string Callsign name, e.g. Uzi11, or "Ghostrider11".
-function OPSGROUP:GetCallsignName(ShortCallsign,Keepnumber,CallsignTranslations)
+function OPSGROUP:GetCallsignName(ShortCallsign,Keepnumber,CallsignTranslations,CustomFunction,...)
 
   local element=self:GetElementAlive()
 
@@ -13144,7 +13146,8 @@ function OPSGROUP:GetCallsignName(ShortCallsign,Keepnumber,CallsignTranslations)
     local name=element.callsign or "Ghostrider11"
     name=name:gsub("-", "")
     if self.group:IsPlayer() or CallsignTranslations then
-      name=self.group:GetCustomCallSign(ShortCallsign,Keepnumber,CallsignTranslations)
+      -- Fix: new. The custom function is passed on. The callsign of the element is used if it does not return anything.
+      name=self.group:GetCustomCallSign(ShortCallsign,Keepnumber,CallsignTranslations,CustomFunction,...) or name
     end
     return name
   end

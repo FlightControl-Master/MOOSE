@@ -332,7 +332,7 @@ FLIGHTCONTROL.FlightStatus={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.8.0"
+FLIGHTCONTROL.version="0.8.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -4781,8 +4781,10 @@ end
 -- @param #boolean Keepnumber (Optional) If true, keep the **customized callsign** in the #GROUP name for players as-is, no amendments or numbers. Default = `true`.
 -- @param #table CallsignTranslations (optional) Table to translate between DCS standard callsigns and bespoke ones. Does not apply if using customized
 -- callsigns from playername or group name.
+-- @param #func CallsignCustomFunc (Optional) For player names only(!). If given, this function will return the callsign. Needs to take the groupname and the playername as first two arguments.
+-- @param #arg ... (Optional) Comma separated arguments for the custom function. As in AWACS, they are passed as one table after groupname and playername.
 -- @return #FLIGHTCONTROL self
-function FLIGHTCONTROL:SetCallSignOptions(ShortCallsign,Keepnumber,CallsignTranslations)
+function FLIGHTCONTROL:SetCallSignOptions(ShortCallsign,Keepnumber,CallsignTranslations,CallsignCustomFunc,...)
   if not ShortCallsign or ShortCallsign == false then
    self.ShortCallsign = false
   else
@@ -4790,6 +4792,9 @@ function FLIGHTCONTROL:SetCallSignOptions(ShortCallsign,Keepnumber,CallsignTrans
   end
   self.Keepnumber = Keepnumber or false
   self.CallsignTranslations = CallsignTranslations
+  -- Fix: new. Custom function for player callsigns as in AWACS, PLAYERTASKCONTROLLER and PLAYERRECCE.
+  self.CallsignCustomFunc = CallsignCustomFunc
+  self.CallsignCustomArgs = {n=select("#", ...), ...}
   return self  
 end
 
@@ -4799,7 +4804,7 @@ end
 -- @return #string Callsign or "Ghostrider 1-1".
 function FLIGHTCONTROL:_GetCallsignName(flight)
 
-  local callsign=flight:GetCallsignName(self.ShortCallsign,self.Keepnumber,self.CallsignTranslations)
+  local callsign=flight:GetCallsignName(self.ShortCallsign,self.Keepnumber,self.CallsignTranslations,self.CallsignCustomFunc,self.CallsignCustomArgs)
   
   --local name=string.match(callsign, "%a+")
   --local number=string.match(callsign, "%d+")
