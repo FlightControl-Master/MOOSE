@@ -189,7 +189,7 @@ AIRWING = {
 
 --- AIRWING class version.
 -- @field #string version
-AIRWING.version="0.9.9"
+AIRWING.version="0.9.10"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -1093,6 +1093,20 @@ function AIRWING:SetDespawnAfterHolding(Switch)
   else
     self.despawnAfterHolding=true
   end
+  return self
+end
+
+--- Spawn the aircraft on the free parking spots closest to the start of the takeoff runway (the runway into the wind), so they do not taxi
+-- across the whole airfield. Only for airdromes. Squadron parking IDs, the airwing parking IDs, black/white lists and terminal types still apply,
+-- the closer spots are only taken first. The distance is the straight line to the runway start, not the taxi way.
+-- @param #AIRWING self
+-- @param #boolean Switch (Optional) If `true` (default), use the parking spots near the runway. `false` switches it off.
+-- @return #AIRWING self
+-- @usage
+--      myAirwing:SetParkingNearRunway()
+function AIRWING:SetParkingNearRunway(Switch)
+  -- Fix: new. Used in WAREHOUSE:_FindParkingForAssets().
+  self.parkingNearRunway = (Switch ~= false)
   return self
 end
 

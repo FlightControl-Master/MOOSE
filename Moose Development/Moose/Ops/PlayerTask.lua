@@ -2089,7 +2089,7 @@ PLAYERTASKCONTROLLER.Messages = {
   
 --- PLAYERTASKCONTROLLER class version.
 -- @field #string version
-PLAYERTASKCONTROLLER.version="0.1.75"
+PLAYERTASKCONTROLLER.version="0.1.76"
 
 --- Create and run a new TASKCONTROLLER instance.
 -- @param #PLAYERTASKCONTROLLER self
@@ -3525,7 +3525,9 @@ function PLAYERTASKCONTROLLER:_AddTask(Target)
       for _,_object in pairs(Target:GetObjects() or {}) do
         local object = _object -- Wrapper.Controllable#CONTROLLABLE
         local isSead = false
-        if object and object.ClassName and object:IsAlive() then
+        -- Fix: IsAlive() is false for a late activated object, nil only if it does not exist (any more). With "IsAlive()" alone,
+        -- a SAM site that is not activated yet was no SEAD task any more.
+        if object and object.ClassName and object:IsAlive() ~= nil then
           if object:IsInstanceOf("UNIT") then
             isSead = object:HasSEAD()
           elseif object:IsInstanceOf("GROUP") then

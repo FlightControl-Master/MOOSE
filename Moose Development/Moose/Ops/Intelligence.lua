@@ -181,7 +181,7 @@ INTEL.Ctype={
 
 --- INTEL class version.
 -- @field #string version
-INTEL.version="0.3.13"
+INTEL.version="0.3.14"
 
 ---
 -- ══════════════════════════════════════════════════════════════════
@@ -449,6 +449,11 @@ function INTEL:New(DetectionSet, Coalition, Alias)
   self:SetCorridorZones()
   self:SetConflictZones()
   self.DopplerRadar = false
+  -- Fix: new. Default Doppler settings for all INTELs, also the ones inside CHIEF, EASYGCICAP, MANTIS etc. See INTEL.SetDopplerRadarDefault().
+  if INTEL._DopplerDefault then
+    local d = INTEL._DopplerDefault
+    self:SetDopplerRadar(d[1], d[2], d[3], d[4], d[5])
+  end
 
   ------------------------
   --- Pseudo Functions ---
@@ -2927,6 +2932,30 @@ function INTEL:SetDopplerRadar(MinAltAGL, NotchHalfDeg, MinSpeedMps, RadarRangeK
     self.DopplerRCS          = (RCS ~= false)   -- default true
     self.DopplerRadarRangeM  = (RadarRangeKm or 200) * 1000
     return self
+end
+
+--- Enable the Doppler radar simulation as default for all INTEL objects created after this call, including the ones
+-- created inside other classes (CHIEF, COMMANDER, EASYGCICAP, EASYA2G, MANTIS, AWACS, PLAYERTASK), e.g. for a Cold War mission.
+-- Call it with a dot, before these objects are created: `INTEL.SetDopplerRadarDefault()`.
+-- The parameters are the same as for @{#INTEL.SetDopplerRadar}(). A single INTEL can still switch it off with @{#INTEL.SetDopplerRadarOff}().
+-- @param #number MinAltAGL (Optional) Min AGL altitude in metres for reliable detection. Default 500 m.
+-- @param #number NotchHalfDeg (Optional) Half-width of the velocity notch in degrees. Default 15°.
+-- @param #number MinSpeedMps (Optional) Minimum speed in m/s that the MTI filter can track. Default 50 m/s.
+-- @param #number RadarRangeKm (Optional) Nominal detection range in km for the reference aircraft. Default 200 km.
+-- @param #boolean RCS (Optional) If false, disable RCS range scaling. Default true.
+-- @usage
+--      -- Cold War: all radars of all INTELs with clutter and notch
+--      INTEL.SetDopplerRadarDefault()
+function INTEL.SetDopplerRadarDefault(MinAltAGL, NotchHalfDeg, MinSpeedMps, RadarRangeKm, RCS)
+  -- Fix: new.
+  INTEL._DopplerDefault = { MinAltAGL, NotchHalfDeg, MinSpeedMps, RadarRangeKm, RCS }
+end
+
+--- Remove the default set with @{#INTEL.SetDopplerRadarDefault}(). INTEL objects created afterwards have no Doppler simulation.
+-- Call it with a dot: `INTEL.SetDopplerRadarDefaultOff()`.
+function INTEL.SetDopplerRadarDefaultOff()
+  -- Fix: new.
+  INTEL._DopplerDefault = nil
 end
 
 --- Disable Doppler radar simulation.

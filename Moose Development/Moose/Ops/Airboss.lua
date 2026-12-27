@@ -247,6 +247,7 @@
 -- @field #AIRBOSS.MarshalCalls MarshalCall Radio voice over of the Marshal/Airboss.
 -- @field #AIRBOSS.PilotCalls PilotCall Radio voice over from AI pilots.
 -- @field #number lowfuelAI Low fuel threshold for AI groups in percent.
+-- @field #number refuelTimeoutAI Max time in seconds for AI to refuel at the tanker before going for an emergency landing.
 -- @field #boolean emergency If true (default), allow emergency landings, i.e. bypass any pattern and go for final approach.
 -- @field #boolean respawnAI If true, respawn AI flights as they enter the CCA to detach and airfields from the mission plan. Default false.
 -- @field #boolean turning If true, carrier is currently turning.
@@ -1722,6 +1723,7 @@ AIRBOSS.Difficulty = {
 -- @field #number Tcharlie Charlie (abs) time in seconds.
 -- @field #string name Player name or name of first AI unit.
 -- @field #boolean refueling Flight is refueling.
+-- @field #number Trefuel Abs. mission time when the AI flight was sent to the tanker.
 
 --- Parameters of an element in a flight group.
 -- @type AIRBOSS.FlightElement
@@ -1781,7 +1783,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.16"
+AIRBOSS.version = "1.5.18"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2895,11 +2897,16 @@ function AIRBOSS:SetRespawnAI( Switch )
 end
 
 --- Give AI aircraft the refueling task if a recovery tanker is present or send them to the nearest divert airfield.
+-- If an AI flight has not finished refueling at the tanker after `Timeout` minutes, it goes for an emergency landing on the carrier
+-- (or to the divert field if emergency landings are not allowed, see @{#AIRBOSS.SetEmergencyLandings}).
 -- @param #AIRBOSS self
 -- @param #number LowFuelThreshold (Optional) Low fuel threshold in percent. AI will go refueling if their fuel level drops below this value. Default 10 %.
+-- @param #number Timeout (Optional) Max time in minutes for AI to refuel at the tanker. Default 10 min.
 -- @return #AIRBOSS self
-function AIRBOSS:SetRefuelAI( LowFuelThreshold )
+function AIRBOSS:SetRefuelAI( LowFuelThreshold, Timeout )
   self.lowfuelAI = LowFuelThreshold or 10
+  -- Fix: new. DCS may abort the refueling task, the flight then circled forever and never came back to marshal.
+  self.refuelTimeoutAI = ( Timeout or 10 ) * 60
   return self
 end
 
@@ -3522,12 +3529,134 @@ function AIRBOSS:SetHandleAIOFF()
 end
 
 --- Define recovery tanker associated with the carrier.
+-- This can be a @{Ops.RecoveryTanker#RECOVERYTANKER} object or an @{Ops.Auftrag#AUFTRAG} of type RECOVERYTANKER or TANKER, e.g. created
+-- with @{Ops.Auftrag#AUFTRAG.NewRECOVERYTANKER} and assigned to a FLIGHTGROUP or an AIRWING. For an AUFTRAG, the tanker is "on station"
+-- while one of its groups executes the mission. Altitude, TACAN and radio frequency are taken from the mission and the executing group.
+-- The state "refueling" (tanker is busy) is only available with a RECOVERYTANKER.
 -- @param #AIRBOSS self
--- @param Ops.RecoveryTanker#RECOVERYTANKER recoverytanker Recovery tanker object.
+-- @param Ops.RecoveryTanker#RECOVERYTANKER recoverytanker Recovery tanker object or AUFTRAG.
 -- @return #AIRBOSS self
+-- @usage
+--   -- Recovery tanker as AUFTRAG, executed by a FLIGHTGROUP. Altitude 6000 ft, 274 knots, TACAN 1Y "TKR", radio 251 MHz.
+--   local mission=AUFTRAG:NewRECOVERYTANKER(UNIT:FindByName("CVN-74"), 6000, 274)
+--   mission:SetTACAN(1, "TKR", nil, "Y")
+--   mission:SetRadio(251)
+--   local tanker=FLIGHTGROUP:New("S-3B Tanker")
+--   tanker:AddMission(mission)
+--   airbossStennis:SetRecoveryTanker(mission)
 function AIRBOSS:SetRecoveryTanker( recoverytanker )
   self.tanker = recoverytanker
   return self
+end
+
+--- [Internal] Check if an object is an AUFTRAG.
+-- @param #AIRBOSS self
+-- @param #table object The object.
+-- @return #boolean If true, object is an AUFTRAG.
+function AIRBOSS:_IsAuftrag( object )
+  -- Fix: new. Tanker and AWACS can be an AUFTRAG (feature request #2200).
+  return type( object ) == "table" and object.IsInstanceOf ~= nil and object:IsInstanceOf( "AUFTRAG" ) and true or false
+end
+
+--- [Internal] Get the alive groups of a recovery tanker or AWACS. For a RECOVERYTANKER, this is its group; for an AUFTRAG, the groups of its OPSGROUPs.
+-- @param #AIRBOSS self
+-- @param #table object RECOVERYTANKER or AUFTRAG object.
+-- @return #table Table of Wrapper.Group#GROUP objects (can be empty).
+function AIRBOSS:_GetSupportGroups( object )
+  -- Fix: new, see AIRBOSS:_IsAuftrag().
+  local groups = {}
+  if self:_IsAuftrag( object ) then
+    for _, _opsgroup in pairs( object:GetOpsGroups() ) do
+      local opsgroup = _opsgroup -- Ops.OpsGroup#OPSGROUP
+      if opsgroup and opsgroup:IsAlive() then
+        table.insert( groups, opsgroup:GetGroup() )
+      end
+    end
+  elseif object and object.tanker and object.tanker:IsAlive() then
+    table.insert( groups, object.tanker )
+  end
+  return groups
+end
+
+--- [Internal] Get the recovery tanker data: state, group, altitude, TACAN and radio. Works for a RECOVERYTANKER and an AUFTRAG.
+-- @param #AIRBOSS self
+-- @return #table Table with fields `state` ("running", "refueling", "returning" or "off"), `group` (Wrapper.Group#GROUP on station or nil),
+-- `altitude` (meters), `freq` (MHz or nil), `tacanOn`, `tacanChannel`, `tacanMode`, `tacanMorse`. Nil if no tanker was defined.
+function AIRBOSS:_GetTankerData()
+  -- Fix: new. Before, the tanker fields were read directly from the RECOVERYTANKER object at five places.
+  local tanker = self.tanker
+  if not tanker then
+    return nil
+  end
+
+  local data = { state = "off" }
+
+  if self:_IsAuftrag( tanker ) then
+
+    local mission = tanker -- Ops.Auftrag#AUFTRAG
+    data.altitude = mission.orbitAltitude
+    data.freq = mission.radio and mission.radio.Freq or nil
+    if mission.tacan then
+      data.tacanOn = true
+      data.tacanChannel = mission.tacan.Channel
+      data.tacanMode = mission.tacan.Band or "Y"
+      data.tacanMorse = mission.tacan.Morse
+    end
+
+    -- Executing group first, else a group that is RTB.
+    local returning = nil
+    for _, _opsgroup in pairs( mission:GetOpsGroups() ) do
+      local opsgroup = _opsgroup -- Ops.OpsGroup#OPSGROUP
+      if opsgroup and opsgroup:IsAlive() then
+        if mission:GetGroupStatus( opsgroup ) == AUFTRAG.GroupStatus.EXECUTING then
+          data.state = "running"
+          data.group = opsgroup:GetGroup()
+          -- Values the group actually uses.
+          local freq, _, radioOn = opsgroup:GetRadio()
+          if radioOn and freq then
+            data.freq = freq
+          end
+          local channel, morse, band, tacanOn = opsgroup:GetTACAN()
+          if tacanOn and channel then
+            data.tacanOn = true
+            data.tacanChannel = channel
+            data.tacanMode = band or "Y"
+            data.tacanMorse = morse
+          end
+          break
+        elseif ( opsgroup.IsInbound and opsgroup:IsInbound() ) or ( opsgroup.IsHolding and opsgroup:IsHolding() ) or opsgroup:IsReturning() then
+          -- FLIGHTGROUP RTB is state "Inbound" (then "Holding"), OPSGROUP "Returning" is RTZ.
+          returning = opsgroup
+        end
+      end
+    end
+    if data.state == "off" and returning then
+      data.state = "returning"
+    end
+
+  else
+
+    -- RECOVERYTANKER
+    data.altitude = tanker.altitude
+    data.freq = tanker.RadioFreq
+    data.tacanOn = tanker.TACANon
+    data.tacanChannel = tanker.TACANchannel
+    data.tacanMode = tanker.TACANmode
+    data.tacanMorse = tanker.TACANmorse
+    if tanker:IsRefueling() then
+      data.state = "refueling"
+    elseif tanker:IsRunning() then
+      data.state = "running"
+    elseif tanker:IsReturning() then
+      data.state = "returning"
+    end
+    if tanker.tanker and tanker.tanker:IsAlive() then
+      data.group = tanker.tanker
+    end
+
+  end
+
+  return data
 end
 
 --- Define the rescue helo (plane guard) associated with the carrier. The link is bidirectional: the RESCUEHELO object
@@ -3552,7 +3681,7 @@ end
 
 --- Define an AWACS associated with the carrier.
 -- @param #AIRBOSS self
--- @param Ops.RecoveryTanker#RECOVERYTANKER awacs AWACS (recovery tanker) object.
+-- @param Ops.RecoveryTanker#RECOVERYTANKER awacs AWACS (recovery tanker) object or @{Ops.Auftrag#AUFTRAG}.
 -- @return #AIRBOSS self
 function AIRBOSS:SetAWACS( awacs )
   self.awacs = awacs
@@ -3953,6 +4082,18 @@ function AIRBOSS:_CheckAIStatus()
 
       end
 
+    end
+  end
+
+  -- Fix: new. AI flights that did not finish refueling at the tanker in time go for an emergency landing (or divert).
+  -- DCS may abort the refueling task and the flight then circled forever.
+  if self.refuelTimeoutAI then
+    for _, _flight in pairs( self.flights ) do
+      local flight = _flight -- #AIRBOSS.FlightGroup
+      if flight.ai and flight.refueling and flight.Trefuel and timer.getAbsTime() - flight.Trefuel > self.refuelTimeoutAI
+        and flight.group and flight.group:IsAlive() then
+        self:_RefuelTimeoutAI( flight )
+      end
     end
   end
 
@@ -6740,7 +6881,8 @@ end
 --- Tell AI to refuel. Either at the recovery tanker or at the nearest divert airfield.
 -- @param #AIRBOSS self
 -- @param #AIRBOSS.FlightGroup flight Flight group.
-function AIRBOSS:_RefuelAI( flight )
+-- @param #boolean divert (Optional) If true, go to the divert airfield even if a recovery tanker is available.
+function AIRBOSS:_RefuelAI( flight, divert )
 
   -- Waypoints array.
   local wp = {}
@@ -6774,10 +6916,13 @@ function AIRBOSS:_RefuelAI( flight )
 
   -- Refuel or divert?
   -- Fix: a recovery tanker that was dead or not (yet) spawned raised an error at tanker:GetCoordinate(). Now the flight diverts instead.
-  if self.tanker and self.tanker.tanker and self.tanker.tanker:IsAlive() and refuelac then
+  -- Fix: tanker data from _GetTankerData(), the tanker can also be an AUFTRAG (group on station).
+  local tankerdata = self:_GetTankerData()
+  -- Fix: parameter divert, used after a refueling timeout if emergency landings are not allowed.
+  if tankerdata and tankerdata.group and refuelac and not divert then
 
     -- Current Tanker position.
-    local tankerpos = self.tanker.tanker:GetCoordinate()
+    local tankerpos = tankerdata.group:GetCoordinate()
 
     -- Task refueling.
     local TaskRefuel = flight.group:TaskRefueling()
@@ -6787,6 +6932,12 @@ function AIRBOSS:_RefuelAI( flight )
 
     -- Waypoint with tasks.
     wp[#wp + 1] = tankerpos:WaypointAirTurningPoint( nil, CurrentSpeed, { TaskRefuel, TaskMarshal }, "Refueling" )
+
+    -- Fix: DCS does not execute the refueling task with "NO RTB ON BINGO", which FLIGHTGROUP sets by default. The flight went to land on the carrier instead.
+    flight.group:SetOption( AI.Option.Air.id.RTB_ON_BINGO, true )
+
+    -- Fix: time stamp for the refueling timeout, see _CheckAIStatus().
+    flight.Trefuel = timer.getAbsTime()
 
     -- Marshal Message.
     self:_MarshalCallGasAtTanker( flight.onboard )
@@ -6844,6 +6995,47 @@ function AIRBOSS:_RefuelAI( flight )
 
   -- Set refueling switch.
   flight.refueling = true
+
+end
+
+--- Fix: new. AI flight did not finish refueling at the tanker in time. Emergency landing on the carrier or, if not allowed, divert.
+-- @param #AIRBOSS self
+-- @param #AIRBOSS.FlightGroup flight Flight group.
+function AIRBOSS:_RefuelTimeoutAI( flight )
+
+  -- Debug info.
+  local text = string.format( "WARNING: AI flight %s did not finish refueling within %d min.", flight.groupname, self.refuelTimeoutAI / 60 )
+  self:E( self.lid .. text )
+  MESSAGE:New( text, 10 ):ToAllIf( self.Debug )
+
+  -- No further timeout checks.
+  flight.Trefuel = nil
+
+  -- Restore the FLIGHTGROUP default "NO RTB ON BINGO" (see _RefuelAI).
+  if _DATABASE:FindOpsGroup( flight.groupname ) then
+    flight.group:SetOption( AI.Option.Air.id.RTB_ON_BINGO, false )
+  end
+
+  if self.emergency then
+
+    -- Emergency landing: bypass marshal and go to the pattern.
+    flight.refueling = false
+    self:_RemoveFlightFromQueue( self.Qwaiting, flight )
+    if not self:_InQueue( self.Qpattern, flight.group ) then
+      self:_AddFlightToPatternQueue( flight )
+    end
+    self:_LandAI( flight )
+
+    -- Pilot requests emergency landing, Marshal clears it.
+    flight.case = self.case
+    self:_MarshalCallEmergencyAI( flight.onboard, flight.case )
+
+  else
+
+    -- Emergency landings not allowed: go to the divert field.
+    self:_RefuelAI( flight, true )
+
+  end
 
 end
 
@@ -8969,8 +9161,17 @@ function AIRBOSS:OnEventEngineShutdown( EventData )
 
         -- Check if this is a tanker or AWACS associated with the carrier.
         -- Fix: tanker/AWACS objects without a spawned group (tanker=nil) raised an error at GetName(). Now nil is checked.
-        local istanker = self.tanker and self.tanker.tanker and self.tanker.tanker:GetName() == EventData.IniGroupName
-        local isawacs = self.awacs and self.awacs.tanker and self.awacs.tanker:GetName() == EventData.IniGroupName
+        -- Fix: tanker and AWACS can also be an AUFTRAG, see _GetSupportGroups().
+        local function isSupport( object )
+          for _, _group in pairs( self:_GetSupportGroups( object ) ) do
+            if _group:GetName() == EventData.IniGroupName then
+              return true
+            end
+          end
+          return false
+        end
+        local istanker = isSupport( self.tanker )
+        local isawacs = isSupport( self.awacs )
         local isrescuehelo = self.rescuehelo and self.rescuehelo.helo and self.rescuehelo.helo:GetName() == EventData.IniGroupName
 
         -- Destroy group if desired. Recovery tankers and the rescue helo have their own logic for despawning.
@@ -15238,10 +15439,16 @@ function AIRBOSS._TaskFunctionMarshalAI( group, airboss, flight )
   -- If it came from refueling.
   if flight.refueling == true then
     airboss:I( airboss.lid .. string.format( "Flight group %s finished refueling task.", flight.groupname ) )
+
+    -- Fix: restore the FLIGHTGROUP default "NO RTB ON BINGO" that was switched on for the refueling task.
+    if _DATABASE:FindOpsGroup( flight.groupname ) and flight.group and flight.group:IsAlive() then
+      flight.group:SetOption( AI.Option.Air.id.RTB_ON_BINGO, false )
+    end
   end
 
   -- Not refueling any more in case it was.
   flight.refueling = false
+  flight.Trefuel = nil -- Fix: refueling timeout off.
 
 end
 
@@ -16025,7 +16232,10 @@ function AIRBOSS:RadioTransmission( radio, call, loud, delay, interval, click, p
       local text = call.subtitle
       self:T(self.lid..text)
       local srstext = self:_GetNiceSRSText(text)
-      self.SRSQ:NewTransmission(srstext, call.duration, self.SRS, nil, 0.1, nil, call.subtitle, call.subduration, frequency, modulation, gender, culture, voice, volume, alias)
+      -- Fix: call.duration is the length of the sound file (e.g. 0.8 sec for "bingo fuel"), not of the spoken subtitle.
+      -- The queue started the next transmission too early and the calls overlapped. Now the speech time of the text is used if longer.
+      local duration = math.max( call.duration or 0, MSRS.getSpeechTime( srstext, nil, nil, self.SRS.backend ) )
+      self.SRSQ:NewTransmission(srstext, duration, self.SRS, nil, 0.1, nil, call.subtitle, call.subduration, frequency, modulation, gender, culture, voice, volume, alias)
     end
   end
 end
@@ -16874,6 +17084,34 @@ function AIRBOSS:_MarshalCallGasAtDivert( modex, divertname )
 
   -- Going for fuel at the divert field. Click!
   self:RadioTransmission( self.MarshalRadio, self.PilotCall.GASATDIVERT, nil, nil, nil, true, true )
+
+end
+
+--- Fix: new. AI could not refuel at the tanker in time and requests an emergency landing. Marshal clears it.
+-- With SRS the subtitles are spoken. Without SRS the existing sound files are used ("MODEX, bingo fuel" and "MODEX, roger, you're cleared for Case X recovery").
+-- @param #AIRBOSS self
+-- @param #string modex Tail number.
+-- @param #number case Recovery case.
+function AIRBOSS:_MarshalCallEmergencyAI( modex, case )
+
+  -- SRS speaks only the subtitle, so it needs the tail number in the text.
+  local callsign = self.SRS and string.format( "%s, ", tostring( modex ) ) or ""
+
+  -- Pilot: MODEX, bingo fuel! Unable to refuel, request emergency landing.
+  local text = string.format( "%sBingo fuel! Unable to refuel at the recovery tanker. Request emergency landing.", callsign )
+  self:T( self.lid .. text )
+  local call = self:_NewRadioCall( self.PilotCall.BINGOFUEL, modex, text, self.Tmessage, nil, modex )
+  self:RadioTransmission( self.MarshalRadio, call, nil, nil, nil, true, true )
+
+  -- Marshal: MODEX, roger, you're cleared for emergency landing. Case X recovery.
+  local delay = 2
+  text = string.format( "%sroger, you're cleared for emergency landing. Case %d recovery.", callsign, case or 1 )
+  self:T( self.lid .. text )
+  call = self:_NewRadioCall( self.MarshalCall.ROGER, "MARSHAL", text, self.Tmessage, modex )
+  self:RadioTransmission( self.MarshalRadio, call, nil, delay )
+  self:RadioTransmission( self.MarshalRadio, self.MarshalCall.CLEAREDFORRECOVERY, nil, delay )
+  self:_Number2Radio( self.MarshalRadio, tostring( case or 1 ), delay )
+  self:RadioTransmission( self.MarshalRadio, self.MarshalCall.RECOVERY, nil, delay, nil, true )
 
 end
 
@@ -17989,29 +18227,33 @@ function AIRBOSS:_RequestRefueling( _unitName )
 
       -- Check if there is a recovery tanker defined.
       local text
-      if self.tanker then
+      -- Fix: tanker data from _GetTankerData(), the tanker can also be an AUFTRAG.
+      local tankerdata = self:_GetTankerData()
+      if tankerdata then
 
         -- Check if player is in CCA.
         if _unit:IsInZone( self.zoneCCA ) then
 
           -- Check if tanker is running or refueling or returning.
-          if self.tanker:IsRunning() or self.tanker:IsRefueling() then
+          if tankerdata.state == "running" or tankerdata.state == "refueling" then
 
             -- Get alt of tanker in angels.
-            -- local angels=UTILS.Round(UTILS.MetersToFeet(self.tanker.altitude)/1000, 0)
-            local angels = self:_GetAngels( self.tanker.altitude )
+            local angels = self:_GetAngels( tankerdata.altitude )
 
             -- Tanker is up and running.
             text = string.format( "affirmative, proceed to tanker at angels %d.", angels )
 
             -- State TACAN channel of tanker if defined.
-            if self.tanker.TACANon then
-              text = text .. string.format( "\nTanker TACAN channel %d%s (%s).", self.tanker.TACANchannel, self.tanker.TACANmode, self.tanker.TACANmorse )
-              text = text .. string.format( "\nRadio frequency %.3f MHz AM.", self.tanker.RadioFreq )
+            if tankerdata.tacanOn then
+              text = text .. string.format( "\nTanker TACAN channel %d%s (%s).", tankerdata.tacanChannel, tankerdata.tacanMode, tostring( tankerdata.tacanMorse ) )
+            end
+            -- Fix: the radio frequency was only given with TACAN on. An AUFTRAG tanker can have no radio set.
+            if tankerdata.freq then
+              text = text .. string.format( "\nRadio frequency %.3f MHz AM.", tankerdata.freq )
             end
 
             -- Tanker is currently refueling. Inform player.
-            if self.tanker:IsRefueling() then
+            if tankerdata.state == "refueling" then
               text = text .. "\nTanker is currently refueling. You might have to queue up."
             end
 
@@ -18028,7 +18270,7 @@ function AIRBOSS:_RequestRefueling( _unitName )
               self:_SetPlayerStep( sec, AIRBOSS.PatternStep.REFUELING )
             end
 
-          elseif self.tanker:IsReturning() then
+          elseif tankerdata.state == "returning" then
             -- Tanker is RTB.
             text = "negative, tanker is RTB. Request denied!\nWait for the tanker to be back on station if you can."
           else
@@ -18571,10 +18813,16 @@ function AIRBOSS:_DisplayCarrierInfo( _unitname )
 
       -- Recovery tanker TACAN text.
       local tankertext = nil
-      if self.tanker then
-        tankertext = string.format( "Recovery tanker frequency %.3f MHz\n", self.tanker.RadioFreq )
-        if self.tanker.TACANon then
-          tankertext = tankertext .. string.format( "Recovery tanker TACAN %d%s (%s)", self.tanker.TACANchannel, self.tanker.TACANmode, self.tanker.TACANmorse )
+      -- Fix: tanker data from _GetTankerData(), the tanker can also be an AUFTRAG (radio can be unset).
+      local tankerdata = self:_GetTankerData()
+      if tankerdata then
+        if tankerdata.freq then
+          tankertext = string.format( "Recovery tanker frequency %.3f MHz\n", tankerdata.freq )
+        else
+          tankertext = "Recovery tanker frequency n/a\n"
+        end
+        if tankerdata.tacanOn then
+          tankertext = tankertext .. string.format( "Recovery tanker TACAN %d%s (%s)", tankerdata.tacanChannel, tankerdata.tacanMode, tostring( tankerdata.tacanMorse ) )
         else
           tankertext = tankertext .. "Recovery tanker TACAN n/a"
         end

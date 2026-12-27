@@ -514,7 +514,7 @@ OPSGROUP.CargoStatus={
 
 --- OpsGroup version.
 -- @field #string version
-OPSGROUP.version="1.0.11"
+OPSGROUP.version="1.0.12"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -14121,8 +14121,11 @@ function OPSGROUP:_AddElementByName(unitname)
     local unittemplate=unit:GetTemplate()
 
     if unittemplate==nil then
+      -- Fix: an AI unit without template (e.g. spawned with coalition.addGroup) had skill nil and the debug format below raised an error.
       if element.DCSunit:getPlayerName() then
         element.skill="Client"
+      else
+        element.skill="Unknown"
       end
     else
       element.skill=unittemplate~=nil and unittemplate.skill or "Unknown"
