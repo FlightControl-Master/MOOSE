@@ -41,6 +41,7 @@
 -- @field #number frequency ATC radio frequency in MHz.
 -- @field #number modulation ATC radio modulation, *e.g.* `radio.modulation.AM`.
 -- @field #table stations Frequencies and modulations of ground, approach and departure, if they do not use the tower frequency.
+-- @field #table awacs Frequency, modulation and callsign of the AWACS or GCI players are told to contact after takeoff.
 -- @field #boolean taxiMonitor If true, players who leave the taxiway or enter the runway without clearance get a message.
 -- @field #number taxiInterval Time interval in seconds for the taxi monitor.
 -- @field Core.Timer#TIMER taxiTimer Timer of the taxi monitor.
@@ -135,6 +136,10 @@
 --      FC_BATUMI:SetGroundFrequency(262, radio.modulation.AM)
 --      FC_BATUMI:SetApproachFrequency(263, radio.modulation.AM)
 --      FC_BATUMI:SetDepartureFrequency(264, radio.modulation.AM)
+-- 
+-- If players should contact an AWACS or GCI after takeoff, set its frequency and callsign with @{#FLIGHTCONTROL.SetAwacsFrequency}. This also works without a departure frequency.
+-- 
+--      FC_BATUMI:SetAwacsFrequency(255, radio.modulation.AM, "Magic")
 -- 
 -- # Holding Patterns
 -- 
@@ -380,7 +385,7 @@ FLIGHTCONTROL.Station={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.9.1"
+FLIGHTCONTROL.version="0.9.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -789,6 +794,24 @@ end
 -- @return #FLIGHTCONTROL self
 function FLIGHTCONTROL:SetDepartureFrequency(Frequency, Modulation)
   return self:_SetStationFrequency(FLIGHTCONTROL.Station.DEPARTURE, Frequency, Modulation)
+end
+
+--- Set frequency and callsign of the AWACS or GCI. Players are told to contact it after takeoff. FLIGHTCONTROL does not transmit on this frequency.
+-- @param #FLIGHTCONTROL self
+-- @param #number Frequency Frequency in MHz. If `nil`, players are not told to contact an AWACS or GCI.
+-- @param #number Modulation (Optional) Modulation `radio.modulation.AM`=0, `radio.modulation.FM`=1. Default `radio.modulation.AM`.
+-- @param #string Callsign (Optional) Callsign, *e.g.* "Magic". Default "AWACS".
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetAwacsFrequency(Frequency, Modulation, Callsign)
+
+  -- Fix: new function. Players were not told whom to contact after takeoff.
+  if Frequency then
+    self.awacs={frequency=Frequency, modulation=Modulation or radio.modulation.AM, callsign=Callsign or "AWACS"}
+  else
+    self.awacs=nil
+  end
+
+  return self
 end
 
 --- Set the frequency of a station other than tower.
@@ -1912,7 +1935,7 @@ function FLIGHTCONTROL:_CheckQueues()
         
         if self:GetFlightStatus(flight)==FLIGHTCONTROL.FlightStatus.READYTO then
           text=string.format("%s, %s, cleared for take-off, runway %s", callsign, self.alias, runway)
-          text=text..self:_GetContactText(flight, FLIGHTCONTROL.Station.TOWER, FLIGHTCONTROL.Station.DEPARTURE)
+          text=text..self:_GetContactText(flight, FLIGHTCONTROL.Station.TOWER, FLIGHTCONTROL.Station.DEPARTURE, ". When airborne, ")
         else
           text=text..self:_GetContactText(flight, FLIGHTCONTROL.Station.GROUND, FLIGHTCONTROL.Station.TOWER, " and ")
         end
@@ -4120,7 +4143,7 @@ function FLIGHTCONTROL:_PlayerRequestTakeoff(groupname)
       if Nlanding<=self.NtaxiLanding then
       
         -- Next frequency.
-        local contact=self:_GetContactText(flight, FLIGHTCONTROL.Station.TOWER, FLIGHTCONTROL.Station.DEPARTURE)
+        local contact=self:_GetContactText(flight, FLIGHTCONTROL.Station.TOWER, FLIGHTCONTROL.Station.DEPARTURE, ". When airborne, ")
 
         if Ninbound==0 then
           -- No traffic.
@@ -4951,13 +4974,22 @@ function FLIGHTCONTROL:_PlayerLanded(Flight)
 
 end
 
---- Message from departure to a player who took off.
+--- Message to a player who took off. It comes from departure or, if only the AWACS frequency is set, from tower.
 -- @param #FLIGHTCONTROL self
 -- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
 function FLIGHTCONTROL:_PlayerDeparted(Flight)
 
-  if self.stations[FLIGHTCONTROL.Station.DEPARTURE] and not Flight.isAI then
-    local text=string.format("%s, %s, radar contact. Have a good flight!", self:_GetCallsignName(Flight), self.alias)
+  local departure=self.stations[FLIGHTCONTROL.Station.DEPARTURE]
+
+  if (departure or self.awacs) and not Flight.isAI then
+
+    -- Fix: the player is released from the frequency and gets the one of the AWACS.
+    local text=string.format("%s, %s, %sfrequency change approved. Have a good flight!", self:_GetCallsignName(Flight), self.alias, departure and "radar contact, " or "")
+    if self.awacs then
+      text=text..string.format(" Contact %s on %s", self.awacs.callsign, self:_GetFrequencyString(self.awacs.frequency))
+      text=text..(self.awacs.modulation==radio.modulation.FM and " FM." or ".")
+    end
+
     -- Give the player some time to change the frequency.
     self:ScheduleOnce(20, FLIGHTCONTROL.TransmissionTower, self, text, Flight, nil, FLIGHTCONTROL.Station.DEPARTURE)
   end
