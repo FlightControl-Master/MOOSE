@@ -380,7 +380,7 @@ FLIGHTCONTROL.Station={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.9.0"
+FLIGHTCONTROL.version="0.9.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -854,6 +854,16 @@ function FLIGHTCONTROL:_GetStation(Flight)
   return FLIGHTCONTROL.Station.APPROACH
 end
 
+--- Get a frequency as text without trailing zeros, *e.g.* "261" or "262.5".
+-- @param #FLIGHTCONTROL self
+-- @param #number Frequency Frequency in MHz.
+-- @return #string Text.
+function FLIGHTCONTROL:_GetFrequencyString(Frequency)
+  -- Fix: new. Before, a radio check was "261.000", which is also spoken.
+  local text=string.format("%.3f", Frequency):gsub("0+$", ""):gsub("%.$", "")
+  return text
+end
+
 --- Get text that tells a player to contact another station.
 -- @param #FLIGHTCONTROL self
 -- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
@@ -874,10 +884,7 @@ function FLIGHTCONTROL:_GetContactText(Flight, From, To, Prefix)
     return ""
   end
 
-  -- Remove trailing zeros, e.g. 261.000 ==> 261.0
-  local freq=string.format("%.3f", f2):gsub("0+$", ""):gsub("%.$", ".0")
-
-  return string.format("%scontact %s on %s", Prefix or ", ", name, freq)
+  return string.format("%scontact %s on %s", Prefix or ", ", name, self:_GetFrequencyString(f2))
 end
 
 --- Get text with frequencies and modulations.
@@ -892,7 +899,7 @@ function FLIGHTCONTROL:_GetFrequencyText(Station)
   for i,freq in ipairs(UTILS.EnsureTable(frequency)) do
     -- Fix: the modulation can be a single number, which raised an error.
     local modu=type(modulation)=="table" and modulation[i] or modulation
-    table.insert(text, string.format("%.3f %s", freq, UTILS.GetModulationName(type(modu)=="number" and modu or 0)))
+    table.insert(text, string.format("%s %s", self:_GetFrequencyString(freq), UTILS.GetModulationName(type(modu)=="number" and modu or 0)))
   end
 
   return table.concat(text, ", ")
@@ -3123,7 +3130,7 @@ function FLIGHTCONTROL:_PlayerRadioCheck(groupname)
     -- Fix: the frequency of the station is used.
     local frequencies={}
     for _,freq in ipairs(UTILS.EnsureTable((self:GetStationFrequency(self:_GetStation(flight))))) do
-      table.insert(frequencies, string.format("%.3f", freq))
+      table.insert(frequencies, self:_GetFrequencyString(freq))
     end
     text=string.format("%s, %s, radio check %s", self.alias, callsign, table.concat(frequencies, ", "))
 
@@ -3238,14 +3245,14 @@ function FLIGHTCONTROL:_PlayerInfoATIS(groupname)
     local text=string.format("Airbase %s ATIS:", self.airbasename)
     local srstxt = string.format("Airbase %s ", self.airbasename)
     if self.atis then
-      text=text..string.format("\nATIS %.3f MHz %s", self.atis.frequency, UTILS.GetModulationName(self.atis.modulation))
-      srstxt=srstxt..string.format("ATIS %.3f Megahertz %s", self.atis.frequency, UTILS.GetModulationName(self.atis.modulation))
+      text=text..string.format("\nATIS %s MHz %s", self:_GetFrequencyString(self.atis.frequency), UTILS.GetModulationName(self.atis.modulation))
+      srstxt=srstxt..string.format("ATIS %s Megahertz %s", self:_GetFrequencyString(self.atis.frequency), UTILS.GetModulationName(self.atis.modulation))
       if self.atis.towerfrequency then
         local tower=""
         for _,freq in pairs(self.atis.towerfrequency) do
-          tower=tower..string.format("%.3f, ", freq)
+          tower=tower..string.format("%s, ", self:_GetFrequencyString(freq))
         end
-        text=text..string.format("\nTower %.3f MHz", self.atis.towerfrequency[1])
+        text=text..string.format("\nTower %s MHz", self:_GetFrequencyString(self.atis.towerfrequency[1]))
       end
       if self.atis.ils then
       end
