@@ -242,6 +242,7 @@ function SEAD:SwitchEmissions(Switch)
 end
 
 --- Set an object to call back when going evasive.
+-- The optional `:OnBeforeRelocate(Group, Name, Attacker)` callback can return false to skip only the default move.
 -- @param #SEAD self
 -- @param #table Object The object to call. Needs to have object functions as follows:
 -- `:SeadSuppressionPlanned(Group, Name, SuppressionStartTime, SuppressionEndTime)` 
@@ -558,20 +559,24 @@ function SEAD:SetHitZoneCorridor(HalfAngle, MinHalfWidth)
   return self
 end
 
---- (Internal) Switch a suppressed group off: radar off and relocate.
+--- (Internal) Switch a suppressed group off and relocate it if allowed.
 -- @param #SEAD self
 -- @param #table Rec Suppression record.
 function SEAD:_SuppressionStart(Rec)
   if Rec.started or Rec.stopped then return end
   Rec.started = true
   local grp = Rec.group -- Wrapper.Group#GROUP
-  self:T(string.format("*** SEAD - %s Radar Off%s", Rec.name, self.RelocateOnSuppression and " & Relocating" or ""))
   if grp and grp:IsAlive() then
     if self.UseEmissionsOnOff then
       grp:EnableEmission(false)
     end
     grp:OptionAlarmStateGreen() -- needed else we cannot move around
-    if self.RelocateOnSuppression then
+    local relocate = self.RelocateOnSuppression
+    if relocate and self.UseCallBack and self.CallBack.OnBeforeRelocate then
+      relocate = self.CallBack:OnBeforeRelocate(grp, Rec.name, Rec.attacker) ~= false
+    end
+    self:T(string.format("*** SEAD - %s Radar Off%s", Rec.name, relocate and " & Relocating" or ""))
+    if relocate then
       grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
     end
   end
