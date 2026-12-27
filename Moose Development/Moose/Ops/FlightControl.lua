@@ -40,6 +40,11 @@
 -- @field Ops.ATIS#ATIS atis ATIS object.
 -- @field #number frequency ATC radio frequency in MHz.
 -- @field #number modulation ATC radio modulation, *e.g.* `radio.modulation.AM`.
+-- @field #table stations Frequencies and modulations of ground, approach and departure, if they do not use the tower frequency.
+-- @field #boolean taxiMonitor If true, players who leave the taxiway or enter the runway without clearance get a message.
+-- @field #number taxiInterval Time interval in seconds for the taxi monitor.
+-- @field Core.Timer#TIMER taxiTimer Timer of the taxi monitor.
+-- @field #number takeoffDistance Landing flights closer than this distance in meters prevent takeoff clearance for players.
 -- @field #number NlandingTot Max number of aircraft groups in the landing pattern.
 -- @field #number NlandingTakeoff Max number of groups taking off to allow landing clearance.
 -- @field #number NtaxiTot Max number of aircraft groups taxiing to runway for takeoff.
@@ -116,6 +121,21 @@
 -- 
 -- Like this, a default holding pattern (see below) is parallel to the direction of the active runway.
 -- 
+-- # Radio Frequencies
+-- 
+-- By default, everything is handled on the tower frequency. Optionally, other frequencies can be used for
+-- 
+-- * ground with @{#FLIGHTCONTROL.SetGroundFrequency}: taxi, parking, speeding,
+-- * approach with @{#FLIGHTCONTROL.SetApproachFrequency}: inbound, holding, landing clearance,
+-- * departure with @{#FLIGHTCONTROL.SetDepartureFrequency}: after takeoff.
+-- 
+-- Takeoff and landing stay on the tower frequency. Players are told when to contact the next station. You can set only some of them, the others stay on the tower frequency.
+-- 
+--      FC_BATUMI:SetTowerFrequency(261, radio.modulation.AM)
+--      FC_BATUMI:SetGroundFrequency(262, radio.modulation.AM)
+--      FC_BATUMI:SetApproachFrequency(263, radio.modulation.AM)
+--      FC_BATUMI:SetDepartureFrequency(264, radio.modulation.AM)
+-- 
 -- # Holding Patterns
 -- 
 -- Holding pattern are air spaces where incoming aircraft are guided to and have to hold until they get landing clearance.
@@ -175,13 +195,21 @@
 --
 -- Note that the limits here are only affecting **AI** aircraft groups. *Human players* are assumed to be a lot more well behaved and capable as they are able to taxi around obstacles, *e.g.*
 -- other aircraft etc. Therefore, players will get taxi clearance independent of the number of inbound and/or outbound flights. Players will, however, still need to ask for takeoff clearance once
--- they are holding short of the runway.
+-- they are holding short of the runway. For this clearance, only landing flights within 5 NM of the airbase are considered. This can be changed with @{#FLIGHTCONTROL.SetTakeoffDistance}.
 -- 
 -- # Speeding Violations
 -- 
 -- You can set a speed limit for taxiing players with the @{#FLIGHTCONTROL.SetSpeedLimitTaxi}(*SpeedLimit*) function, where the parameter `SpeedLimit` is the max allowed speed in knots.
 -- If players taxi faster, they will get a radio message. Additionally, the FSM event `PlayerSpeeding` is triggered and can be captured with the `OnAfterPlayerSpeeding` function.
 -- For example, this can be used to kick players that do not behave well.
+-- 
+-- # Taxi Monitor
+-- 
+-- With @{#FLIGHTCONTROL.SetTaxiMonitor}(), taxiing players are checked every few seconds. They get a radio message on the ground frequency if they taxi too fast (needs a speed limit, see above)
+-- or if they leave the taxiway, and on the tower frequency if they enter the runway without takeoff clearance.
+-- 
+-- The FSM events `PlayerSpeeding`, `PlayerOffTaxiway` and `PlayerRunwayIncursion` are triggered. Nobody is kicked but you can do that, *e.g.* with the `OnAfterPlayerRunwayIncursion` function.
+-- There is no need to use @{Functional.ATC_Ground#ATC_GROUND_UNIVERSAL} at the same airbase.
 -- 
 -- # Runway Destroyed
 -- 
@@ -280,6 +308,7 @@ FLIGHTCONTROL = {
   hpcounter        =   0,
   nosubs         =  false,
   Nplayers       =     0,
+  stations       =    {},
 }
 
 --- Holding point. Contains holding stacks.
@@ -336,9 +365,22 @@ FLIGHTCONTROL.FlightStatus={
   ARRIVED="Arrived",
 }
 
+--- Radio stations.
+-- @type FLIGHTCONTROL.Station
+-- @field #string TOWER Tower. Takeoff and landing.
+-- @field #string GROUND Ground. Taxiing and parking.
+-- @field #string APPROACH Approach. Inbound and holding.
+-- @field #string DEPARTURE Departure. After takeoff.
+FLIGHTCONTROL.Station={
+  TOWER="Tower",
+  GROUND="Ground",
+  APPROACH="Approach",
+  DEPARTURE="Departure",
+}
+
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.8.2"
+FLIGHTCONTROL.version="0.9.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -411,11 +453,15 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
 
   -- Set alias.
   self.alias=self.airbasename.." Tower"
+
+  -- Radio stations other than tower.
+  self.stations={}
   
   -- Defaults:
   self:SetLimitLanding(2, 0)
   self:SetLimitTaxi(2, false, 0)
   self:SetLandingInterval()
+  self:SetTakeoffDistance()
   self:SetFrequency(Frequency, Modulation)
   self:SetMarkHoldingPattern(true)
   self:SetRunwayRepairtime()
@@ -476,6 +522,8 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   
   self:AddTransition("*",             "PlayerKilledGuard",  "*")           -- Player killed parking guard
   self:AddTransition("*",             "PlayerSpeeding",     "*")           -- Player speeding on taxi way.
+  self:AddTransition("*",             "PlayerOffTaxiway",   "*")           -- Player left the taxiway.
+  self:AddTransition("*",             "PlayerRunwayIncursion", "*")        -- Player entered the runway without takeoff clearance.
 
   self:AddTransition("*",             "RunwayDestroyed",    "*")           -- Runway of the airbase was destroyed.
   self:AddTransition("*",             "RunwayRepaired",     "*")           -- Runway of the airbase was repaired.
@@ -588,6 +636,34 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   -- @param Ops.FlightGroup#FLIGHTGROUP.PlayerData Player data.
 
 
+  --- Triggers the FSM event "PlayerOffTaxiway".
+  -- @function [parent=#FLIGHTCONTROL] PlayerOffTaxiway
+  -- @param #FLIGHTCONTROL self
+  -- @param Ops.FlightGroup#FLIGHTGROUP.PlayerData Player data.
+
+  --- On after "PlayerOffTaxiway" event. Needs the taxi monitor, see @{#FLIGHTCONTROL.SetTaxiMonitor}.
+  -- @function [parent=#FLIGHTCONTROL] OnAfterPlayerOffTaxiway
+  -- @param #FLIGHTCONTROL self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Ops.FlightGroup#FLIGHTGROUP.PlayerData Player data.
+
+
+  --- Triggers the FSM event "PlayerRunwayIncursion".
+  -- @function [parent=#FLIGHTCONTROL] PlayerRunwayIncursion
+  -- @param #FLIGHTCONTROL self
+  -- @param Ops.FlightGroup#FLIGHTGROUP.PlayerData Player data.
+
+  --- On after "PlayerRunwayIncursion" event. Needs the taxi monitor, see @{#FLIGHTCONTROL.SetTaxiMonitor}.
+  -- @function [parent=#FLIGHTCONTROL] OnAfterPlayerRunwayIncursion
+  -- @param #FLIGHTCONTROL self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Ops.FlightGroup#FLIGHTGROUP.PlayerData Player data.
+
+
   return self  
 end
 
@@ -677,6 +753,149 @@ function FLIGHTCONTROL:SetFrequency(Frequency, Modulation)
   end
   
   return self
+end
+
+--- Set the tower frequency. Same as @{#FLIGHTCONTROL.SetFrequency}.
+-- @param #FLIGHTCONTROL self
+-- @param #number Frequency (Optional) Frequency in MHz. Default 143 MHz. Can also be given as a `#table` of multiple frequencies.
+-- @param #number Modulation (Optional) Modulation `radio.modulation.AM`=0, `radio.modulation.FM`=1. Default `radio.modulation.AM`. Can also be given as a `#table` of multiple modulations.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetTowerFrequency(Frequency, Modulation)
+  return self:SetFrequency(Frequency, Modulation)
+end
+
+--- Set the ground frequency. It is used for taxiing and parking.
+-- @param #FLIGHTCONTROL self
+-- @param #number Frequency Frequency in MHz. Can also be given as a `#table` of multiple frequencies. If `nil`, the tower frequency is used.
+-- @param #number Modulation (Optional) Modulation `radio.modulation.AM`=0, `radio.modulation.FM`=1. Default `radio.modulation.AM`. Can also be given as a `#table` of multiple modulations.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetGroundFrequency(Frequency, Modulation)
+  return self:_SetStationFrequency(FLIGHTCONTROL.Station.GROUND, Frequency, Modulation)
+end
+
+--- Set the approach frequency. It is used for inbound and holding flights until they are cleared to land.
+-- @param #FLIGHTCONTROL self
+-- @param #number Frequency Frequency in MHz. Can also be given as a `#table` of multiple frequencies. If `nil`, the tower frequency is used.
+-- @param #number Modulation (Optional) Modulation `radio.modulation.AM`=0, `radio.modulation.FM`=1. Default `radio.modulation.AM`. Can also be given as a `#table` of multiple modulations.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetApproachFrequency(Frequency, Modulation)
+  return self:_SetStationFrequency(FLIGHTCONTROL.Station.APPROACH, Frequency, Modulation)
+end
+
+--- Set the departure frequency. It is used for players after takeoff.
+-- @param #FLIGHTCONTROL self
+-- @param #number Frequency Frequency in MHz. Can also be given as a `#table` of multiple frequencies. If `nil`, there is no departure station.
+-- @param #number Modulation (Optional) Modulation `radio.modulation.AM`=0, `radio.modulation.FM`=1. Default `radio.modulation.AM`. Can also be given as a `#table` of multiple modulations.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetDepartureFrequency(Frequency, Modulation)
+  return self:_SetStationFrequency(FLIGHTCONTROL.Station.DEPARTURE, Frequency, Modulation)
+end
+
+--- Set the frequency of a station other than tower.
+-- @param #FLIGHTCONTROL self
+-- @param #string Station Station, see @{#FLIGHTCONTROL.Station}.
+-- @param #number Frequency Frequency in MHz or `#table` of frequencies.
+-- @param #number Modulation Modulation or `#table` of modulations.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:_SetStationFrequency(Station, Frequency, Modulation)
+
+  if Frequency then
+
+    local modulation=Modulation or radio.modulation.AM
+
+    -- With multiple frequencies, a single modulation is used for each of them.
+    if type(Frequency)=="table" and type(modulation)~="table" then
+      local modulations={}
+      for i=1,#Frequency do
+        modulations[i]=modulation
+      end
+      modulation=modulations
+    end
+
+    self.stations[Station]={frequency=Frequency, modulation=modulation}
+  else
+    self.stations[Station]=nil
+  end
+
+  return self
+end
+
+--- Get frequency and modulation of a station. If it does not have its own frequency, those of the tower are returned.
+-- @param #FLIGHTCONTROL self
+-- @param #string Station Station, see @{#FLIGHTCONTROL.Station}.
+-- @return #number Frequency in MHz or `#table` of frequencies.
+-- @return #number Modulation or `#table` of modulations.
+-- @return #string Name of the station, e.g. "Batumi Ground".
+function FLIGHTCONTROL:GetStationFrequency(Station)
+  local station=self.stations[Station]
+  if station then
+    return station.frequency, station.modulation, self.airbasename.." "..Station
+  end
+  return self.frequency, self.modulation, self.alias
+end
+
+--- Get the station a flight is talking to.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
+-- @return #string Station.
+function FLIGHTCONTROL:_GetStation(Flight)
+
+  if Flight.flightcontrol==self then
+    local status=self:GetFlightStatus(Flight)
+    if status==FLIGHTCONTROL.FlightStatus.READYTO or status==FLIGHTCONTROL.FlightStatus.TAKEOFF or status==FLIGHTCONTROL.FlightStatus.LANDING then
+      return FLIGHTCONTROL.Station.TOWER
+    end
+  end
+
+  if Flight:IsParking() or Flight:IsTaxiing() or Flight:IsLanded() or Flight:IsArrived() then
+    return FLIGHTCONTROL.Station.GROUND
+  end
+
+  return FLIGHTCONTROL.Station.APPROACH
+end
+
+--- Get text that tells a player to contact another station.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
+-- @param #string From Current station.
+-- @param #string To Next station.
+-- @param #string Prefix (Optional) Text before "contact". Default ", ".
+-- @return #string Text or an empty string for AI flights and if both stations have the same frequency.
+function FLIGHTCONTROL:_GetContactText(Flight, From, To, Prefix)
+
+  local f1=self:GetStationFrequency(From)
+  local f2, _, name=self:GetStationFrequency(To)
+
+  -- The first frequency is the main one.
+  f1=type(f1)=="table" and f1[1] or f1
+  f2=type(f2)=="table" and f2[1] or f2
+
+  if Flight.isAI or f1==f2 then
+    return ""
+  end
+
+  -- Remove trailing zeros, e.g. 261.000 ==> 261.0
+  local freq=string.format("%.3f", f2):gsub("0+$", ""):gsub("%.$", ".0")
+
+  return string.format("%scontact %s on %s", Prefix or ", ", name, freq)
+end
+
+--- Get text with frequencies and modulations.
+-- @param #FLIGHTCONTROL self
+-- @param #string Station Station.
+-- @return #string Text, e.g. "251.000 AM, 130.000 AM".
+function FLIGHTCONTROL:_GetFrequencyText(Station)
+
+  local frequency, modulation=self:GetStationFrequency(Station)
+
+  local text={}
+  for i,freq in ipairs(UTILS.EnsureTable(frequency)) do
+    -- Fix: the modulation can be a single number, which raised an error.
+    local modu=type(modulation)=="table" and modulation[i] or modulation
+    table.insert(text, string.format("%.3f %s", freq, UTILS.GetModulationName(type(modu)=="number" and modu or 0)))
+  end
+
+  return table.concat(text, ", ")
 end
 
 --- Set the SRS server port.
@@ -829,6 +1048,74 @@ function FLIGHTCONTROL:SetLimitTaxi(Ntaxi, IncludeInbound, Nlanding)
   self.NtaxiLanding=Nlanding or 0
 
   return self
+end
+
+--- Switch the taxi monitor on or off. Players get a message via SRS if they taxi too fast, leave the taxiway or enter the runway without takeoff clearance.
+-- The speed is only checked if a limit is set with @{#FLIGHTCONTROL.SetSpeedLimitTaxi}.
+-- @param #FLIGHTCONTROL self
+-- @param #boolean Switch (Optional) If `false`, the monitor is switched off. Default is on.
+-- @param #number Interval (Optional) Time interval in seconds between two checks. Default 5 sec.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetTaxiMonitor(Switch, Interval)
+
+  -- Fix: new function. Leaving the taxiway and entering the runway was only checked by ATC_GROUND, which has no radio messages.
+  self.taxiMonitor=Switch~=false
+  self.taxiInterval=Interval or 5
+
+  self:_StopTaxiMonitor()
+
+  -- Otherwise it is started with the FLIGHTCONTROL.
+  if self:Is("Running") then
+    self:_StartTaxiMonitor()
+  end
+
+  return self
+end
+
+--- Start timer of the taxi monitor if it is switched on.
+-- @param #FLIGHTCONTROL self
+function FLIGHTCONTROL:_StartTaxiMonitor()
+  if self.taxiMonitor and not self.taxiTimer then
+    self.taxiTimer=TIMER:New(self._CheckTaxiing, self)
+    self.taxiTimer:Start(self.taxiInterval, self.taxiInterval)
+  end
+end
+
+--- Stop timer of the taxi monitor.
+-- @param #FLIGHTCONTROL self
+function FLIGHTCONTROL:_StopTaxiMonitor()
+  if self.taxiTimer then
+    self.taxiTimer:Stop()
+    self.taxiTimer=nil
+  end
+end
+
+--- Set how close landing flights have to be to prevent takeoff clearance for players. Flights that are farther away are not considered.
+-- @param #FLIGHTCONTROL self
+-- @param #number Distance (Optional) Distance to the airbase in NM. Default 5 NM.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetTakeoffDistance(Distance)
+
+  self.takeoffDistance=UTILS.NMToMeters(Distance or 5)
+
+  return self
+end
+
+--- Count landing flights that are close to the airbase.
+-- @param #FLIGHTCONTROL self
+-- @return #number Number of flights.
+function FLIGHTCONTROL:_CountFlightsShortFinal()
+
+  local n=0
+  for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.LANDING)) do
+    local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
+    local coord=flight:GetCoordinate()
+    if coord==nil or coord:Get2DDistance(self:GetCoordinate())<=self.takeoffDistance then
+      n=n+1
+    end
+  end
+
+  return n
 end
 
 --- Add a holding pattern.
@@ -1133,6 +1420,9 @@ function FLIGHTCONTROL:onafterStart()
   self:HandleEvent(EVENTS.Dead,  FLIGHTCONTROL.OnEventCrashOrDead)
   self:HandleEvent(EVENTS.Kill)
  
+  -- Start taxi monitor.
+  self:_StartTaxiMonitor()
+
   -- Init status updates.
   self:__StatusUpdate(-1)
 end
@@ -1277,6 +1567,9 @@ function FLIGHTCONTROL:onafterStop()
   self:UnHandleEvent(EVENTS.Kill)
 
   -- Fix: new. Only the events were unhandled. All flights stayed under control of this object and new ones were added.
+
+  -- Stop taxi monitor.
+  self:_StopTaxiMonitor()
 
   -- Remove from data base, so that no new flights register here.
   if _DATABASE:GetFlightControl(self.airbasename)==self then
@@ -1559,6 +1852,9 @@ function FLIGHTCONTROL:_CheckQueues()
                 
           -- Message.
           local text=string.format("%s, %s, you are cleared to land, runway %s", callsign, self.alias, runway)
+
+          -- Fix: new. Tell players the next frequency, also below.
+          text=text..self:_GetContactText(flight, FLIGHTCONTROL.Station.APPROACH, FLIGHTCONTROL.Station.TOWER)
                     
           -- Transmit message.
           self:TransmissionTower(text, flight)
@@ -1609,6 +1905,9 @@ function FLIGHTCONTROL:_CheckQueues()
         
         if self:GetFlightStatus(flight)==FLIGHTCONTROL.FlightStatus.READYTO then
           text=string.format("%s, %s, cleared for take-off, runway %s", callsign, self.alias, runway)
+          text=text..self:_GetContactText(flight, FLIGHTCONTROL.Station.TOWER, FLIGHTCONTROL.Station.DEPARTURE)
+        else
+          text=text..self:_GetContactText(flight, FLIGHTCONTROL.Station.GROUND, FLIGHTCONTROL.Station.TOWER, " and ")
         end
           
         -- Transmit message.
@@ -1743,6 +2042,9 @@ function FLIGHTCONTROL:_CheckFlightTakeoff(flight)
     ---
   
     if status==FLIGHTCONTROL.FlightStatus.READYTO then
+
+      -- Fix: only flights close to the airbase count. A flight has status landing as soon as it leaves the holding pattern, which blocked the takeoff for several minutes.
+      nlanding=self:_CountFlightsShortFinal()
     
       if nlanding>self.NtaxiLanding then
         -- Traffic landing. No permission to
@@ -2818,16 +3120,13 @@ function FLIGHTCONTROL:_PlayerRadioCheck(groupname)
     -- Pilot radio check.
     local text = ""
     
-    if type(self.frequency) == "table" then
-      local multifreq = ""
-      for _,_entry in pairs(self.frequency) do
-        multifreq = string.format("%s%.2f, ",multifreq,_entry)
-      end
-      multifreq = string.gsub(multifreq,", $","")
-      text=string.format("%s, %s, radio check %s", self.alias, callsign, multifreq)
-    else
-      text=string.format("%s, %s, radio check %.3f", self.alias, callsign, self.frequency)
+    -- Fix: the frequency of the station is used.
+    local frequencies={}
+    for _,freq in ipairs(UTILS.EnsureTable((self:GetStationFrequency(self:_GetStation(flight))))) do
+      table.insert(frequencies, string.format("%.3f", freq))
     end
+    text=string.format("%s, %s, radio check %s", self.alias, callsign, table.concat(frequencies, ", "))
+
     -- Radio message.
     self:TransmissionPilot(text, flight)
         
@@ -2907,17 +3206,12 @@ function FLIGHTCONTROL:_PlayerInfoAirbase(groupname)
     local text=string.format("Airbase %s Info:", self.airbasename) 
     text=text..string.format("\nATC Status: %s", self:GetState())
     
-    if type(self.frequency) == "table" then
-      local multifreq = ""
-      for i=1,#self.frequency do
-        -- Fix: the modulation can be a single number, which raised an error.
-        local modulation=type(self.modulation)=="table" and self.modulation[i] or self.modulation
-        multifreq=string.format("%s%.2f %s, ",multifreq,self.frequency[i],UTILS.GetModulationName(type(modulation)=="number" and modulation or 0))
+    text=text..string.format("\nFrequency: %s", self:_GetFrequencyText(FLIGHTCONTROL.Station.TOWER))
+    -- Fix: new. Frequencies of the other stations.
+    for _,station in ipairs({FLIGHTCONTROL.Station.GROUND, FLIGHTCONTROL.Station.APPROACH, FLIGHTCONTROL.Station.DEPARTURE}) do
+      if self.stations[station] then
+        text=text..string.format("\n%s: %s", station, self:_GetFrequencyText(station))
       end
-      multifreq=string.gsub(multifreq,", $","")
-      text=text..string.format("\nFrequencies: %s", multifreq)
-    else
-      text=text..string.format("\nFrequency: %.3f %s", self.frequency, UTILS.GetModulationName(self.modulation)) 
     end
     text=text..string.format("\nRunway Landing: %s", self:GetActiveRunwayText())
     text=text..string.format("\nRunway Takeoff: %s", self:GetActiveRunwayText(true))
@@ -3614,7 +3908,7 @@ function FLIGHTCONTROL:_PlayerRequestDirectLanding(groupname)
         local runway=self:GetActiveRunwayText()      
 
         -- Message text.
-        local text=string.format("%s, affirmative, runway %s. Confirm approach!",  callsign, runway)
+        local text=string.format("%s, affirmative, runway %s%s. Confirm approach!",  callsign, runway, self:_GetContactText(flight, FLIGHTCONTROL.Station.APPROACH, FLIGHTCONTROL.Station.TOWER))
             
         -- Send message.
         self:TransmissionTower(text, flight, 10)
@@ -3676,7 +3970,7 @@ function FLIGHTCONTROL:_PlayerRequestTaxi(groupname)
       local runway=self:GetActiveRunwayText(true)
 
       -- Tell pilot to wait until cleared.
-      local text=string.format("%s, %s, taxi to runway %s, hold short.", callsign, self.alias, runway)
+      local text=string.format("%s, %s, taxi to runway %s, hold short%s.", callsign, self.alias, runway, self:_GetContactText(flight, FLIGHTCONTROL.Station.GROUND, FLIGHTCONTROL.Station.TOWER, " and "))
       self:TransmissionTower(text, flight, 10)
 
       -- Taxi out.    
@@ -3765,6 +4059,15 @@ function FLIGHTCONTROL:_PlayerRequestTakeoff(groupname)
   local flight=_DATABASE:GetOpsGroup(groupname) --Ops.FlightGroup#FLIGHTGROUP
   
   if flight then
+
+    -- Fix: new. The flight checks only every 30 seconds if it left the parking spot. A request before that was denied.
+    if flight:IsParking() and self:GetFlightStatus(flight)==FLIGHTCONTROL.FlightStatus.TAXIOUT then
+      local player=flight:GetPlayerElement()
+      local coord=player and player.parking and player.unit and player.unit:GetCoord()
+      if coord and flight:_GetDistToParking(player.parking, coord)>12 then
+        flight:ElementTaxiing(player)
+      end
+    end
   
     if flight:IsTaxiing() then
     
@@ -3773,10 +4076,12 @@ function FLIGHTCONTROL:_PlayerRequestTakeoff(groupname)
       
       -- Pilot request for taxi.
       local text=string.format("%s, %s, ready for departure. Request takeoff.", self.alias, callsign)
-      self:TransmissionPilot(text, flight)    
+      self:TransmissionPilot(text, flight, nil, FLIGHTCONTROL.Station.TOWER)
     
       -- Get number of flights landing.
-      local Nlanding=self:CountFlights(FLIGHTCONTROL.FlightStatus.LANDING)
+      -- Fix: only flights close to the airbase prevent the takeoff.
+      local Nlanding=self:_CountFlightsShortFinal()
+      local Ninbound=self:CountFlights(FLIGHTCONTROL.FlightStatus.LANDING)
       
       -- Get number of flights taking off.
       local Ntakeoff=self:CountFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF)
@@ -3807,11 +4112,14 @@ function FLIGHTCONTROL:_PlayerRequestTakeoff(groupname)
       -- Fix: the allowed number of landing flights set by SetLimitTaxi() was ignored.
       if Nlanding<=self.NtaxiLanding then
       
-        if Nlanding==0 then
+        -- Next frequency.
+        local contact=self:_GetContactText(flight, FLIGHTCONTROL.Station.TOWER, FLIGHTCONTROL.Station.DEPARTURE)
+
+        if Ninbound==0 then
           -- No traffic.
-          text=text.."no current traffic. You are cleared for takeoff."
+          text=text..string.format("no current traffic. You are cleared for takeoff%s.", contact)
         else
-          text=text..string.format("you are cleared for takeoff. Be advised, we got %d inbound.", Nlanding)
+          text=text..string.format("you are cleared for takeoff%s. Be advised, we got %d inbound.", contact, Ninbound)
         end
         
         -- Set status to "Take off".
@@ -3888,7 +4196,7 @@ function FLIGHTCONTROL:_PlayerAbortTakeoff(groupname)
       end
       
       -- Message from tower.
-      self:TransmissionTower(text, flight, 10)
+      self:TransmissionTower(text, flight, 10, FLIGHTCONTROL.Station.TOWER)
       
     else
       self:TextMessageToFlight("Negative, You are NOT in the takeoff queue", flight)
@@ -4302,64 +4610,98 @@ function FLIGHTCONTROL:_CheckFlights()
     end    
   end
 
-  -- Check speeding.  
-  if self.speedLimitTaxi then
-
-    for _,_flight in pairs(self.flights) do
-      local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
-      
-      if not flight.isAI then
-      
-        -- Get player element.
-        local playerElement=flight:GetPlayerElement()
-        
-        -- Current flight status.
-        local flightstatus=self:GetFlightStatus(flight)
-        
-        if playerElement then
-        
-          -- Check if speeding while taxiing.
-          if (flightstatus==FLIGHTCONTROL.FlightStatus.TAXIINB or flightstatus==FLIGHTCONTROL.FlightStatus.TAXIOUT) and self.speedLimitTaxi then
-        
-            -- Current speed in m/s.
-            local speed=playerElement.unit:GetVelocityMPS()
-            
-            -- Current position.
-            local coord=playerElement.unit:GetCoord()
-            
-            -- We do not want to check speed on runways.
-            local onRunway=self:IsCoordinateRunway(coord)
-                                   
-            -- Debug output.
-            self:T(self.lid..string.format("Player %s speed %.1f knots (max=%.1f) onRunway=%s", playerElement.playerName, UTILS.MpsToKnots(speed), UTILS.MpsToKnots(self.speedLimitTaxi), tostring(onRunway)))
-            
-            if speed and speed>self.speedLimitTaxi and not onRunway then
-            
-              -- Callsign.
-              local callsign=self:_GetCallsignName(flight)            
-            
-              -- Radio text.
-              local text=string.format("%s, slow down, you are taxiing too fast!", callsign)
-              
-              -- Radio message to player.
-              self:TransmissionTower(text, flight)
-              
-              -- Get player data.
-              local PlayerData=flight:_GetPlayerData()
-              
-              -- Trigger FSM speeding event.              
-              self:PlayerSpeeding(PlayerData)
-                        
-            end
-            
-          end
-          
-        end
-      end
-    end
-    
+  -- Check speeding. With the taxi monitor, this is done more often by its timer.
+  if self.speedLimitTaxi and not self.taxiTimer then
+    self:_CheckTaxiing()
   end
   
+end
+
+--- Check taxiing players: speed limit and, if the taxi monitor is on, if they left the taxiway or entered the runway without clearance.
+-- @param #FLIGHTCONTROL self
+function FLIGHTCONTROL:_CheckTaxiing()
+
+  local Tnow=timer.getAbsTime()
+
+  for _,_flight in pairs(self.flights) do
+    local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
+
+    -- Player element.
+    local playerElement=not flight.isAI and flight:GetPlayerElement()
+    local unit=playerElement and playerElement.unit
+    local coord=unit and unit:IsAlive() and unit:GetCoord()
+
+    -- Current flight status.
+    local flightstatus=self:GetFlightStatus(flight)
+
+    local taxiing=flightstatus==FLIGHTCONTROL.FlightStatus.TAXIINB or flightstatus==FLIGHTCONTROL.FlightStatus.TAXIOUT
+    local waiting=flightstatus==FLIGHTCONTROL.FlightStatus.READYTO
+
+    if coord and (taxiing or waiting) and not unit:InAir() then
+
+      -- Warnings given to this flight.
+      flight.taxiWarnings=flight.taxiWarnings or {}
+      local warnings=flight.taxiWarnings
+
+      -- We do not want to check speed on runways.
+      local onRunway=self:IsCoordinateRunway(coord)
+
+      -- Current speed in m/s.
+      local speed=unit:GetVelocityMPS()
+
+      local callsign=self:_GetCallsignName(flight)
+
+      -- Debug output.
+      self:T(self.lid..string.format("Player %s speed %.1f knots onRunway=%s", tostring(playerElement.playerName), UTILS.MpsToKnots(speed), tostring(onRunway)))
+
+      -- Speeding. Not more than one message every 15 seconds.
+      if taxiing and self.speedLimitTaxi and speed>self.speedLimitTaxi and not onRunway and Tnow-(warnings.speeding or -999)>=15 then
+
+        warnings.speeding=Tnow
+
+        -- Radio message to player.
+        self:TransmissionTower(string.format("%s, slow down, you are taxiing too fast!", callsign), flight)
+
+        -- Trigger FSM speeding event.
+        self:PlayerSpeeding(flight:_GetPlayerData())
+      end
+
+      if self.taxiMonitor then
+
+        -- Fix: new. Player left the taxiway. The surface type RUNWAY also includes taxiways and parking areas. Helicopters may do that. Not more than one message every 20 seconds.
+        local offTaxiway=not flight.isHelo and not flight:IsParking() and speed>1 and land.getSurfaceType({x=coord.x, y=coord.z})~=land.SurfaceType.RUNWAY
+
+        if offTaxiway and Tnow-(warnings.offTaxiway or -999)>=20 then
+
+          warnings.offTaxiway=Tnow
+
+          self:TransmissionTower(string.format("%s, attention, you are off the taxiway. Get back on the taxiway immediately!", callsign), flight)
+
+          self:PlayerOffTaxiway(flight:_GetPlayerData())
+        end
+
+        -- Fix: new. Player entered the runway without takeoff clearance. One message each time.
+        local incursion=onRunway and (waiting or flightstatus==FLIGHTCONTROL.FlightStatus.TAXIOUT)
+
+        if incursion and not warnings.runway then
+          local text=string.format("%s, %s, you have entered the runway. You are not cleared for takeoff!", callsign, self.alias)
+          self:TransmissionTower(text, flight, nil, FLIGHTCONTROL.Station.TOWER)
+          -- The player might still be on the ground frequency.
+          if not waiting and self:_GetContactText(flight, FLIGHTCONTROL.Station.TOWER, FLIGHTCONTROL.Station.GROUND)~="" then
+            self:TransmissionTower(text, flight, nil, FLIGHTCONTROL.Station.GROUND)
+          end
+          self:PlayerRunwayIncursion(flight:_GetPlayerData())
+        end
+
+        warnings.runway=incursion
+      end
+
+    else
+      flight.taxiWarnings=nil
+    end
+
+  end
+
 end
 
 --- Check status of all registered flights and do some sanity checks.
@@ -4541,17 +4883,96 @@ end
 -- Radio Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+--- Get text, frequency and modulation for a transmission.
+-- @param #FLIGHTCONTROL self
+-- @param #string Text The text to transmit.
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight (Optional) The flight.
+-- @param #string Station (Optional) Station. Default is the station the flight is talking to. Without station and flight, all frequencies are used.
+-- @return #string Text with the name of the station.
+-- @return #number Frequency or `#table` of frequencies.
+-- @return #number Modulation or `#table` of modulations.
+function FLIGHTCONTROL:_GetStationTransmission(Text, Flight, Station)
+
+  -- Only tower.
+  if next(self.stations)==nil then
+    return Text, self.frequency, self.modulation
+  end
+
+  if Station or Flight then
+
+    local frequency, modulation, name=self:GetStationFrequency(Station or self:_GetStation(Flight))
+
+    -- The texts contain the name of the tower. But the name of the tower must stay if the flight is told to contact it.
+    if name~=self.alias then
+      local pattern=self.alias:gsub("%p", "%%%0")
+      Text=Text:gsub("contact "..pattern, "\1"):gsub(pattern, function() return name end):gsub("\1", function() return "contact "..self.alias end)
+    end
+
+    return Text, frequency, modulation
+  end
+
+  -- Message to all flights.
+  local frequencies, modulations, done={}, {}, {}
+  for _,station in ipairs({FLIGHTCONTROL.Station.TOWER, FLIGHTCONTROL.Station.GROUND, FLIGHTCONTROL.Station.APPROACH, FLIGHTCONTROL.Station.DEPARTURE}) do
+    local frequency, modulation=self:GetStationFrequency(station)
+    for i,freq in ipairs(UTILS.EnsureTable(frequency)) do
+      local modu=type(modulation)=="table" and modulation[i] or modulation
+      modu=type(modu)=="number" and modu or radio.modulation.AM
+      local key=string.format("%.3f-%d", freq, modu)
+      if not done[key] then
+        done[key]=true
+        table.insert(frequencies, freq)
+        table.insert(modulations, modu)
+      end
+    end
+  end
+
+  return Text, frequencies, modulations
+end
+
+--- Tell a player who landed to contact ground.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
+function FLIGHTCONTROL:_PlayerLanded(Flight)
+
+  local contact=self:_GetContactText(Flight, FLIGHTCONTROL.Station.TOWER, FLIGHTCONTROL.Station.GROUND)
+
+  if contact~="" then
+    local text=string.format("%s, %s, vacate the runway%s", self:_GetCallsignName(Flight), self.alias, contact)
+    self:TransmissionTower(text, Flight, nil, FLIGHTCONTROL.Station.TOWER)
+  end
+
+end
+
+--- Message from departure to a player who took off.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
+function FLIGHTCONTROL:_PlayerDeparted(Flight)
+
+  if self.stations[FLIGHTCONTROL.Station.DEPARTURE] and not Flight.isAI then
+    local text=string.format("%s, %s, radar contact. Have a good flight!", self:_GetCallsignName(Flight), self.alias)
+    -- Give the player some time to change the frequency.
+    self:ScheduleOnce(20, FLIGHTCONTROL.TransmissionTower, self, text, Flight, nil, FLIGHTCONTROL.Station.DEPARTURE)
+  end
+
+end
+
 --- Radio transmission from tower.
 -- @param #FLIGHTCONTROL self
 -- @param #string Text The text to transmit.
 -- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
 -- @param #number Delay (Optional) Delay in seconds before the text is transmitted. Default 0 sec.
-function FLIGHTCONTROL:TransmissionTower(Text, Flight, Delay)
+-- @param #string Station (Optional) Station, see @{#FLIGHTCONTROL.Station}. Default is the station the flight is talking to.
+function FLIGHTCONTROL:TransmissionTower(Text, Flight, Delay, Station)
 
-  if self.radioOnlyIfPlayers==true and self.Nplayers==0 then
+  -- Fix: a message to a player is always transmitted. The number of players is updated only every 30 seconds and does not include players that are not controlled (yet).
+  if self.radioOnlyIfPlayers==true and self.Nplayers==0 and not (Flight and not Flight.isAI) then
     self:T(self.lid.."No players ==> skipping TOWER radio transmission")
     return
   end 
+
+  -- Fix: new. Frequency and name of the station.
+  local Text, frequency, modulation=self:_GetStationTransmission(Text, Flight, Station)
 
   -- Spoken text.
   local text=self:_GetTextForSpeech(Text)
@@ -4568,7 +4989,7 @@ function FLIGHTCONTROL:TransmissionTower(Text, Flight, Delay)
   end
   
   -- New transmission.  
-  local transmission=self.msrsqueue:NewTransmission(text, nil, self.msrsTower, nil, 1, subgroups, Text)
+  local transmission=self.msrsqueue:NewTransmission(text, nil, self.msrsTower, nil, 1, subgroups, Text, nil, frequency, modulation)
   
   -- Set time stamp. Can be in the future.
   self.Tlastmessage=timer.getAbsTime() + (Delay or 0)
@@ -4583,9 +5004,10 @@ end
 -- @param #string Text The text to transmit.
 -- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
 -- @param #number Delay (Optional) Delay in seconds before the text is transmitted. Default 0 sec.
-function FLIGHTCONTROL:TransmissionPilot(Text, Flight, Delay)
+-- @param #string Station (Optional) Station, see @{#FLIGHTCONTROL.Station}. Default is the station the flight is talking to.
+function FLIGHTCONTROL:TransmissionPilot(Text, Flight, Delay, Station)
 
-  if self.radioOnlyIfPlayers==true and self.Nplayers==0 then
+  if self.radioOnlyIfPlayers==true and self.Nplayers==0 and not (Flight and not Flight.isAI) then
     self:T(self.lid.."No players ==> skipping PILOT radio transmission")
     return
   end 
@@ -4596,6 +5018,9 @@ function FLIGHTCONTROL:TransmissionPilot(Text, Flight, Delay)
     
   -- Check if player enabled his "voice".
   if playerData==nil or playerData.myvoice then
+
+    -- Fix: new. Frequency and name of the station.
+    local Text, frequency, modulation=self:_GetStationTransmission(Text, Flight, Station)
 
     -- Spoken text.
     local text=self:_GetTextForSpeech(Text)
@@ -4623,7 +5048,7 @@ function FLIGHTCONTROL:TransmissionPilot(Text, Flight, Delay)
     -- Add transmission to msrsqueue.
     -- Fix: the position of the pilot was determined but not used. Now it is passed to SRS, i.e. line of sight and range apply if enabled on the SRS server.
     local coordinate = Flight:GetCoordinate(true)
-    self.msrsqueue:NewTransmission(text, nil, msrs, nil, 1, subgroups, Text, nil, self.frequency, self.modulation, nil, nil, nil, nil, nil, coordinate)
+    self.msrsqueue:NewTransmission(text, nil, msrs, nil, 1, subgroups, Text, nil, frequency, modulation, nil, nil, nil, nil, nil, coordinate)
     
   end
 
@@ -4971,8 +5396,11 @@ function FLIGHTCONTROL:_GetTextForSpeech(text)
     return res
   end
   
+  -- Fix: the point in a frequency was not spoken, e.g. 261.5 ==> 2 6 1 decimal 5.
+  local t=text:gsub("(%d)%.(%d)", "%1 decimal %2")
+
   -- Space out numbers.
-  local t=text:gsub("(%d+)", space)
+  t=t:gsub("(%d+)", space)
   
   --TODO: 9 to niner.
   
@@ -5021,7 +5449,10 @@ function FLIGHTCONTROL:_CheckMarkHoldingPatterns()
   for _,pattern in pairs(self.holdingpatterns) do
     local Pattern=pattern
 
-    if self.markPatterns then
+    -- Fix: the backup pattern is only drawn if there is no other one. Before, there was always a second zone next to the one of the user.
+    local isbackup=Pattern==self.holdingBackup and #self.holdingpatterns>1
+
+    if self.markPatterns and not isbackup then
     
       self:_MarkHoldingPattern(Pattern)
     

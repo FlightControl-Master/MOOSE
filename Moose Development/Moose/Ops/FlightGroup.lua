@@ -279,7 +279,7 @@ FLIGHTGROUP.Players={}
 
 --- FLIGHTGROUP class version.
 -- @field #string version
-FLIGHTGROUP.version="1.0.11"
+FLIGHTGROUP.version="1.0.12"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -2473,6 +2473,8 @@ function FLIGHTGROUP:onafterTaxiing(From, Event, To)
     else
       -- Human flights go to TAXI OUT queue. They will go to the ready for takeoff queue when they request it.
       self.flightcontrol:SetFlightStatus(self, FLIGHTCONTROL.FlightStatus.TAXIOUT)
+      -- Fix: new. The status is already TAXIOUT if the player was cleared to taxi. So the menu was not updated and "Request Takeoff" was missing.
+      self:_UpdateMenu(0.3)
     end
 
   end
@@ -2490,6 +2492,8 @@ function FLIGHTGROUP:onafterTakeoff(From, Event, To, airbase)
 
   -- Remove flight from all FC queues.
   if self.flightcontrol and airbase and self.flightcontrol.airbasename==airbase:GetName() then
+    -- Fix: new. Message from departure if it has its own frequency.
+    self.flightcontrol:_PlayerDeparted(self)
     self.flightcontrol:_RemoveFlight(self)
     self.flightcontrol=nil
   end
@@ -2586,6 +2590,10 @@ function FLIGHTGROUP:onafterLanded(From, Event, To, airbase)
   if self.flightcontrol and self.flightcontrol:IsControlling(self) then
     -- Add flight to taxiinb queue.
     self.flightcontrol:SetFlightStatus(self, FLIGHTCONTROL.FlightStatus.TAXIINB)
+    -- Fix: new. Tell players to contact ground if it has its own frequency.
+    if not self.isAI then
+      self.flightcontrol:_PlayerLanded(self)
+    end
   end
 
 end
