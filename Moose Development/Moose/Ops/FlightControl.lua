@@ -46,6 +46,11 @@
 -- @field #string pressureUnit Unit of QNH and QFE: "inHg", "hPa" or "mmHg".
 -- @field #boolean startupRequest If true, players can request startup in the F10 menu.
 -- @field #boolean taxiOneWay If true, there is no taxi clearance while a flight is about to land or taxiing to parking.
+-- @field #table taxiRoutes Taxiways for players from parking to the runway. Key is the runway name or "all".
+-- @field #table taxiRoutesInbound Taxiways for players from the runway to parking. Key is the runway name or "all".
+-- @field #string taxiwayAI Taxiway(s) used by the AI.
+-- @field #table taxiwayZones Zones of taxiways. Key is the name of the taxiway.
+-- @field #table runwayZones Zones that belong to the runway, e.g. turning areas.
 -- @field #number taxiDistance Landing flights closer than this distance in meters prevent taxi clearance if `taxiOneWay` is true.
 -- @field #boolean overheadBreak If true, AI airplanes land with an overhead break.
 -- @field #table approachTexts Texts for the landing clearance. Key is the runway name or "all".
@@ -236,6 +241,17 @@
 -- At small airports, a flight that just landed can come towards you on the only taxiway. With @{#FLIGHTCONTROL.SetTaxiOneWay}(), players and AI do not get taxi clearance while another flight is
 -- about to land (closer than 10 NM), is on the runway after landing or is taxiing to parking. They get it automatically when the way is free. Flights that have not moved for two minutes are ignored.
 -- 
+-- If there is more than one taxiway, tell FLIGHTCONTROL who is using which one. Then flights only have to wait if they would meet on the same taxiway. Players are told the taxiway with the
+-- taxi clearance and after landing. You cannot choose the taxiway of the AI, so watch which one it takes. For example, at Batumi the AI always uses taxiway Delta:
+-- 
+--      FC_BATUMI:SetTaxiOneWay()
+--      FC_BATUMI:SetTaxiwayAI("Delta")
+--      FC_BATUMI:SetTaxiRoute("Charlie")
+--      FC_BATUMI:SetTaxiRouteInbound("Charlie")
+-- 
+-- With @{#FLIGHTCONTROL.AddTaxiway}(*Taxiway*, *Zone*), flights that take another taxiway than expected are noticed. Turning areas can be added to the runway with
+-- @{#FLIGHTCONTROL.AddRunwayZone}(*Zone*).
+-- 
 -- # Speeding Violations
 -- 
 -- You can set a speed limit for taxiing players with the @{#FLIGHTCONTROL.SetSpeedLimitTaxi}(*SpeedLimit*) function, where the parameter `SpeedLimit` is the max allowed speed in knots.
@@ -419,7 +435,7 @@ FLIGHTCONTROL.Station={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.10.3"
+FLIGHTCONTROL.version="0.11.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -504,6 +520,10 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   self:SetMagneticDeclination()
   self:SetPressureUnit()
   self.approachTexts={}
+  self.taxiRoutes={}
+  self.taxiRoutesInbound={}
+  self.taxiwayZones={}
+  self.runwayZones={}
   self:SetFrequency(Frequency, Modulation)
   self:SetMarkHoldingPattern(true)
   self:SetRunwayRepairtime()
@@ -1306,6 +1326,154 @@ function FLIGHTCONTROL:SetTaxiOneWay(Switch, Distance)
   return self
 end
 
+--- Set the taxiway players take from parking to the runway. They are told with the taxi clearance, *e.g.* "taxi to runway 31 via Charlie".
+-- @param #FLIGHTCONTROL self
+-- @param #string Taxiway Name of the taxiway, *e.g.* "Charlie", or several, *e.g.* "Whiskey and Alpha". If `nil`, the route is removed.
+-- @param #string Runway (Optional) Name of the runway, *e.g.* "31". Default is all runways that do not have their own route.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetTaxiRoute(Taxiway, Runway)
+
+  self.taxiRoutes[Runway or "all"]=Taxiway
+
+  return self
+end
+
+--- Set the taxiway players take from the runway to parking. They are told after landing, *e.g.* "vacate the runway via Charlie".
+-- @param #FLIGHTCONTROL self
+-- @param #string Taxiway Name of the taxiway, *e.g.* "Charlie", or several, *e.g.* "Alpha and Whiskey". If `nil`, the route is removed.
+-- @param #string Runway (Optional) Name of the runway, *e.g.* "13". Default is all runways that do not have their own route.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetTaxiRouteInbound(Taxiway, Runway)
+
+  self.taxiRoutesInbound[Runway or "all"]=Taxiway
+
+  return self
+end
+
+--- Set the taxiway which is used by the AI. DCS does not allow to change it, so this must be the one the AI really takes.
+-- @param #FLIGHTCONTROL self
+-- @param #string Taxiway Name of the taxiway(s), *e.g.* "Delta".
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetTaxiwayAI(Taxiway)
+
+  self.taxiwayAI=Taxiway
+
+  return self
+end
+
+--- Add the zone of a taxiway. It is used by @{#FLIGHTCONTROL.SetTaxiOneWay} to notice flights that take another taxiway than expected.
+-- @param #FLIGHTCONTROL self
+-- @param #string Taxiway Name of the taxiway, *e.g.* "Charlie".
+-- @param Core.Zone#ZONE Zone The zone. Can also be given as the name of the zone.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:AddTaxiway(Taxiway, Zone)
+
+  if type(Zone)=="string" then
+    Zone=ZONE:New(Zone)
+  end
+
+  if Zone then
+    self.taxiwayZones[Taxiway]=Zone
+  else
+    self:E(self.lid..string.format("ERROR: No zone for taxiway %s!", tostring(Taxiway)))
+  end
+
+  return self
+end
+
+--- Add a zone that belongs to the runway, *e.g.* a turning area at its end.
+-- @param #FLIGHTCONTROL self
+-- @param Core.Zone#ZONE Zone The zone. Can also be given as the name of the zone.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:AddRunwayZone(Zone)
+
+  if type(Zone)=="string" then
+    Zone=ZONE:New(Zone)
+  end
+
+  if Zone then
+    table.insert(self.runwayZones, Zone)
+  else
+    self:E(self.lid.."ERROR: Zone for runway does not exist!")
+  end
+
+  return self
+end
+
+--- Get the taxiway(s) of a flight.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
+-- @param #boolean Inbound If `true`, from the runway to parking.
+-- @return #string Name of the taxiway(s) or `nil` if unknown.
+function FLIGHTCONTROL:_GetTaxiRoute(Flight, Inbound)
+
+  if Flight.isAI then
+    return self.taxiwayAI
+  end
+
+  local routes=Inbound and self.taxiRoutesInbound or self.taxiRoutes
+
+  if next(routes)==nil then
+    return nil
+  end
+
+  local runway=Inbound and self:GetActiveRunwayLanding() or self:GetActiveRunwayTakeoff()
+
+  return routes[self.airbase:GetRunwayName(runway)] or routes["all"]
+end
+
+--- Get the taxiway(s) of a flight for messages.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
+-- @param #boolean Inbound If `true`, from the runway to parking.
+-- @return #string Text, *e.g.* " via Charlie", or an empty string.
+function FLIGHTCONTROL:_GetTaxiRouteText(Flight, Inbound)
+
+  local route=self:_GetTaxiRoute(Flight, Inbound)
+
+  return route and " via "..route or ""
+end
+
+--- Check if an inbound flight would come towards a flight that wants to taxi to the runway.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight that wants to taxi.
+-- @param Ops.FlightGroup#FLIGHTGROUP Inbound The flight that is landing or taxiing to parking.
+-- @return #boolean If `true`, both use the same taxiway or a taxiway is not known.
+function FLIGHTCONTROL:_IsTaxiConflict(Flight, Inbound)
+
+  local routeout=self:_GetTaxiRoute(Flight)
+  local routein=self:_GetTaxiRoute(Inbound, true)
+
+  -- Without known taxiways, assume there is only one.
+  if not (routeout and routein) then
+    return true
+  end
+
+  -- Names of the taxiways, e.g. "Whiskey and Alpha".
+  local taxiways={}
+  for name in routeout:gmatch("[%w%-]+") do
+    if name:lower()~="and" and name:lower()~="then" then
+      taxiways[name:lower()]=true
+    end
+  end
+
+  for name in routein:gmatch("[%w%-]+") do
+    if taxiways[name:lower()] then
+      return true
+    end
+  end
+
+  -- The inbound flight could take another taxiway than expected.
+  local coord=Inbound:GetCoordinate()
+  for name,zone in pairs(self.taxiwayZones) do
+    if coord and taxiways[name:lower()] and self:GetFlightStatus(Inbound)==FLIGHTCONTROL.FlightStatus.TAXIINB and zone:IsCoordinateInZone(coord) then
+      return true
+    end
+  end
+
+  return false
+end
+
 --- Check if a flight has to wait for taxi clearance because of inbound traffic.
 -- @param #FLIGHTCONTROL self
 -- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight that wants to taxi.
@@ -1316,8 +1484,11 @@ function FLIGHTCONTROL:_IsTaxiwayBlocked(Flight)
     return false
   end
 
-  if self:_CountFlightsShortFinal(self.taxiDistance)>0 then
-    return true
+  for _,flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.LANDING)) do
+    -- Fix: flights on another taxiway do not matter, also below.
+    if self:_IsShortFinal(flight, self.taxiDistance) and self:_IsTaxiConflict(Flight, flight) then
+      return true
+    end
   end
 
   local Tnow=timer.getAbsTime()
@@ -1325,7 +1496,7 @@ function FLIGHTCONTROL:_IsTaxiwayBlocked(Flight)
   for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.TAXIINB)) do
     local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
     -- A flight that does not move any more would block the airbase, e.g. a player that did not report the arrival.
-    if flight~=Flight and Tnow-(flight.TtaxiInbound or Tnow)<120 then
+    if flight~=Flight and Tnow-(flight.TtaxiInbound or Tnow)<120 and self:_IsTaxiConflict(Flight, flight) then
       return true
     end
   end
@@ -1333,17 +1504,24 @@ function FLIGHTCONTROL:_IsTaxiwayBlocked(Flight)
   return false
 end
 
+--- Check if a flight is close to the airbase.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
+-- @param #number Distance Distance in meters.
+-- @return #boolean If `true`, flight is closer than the distance or its position is not known.
+function FLIGHTCONTROL:_IsShortFinal(Flight, Distance)
+  local coord=Flight:GetCoordinate()
+  return coord==nil or coord:Get2DDistance(self:GetCoordinate())<=Distance
+end
+
 --- Count landing flights that are close to the airbase.
 -- @param #FLIGHTCONTROL self
--- @param #number Distance (Optional) Distance in meters. Default is the distance set with @{#FLIGHTCONTROL.SetTakeoffDistance}.
 -- @return #number Number of flights.
-function FLIGHTCONTROL:_CountFlightsShortFinal(Distance)
+function FLIGHTCONTROL:_CountFlightsShortFinal()
 
   local n=0
-  for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.LANDING)) do
-    local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
-    local coord=flight:GetCoordinate()
-    if coord==nil or coord:Get2DDistance(self:GetCoordinate())<=(Distance or self.takeoffDistance) then
+  for _,flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.LANDING)) do
+    if self:_IsShortFinal(flight, self.takeoffDistance) then
       n=n+1
     end
   end
@@ -1630,6 +1808,13 @@ end
 -- @param Core.Point#COORDINATE Coordinate
 -- @return #boolean If `true`, coordinate is on a runway.
 function FLIGHTCONTROL:IsCoordinateRunway(Coordinate)
+
+  -- Fix: new. Additional zones, e.g. turning areas.
+  for _,zone in pairs(self.runwayZones) do
+    if zone:IsCoordinateInZone(Coordinate) then
+      return true
+    end
+  end
 
   -- Get runways.
   local runways=self.airbase:GetRunways()
@@ -2161,7 +2346,7 @@ function FLIGHTCONTROL:_CheckQueues()
         local runway=self:GetActiveRunwayText(true)
       
         -- Message.
-        local text=string.format("%s, %s, taxi to runway %s, hold short", callsign, self.alias, runway)
+        local text=string.format("%s, %s, taxi to runway %s%s, hold short", callsign, self.alias, runway, self:_GetTaxiRouteText(flight))
         
         if self:GetFlightStatus(flight)==FLIGHTCONTROL.FlightStatus.READYTO then
           text=string.format("%s, %s, cleared for take-off, runway %s", callsign, self.alias, runway)
@@ -4347,7 +4532,7 @@ function FLIGHTCONTROL:_PlayerRequestTaxi(groupname)
       local runway=self:GetActiveRunwayText(true)
 
       -- Tell pilot to wait until cleared.
-      local text=string.format("%s, %s, taxi to runway %s, hold short%s.", callsign, self.alias, runway, self:_GetContactText(flight, FLIGHTCONTROL.Station.GROUND, FLIGHTCONTROL.Station.TOWER, " and "))
+      local text=string.format("%s, %s, taxi to runway %s%s, hold short%s.", callsign, self.alias, runway, self:_GetTaxiRouteText(flight), self:_GetContactText(flight, FLIGHTCONTROL.Station.GROUND, FLIGHTCONTROL.Station.TOWER, " and "))
       self:TransmissionTower(text, flight, 10)
 
       -- Taxi out.    
@@ -5338,8 +5523,11 @@ function FLIGHTCONTROL:_PlayerLanded(Flight)
 
   local contact=self:_GetContactText(Flight, FLIGHTCONTROL.Station.TOWER, FLIGHTCONTROL.Station.GROUND)
 
-  if contact~="" then
-    local text=string.format("%s, %s, vacate the runway%s", self:_GetCallsignName(Flight), self.alias, contact)
+  -- Fix: new. Taxiway to parking.
+  local route=self:_GetTaxiRouteText(Flight, true)
+
+  if contact~="" or route~="" then
+    local text=string.format("%s, %s, vacate the runway%s%s", self:_GetCallsignName(Flight), self.alias, route, contact)
     self:TransmissionTower(text, Flight, nil, FLIGHTCONTROL.Station.TOWER)
   end
 
