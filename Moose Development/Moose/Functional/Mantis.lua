@@ -409,7 +409,7 @@
 MANTIS = {
   ClassName             = "MANTIS",
   name                  = "mymantis",
-  version               = "0.9.51",
+  version               = "0.9.52",
   SAM_Templates_Prefix  = "",
   SAM_Group             = nil,
   EWR_Templates_Prefix  = "",
@@ -2276,7 +2276,7 @@ do
       -- Fix: every alive group of EWR_Group counted, but that set also holds the SAM prefixes, so this was true as long as any SAM lived and the
       -- "switch on a random SR/TR if no EWR is left" fallback in onbeforeStatus never fired. Now only EWR-prefix groups and EWR-role NAVYGROUPs count.
       for _, group in pairs(self.EWR_Group:GetSet()) do
-        if group and group:IsAlive() then
+        if group and group:IsAlive() and MANTIS._EmitterUp(group) then -- (a sinking picket ship still exists)
           local name = group:GetName()
           local isewr = self._navyRoles and self._navyRoles[name] == "EWR" or false
           if not isewr then
@@ -2814,6 +2814,7 @@ do
   -- @return #number ARMCapacity
   function MANTIS:_GetNavalSAMData(grpname,group,Units)
     self:T(self.lid.."_GetNavalSAMData for "..tostring(grpname))
+    if not self.NavalPerUnit then self:_WarnNavalLegacy(grpname, "SetNavalPerUnit(false)") end
     self._navalSAMs = self._navalSAMs or {}
     self._navalSAMs[grpname] = true
     self._samJammerParams = self._samJammerParams or {}
@@ -2847,7 +2848,22 @@ do
     -- Unmatched ship: conservative point-defence default (mirrors AAA fallback), no jammer curve.
     self._samJammerParams[grpname] = nil
     self:E(self.lid..string.format("*****Could not match naval radar data for %s! Defaulting to POINT.",grpname))
+    self:_WarnNavalLegacy(grpname, "no hull type matches MANTIS.SamDataNaval")
     return 2000, 2000, MANTIS.SamType.POINT, 50, 0
+  end
+
+  --- [Internal] Warn once per ship group that it runs on legacy group-level control, where naval
+  -- autonomy (going RED outside EWR coverage, e.g. after the picket is lost) does not apply.
+  -- @param #MANTIS self
+  -- @param #string grpname Ship group name.
+  -- @param #string reason Why the group is on legacy control.
+  -- @return #MANTIS self
+  function MANTIS:_WarnNavalLegacy(grpname, reason)
+    self._navalLegacyWarned = self._navalLegacyWarned or {}
+    if self._navalLegacyWarned[grpname] then return self end
+    self._navalLegacyWarned[grpname] = true
+    self:E(self.lid..string.format("Ship group %s uses legacy group-level control (%s): naval autonomy (going RED outside EWR coverage) and ROE re-assertion do not apply to it. Add its hull type to MANTIS.SamDataNaval.",grpname,reason))
+    return self
   end
 
   --- [Internal] Classify a naval group PER UNIT. Each hull matching #MANTIS.SamDataNaval
@@ -2933,6 +2949,41 @@ do
     return self
   end
 
+  --- [Internal] Names of groups that must NOT count as radar coverage / missile sensors.
+  -- The EWR set is built from the SAM *and* EWR prefixes (SAM sites double as detectors while
+  -- RED), so it also holds every MANTIS-managed SAM: ground sites, legacy/unmatched ships and
+  -- NAVYGROUP SAM-role ships. All of these are dark while GREEN and cannot cover anyone. Only
+  -- UNMANAGED emitters count: land EWR, AWACS, and EWR-role (picket) ships -- none of which are
+  -- in the SAM set.
+  -- @param #MANTIS self
+  -- @return #table managed [groupname] = true
+  function MANTIS:_NavalManagedEmitters()
+    local managed = {}
+    for _, gname in pairs(self._navalUnitParent or {}) do managed[gname] = true end
+    for name,_ in pairs(self._navalSAMs or {}) do managed[name] = true end
+    if self.SAM_Group and self.SAM_Group.Set then
+      for gname,_ in pairs(self.SAM_Group.Set) do managed[gname] = true end
+    end
+    for gname, role in pairs(self._navyRoles or {}) do
+      if role == "SAM" then managed[gname] = true end
+    end
+    return managed
+  end
+
+  --- [Internal, static] Is a coverage source still a working emitter?
+  -- A destroyed ship keeps existing while it sinks, so GROUP:IsAlive() and the dynamic set keep a
+  -- dead picket as coverage until it is gone. A source counts only if one unit still has life >= 1.
+  -- @param Wrapper.Group#GROUP grp The source group.
+  -- @return #boolean up
+  function MANTIS._EmitterUp(grp)
+    local dcsgrp = grp and grp:GetDCSObject()
+    if not dcsgrp then return false end
+    for _,u in pairs(dcsgrp:getUnits() or {}) do
+      if u and u:isExist() and (u:getLife() or 0) >= 1 then return true end
+    end
+    return false
+  end
+
   --- [Internal] Group ALARM-STATE arbiter for per-unit naval control.
   -- DCS reliably honors only GROUP-level alarm state on ships, so per-unit
   -- tracking decides intent and this function applies ONE alarm state per ship
@@ -2964,22 +3015,29 @@ do
       end
     end
     -- coverage sources: every alive EWR group (incl. EWR-role ships and AWACS ships in the EWR set)
-    local sources = {}
-    if self.NavalAutonomy and next(seen) then
+    -- Built lazily: only when a group actually needs the coverage check (not RED for another reason).
+    local sources, sourcenames = nil, {} -- sourcenames: for the debug log
+    local function GetSources()
+      if sources then return sources end
+      sources = {}
       -- Managed naval SAM groups cannot be their own coverage: when GREEN their
       -- radars are dark, so a "BOTH"-role group must not self-license through
       -- its EWR-set membership. Only UNMANAGED emitters count as sources:
       -- land EWR, AWACS, and EWR-only ships (never state-switched, always
       -- radiating).
-      local managed = {}
-      for _, gname in pairs(self._navalUnitParent) do managed[gname] = true end
+      -- (SAM sites are in the EWR set too -- see _NavalManagedEmitters -- and must not count.)
+      local managed = self:_NavalManagedEmitters()
       self.EWR_Group:ForEachGroupAlive(
         function(grp)
-          if not managed[grp:GetName()] then
+          if not managed[grp:GetName()] and MANTIS._EmitterUp(grp) then
             local c = grp:GetCoordinate()
-            if c then table.insert(sources, c) end
+            if c then
+              table.insert(sources, c)
+              sourcenames[#sources] = grp:GetName()
+            end
           end
         end)
+      return sources
     end
     self._navalAutonomous = self._navalAutonomous or {}
     self._navalGroupState = self._navalGroupState or {}
@@ -2994,16 +3052,20 @@ do
         local autonomous = false
         if self.NavalAutonomy and unjammed[grpname] and not red then
           local covered = false
+          local coveredby = nil
           local gc = grp:GetCoordinate()
+          local sources = GetSources()
           if gc then
-            for _,c in ipairs(sources) do
+            for i,c in ipairs(sources) do
               if c:Get2DDistance(gc) <= self.NavalAutonomyRadius then
                 covered = true
+                coveredby = sourcenames[i]
                 break
               end
             end
           end
-          self:T(self.lid..string.format("%s EWR coverage: %s (%d unmanaged source(s), radius %dkm)",grpname,tostring(covered),#sources,self.NavalAutonomyRadius/1000))
+          self:T(self.lid..string.format("%s EWR coverage: %s (%d unmanaged source(s), radius %dkm%s)",grpname,tostring(covered),#sources,self.NavalAutonomyRadius/1000,
+            coveredby and (", covered by "..coveredby) or ""))
           if not covered then
             red = true
             autonomous = true
@@ -5516,13 +5578,13 @@ do
   -- @param #MANTIS self
   -- @return #table sources { {vec=, h=, range=}, ... }
   function MANTIS:_NavalSensorSources()
-    local out, done, managed = {}, {}, {}
-    for _,gname in pairs(self._navalUnitParent or {}) do managed[gname] = true end
-    for name,_ in pairs(self._navalSAMs or {}) do managed[name] = true end
+    local out, done = {}, {}
+    local managed = self:_NavalManagedEmitters() -- SAM sites and managed ships are dark while GREEN
     local function add(grp)
       local gname = grp:GetName()
       if managed[gname] or done[gname] then return end
       done[gname] = true
+      if not MANTIS._EmitterUp(grp) then return end -- sinking picket
       local v = grp:GetVec3()
       if not v then return end
       if grp:IsAir() then
