@@ -234,8 +234,8 @@
 -- 
 -- ## Nellis AFB
 --     
---     -- Create a new FLIGHTCONTROL object at Nellis AFB. The tower frequency is 251 MHz AM. Path to SRS has to be adjusted. 
---     local atcNellis=FLIGHTCONTROL:New(AIRBASE.Nevada.Nellis_AFB, 251, nil, "D:\\My SRS Directory")
+--     -- Create a new FLIGHTCONTROL object at Nellis AFB. The tower frequency is 251 MHz AM. Path to SRS and to the Google credentials (used for text-to-speech) have to be adjusted. 
+--     local atcNellis=FLIGHTCONTROL:New(AIRBASE.Nevada.Nellis_AFB, 251, nil, "D:\\My SRS Directory", nil, "D:\\Path To Google\\GoogleCredentials.json")
 --     -- Set a parking guard from a static named "Static Generator F Template".
 --     atcNellis:SetParkingGuardStatic("Static Generator F Template")
 --     -- Set taxi speed limit to 25 knots.
@@ -244,9 +244,9 @@
 --     atcNellis:SetLimitTaxi(3, false, 1)
 --     -- Set that max 2 groups are allowd to land simultaneously and unlimited number (99) groups can land, while other groups are taking off.
 --     atcNellis:SetLimitLanding(2, 99)
---     -- Use Google for text-to-speech.
---     atcNellis:SetSRSTower(nil, nil, "en-AU-Standard-A", nil, nil, "D:\\Path To Google\\GoogleCredentials.json")
---     atcNellis:SetSRSPilot(nil, nil, "en-US-Wavenet-I",  nil, nil, "D:\\Path To Google\\GoogleCredentials.json")
+--     -- Google voices for tower and pilots.
+--     atcNellis:SetSRSTower(nil, nil, "en-AU-Standard-A")
+--     atcNellis:SetSRSPilot(nil, nil, "en-US-Wavenet-I")
 --     -- Define two holding zones.
 --     atcNellis:AddHoldingPattern(ZONE:New("Nellis Holding Alpha"), 030, 15, 6, 10, 10)
 --     atcNellis:AddHoldingPattern(ZONE:New("Nellis Holding Bravo"), 090, 15, 6, 10, 20)
@@ -287,7 +287,7 @@ FLIGHTCONTROL = {
 -- @field #number angelsmin Smallest holding altitude in angels.
 -- @field #number angelsmax Largest holding alitude in angels.
 -- @field #table stacks Holding stacks.
--- @field #number markArrival Marker ID of the arrival zone.
+-- @field Core.Zone#ZONE markArrival The arrival zone if it is drawn.
 -- @field #number markArrow Marker ID of the direction.
 
 --- Holding stack.
@@ -332,7 +332,7 @@ FLIGHTCONTROL.FlightStatus={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.7.7"
+FLIGHTCONTROL.version="0.8.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -398,7 +398,7 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   self.theatre=env.mission.theatre    
   
   -- 5 NM zone around the airbase.
-  self.zoneAirbase=ZONE_RADIUS:New("FC", self:GetCoordinate():GetVec2(), UTILS.NMToMeters(5))
+  self.zoneAirbase=ZONE_RADIUS:New("FC "..self.airbasename, self:GetCoordinate():GetVec2(), UTILS.NMToMeters(5))
   
   -- Add backup holding pattern.
   self:_AddHoldingPatternBackup()
@@ -432,7 +432,8 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   self:SetSRSPort(port)
   
   -- SRS for Tower.
-  self.msrsTower=MSRS:New(path, Frequency, Modulation)
+  -- Fix: the frequency and modulation of this object are used. Without a given frequency, the tower transmitted on 143 MHz but 305 MHz was displayed and used for the pilots.
+  self.msrsTower=MSRS:New(path, self.frequency, self.modulation)
   self.msrsTower:SetPort(port)
   if GoogleKey then
     self.msrsTower:SetProviderOptionsGoogle(GoogleKey,GoogleKey)
@@ -445,7 +446,7 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   self:SetSRSTower()
   
   -- SRS for Pilot.
-  self.msrsPilot=MSRS:New(PathToSRS, Frequency, Modulation)
+  self.msrsPilot=MSRS:New(path, self.frequency, self.modulation)
   self.msrsPilot:SetPort(self.Port)
   if GoogleKey then
     self.msrsPilot:SetProviderOptionsGoogle(GoogleKey,GoogleKey)
@@ -454,7 +455,6 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   if Provider then
     self.msrsPilot:SetProvider(Provider)
   end  
-  self.msrsTower:SetCoordinate(self:GetCoordinate())
   self:SetSRSPilot()
   
   -- Wait at least 10 seconds after last radio message before calling the next status update.
@@ -548,6 +548,20 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   -- @param #string To To state.
 
 
+  --- Triggers the FSM event "PlayerKilledGuard".
+  -- @function [parent=#FLIGHTCONTROL] PlayerKilledGuard
+  -- @param #FLIGHTCONTROL self
+  -- @param Ops.FlightGroup#FLIGHTGROUP.PlayerData Player data.
+
+  --- On after "PlayerKilledGuard" event. A player, who is controlled by this FLIGHTCONTROL, killed a parking guard.
+  -- @function [parent=#FLIGHTCONTROL] OnAfterPlayerKilledGuard
+  -- @param #FLIGHTCONTROL self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Ops.FlightGroup#FLIGHTGROUP.PlayerData Player data.
+
+
   --- Triggers the FSM event "PlayerSpeeding".
   -- @function [parent=#FLIGHTCONTROL] PlayerSpeeding
   -- @param #FLIGHTCONTROL self
@@ -617,7 +631,7 @@ function FLIGHTCONTROL:SwitchSubtitlesOn()
   return self
 end
 
---- Set subtitles to appear on SRS TTS messages.
+--- Set subtitles to not appear on SRS TTS messages.
 -- @param #FLIGHTCONTROL self
 -- @return #FLIGHTCONTROL self
 function FLIGHTCONTROL:SwitchSubtitlesOff()
@@ -627,22 +641,33 @@ end
 
 --- Set the tower frequency.
 -- @param #FLIGHTCONTROL self
--- @param #number Frequency (Optional) Frequency in MHz. Default 305 MHz.
--- @param #number Modulation (Optional) Modulation `radio.modulation.AM`=0, `radio.modulation.FM`=1. Default `radio.modulation.AM`.
+-- @param #number Frequency (Optional) Frequency in MHz. Default 143 MHz. Can also be given as a `#table` of multiple frequencies.
+-- @param #number Modulation (Optional) Modulation `radio.modulation.AM`=0, `radio.modulation.FM`=1. Default `radio.modulation.AM`. Can also be given as a `#table` of multiple modulations.
 -- @return #FLIGHTCONTROL self
 function FLIGHTCONTROL:SetFrequency(Frequency, Modulation)
 
-  self.frequency=Frequency or 305
+  -- Fix: the default was 305 MHz here but 143 MHz in New(). Now it is 143 MHz everywhere.
+  self.frequency=Frequency or 143
   self.modulation=Modulation or radio.modulation.AM
+
+  -- Fix: new. With multiple frequencies, a single modulation is used for each of them.
+  if type(self.frequency)=="table" and type(self.modulation)~="table" then
+    local modulation=self.modulation
+    self.modulation={}
+    for i=1,#self.frequency do
+      self.modulation[i]=modulation
+    end
+  end
   
+  -- Fix: the MSRS objects got the parameters without the default values, i.e. no frequency at all if none was given.
   if self.msrsPilot then
-    self.msrsPilot:SetFrequencies(Frequency)
-    self.msrsPilot:SetModulations(Modulation)
+    self.msrsPilot:SetFrequencies(self.frequency)
+    self.msrsPilot:SetModulations(self.modulation)
   end
 
   if self.msrsTower then
-    self.msrsTower:SetFrequencies(Frequency)
-    self.msrsTower:SetModulations(Modulation)
+    self.msrsTower:SetFrequencies(self.frequency)
+    self.msrsTower:SetModulations(self.modulation)
   end
   
   return self
@@ -654,6 +679,15 @@ end
 -- @return #FLIGHTCONTROL self
 function FLIGHTCONTROL:SetSRSPort(Port)
   self.Port = Port or 5002
+
+  -- Fix: the port was only stored but the MSRS objects created in New() kept the old one.
+  if self.msrsTower then
+    self.msrsTower:SetPort(self.Port)
+  end
+  if self.msrsPilot then
+    self.msrsPilot:SetPort(self.Port)
+  end
+
   return self
 end
 
@@ -800,7 +834,7 @@ end
 -- @param #number FlightlevelMin (Optional) Min flight level. Default 5.
 -- @param #number FlightlevelMax (Optional) Max flight level. Default 15.
 -- @param #number Prio (Optional) Priority. Lower is higher. Default 50.
--- @return #FLIGHTCONTROL.HoldingPattern Holding pattern table.
+-- @return #FLIGHTCONTROL.HoldingPattern Holding pattern table. Can be used for @{#FLIGHTCONTROL.RemoveHoldingPattern}.
 function FLIGHTCONTROL:AddHoldingPattern(ArrivalZone, Heading, Length, FlightlevelMin, FlightlevelMax, Prio)
 
   -- Get ZONE if passed as string.
@@ -843,13 +877,14 @@ function FLIGHTCONTROL:AddHoldingPattern(ArrivalZone, Heading, Length, Flightlev
   end
   table.sort(self.holdingpatterns, _sort)
   
-  return self
+  -- Fix: returned self instead of the holding pattern as documented. So the pattern needed for RemoveHoldingPattern() was not available.
+  return hp
 end
 
 --- Remove a holding pattern.
 -- @param #FLIGHTCONTROL self
 -- @param #FLIGHTCONTROL.HoldingPattern HoldingPattern Holding pattern to be removed.
--- @param #FLIGHTCONTROL self
+-- @return #FLIGHTCONTROL self
 function FLIGHTCONTROL:RemoveHoldingPattern(HoldingPattern)
 
   for i,_holdingpattern in pairs(self.holdingpatterns) do
@@ -1056,6 +1091,9 @@ function FLIGHTCONTROL:onafterStart()
   -- Events are handled my MOOSE.
   self:I(self.lid..string.format("Starting FLIGHTCONTROL v%s for airbase %s of type %d on map %s", FLIGHTCONTROL.version, self.airbasename, self.airbasetype, self.theatre))
   
+  -- Fix: new. Add to data base (again), as Stop() removes it.
+  _DATABASE:AddFlightControl(self)
+
   -- Init parking spots.
   self:_InitParkingSpots()  
 
@@ -1076,12 +1114,17 @@ end
 --- On Before Update status.
 -- @param #FLIGHTCONTROL self
 function FLIGHTCONTROL:onbeforeStatusUpdate()
+
+  -- Fix: new. The status updates and clearances went on after Stop().
+  if self:Is("Stopped") then
+    return false
+  end
   
   local Tqueue=self.msrsqueue:CalcTransmisstionDuration()
   
   if Tqueue>0 then
       -- Debug info.
-      local text=string.format("Still got %d messages in the radio queue. Will call status again in %.1f sec", #self.msrsqueue, Tqueue)
+      local text=string.format("Still got %d messages in the radio queue. Will call status again in %.1f sec", #self.msrsqueue.queue, Tqueue)
       self:T(self.lid..text)
         
       -- Call status again in dt seconds.
@@ -1100,6 +1143,10 @@ function FLIGHTCONTROL:onafterStatusUpdate()
 
   -- Debug message.
   self:T2(self.lid.."Status update")
+
+  -- Next status update in ~30 seconds.
+  -- Fix: this was called at the end of the function. A single error below stopped the status updates and there were no clearances for the rest of the mission.
+  self:__StatusUpdate(-30)
   
   -- Check markers of holding patterns.
   self:_CheckMarkHoldingPatterns()
@@ -1164,7 +1211,7 @@ function FLIGHTCONTROL:onafterStatusUpdate()
   if Nflights==Nqueues then
     --Check!
   else
-    self:E(string.format("WARNING: Number of total flights %d!=%d number of flights in all queues!", Nflights, Nqueues))
+    self:E(self.lid..string.format("WARNING: Number of total flights %d!=%d number of flights in all queues!", Nflights, Nqueues))
   end
   
   if self.verbose>=2 then
@@ -1179,15 +1226,14 @@ function FLIGHTCONTROL:onafterStatusUpdate()
         -- Explicit stack info.
         for _,_stack in pairs(pattern.stacks) do
           local stack=_stack --#FLIGHTCONTROL.HoldingStack
-          local text=string.format("", stack.angels, stack)
+          -- Fix: the stack info was not added to the text.
+          text=text..string.format("\n  Angels %d: %s", stack.angels, stack.flightgroup and stack.flightgroup:GetName() or "empty")
         end
       end
     end
     self:I(self.lid..text)
   end
 
-  -- Next status update in ~30 seconds.
-  self:__StatusUpdate(-30)
 end
 
 --- Stop FLIGHTCONTROL FSM.
@@ -1201,7 +1247,48 @@ function FLIGHTCONTROL:onafterStop()
   self:UnHandleEvent(EVENTS.Land)
   self:UnHandleEvent(EVENTS.EngineShutdown)
   self:UnHandleEvent(EVENTS.Crash)
+  self:UnHandleEvent(EVENTS.Dead)
   self:UnHandleEvent(EVENTS.Kill)
+
+  -- Fix: new. Only the events were unhandled. All flights stayed under control of this object and new ones were added.
+
+  -- Remove from data base, so that no new flights register here.
+  if _DATABASE:GetFlightControl(self.airbasename)==self then
+    _DATABASE.FLIGHTCONTROLS[self.airbasename]=nil
+  end
+
+  -- Release all flights. AI flights must not wait for a clearance any more.
+  for i=#self.flights,1,-1 do
+    local flight=self.flights[i] --Ops.FlightGroup#FLIGHTGROUP
+    self:_RemoveFlight(flight)
+    if flight.isAI and not flight:IsDead() then
+      if flight:IsHolding() then
+        flight:ClearToLand()
+      elseif flight:IsParking() and flight:IsUncontrolled() and flight.isReadyTO then
+        flight:StartUncontrolled()
+      end
+    end
+  end
+
+  -- Remove parking guards.
+  for _,spot in pairs(self.parking) do
+    self:RemoveParkingGuard(spot)
+  end
+
+  -- Remove markers of holding patterns.
+  for _,pattern in pairs(self.holdingpatterns) do
+    self:_UnMarkHoldingPattern(pattern)
+  end
+
+  -- Clear radio queue.
+  self.msrsqueue:Clear()
+
+  -- Stop FSM scheduler.
+  self.CallScheduler:Clear()
+  if self.Scheduler then
+    self.Scheduler:Clear()
+  end
+
 end
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1338,18 +1425,24 @@ function FLIGHTCONTROL:OnEventKill(EventData)
   -- Parking guard name prefix.
   local guardPrefix=string.format("Parking Guard %s", self.airbasename)
   
-  local victimName=EventData.IniUnitName
-  local killerName=EventData.TgtUnitName
+  -- Fix: killer and victim were mixed up. The initiator of the kill event is the killer, the target is the victim. So a killed guard was never noticed.
+  local victimName=EventData.TgtUnitName
+  local killerName=EventData.IniUnitName
   
-  if victimName and victimName:find(guardPrefix) then
+  -- Fix: plain search, as the airbase name can contain magic characters, e.g. "Sukhumi-Babushara".
+  if victimName and killerName and victimName:find(guardPrefix, 1, true) then
     
-    env.info(string.format("Parking guard %s killed!", victimName))
+    self:T(self.lid..string.format("Parking guard %s killed!", victimName))
     
     for _,_flight in pairs(self.flights) do
       local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
       local element=flight:GetElementByName(killerName)
       if element then
-        env.info(string.format("Parking guard %s killed by %s!", victimName, killerName))
+        self:T(self.lid..string.format("Parking guard %s killed by %s!", victimName, killerName))
+        -- Fix: the FSM event PlayerKilledGuard was defined but never triggered.
+        if not element.ai then
+          self:PlayerKilledGuard(flight:_GetPlayerData())
+        end
         return
       end
     end
@@ -1375,7 +1468,8 @@ function FLIGHTCONTROL:onafterRunwayDestroyed(From, Event, To)
   -- Set time stamp.
   self.runwaydestroyed=timer.getAbsTime()
   
-  self:TransmissionTower("All flights, our runway was destroyed. All operations are suspended for one hour.",Flight,Delay)
+  -- Fix: the repair time can be set by the user but the message always said one hour.
+  self:TransmissionTower(string.format("All flights, our runway was destroyed. All operations are suspended for %d minutes.", UTILS.Round(self.runwayrepairtime/60)))
   
 end
 
@@ -1557,6 +1651,9 @@ function FLIGHTCONTROL:_CheckQueues()
                 end
               end        
             end
+
+            -- Fix: new. The player stayed "ready to taxi" until he moved. The clearance was repeated all the time and no other flight got any clearance to taxi or land.
+            self:SetFlightStatus(flight, FLIGHTCONTROL.FlightStatus.TAXIOUT)
             
           end
           
@@ -1636,7 +1733,7 @@ function FLIGHTCONTROL:_CheckFlightTakeoff(flight)
 
 end
 
---- Check if a flight can get clearance for taxi/takeoff.
+--- Check if a flight can get clearance for landing.
 -- @param #FLIGHTCONTROL self
 -- @param Ops.FlightGroup#FLIGHTGROUP flight Flight..
 -- @return #boolean If true, flight can.
@@ -1646,34 +1743,11 @@ function FLIGHTCONTROL:_CheckFlightLanding(flight)
   local nlanding=self:CountFlights(FLIGHTCONTROL.FlightStatus.LANDING)
 
   -- Number of groups taking off.
-  local ntakeoff=self:CountFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF, nil, true)
-  
-  -- Current status.
-  local status=self:GetFlightStatus(flight)
-  
-  if flight.isAi then
-    ---
-    -- AI
-    ---
+  -- Fix: only AI flights were counted. So a flight was cleared to land while a player was taking off.
+  local ntakeoff=self:CountFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF)
 
-    if ntakeoff<=self.NlandingTakeoff and nlanding<self.NlandingTot then
-      return true
-    end
-
-    return false
-  else
-    ---
-    -- Player
-    ---
-
-
-    if ntakeoff<=self.NlandingTakeoff and nlanding<self.NlandingTot then
-      return true
-    end
-
-    return false      
-  end
-  
+  -- Same rule for AI and players.
+  return ntakeoff<=self.NlandingTakeoff and nlanding<self.NlandingTot
 end
 
 --- Get next flight in line, either waiting for landing or waiting for takeoff.
@@ -1756,7 +1830,14 @@ function FLIGHTCONTROL:_GetNextFightHolding()
   end
 
   -- Get all flights holding.
-  local Qholding=self:GetFlights(FLIGHTCONTROL.FlightStatus.HOLDING, nil, OnlyAI)
+  -- Fix: AI flights that were just cleared to land have no holding time any more until they leave the pattern. This raised an error when sorting by holding time.
+  local Qholding={}
+  for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.HOLDING, nil, OnlyAI)) do
+    local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
+    if flight.Tholding then
+      table.insert(Qholding, flight)
+    end
+  end
   
   -- Min holding time in seconds.
   local TholdingMin=30
@@ -1840,7 +1921,8 @@ function FLIGHTCONTROL:_GetNextFightParking()
   end
   
   -- Get flights ready to taxi.
-  local QreadyTX=self:GetFlights(FLIGHTCONTROL.FlightStatus.READYTX, OPSGROUP.GroupStatus.PARKING, OnlyAI)
+  -- Fix: the group status had to be PARKING. Now also flights with group status ARRIVED can taxi again.
+  local QreadyTX=self:GetFlights(FLIGHTCONTROL.FlightStatus.READYTX, nil, OnlyAI)
 
   -- First check human players.
   if #QreadyTX>0 then
@@ -1869,7 +1951,7 @@ function FLIGHTCONTROL:_GetNextFightParking()
   local function _sortByTparking(a, b)
     local flightA=a --Ops.FlightGroup#FLIGHTGROUP
     local flightB=b --Ops.FlightGroup#FLIGHTGROUP
-    return flightA.Tparking<flightB.Tparking -- Tparking is the abs. timestamp. So the one with the smallest time is parking the longest.
+    return (flightA.Tparking or math.huge)<(flightB.Tparking or math.huge) -- Tparking is the abs. timestamp. So the one with the smallest time is parking the longest.
   end
 
   -- Return flight waiting longest.
@@ -1993,7 +2075,7 @@ end
 function FLIGHTCONTROL:GetFlightStatus(flight)
 
   if flight then
-    return flight.controlstatus or "unkonwn"
+    return flight.controlstatus or "unknown"
   end
   
   return "unknown"
@@ -2044,9 +2126,10 @@ function FLIGHTCONTROL:GetFlights(Status, GroupStatus, AI)
     for _,_flight in pairs(self.flights) do
       local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
       
-      local status=self:GetFlightStatus(flight, Status)
+      local status=self:GetFlightStatus(flight)
       
-      if status==Status then
+      -- Fix: without a given status, no flight was returned, e.g. GetFlights(nil, nil, true).
+      if Status==nil or status==Status then
         if AI==nil or AI==flight.isAI then
           if GroupStatus==nil or GroupStatus==flight:GetState() then
             table.insert(flights, flight)
@@ -2197,7 +2280,9 @@ function FLIGHTCONTROL:_InitParkingSpots()
         end
         
       else
-        self:E(self.lid..string.format("ERROR: Parking spot is NOT FREE but no unit could be found there!"))
+        self:T(self.lid..string.format("WARNING: Parking spot %d is NOT FREE but no unit could be found there!", spot.TerminalID))
+        -- Fix: the spot had no status at all. So the number of spots did not match, which was reported at each status update.
+        self:SetParkingFree(spot)
       end
     end
 
@@ -2236,7 +2321,8 @@ end
 function FLIGHTCONTROL:SetParkingFree(spot)
 
   -- Get spot.
-  local spot=self:GetParkingSpotByID(spot.TerminalID)
+  -- Fix: the spots are initialized in Start(). Before that, spot was nil here and below, which raised an error if a flight was parking already.
+  local spot=self:GetParkingSpotByID(spot.TerminalID) or spot
   
   -- Update spot status.
   self:_UpdateSpotStatus(spot, AIRBASE.SpotStatus.FREE, spot.OccupiedBy or spot.ReservedBy)
@@ -2260,7 +2346,7 @@ end
 function FLIGHTCONTROL:SetParkingReserved(spot, unitname)
 
   -- Get spot.
-  local spot=self:GetParkingSpotByID(spot.TerminalID)
+  local spot=self:GetParkingSpotByID(spot.TerminalID) or spot
   
   -- Update spot status.
   self:_UpdateSpotStatus(spot, AIRBASE.SpotStatus.RESERVED, unitname)
@@ -2280,7 +2366,7 @@ end
 function FLIGHTCONTROL:SetParkingOccupied(spot, unitname)
 
   -- Get spot.
-  local spot=self:GetParkingSpotByID(spot.TerminalID)
+  local spot=self:GetParkingSpotByID(spot.TerminalID) or spot
 
   -- Update spot status.
   self:_UpdateSpotStatus(spot, AIRBASE.SpotStatus.OCCUPIED, unitname)
@@ -2301,7 +2387,7 @@ function FLIGHTCONTROL:UpdateParkingMarker(spot)
   if self.markerParking then
 
     -- Get spot.
-    local spot=self:GetParkingSpotByID(spot.TerminalID)
+    local spot=self:GetParkingSpotByID(spot.TerminalID) or spot
     
     -- Only mark OCCUPIED and RESERVED spots.
     if spot.Status==AIRBASE.SpotStatus.FREE then
@@ -2388,7 +2474,8 @@ function FLIGHTCONTROL:_GetFreeParkingSpots(terminal)
     local parking=_parking --Wrapper.Airbase#AIRBASE.ParkingSpot
     
     if self:IsParkingFree(parking) then
-      if terminal==nil or terminal==parking.terminal then
+      -- Fix: the field "terminal" does not exist. So no spot was found if a terminal type was given.
+      if terminal==nil or AIRBASE._CheckTerminalType(parking.TerminalType, terminal) then
         n=n+1
         table.insert(freespots, parking)
       end
@@ -2543,7 +2630,8 @@ function FLIGHTCONTROL:_CreatePlayerMenu(flight, mainmenu)
       -- Parking
       ---
       
-      if status==FLIGHTCONTROL.FlightStatus.READYTX then
+      -- Fix: the status is TAXIOUT once the taxi clearance was given.
+      if status==FLIGHTCONTROL.FlightStatus.READYTX or status==FLIGHTCONTROL.FlightStatus.TAXIOUT then
         MENU_GROUP_COMMAND:New(group, "Cancel Taxi",    rootmenu, self._PlayerAbortTaxi,   self, groupname)
       else
         MENU_GROUP_COMMAND:New(group, "Request Taxi",  rootmenu, self._PlayerRequestTaxi, self, groupname)
@@ -2638,7 +2726,7 @@ function FLIGHTCONTROL:_CreatePlayerMenu(flight, mainmenu)
       -- Arrived (at Parking)
       ---      
       
-      if status==FLIGHTCONTROL.FlightStatus.READYTX then
+      if status==FLIGHTCONTROL.FlightStatus.READYTX or status==FLIGHTCONTROL.FlightStatus.TAXIOUT then
         MENU_GROUP_COMMAND:New(group, "Abort Taxi",    rootmenu, self._PlayerAbortTaxi,   self, groupname)
       else
         MENU_GROUP_COMMAND:New(group, "Request Taxi",  rootmenu, self._PlayerRequestTaxi, self, groupname)
@@ -2796,9 +2884,11 @@ function FLIGHTCONTROL:_PlayerInfoAirbase(groupname)
     if type(self.frequency) == "table" then
       local multifreq = ""
       for i=1,#self.frequency do
-        multifreq=string.format("%s%.2f %s, ",multifreq,self.frequency[i],UTILS.GetModulationName(self.modulation[i] or 0))
+        -- Fix: the modulation can be a single number, which raised an error.
+        local modulation=type(self.modulation)=="table" and self.modulation[i] or self.modulation
+        multifreq=string.format("%s%.2f %s, ",multifreq,self.frequency[i],UTILS.GetModulationName(type(modulation)=="number" and modulation or 0))
       end
-      text=string.gsub(text,", $","")
+      multifreq=string.gsub(multifreq,", $","")
       text=text..string.format("\nFrequencies: %s", multifreq)
     else
       text=text..string.format("\nFrequency: %.3f %s", self.frequency, UTILS.GetModulationName(self.modulation)) 
@@ -2967,6 +3057,13 @@ function FLIGHTCONTROL:_PlayerRequestInbound(groupname)
       
       -- Radio message.
       self:TransmissionPilot(text, flight)
+
+      -- Fix: new. RTB is not possible to an enemy airbase. The player got a holding stack but was never inbound.
+      local coalitionAirbase=self:GetCoalition()
+      if coalitionAirbase~=coalition.side.NEUTRAL and coalitionAirbase~=flight.group:GetCoalition() then
+        self:TextMessageToFlight("Negative, you are not allowed to land at this airbase!", flight, 10)
+        return
+      end
       
       -- Current player coord.
       local flightcoord=flight:GetCoordinate(nil, player.name)
@@ -2976,13 +3073,14 @@ function FLIGHTCONTROL:_PlayerRequestInbound(groupname)
       
       if dist<UTILS.NMToMeters(50) then
       
-        -- Call RTB event. This only sets the FC for AI.
-        flight:RTB(self.airbase)
-                
         -- Get holding point.
         local stack=self:_GetHoldingStack(flight)        
         
         if stack then
+
+          -- Call RTB event. This only sets the FC for AI.
+          -- Fix: RTB was called before the stack was checked. Without a free stack, the player was inbound but not controlled and could not call inbound again.
+          flight:RTB(self.airbase)
         
           -- Set flight.
           stack.flightgroup=flight
@@ -3026,7 +3124,7 @@ function FLIGHTCONTROL:_PlayerRequestInbound(groupname)
       else
 
           -- Message text.
-          local text=string.format("Negative, you have to be withing 50 nautical miles of the airbase to request inbound!")
+          local text=string.format("Negative, you have to be within 50 nautical miles of the airbase to request inbound!")
           
           -- Send message.
           self:TextMessageToFlight(text, flight, 10)
@@ -3205,7 +3303,8 @@ function FLIGHTCONTROL:_PlayerHolding(groupname)
           -- Distance.
           local dist=stack.pos0:Get2DDistance(Coordinate)
           
-          local dmax=UTILS.NMToMeters(500)
+          -- Fix: was 500 NM. So holding was accepted from anywhere on the map.
+          local dmax=UTILS.NMToMeters(15)
           
           if dist<dmax then
         
@@ -3221,7 +3320,7 @@ function FLIGHTCONTROL:_PlayerHolding(groupname)
           else
 
             -- Message to flight
-            local text=string.format("Negative, you have to be within %d NM of the arrival zone! You still %d NM away.", UTILS.MetersToNM(dmax), UTILS.MetersToNM(dist))
+            local text=string.format("Negative, you have to be within %d NM of the arrival zone! You are still %d NM away.", UTILS.MetersToNM(dmax), UTILS.MetersToNM(dist))
             self:TextMessageToFlight(text, flight, 10, true)
           
           end
@@ -3535,7 +3634,8 @@ function FLIGHTCONTROL:_PlayerRequestTaxi(groupname)
     local text=string.format("%s, %s, request taxi to runway.", self.alias, callsign)        
     self:TransmissionPilot(text, flight)
         
-    if flight:IsParking() then
+    -- Fix: also if arrived. The menu offers the taxi request in this case but it was denied.
+    if flight:IsParking() or flight:IsArrived() then
         
       -- Tell pilot to wait until cleared.
       local text=string.format("%s, %s, hold position until further notice.", callsign, self.alias)
@@ -3591,7 +3691,7 @@ function FLIGHTCONTROL:_PlayerAbortTaxi(groupname)
     local text=string.format("%s, %s, cancel my taxi request.", self.alias, callsign)
     self:TransmissionPilot(text, flight)
         
-    if flight:IsParking() then
+    if flight:IsParking() or flight:IsArrived() then
         
       -- Tell pilot remain parking.
       local text=string.format("%s, %s, roger, remain on your parking position.", callsign, self.alias)
@@ -3678,19 +3778,27 @@ function FLIGHTCONTROL:_PlayerRequestTakeoff(groupname)
       
       -- We only check for landing flights.
       local text=string.format("%s, %s, ", callsign, self.alias)
-      if Nlanding==0 then
+      -- Fix: the allowed number of landing flights set by SetLimitTaxi() was ignored.
+      if Nlanding<=self.NtaxiLanding then
       
-        -- No traffic.
-        text=text.."no current traffic. You are cleared for takeoff."
+        if Nlanding==0 then
+          -- No traffic.
+          text=text.."no current traffic. You are cleared for takeoff."
+        else
+          text=text..string.format("you are cleared for takeoff. Be advised, we got %d inbound.", Nlanding)
+        end
         
         -- Set status to "Take off".
         self:SetFlightStatus(flight, FLIGHTCONTROL.FlightStatus.TAKEOFF)
-      elseif Nlanding>0 then
+      else
         if Nlanding==1 then
-          text=text..string.format("negative, we got %d flight inbound before it's your turn. Hold position until futher notice.", Nlanding)
+          text=text..string.format("negative, we got %d flight inbound before it's your turn. Hold position until further notice.", Nlanding)
         else
-          text=text..string.format("negative, we got %d flights inbound. Hold positon until futher notice.", Nlanding)
+          text=text..string.format("negative, we got %d flights inbound. Hold position until further notice.", Nlanding)
         end
+
+        -- Fix: new. The player was told to wait but was not added to the takeoff queue. So he never got the clearance.
+        self:SetFlightStatus(flight, FLIGHTCONTROL.FlightStatus.READYTO)
       end      
       
       -- Message from tower.
@@ -3748,7 +3856,9 @@ function FLIGHTCONTROL:_PlayerAbortTakeoff(groupname)
         text=string.format("%s, %s, roger, report whether you want to taxi back or takeoff later.", callsign, self.alias)
         self:SetFlightStatus(flight, FLIGHTCONTROL.FlightStatus.TAXIOUT)
       else
-        env.info(self.lid.."ERROR")
+        -- Fix: the tower repeated the text of the pilot in this case.
+        self:TextMessageToFlight("Negative, it is too late to abort the takeoff!", flight)
+        return
       end
       
       -- Message from tower.
@@ -3891,8 +4001,9 @@ function FLIGHTCONTROL:_PlayerArrived(groupname)
     if player.parking then
       spot=self:GetParkingSpotByID(player.parking.TerminalID)
     else
-      if not spot then
-        spot=self:GetClosestParkingSpot(coord)
+      -- Fix: the spot, where the player was spawned, was used even if he parked somewhere else. So he could not arrive there.
+      if not spot or coord:Get2DDistance(spot.Coordinate)>=12 then
+        spot=self:GetClosestParkingSpot(coord) or spot
       end
     end
         
@@ -3916,12 +4027,13 @@ function FLIGHTCONTROL:_PlayerArrived(groupname)
         if spot.ReservedBy and spot.ReservedBy~=player.name then
         
           -- Reserved by someone else.
-          text=string.format("%s, this spot is already reserved for %s. Find yourself a different parking position.", callsign, self.alias, spot.ReservedBy)
+          -- Fix: the alias of the tower was given instead of the name.
+          text=string.format("%s, %s, this spot is already reserved for %s. Find yourself a different parking position.", callsign, self.alias, spot.ReservedBy)
         
         else
         
           -- Okay, have a drink...
-          text=string.format("%s, %s, roger. Enjoy a cool bevarage in the officers' club.", callsign, self.alias)
+          text=string.format("%s, %s, roger. Enjoy a cool beverage in the officers' club.", callsign, self.alias)
         
           -- Set player element to parking.
           flight:ElementParking(player, spot)
@@ -3968,7 +4080,8 @@ function FLIGHTCONTROL:_PlayerArrived(groupname)
       end
       
     else
-      -- TODO: No spot
+      -- Fix: new. The player did not get any answer.
+      self:TextMessageToFlight("Negative, we could not find a parking position near you!", flight)
     end
     
   else
@@ -3989,7 +4102,7 @@ function FLIGHTCONTROL:_CreateFlightGroup(group)
   
   -- Check if not already in flights
   if self:_InQueue(self.flights, group) then
-    self:E(self.lid..string.format("WARNING: Flight group %s does already exist!", group:GetName()))
+    self:T(self.lid..string.format("Flight group %s does already exist!", group:GetName()))
     return
   end
   
@@ -4029,6 +4142,9 @@ function FLIGHTCONTROL:_RemoveFlight(Flight)
       
       -- Remove table entry.
       table.remove(self.flights, i)
+
+      -- Fix: new. The holding stack stayed occupied for the rest of the mission if the flight was dead or the player left.
+      self:_ReleaseHoldingStack(Flight)
       
       -- Remove myself.
       Flight.flightcontrol=nil
@@ -4042,6 +4158,26 @@ function FLIGHTCONTROL:_RemoveFlight(Flight)
   
   -- Debug message.
   self:E(self.lid..string.format("WARNING: Could NOT remove flight group %s", Flight.groupname))
+end
+
+--- Release the holding stack(s) of a flight. Only stacks of this flightcontrol are considered.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
+function FLIGHTCONTROL:_ReleaseHoldingStack(Flight)
+
+  for _,_pattern in pairs(self.holdingpatterns) do
+    local pattern=_pattern --#FLIGHTCONTROL.HoldingPattern
+    for _,_stack in pairs(pattern.stacks) do
+      local stack=_stack --#FLIGHTCONTROL.HoldingStack
+      if stack.flightgroup==Flight then
+        stack.flightgroup=nil
+        if Flight.stack==stack then
+          Flight.stack=nil
+        end
+      end
+    end
+  end
+
 end
 
 --- Get flight from group. 
@@ -4122,6 +4258,11 @@ function FLIGHTCONTROL:_CheckFlights()
     local flight=self.flights[i] --Ops.FlightGroup#FLIGHTGROUP    
     if flight:IsDead() then
       self:T(self.lid..string.format("Removing DEAD flight %s", tostring(flight.groupname)))
+      self:_RemoveFlight(flight)
+    elseif flight:IsAirborne() and (flight.isAI or self:GetFlightStatus(flight)~=FLIGHTCONTROL.FlightStatus.INBOUND) then
+      -- Fix: new. A flight stayed in the queue, e.g. as taking off, if DCS did not give an airbase in the takeoff event or if it got a new mission while inbound.
+      -- Players that called inbound are kept because their RTB event can be delayed.
+      self:T(self.lid..string.format("Removing AIRBORNE flight %s [%s]", tostring(flight.groupname), self:GetFlightStatus(flight)))
       self:_RemoveFlight(flight)
     end  
   end
@@ -4293,11 +4434,14 @@ end
 --- Get holding stack.
 -- @param #FLIGHTCONTROL self
 -- @param Ops.FlightGroup#FLIGHTGROUP flight Flight group.
--- @return #FLIGHTCONTROL.HoldingStack Holding point.
+-- @return #FLIGHTCONTROL.HoldingStack Holding point or `nil` if no stack is free.
 function FLIGHTCONTROL:_GetHoldingStack(flight)
 
   -- Debug message.
   self:T(self.lid..string.format("Getting holding point for flight %s", flight:GetName()))
+
+  -- First free stack.
+  local free=nil
   
   for i,_hp in pairs(self.holdingpatterns) do
     local holdingpattern=_hp --#FLIGHTCONTROL.HoldingPattern
@@ -4306,23 +4450,34 @@ function FLIGHTCONTROL:_GetHoldingStack(flight)
     
     for j,_stack in pairs(holdingpattern.stacks) do
       local stack=_stack --#FLIGHTCONTROL.HoldingStack
+
+      -- Fix: new. The stack is free if its flight does not exist any more or got another stack.
+      local occupant=stack.flightgroup
+      if occupant and (occupant.stack~=stack or occupant:IsDead() or occupant:IsStopped()) then
+        stack.flightgroup=nil
+      end
+
       local name=stack.flightgroup and stack.flightgroup:GetName() or "empty"
       self:T(self.lid..string.format("Stack %d: %s", j, name))
-      if not stack.flightgroup then
+
+      if stack.flightgroup==flight then
+        -- Fix: new. The flight has a stack already. It got a second one and the first stayed occupied.
         return stack
+      elseif not stack.flightgroup and not free then
+        free=stack
       end
     end
   
   end
 
-  return nil
+  return free
 end
 
 
 --- Count flights in holding pattern.
 -- @param #FLIGHTCONTROL self
 -- @param #FLIGHTCONTROL.HoldingPattern Pattern The pattern.
--- @return #FLIGHTCONTROL.HoldingStack Holding point.
+-- @return #number Number of flights.
 function FLIGHTCONTROL:_CountFlightsInPattern(Pattern)
 
   local N=0
@@ -4379,7 +4534,8 @@ function FLIGHTCONTROL:TransmissionTower(Text, Flight, Delay)
   local subgroups=nil
   if Flight and not Flight.isAI then
     local playerData=Flight:_GetPlayerData()
-    if playerData.subtitles and (not self.nosubs) then
+    -- Fix: player data can be nil, e.g. if the player just left, which raised an error.
+    if playerData and playerData.subtitles and (not self.nosubs) then
       subgroups=subgroups or {}
       table.insert(subgroups, Flight.group)
     end
@@ -4432,16 +4588,16 @@ function FLIGHTCONTROL:TransmissionPilot(Text, Flight, Delay)
     local subgroups=nil
     if Flight and not Flight.isAI then
       local playerData=Flight:_GetPlayerData()
-      if playerData.subtitles and (not self.nosubs) then
+      if playerData and playerData.subtitles and (not self.nosubs) then
         subgroups=subgroups or {}
         table.insert(subgroups, Flight.group)
       end
     end      
     
     -- Add transmission to msrsqueue.
+    -- Fix: the position of the pilot was determined but not used. Now it is passed to SRS, i.e. line of sight and range apply if enabled on the SRS server.
     local coordinate = Flight:GetCoordinate(true)
-    msrs:SetCoordinate()
-    self.msrsqueue:NewTransmission(text, nil, msrs, nil, 1, subgroups, Text, nil, self.frequency, self.modulation)
+    self.msrsqueue:NewTransmission(text, nil, msrs, nil, 1, subgroups, Text, nil, self.frequency, self.modulation, nil, nil, nil, nil, nil, coordinate)
     
   end
 
@@ -4503,8 +4659,24 @@ function FLIGHTCONTROL:_SpawnParkingGuard(unit)
       -- Position of the unit.
     local coordinate=unit:GetCoordinate()
 
+    -- Fix: new. This function is called with a delay, the unit might not exist any more, which raised an error.
+    if not coordinate then
+      return
+    end
+
     -- Parking spot.
     local spot=self:GetClosestParkingSpot(coordinate)
+
+    -- Fix: new. Aircraft starting on the runway got a guard in front of them.
+    if not spot or coordinate:Get2DDistance(spot.Coordinate)>40 then
+      self:T(self.lid..string.format("Unit %s is not on a parking spot ==> no parking guard", unit:GetName()))
+      return
+    end
+
+    -- Fix: new. If the guard was killed, there was never a new one on this spot.
+    if spot.ParkingGuard and not spot.ParkingGuard:IsAlive() then
+      spot.ParkingGuard=nil
+    end
     
     if not spot.ParkingGuard then
     
@@ -4573,7 +4745,8 @@ function FLIGHTCONTROL:RemoveParkingGuard(spot, delay)
     self:ScheduleOnce(delay, FLIGHTCONTROL.RemoveParkingGuard, self, spot)
   else
   
-    if spot.ParkingGuard then
+    -- Fix: spot is nil if the ID does not belong to this airbase, which raised an error.
+    if spot and spot.ParkingGuard then
       spot.ParkingGuard:Destroy()
       spot.ParkingGuard=nil
     end
@@ -4734,7 +4907,7 @@ function FLIGHTCONTROL:_MarkHoldingPattern(Pattern)
     
 end
 
---- Removem markers of holding pattern (if they exist).
+--- Remove markers of holding pattern (if they exist).
 -- @param #FLIGHTCONTROL self
 -- @param #FLIGHTCONTROL.HoldingPattern Pattern Holding pattern table.
 function FLIGHTCONTROL:_UnMarkHoldingPattern(Pattern)
@@ -4745,7 +4918,8 @@ function FLIGHTCONTROL:_UnMarkHoldingPattern(Pattern)
   end
 
   if Pattern.markArrival then
-    UTILS.RemoveMark(Pattern.markArrival)
+    -- Fix: markArrival is the zone and not a marker ID, so the drawing could not be removed.
+    Pattern.arrivalzone:UndrawZone()
     Pattern.markArrival=nil    
   end
   
@@ -4753,18 +4927,19 @@ end
 
 --- Add a holding pattern.
 -- @param #FLIGHTCONTROL self
--- @return #FLIGHTCONTROL.HoldingPattern Holding pattern table.
+-- @return #FLIGHTCONTROL self
 function FLIGHTCONTROL:_AddHoldingPatternBackup()
 
   local runway=self:GetActiveRunway()
   
-  local heading=runway.heading
+  -- Fix: runway is nil for airbases without runway data, which raised an error.
+  local heading=runway and runway.heading or 0
   
   local vec2=self.airbase:GetVec2()
   
   local Vec2=UTILS.Vec2Translate(vec2, UTILS.NMToMeters(5), heading+90)
   
-  local ArrivalZone=ZONE_RADIUS:New("Arrival Zone", Vec2, 5000)
+  local ArrivalZone=ZONE_RADIUS:New("Arrival Zone "..self.airbasename, Vec2, 5000)
 
   -- Add holding pattern with very low priority.
   self.holdingBackup=self:AddHoldingPattern(ArrivalZone, heading, 15, 5, 25, 999)

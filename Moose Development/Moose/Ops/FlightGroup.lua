@@ -279,7 +279,7 @@ FLIGHTGROUP.Players={}
 
 --- FLIGHTGROUP class version.
 -- @field #string version
-FLIGHTGROUP.version="1.0.10"
+FLIGHTGROUP.version="1.0.11"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -3755,6 +3755,11 @@ function FLIGHTGROUP:onafterHolding(From, Event, To)
       self:PushTask(DCSTask)
     end
 
+  elseif self.isAI and self.holdtime then
+
+    -- Fix: new. If the FLIGHTCONTROL was stopped while the flight was inbound, nobody gave the landing clearance and the flight was holding forever.
+    self:ClearToLand(self.holdtime)
+
   end
 
 end
@@ -5220,14 +5225,20 @@ function FLIGHTGROUP:_UpdateMenu(delay)
       for airbasename,_flightcontrol in pairs(_DATABASE.FLIGHTCONTROLS) do
         local flightcontrol=_flightcontrol --OPS.FlightControl#FLIGHTCONTROL
   
-        -- Get coord of airbase.
-        local coord=flightcontrol:GetCoordinate()
+        -- Fix: new. Airbases of the enemy were also shown. Now only our own and neutral ones.
+        local side=flightcontrol:GetCoalition()
+        if side==coalition.side.NEUTRAL or side==self.group:GetCoalition() then
+
+          -- Get coord of airbase.
+          local coord=flightcontrol:GetCoordinate()
   
-        -- Distance to flight.
-        local dist=coord:Get2DDistance(position)
+          -- Distance to flight.
+          local dist=coord:Get2DDistance(position)
   
-        -- Add to table.
-        table.insert(fc, {airbasename=airbasename, dist=dist})
+          -- Add to table.
+          table.insert(fc, {airbasename=airbasename, dist=dist})
+
+        end
       end
   
       -- Sort table wrt distance to airbases.
