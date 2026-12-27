@@ -45,6 +45,8 @@
 -- @field #number magvar Magnetic declination in degrees. Headings in messages are magnetic.
 -- @field #string pressureUnit Unit of QNH and QFE: "inHg", "hPa" or "mmHg".
 -- @field #boolean startupRequest If true, players can request startup in the F10 menu.
+-- @field #boolean taxiOneWay If true, there is no taxi clearance while a flight is about to land or taxiing to parking.
+-- @field #number taxiDistance Landing flights closer than this distance in meters prevent taxi clearance if `taxiOneWay` is true.
 -- @field #boolean overheadBreak If true, AI airplanes land with an overhead break.
 -- @field #table approachTexts Texts for the landing clearance. Key is the runway name or "all".
 -- @field #boolean taxiMonitor If true, players who leave the taxiway or enter the runway without clearance get a message.
@@ -229,6 +231,11 @@
 -- other aircraft etc. Therefore, players will get taxi clearance independent of the number of inbound and/or outbound flights. Players will, however, still need to ask for takeoff clearance once
 -- they are holding short of the runway. For this clearance, only landing flights within 5 NM of the airbase are considered. This can be changed with @{#FLIGHTCONTROL.SetTakeoffDistance}.
 -- 
+-- ## Small Airports
+-- 
+-- At small airports, a flight that just landed can come towards you on the only taxiway. With @{#FLIGHTCONTROL.SetTaxiOneWay}(), players and AI do not get taxi clearance while another flight is
+-- about to land (closer than 10 NM), is on the runway after landing or is taxiing to parking. They get it automatically when the way is free. Flights that have not moved for two minutes are ignored.
+-- 
 -- # Speeding Violations
 -- 
 -- You can set a speed limit for taxiing players with the @{#FLIGHTCONTROL.SetSpeedLimitTaxi}(*SpeedLimit*) function, where the parameter `SpeedLimit` is the max allowed speed in knots.
@@ -412,7 +419,7 @@ FLIGHTCONTROL.Station={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.10.0"
+FLIGHTCONTROL.version="0.10.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -1285,16 +1292,58 @@ function FLIGHTCONTROL:_GetPressureText(QFE)
   return text
 end
 
+--- Give no taxi clearance while another flight is about to land or taxiing to parking. Useful for airports with only one taxiway.
+-- @param #FLIGHTCONTROL self
+-- @param #boolean Switch (Optional) If `false`, this is switched off. Default `true`.
+-- @param #number Distance (Optional) Distance in NM. Landing flights that are closer prevent the clearance. Default 10 NM.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetTaxiOneWay(Switch, Distance)
+
+  -- Fix: new function. Players got taxi clearance while a flight was on final and met it on the taxiway.
+  self.taxiOneWay=Switch~=false
+  self.taxiDistance=UTILS.NMToMeters(Distance or 10)
+
+  return self
+end
+
+--- Check if a flight has to wait for taxi clearance because of inbound traffic.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight that wants to taxi.
+-- @return #boolean If `true`, there is inbound traffic.
+function FLIGHTCONTROL:_IsTaxiwayBlocked(Flight)
+
+  if not self.taxiOneWay then
+    return false
+  end
+
+  if self:_CountFlightsShortFinal(self.taxiDistance)>0 then
+    return true
+  end
+
+  local Tnow=timer.getAbsTime()
+
+  for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.TAXIINB)) do
+    local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
+    -- A flight that does not move any more would block the airbase, e.g. a player that did not report the arrival.
+    if flight~=Flight and Tnow-(flight.TtaxiInbound or Tnow)<120 then
+      return true
+    end
+  end
+
+  return false
+end
+
 --- Count landing flights that are close to the airbase.
 -- @param #FLIGHTCONTROL self
+-- @param #number Distance (Optional) Distance in meters. Default is the distance set with @{#FLIGHTCONTROL.SetTakeoffDistance}.
 -- @return #number Number of flights.
-function FLIGHTCONTROL:_CountFlightsShortFinal()
+function FLIGHTCONTROL:_CountFlightsShortFinal(Distance)
 
   local n=0
   for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.LANDING)) do
     local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
     local coord=flight:GetCoordinate()
-    if coord==nil or coord:Get2DDistance(self:GetCoordinate())<=self.takeoffDistance then
+    if coord==nil or coord:Get2DDistance(self:GetCoordinate())<=(Distance or self.takeoffDistance) then
       n=n+1
     end
   end
@@ -2194,6 +2243,12 @@ function FLIGHTCONTROL:_CheckFlightTakeoff(flight)
   
   -- Current status.
   local status=self:GetFlightStatus(flight)
+
+  -- Fix: new. No taxi clearance if inbound traffic would come towards the flight.
+  if (flight.isAI or status==FLIGHTCONTROL.FlightStatus.READYTX) and self:_IsTaxiwayBlocked(flight) then
+    self:T(self.lid..string.format("Flight %s [status=%s] NOT cleared for taxi because of inbound traffic", flight.groupname, status))
+    return false
+  end
   
   if flight.isAI then
     ---
@@ -4243,11 +4298,22 @@ function FLIGHTCONTROL:_PlayerRequestTaxi(groupname)
         
       -- Tell pilot to wait until cleared.
       local text=string.format("%s, %s, hold position until further notice.", callsign, self.alias)
+      if self:_IsTaxiwayBlocked(flight) then
+        text=string.format("%s, %s, hold position, we got inbound traffic. Expect clearance when the taxiway is free.", callsign, self.alias)
+      end
       self:TransmissionTower(text, flight, 10)
       
       -- Set flight status to "Ready to Taxi".
       self:SetFlightStatus(flight, FLIGHTCONTROL.FlightStatus.READYTX)
       
+    elseif flight:IsTaxiing() and self:_IsTaxiwayBlocked(flight) then
+
+      -- Fix: new. The clearance is given later by the queue check.
+      local text=string.format("%s, %s, hold position, we got inbound traffic. Expect clearance when the taxiway is free.", callsign, self.alias)
+      self:TransmissionTower(text, flight, 10)
+
+      self:SetFlightStatus(flight, FLIGHTCONTROL.FlightStatus.READYTX)
+
     elseif flight:IsTaxiing() then
     
       -- Runway for takeoff.
@@ -4896,6 +4962,13 @@ function FLIGHTCONTROL:_CheckFlights()
     if not flight.isAI then
       self.Nplayers=self.Nplayers+1
     end    
+
+    -- Fix: new. Last time the flight moved while taxiing to parking.
+    if self:GetFlightStatus(flight)~=FLIGHTCONTROL.FlightStatus.TAXIINB then
+      flight.TtaxiInbound=nil
+    elseif flight.TtaxiInbound==nil or (flight:GetVelocity() or 0)>0.5 then
+      flight.TtaxiInbound=timer.getAbsTime()
+    end
   end
 
   -- Check speeding. With the taxi monitor, this is done more often by its timer.
@@ -5698,11 +5771,31 @@ function FLIGHTCONTROL:_GetTextForSpeech(text)
     return res
   end
   
-  -- Fix: the point in a frequency was not spoken, e.g. 261.5 ==> 2 6 1 decimal 5.
-  local t=text:gsub("(%d)%.(%d)", "%1 decimal %2")
+  --- Function to speak a frequency slowly, e.g. 261.5 ==> 2; 6; 1; decimal; 5
+  local function slow(before, frequency)
+
+    -- Could be the end of a sentence.
+    local dot=frequency:match("%.$") or ""
+
+    local parts={}
+    for char in frequency:gsub("%.$", ""):gmatch(".") do
+      table.insert(parts, char=="." and "decimal" or char)
+    end
+
+    return before..table.concat(parts, "; ")..dot
+  end
+
+  -- Fix: frequencies were spoken too fast to note them.
+  local t=text
+  for _,before in pairs({" on ", "radio check ", "ATIS "}) do
+    t=t:gsub("("..before..")(%d[%d%.]*)", slow)
+  end
+
+  -- Fix: the point in a number was not spoken, e.g. 29.92 ==> 2 9 decimal 9 2.
+  t=t:gsub("(%d)%.(%d)", "%1 decimal %2")
 
   -- Space out numbers.
-  t=t:gsub("(%d+)", space)
+  t=t:gsub("(%d%d+)", space)
   
   --TODO: 9 to niner.
   
