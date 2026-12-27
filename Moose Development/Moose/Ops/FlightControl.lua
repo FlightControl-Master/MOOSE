@@ -419,7 +419,7 @@ FLIGHTCONTROL.Station={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.10.2"
+FLIGHTCONTROL.version="0.10.3"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -1610,6 +1610,21 @@ function FLIGHTCONTROL:IsFlight(Flight)
   return false
 end
 
+--- Get the position relative to the center of a runway.
+-- @param #FLIGHTCONTROL self
+-- @param Wrapper.Airbase#AIRBASE.Runway Runway The runway.
+-- @param Core.Point#COORDINATE Coordinate The coordinate.
+-- @return #number Distance in meters in direction of the runway.
+-- @return #number Distance in meters to the right of the center line.
+function FLIGHTCONTROL:_GetRunwayOffset(Runway, Coordinate)
+
+  local dx=Coordinate.x-Runway.center.x
+  local dz=Coordinate.z-Runway.center.z
+  local heading=math.rad(Runway.heading)
+
+  return dx*math.cos(heading)+dz*math.sin(heading), dz*math.cos(heading)-dx*math.sin(heading)
+end
+
 --- Check if coordinate is on runway.
 -- @param #FLIGHTCONTROL self
 -- @param Core.Point#COORDINATE Coordinate
@@ -1625,6 +1640,12 @@ function FLIGHTCONTROL:IsCoordinateRunway(Coordinate)
     
     -- Check if coordinate is in zone.
     if runway.zone:IsCoordinateInZone(Coordinate) then
+      return true
+    end
+
+    -- Fix: the runway of DCS can be shorter than the paved one, e.g. at Batumi. An aircraft lined up at its end was not on the runway.
+    local along, right=self:_GetRunwayOffset(runway, Coordinate)
+    if math.abs(along)<=runway.length/2+200 and math.abs(right)<=runway.width/2 and land.getSurfaceType({x=Coordinate.x, y=Coordinate.z})==land.SurfaceType.RUNWAY then
       return true
     end
   end
@@ -5019,7 +5040,15 @@ function FLIGHTCONTROL:_CheckTaxiing()
       local callsign=self:_GetCallsignName(flight)
 
       -- Debug output.
-      self:T(self.lid..string.format("Player %s speed %.1f knots onRunway=%s", tostring(playerElement.playerName), UTILS.MpsToKnots(speed), tostring(onRunway)))
+      if self.verbose>=2 then
+        local text=string.format("Taxi monitor: %s [%s]: speed=%.1f knots, onRunway=%s, surface=%s", flight.groupname, flightstatus, UTILS.MpsToKnots(speed), tostring(onRunway), tostring(land.getSurfaceType({x=coord.x, y=coord.z})))
+        local runway=self:GetActiveRunwayTakeoff()
+        if runway and runway.center then
+          local along, right=self:_GetRunwayOffset(runway, coord)
+          text=text..string.format(", runway %s: along=%.0f m, right=%.0f m (length=%.0f m, width=%.0f m)", runway.name, along, right, runway.length, runway.width)
+        end
+        self:I(self.lid..text)
+      end
 
       -- Speeding. Not more than one message every 15 seconds.
       if taxiing and self.speedLimitTaxi and speed>self.speedLimitTaxi and not onRunway and Tnow-(warnings.speeding or -999)>=15 then
