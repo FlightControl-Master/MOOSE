@@ -52,6 +52,7 @@
 -- @field #table taxiwayZones Zones of taxiways. Key is the name of the taxiway.
 -- @field #table runwayZones Zones that belong to the runway, e.g. turning areas.
 -- @field #number taxiDistance Landing flights closer than this distance in meters prevent taxi clearance if `taxiOneWay` is true.
+-- @field #number taxiHoldTime Max time in seconds AI flights do not get landing clearance because of a flight taxiing to the runway if `taxiOneWay` is true.
 -- @field #boolean overheadBreak If true, AI airplanes land with an overhead break.
 -- @field #table approachTexts Texts for the landing clearance. Key is the runway name or "all".
 -- @field #boolean taxiMonitor If true, players who leave the taxiway or enter the runway without clearance get a message.
@@ -252,6 +253,9 @@
 -- With @{#FLIGHTCONTROL.AddTaxiway}(*Taxiway*, *Zone*), flights that take another taxiway than expected are noticed. Turning areas can be added to the runway with
 -- @{#FLIGHTCONTROL.AddRunwayZone}(*Zone*).
 -- 
+-- The AI of DCS can abort its landing if another aircraft is holding short close to the runway. Therefore, there is no taxi clearance while an AI flight is about to land, no matter which taxiways are used.
+-- The other way round, AI flights stay in the holding pattern while another flight is taxiing to the runway or waiting for takeoff, but not longer than five minutes and not if they are critical on fuel.
+-- 
 -- # Speeding Violations
 -- 
 -- You can set a speed limit for taxiing players with the @{#FLIGHTCONTROL.SetSpeedLimitTaxi}(*SpeedLimit*) function, where the parameter `SpeedLimit` is the max allowed speed in knots.
@@ -435,7 +439,7 @@ FLIGHTCONTROL.Station={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.11.0"
+FLIGHTCONTROL.version="0.11.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -1313,6 +1317,7 @@ function FLIGHTCONTROL:_GetPressureText(QFE)
 end
 
 --- Give no taxi clearance while another flight is about to land or taxiing to parking. Useful for airports with only one taxiway.
+-- AI flights do not get landing clearance while another flight is taxiing to the runway or waiting for takeoff (five minutes at most).
 -- @param #FLIGHTCONTROL self
 -- @param #boolean Switch (Optional) If `false`, this is switched off. Default `true`.
 -- @param #number Distance (Optional) Distance in NM. Landing flights that are closer prevent the clearance. Default 10 NM.
@@ -1322,6 +1327,7 @@ function FLIGHTCONTROL:SetTaxiOneWay(Switch, Distance)
   -- Fix: new function. Players got taxi clearance while a flight was on final and met it on the taxiway.
   self.taxiOneWay=Switch~=false
   self.taxiDistance=UTILS.NMToMeters(Distance or 10)
+  self.taxiHoldTime=5*60
 
   return self
 end
@@ -1486,7 +1492,8 @@ function FLIGHTCONTROL:_IsTaxiwayBlocked(Flight)
 
   for _,flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.LANDING)) do
     -- Fix: flights on another taxiway do not matter, also below.
-    if self:_IsShortFinal(flight, self.taxiDistance) and self:_IsTaxiConflict(Flight, flight) then
+    -- Fix: this is not true for AI on final. DCS lets it abort the landing if somebody is holding short close to the runway.
+    if self:_IsShortFinal(flight, self.taxiDistance) and (flight.isAI or self:_IsTaxiConflict(Flight, flight)) then
       return true
     end
   end
@@ -1498,6 +1505,33 @@ function FLIGHTCONTROL:_IsTaxiwayBlocked(Flight)
     -- A flight that does not move any more would block the airbase, e.g. a player that did not report the arrival.
     if flight~=Flight and Tnow-(flight.TtaxiInbound or Tnow)<120 and self:_IsTaxiConflict(Flight, flight) then
       return true
+    end
+  end
+
+  return false
+end
+
+--- Check if an AI flight has to stay in the holding pattern because another flight is taxiing to the runway or waiting for takeoff.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The holding flight.
+-- @return #boolean If `true`, the flight should not get landing clearance yet.
+function FLIGHTCONTROL:_IsLandingBlocked(Flight)
+
+  -- Fix: new function. AI was cleared to land and aborted the landing because of a player close to the runway.
+  if not self.taxiOneWay or not Flight.isAI or Flight.fuelcritical then
+    return false
+  end
+
+  local Tnow=timer.getAbsTime()
+
+  for _,_flight in pairs(self.flights) do
+    local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
+    local status=self:GetFlightStatus(flight)
+    if status==FLIGHTCONTROL.FlightStatus.TAXIOUT or status==FLIGHTCONTROL.FlightStatus.READYTO then
+      -- A flight that just stays there would block the airbase.
+      if Tnow-(flight.Tcontrolstatus or Tnow)<self.taxiHoldTime then
+        return true
+      end
     end
   end
 
@@ -2613,7 +2647,8 @@ function FLIGHTCONTROL:_GetNextFightHolding()
   local Qholding={}
   for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.HOLDING, nil, OnlyAI)) do
     local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
-    if flight.Tholding then
+    -- Fix: AI flights that have to wait for a flight taxiing to the runway are left out. So they do not delay the other flights in the queue.
+    if flight.Tholding and not self:_IsLandingBlocked(flight) then
       table.insert(Qholding, flight)
     end
   end
@@ -2842,6 +2877,11 @@ function FLIGHTCONTROL:SetFlightStatus(flight, status)
     flight:_UpdateMenu(0.2)
   end
   
+  -- Fix: new. Time stamp of the last status change.
+  if flight.controlstatus~=status then
+    flight.Tcontrolstatus=timer.getAbsTime()
+  end
+
   -- Set new status
   flight.controlstatus=status
 
