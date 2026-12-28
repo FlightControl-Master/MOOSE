@@ -9,3 +9,4 @@
 - The default tower frequency is 143 MHz everywhere. Without a given frequency, `SetFrequency` used 305 MHz.
 - Players who are cleared for takeoff but stand still for three minutes lose their clearance if other flights want to land, see `SetTakeoffTimeout`. These flights land first.
 - Takeoff clearance is only given after a flight that landed has left the runway.
+- AI flights that got stuck on their way to the runway are removed after five minutes, or after 15 minutes if they did not leave their parking spot. Flights of an airwing return to their legion. Change the time with `SetStuckTimeout` or switch it off with `SetStuckTimeout(false)`.

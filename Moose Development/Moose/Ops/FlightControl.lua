@@ -61,6 +61,7 @@
 -- @field #number takeoffDistance Landing flights closer than this distance in meters prevent takeoff clearance for players.
 -- @field #number takeoffTimeout Time in seconds after which players who are standing still lose their takeoff clearance if other flights want to land.
 -- @field #number takeoffHoldTime Max time in seconds players who lost their takeoff clearance have to wait for the landing of the other flights.
+-- @field #number stuckTimeout Time in seconds after which AI flights that got stuck on their way to the runway are removed. If `nil`, they are not removed.
 -- @field #number NlandingTot Max number of aircraft groups in the landing pattern.
 -- @field #number NlandingTakeoff Max number of groups taking off to allow landing clearance.
 -- @field #number NtaxiTot Max number of aircraft groups taxiing to runway for takeoff.
@@ -242,6 +243,9 @@
 -- Nobody gets landing clearance while a player is cleared for takeoff. Therefore, players who are standing still for three minutes after their clearance lose it if other flights are landing, holding or
 -- inbound closer than 15 NM. They have to request the takeoff again and get the clearance after these flights have landed, but do not wait longer than five minutes.
 -- The time can be changed with @{#FLIGHTCONTROL.SetTakeoffTimeout}.
+-- 
+-- AI flights that got stuck on their way to the runway would also block all landings. Therefore, they are removed from the mission after they did not move for five minutes. Flights of an airwing return to
+-- their legion. Flights that do not leave their parking spot are removed after 15 minutes as starting the engines can take some time. See @{#FLIGHTCONTROL.SetStuckTimeout}.
 -- 
 -- ## Small Airports
 -- 
@@ -445,7 +449,7 @@ FLIGHTCONTROL.Station={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.11.3"
+FLIGHTCONTROL.version="0.11.4"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -528,6 +532,7 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   self:SetLandingInterval()
   self:SetTakeoffDistance()
   self:SetTakeoffTimeout()
+  self:SetStuckTimeout()
   self:SetMagneticDeclination()
   self:SetPressureUnit()
   self.approachTexts={}
@@ -1210,6 +1215,22 @@ end
 function FLIGHTCONTROL:SetTakeoffTimeout(Timeout)
   self.takeoffTimeout=Timeout or 180
   self.takeoffHoldTime=5*60
+  return self
+end
+
+--- Set the time after which AI flights that got stuck on their way to the runway are removed from the mission. Flights of an airwing return to their legion.
+-- If the flight is still at its parking spot, it is removed after three times this time.
+-- @param #FLIGHTCONTROL self
+-- @param #number Timeout (Optional) Time in seconds the flight did not move. Default 300 sec (5 min). If `false`, flights are never removed.
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetStuckTimeout(Timeout)
+
+  if Timeout==false then
+    self.stuckTimeout=nil
+  else
+    self.stuckTimeout=Timeout or 300
+  end
+
   return self
 end
 
@@ -2039,6 +2060,9 @@ function FLIGHTCONTROL:onafterStatusUpdate()
 
   -- Check for players who do not use their takeoff clearance.
   self:_CheckTakeoffTimeout()
+
+  -- Check for AI flights that got stuck on their way to the runway.
+  self:_CheckStuckAI()
   
   -- Check parking spots.
   --self:_CheckParking()
@@ -5386,6 +5410,71 @@ function FLIGHTCONTROL:_CheckTakeoffTimeout()
         flight.taxiWarnings={runway=onRunway}
       end
     end
+  end
+
+end
+
+--- Remove AI flights that were cleared for taxi and takeoff but do not move any more.
+-- @param #FLIGHTCONTROL self
+function FLIGHTCONTROL:_CheckStuckAI()
+
+  -- Fix: new function. AI that got stuck on the taxiway blocked all landings for the rest of the mission.
+  if not self.stuckTimeout then
+    return
+  end
+
+  local Tnow=timer.getAbsTime()
+
+  for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF, nil, true)) do
+    local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
+
+    -- This is nil if the group does not exist.
+    local speed=flight:GetVelocity()
+
+    if speed then
+
+      if speed>=1 then
+        flight.TtakeoffMoved=Tnow
+      end
+      local Tstanding=Tnow-math.max(flight.Tcontrolstatus or Tnow, flight.TtakeoffMoved or 0)
+
+      -- Starting the engines takes some time.
+      local timeout=flight:IsTaxiing() and self.stuckTimeout or flight:IsParking() and 3*self.stuckTimeout
+
+      if timeout and Tstanding>=timeout then
+        self:_RemoveStuckFlight(flight, Tstanding)
+      end
+    end
+  end
+
+end
+
+--- Remove an AI flight that got stuck from the mission.
+-- @param #FLIGHTCONTROL self
+-- @param Ops.FlightGroup#FLIGHTGROUP Flight The flight.
+-- @param #number Time Time in seconds the flight did not move.
+function FLIGHTCONTROL:_RemoveStuckFlight(Flight, Time)
+
+  self:I(self.lid..string.format("Removing flight %s as it did not move for %d sec after its takeoff clearance", Flight.groupname, Time))
+
+  -- The parking spot could still be occupied.
+  for _,_element in pairs(Flight.elements) do
+    Flight:_SetElementParkingFree(_element)
+  end
+
+  -- Remove flight from all queues.
+  self:_RemoveFlight(Flight)
+
+  -- The mission cannot be performed any more.
+  local mission=Flight:GetMissionCurrent()
+  if mission then
+    Flight:MissionCancel(mission)
+  end
+
+  if Flight.legion then
+    Flight:ReturnToLegion()
+  else
+    Flight:Despawn()
   end
 
 end
