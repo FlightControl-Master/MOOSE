@@ -1,5 +1,9 @@
 # MOOSE - release notes (draft), changes since 2.10.0
 
+## New classes
+
+- `VOICECONTROL`: players call AWACS, FLIGHTCONTROL and AIRBOSS by radio (SRS) instead of the F10 menu. Needs an external speech recognition script and `require` and `package` in `MissionScripting.lua`.
+
 ## Behaviour changes - please check your mission scripts
 
 ### FLIGHTCONTROL
