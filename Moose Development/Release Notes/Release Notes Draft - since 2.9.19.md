@@ -196,6 +196,13 @@ Checked against 2.9.19 so far: SPAWN, SETTINGS, SET, MENU, CLIENTMENU, POINT, ZO
 
 - `Push` with an existing ID replaces the object instead of adding it twice.
 
+### FLIGHTCONTROL
+
+- `AddHoldingPattern` returns the holding pattern as documented, not the FLIGHTCONTROL. Chained calls like `fc:AddHoldingPattern(...):AddHoldingPattern(...)` have to be split. The pattern can be used for `RemoveHoldingPattern`.
+- The default length of a holding pattern is 10 NM. It was 15 NM.
+- The default tower frequency is 143 MHz everywhere. Without a given frequency, `SetFrequency` used 305 MHz.
+- Players who are cleared for takeoff but do not take off lose their clearance after three minutes if other flights want to land, see `SetTakeoffTimeout`.
+
 ### FLIGHTGROUP
 
 - `Wait` with a duration now lasts that long. Before, flights without a mission returned to base early.

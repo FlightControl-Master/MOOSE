@@ -59,6 +59,7 @@
 -- @field #number taxiInterval Time interval in seconds for the taxi monitor.
 -- @field Core.Timer#TIMER taxiTimer Timer of the taxi monitor.
 -- @field #number takeoffDistance Landing flights closer than this distance in meters prevent takeoff clearance for players.
+-- @field #number takeoffTimeout Time in seconds after which players lose their takeoff clearance if other flights want to land.
 -- @field #number NlandingTot Max number of aircraft groups in the landing pattern.
 -- @field #number NlandingTakeoff Max number of groups taking off to allow landing clearance.
 -- @field #number NtaxiTot Max number of aircraft groups taxiing to runway for takeoff.
@@ -236,6 +237,9 @@
 -- Note that the limits here are only affecting **AI** aircraft groups. *Human players* are assumed to be a lot more well behaved and capable as they are able to taxi around obstacles, *e.g.*
 -- other aircraft etc. Therefore, players will get taxi clearance independent of the number of inbound and/or outbound flights. Players will, however, still need to ask for takeoff clearance once
 -- they are holding short of the runway. For this clearance, only landing flights within 5 NM of the airbase are considered. This can be changed with @{#FLIGHTCONTROL.SetTakeoffDistance}.
+-- 
+-- Nobody gets landing clearance while a player is cleared for takeoff. Therefore, players who do not take off within three minutes lose their clearance if other flights are inbound or holding.
+-- They have to request the takeoff again. The time can be changed with @{#FLIGHTCONTROL.SetTakeoffTimeout}.
 -- 
 -- ## Small Airports
 -- 
@@ -439,7 +443,7 @@ FLIGHTCONTROL.Station={
 
 --- FlightControl class version.
 -- @field #string version
-FLIGHTCONTROL.version="0.11.1"
+FLIGHTCONTROL.version="0.11.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -521,6 +525,7 @@ function FLIGHTCONTROL:New(AirbaseName, Frequency, Modulation, PathToSRS, Port, 
   self:SetLimitTaxi(2, false, 0)
   self:SetLandingInterval()
   self:SetTakeoffDistance()
+  self:SetTakeoffTimeout()
   self:SetMagneticDeclination()
   self:SetPressureUnit()
   self.approachTexts={}
@@ -1193,6 +1198,15 @@ function FLIGHTCONTROL:SetTakeoffDistance(Distance)
 
   self.takeoffDistance=UTILS.NMToMeters(Distance or 5)
 
+  return self
+end
+
+--- Set the time after which players lose their takeoff clearance if they did not take off and other flights are inbound or holding.
+-- @param #FLIGHTCONTROL self
+-- @param #number Timeout (Optional) Time in seconds. Default 180 sec (3 min).
+-- @return #FLIGHTCONTROL self
+function FLIGHTCONTROL:SetTakeoffTimeout(Timeout)
+  self.takeoffTimeout=Timeout or 180
   return self
 end
 
@@ -1958,6 +1972,9 @@ function FLIGHTCONTROL:onafterStatusUpdate()
 
   -- Check status of all registered flights.
   self:_CheckFlights()
+
+  -- Check for players who do not use their takeoff clearance.
+  self:_CheckTakeoffTimeout()
   
   -- Check parking spots.
   --self:_CheckParking()
@@ -5228,6 +5245,43 @@ function FLIGHTCONTROL:_CheckFlights()
     self:_CheckTaxiing()
   end
   
+end
+
+--- Cancel the takeoff clearance of players who are still standing after some time, if this keeps other flights from landing.
+-- @param #FLIGHTCONTROL self
+function FLIGHTCONTROL:_CheckTakeoffTimeout()
+
+  -- Fix: new function. A player who was cleared for takeoff but did not take off blocked all landings for the rest of the mission.
+  local flights=self:GetFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF)
+
+  -- Nobody is waiting because of these flights.
+  if #flights<=self.NlandingTakeoff or self:CountFlights(FLIGHTCONTROL.FlightStatus.HOLDING)+self:CountFlights(FLIGHTCONTROL.FlightStatus.INBOUND)==0 then
+    return
+  end
+
+  local Tnow=timer.getAbsTime()
+
+  for _,_flight in pairs(flights) do
+    local flight=_flight --Ops.FlightGroup#FLIGHTGROUP
+
+    -- Player element.
+    local playerElement=not flight.isAI and flight:GetPlayerElement()
+    local unit=playerElement and playerElement.unit
+    local coord=unit and unit:IsAlive() and unit:GetCoord()
+
+    -- Not if the player is airborne or on the takeoff run.
+    if coord and Tnow-(flight.Tcontrolstatus or Tnow)>=self.takeoffTimeout and not unit:InAir() and unit:GetVelocityMPS()<10 then
+
+      local instruction=self:IsCoordinateRunway(coord) and "Vacate the runway" or "Hold position"
+
+      local text=string.format("%s, %s, takeoff clearance cancelled, we got inbound traffic. %s and request takeoff again when ready.", self:_GetCallsignName(flight), self.alias, instruction)
+      self:TransmissionTower(text, flight, nil, FLIGHTCONTROL.Station.TOWER)
+
+      -- This also updates the menu.
+      self:SetFlightStatus(flight, FLIGHTCONTROL.FlightStatus.TAXIOUT)
+    end
+  end
+
 end
 
 --- Check taxiing players: speed limit and, if the taxi monitor is on, if they left the taxiway or entered the runway without clearance.
