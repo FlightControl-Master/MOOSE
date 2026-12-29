@@ -279,7 +279,7 @@ FLIGHTGROUP.Players={}
 
 --- FLIGHTGROUP class version.
 -- @field #string version
-FLIGHTGROUP.version="1.0.10"
+FLIGHTGROUP.version="1.0.13"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -2473,6 +2473,8 @@ function FLIGHTGROUP:onafterTaxiing(From, Event, To)
     else
       -- Human flights go to TAXI OUT queue. They will go to the ready for takeoff queue when they request it.
       self.flightcontrol:SetFlightStatus(self, FLIGHTCONTROL.FlightStatus.TAXIOUT)
+      -- Fix: new. The status is already TAXIOUT if the player was cleared to taxi. So the menu was not updated and "Request Takeoff" was missing.
+      self:_UpdateMenu(0.3)
     end
 
   end
@@ -2490,6 +2492,8 @@ function FLIGHTGROUP:onafterTakeoff(From, Event, To, airbase)
 
   -- Remove flight from all FC queues.
   if self.flightcontrol and airbase and self.flightcontrol.airbasename==airbase:GetName() then
+    -- Fix: new. Message from departure if it has its own frequency.
+    self.flightcontrol:_PlayerDeparted(self)
     self.flightcontrol:_RemoveFlight(self)
     self.flightcontrol=nil
   end
@@ -2586,6 +2590,10 @@ function FLIGHTGROUP:onafterLanded(From, Event, To, airbase)
   if self.flightcontrol and self.flightcontrol:IsControlling(self) then
     -- Add flight to taxiinb queue.
     self.flightcontrol:SetFlightStatus(self, FLIGHTCONTROL.FlightStatus.TAXIINB)
+    -- Fix: new. Tell players to contact ground if it has its own frequency.
+    if not self.isAI then
+      self.flightcontrol:_PlayerLanded(self)
+    end
   end
 
 end
@@ -3720,7 +3728,8 @@ function FLIGHTGROUP:onafterHolding(From, Event, To)
       -- Fix: stack is nil if all holding stacks are occupied, which raised an error.
       local text=nil
       if self.stack then
-        text=string.format("%s, roger, fly heading %d and wait for landing clearance", callsign, self.stack.heading)
+        -- Fix: magnetic heading as for players.
+        text=string.format("%s, roger, fly heading %s and wait for landing clearance", callsign, self.flightcontrol:_GetHeadingText(self.stack.heading))
       else
         text=string.format("%s, roger, wait for landing clearance", callsign)
       end
@@ -3754,6 +3763,11 @@ function FLIGHTGROUP:onafterHolding(From, Event, To)
       -- Fix: the task is pushed because SetTask deleted the route with the landing waypoint.
       self:PushTask(DCSTask)
     end
+
+  elseif self.isAI and self.holdtime then
+
+    -- Fix: new. If the FLIGHTCONTROL was stopped while the flight was inbound, nobody gave the landing clearance and the flight was holding forever.
+    self:ClearToLand(self.holdtime)
 
   end
 
@@ -5220,14 +5234,20 @@ function FLIGHTGROUP:_UpdateMenu(delay)
       for airbasename,_flightcontrol in pairs(_DATABASE.FLIGHTCONTROLS) do
         local flightcontrol=_flightcontrol --OPS.FlightControl#FLIGHTCONTROL
   
-        -- Get coord of airbase.
-        local coord=flightcontrol:GetCoordinate()
+        -- Fix: new. Airbases of the enemy were also shown. Now only our own and neutral ones.
+        local side=flightcontrol:GetCoalition()
+        if side==coalition.side.NEUTRAL or side==self.group:GetCoalition() then
+
+          -- Get coord of airbase.
+          local coord=flightcontrol:GetCoordinate()
   
-        -- Distance to flight.
-        local dist=coord:Get2DDistance(position)
+          -- Distance to flight.
+          local dist=coord:Get2DDistance(position)
   
-        -- Add to table.
-        table.insert(fc, {airbasename=airbasename, dist=dist})
+          -- Add to table.
+          table.insert(fc, {airbasename=airbasename, dist=dist})
+
+        end
       end
   
       -- Sort table wrt distance to airbases.
