@@ -124,5 +124,6 @@ Sound/Radio.lua
 Sound/RadioQueue.lua
 Sound/RadioSpeech.lua
 Sound/SRS.lua
+Sound/VoiceControl.lua
 
 Globals.lua
