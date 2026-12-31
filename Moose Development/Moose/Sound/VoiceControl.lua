@@ -1,4 +1,4 @@
---- **Sound** - Voice control: call AWACS, FLIGHTCONTROL and AIRBOSS by radio instead of the F10 menu.
+--- **Sound** - Voice control: call AWACS, FLIGHTCONTROL and AIRBOSS by radio, and CTLD and CSAR on the intercom, instead of the F10 menu.
 --
 -- ===
 --
@@ -6,6 +6,7 @@
 --
 --   * Players talk on SRS as usual, the frequency decides who is called
 --   * Supports @{Ops.AWACS}, @{Ops.FlightControl} and @{Ops.Airboss}, any number of each
+--   * Supports @{Ops.CTLD} and @{Ops.CSAR} on the intercom of the helicopter, no frequency needed
 --   * Uses the same functions as the F10 menus, which can still be used
 --   * Knows the frequencies of tower, ground, approach and departure and tells players if they are on the wrong one
 --   * Speech recognition runs outside of DCS and does not slow down the mission
@@ -29,7 +30,7 @@
 -- @field #number port UDP port on which commands are received.
 -- @field #string host Address on which commands are received.
 -- @field #number infoport UDP port to which channels and players are sent.
--- @field #table facilities AWACS, FLIGHTCONTROL and AIRBOSS objects that can be called.
+-- @field #table facilities AWACS, FLIGHTCONTROL, AIRBOSS, CTLD and CSAR objects that can be called.
 -- @field #table channels Radio channels. Key is the channel ID.
 -- @field #table warned Pairs of channels for which a warning was already given.
 -- @field #table udp Socket to receive commands.
@@ -80,6 +81,8 @@
 --      voice:AddFlightControl(batumi)
 --      voice:AddAwacs(myawacs)
 --      voice:AddAirboss(myairboss)
+--      voice:AddCtld(myctld)
+--      voice:AddCsar(mycsar)
 --      voice:Start()
 --
 -- Only add the objects that exist in your mission. You can add more than one of each type, also after the start. Every five seconds, the class tells the script which frequencies and players exist. So it
@@ -95,6 +98,15 @@
 --
 -- Different facilities of the same coalition need different frequencies. If two of them share one, there is a warning in the `dcs.log` file and calls go to the first one. Only the stations of the same airbase
 -- can share a frequency.
+--
+-- # Intercom
+--
+-- CTLD and CSAR are called on the intercom of SRS. There is nothing to set up in the mission, but players should assign a key to *Intercom PTT* in the SRS client. It always uses the intercom, no matter which
+-- radio is selected. All helicopters and aircraft that have the F10 menu of the CTLD or CSAR can be used, as long as SRS has an intercom for them (*e.g.* not the Ka-50).
+--
+-- Every command needs the word "crew" or "chief" before it, *e.g.* "Chief, load crates". Everything else on the intercom is ignored, and there is never a "Say again?".
+--
+-- With a hot microphone, SRS can send without a pause. Such calls are ignored. Use *Intercom PTT*, or switch on VOX in the SRS client.
 --
 -- # Calls
 --
@@ -129,6 +141,20 @@
 -- * `MARSHAL_RADIO_CHECK`, `LSO_RADIO_CHECK` "radio check"
 -- * `CARRIER_INFO` "carrier info", `WEATHER` "say weather", `STATUS` "my status", `GRADES` "my grades"
 --
+-- ## CTLD
+--
+-- * `LOAD_CRATES` "chief, load crates", `DROP_CRATES` "chief, drop crates": all crates, as "Load ALL" and "Drop ALL crates" in the menu
+-- * `DROP_TROOPS` "chief, drop troops" or "chief, ropes ropes ropes", `EXTRACT_TROOPS` "chief, extract troops"
+-- * `BUILD_CRATES` "chief, build crates", `REPAIR` "chief, repair crates"
+-- * `CARGO` "chief, say cargo", `OWN_SMOKE` "chief, pop smoke", `BEACON` "chief, drop beacon"
+--
+-- The CTLD checks height, speed, doors and zones as usual. It does so when the call was recognised, so **keep the hover for two or three seconds after the call**. To get troops or crates from the stock, use the F10 menu.
+--
+-- ## CSAR
+--
+-- * `SURVIVORS` "chief, list survivors", `ON_BOARD` "chief, who is on board"
+-- * `SIGNAL_FLARE` "chief, request flare", `SIGNAL_SMOKE` "chief, request smoke", `STROBE` "chief, request strobe"
+--
 -- # Options
 --
 -- By default, players see a short text with the command that was understood. Switch it off with
@@ -144,12 +170,14 @@
 --
 --      {"unitid": 16777472, "player": "Ghost", "channel": "Batumi Ground", "cmd": "TAXI"}
 --
--- Without `channel`, the type of the facility can be given as `"facility": "AWACS"`, `"ATC"` or `"CARRIER"`. Then the facility in charge or the closest one is called. The command `SAY_AGAIN` shows "Say again?" to
+-- Without `channel`, the type of the facility can be given as `"facility": "AWACS"`, `"ATC"`, `"CARRIER"`, `"CTLD"` or `"CSAR"`. Then the facility in charge or the closest one is called. The command `SAY_AGAIN` shows "Say again?" to
 -- the player.
 --
 -- Channels and players are sent to port 10311 every five seconds. `kind` is `AWACS`, `ATC`, `MARSHAL` or `LSO`, `freq` is in MHz. `players` has the names and the unit IDs:
 --
 --      {"type": "channels", "channels": [{"id": "Batumi Ground", "kind": "ATC", "side": 0, "freq": 262, "mod": 0}], "players": ["Ghost", 16777472]}
+--
+-- The intercom of an aircraft is a channel, too. Its `kind` is `CREW`, `mod` is 2 (intercom in SRS) and `unit` is the unit ID. `freq` has no meaning.
 --
 -- # Troubleshooting
 --
@@ -164,7 +192,7 @@
 -- @field #VOICECONTROL
 VOICECONTROL = {
   ClassName = "VOICECONTROL",
-  version   = "0.3.0",
+  version   = "0.4.0",
   verbose   = true,
 }
 
@@ -222,7 +250,29 @@ VOICECONTROL.Commands = {
     STATUS              = { "_DisplayPlayerStatus" },
     GRADES              = { "_DisplayPlayerGrades" },
   },
+  CTLD = {
+    LOAD_CRATES    = { "_LoadCratesNearby", nil, "load" },
+    DROP_CRATES    = { "_UnloadCrates",     nil, "crates" },
+    DROP_TROOPS    = { "_UnloadTroops",     nil, "troops" },
+    EXTRACT_TROOPS = { "_ExtractTroops",    nil, "troops" },
+    BUILD_CRATES   = { "_BuildCrates",      nil, "build" },
+    REPAIR         = { "_RepairCrates",     nil, "build" },
+    CARGO          = { "_ListCargo" },
+    OWN_SMOKE      = { "SmokePositionNow", "UNIT" },
+    BEACON         = { "DropBeaconNow",    "UNIT" },
+  },
+  CSAR = {
+    SURVIVORS    = { "_DisplayActiveSAR" },
+    ON_BOARD     = { "_CheckOnboard" },
+    SIGNAL_FLARE = { "_SignalFlare" },
+    SIGNAL_SMOKE = { "_Reqsmoke" },
+    STROBE       = { "_ReqIRStrobe", nil, "strobe" },
+  },
 }
+
+--- Modulation of the intercom in SRS. DCS has none.
+-- @field #number Intercom
+VOICECONTROL.Intercom = 2
 
 --- FLIGHTCONTROL station a command belongs to. Without entry it is the station that is in charge of the flight.
 -- @field #table Stations
@@ -252,7 +302,7 @@ function VOICECONTROL:New(Port, Host)
   self.host = Host or "127.0.0.1"
   self.lid  = string.format("VOICECONTROL %d | ", self.port)
   self.infoport = 10311
-  self.facilities = { AWACS = {}, ATC = {}, CARRIER = {} }
+  self.facilities = { AWACS = {}, ATC = {}, CARRIER = {}, CTLD = {}, CSAR = {} }
   return self
 end
 
@@ -280,6 +330,24 @@ end
 -- @return #VOICECONTROL self
 function VOICECONTROL:AddAirboss(Airboss)
   table.insert(self.facilities.CARRIER, Airboss)
+  return self
+end
+
+--- Add a CTLD that can be called on the intercom.
+-- @param #VOICECONTROL self
+-- @param Ops.CTLD#CTLD Ctld The CTLD object.
+-- @return #VOICECONTROL self
+function VOICECONTROL:AddCtld(Ctld)
+  table.insert(self.facilities.CTLD, Ctld)
+  return self
+end
+
+--- Add a CSAR that can be called on the intercom.
+-- @param #VOICECONTROL self
+-- @param Ops.CSAR#CSAR Csar The CSAR object.
+-- @return #VOICECONTROL self
+function VOICECONTROL:AddCsar(Csar)
+  table.insert(self.facilities.CSAR, Csar)
   return self
 end
 
@@ -416,15 +484,21 @@ function VOICECONTROL:_SendInfo()
     self:_CheckChannels(channels)
     self.channels = {}
     local message = { type = "channels", channels = {}, players = {} }
-    for _, c in ipairs(channels) do
-      self.channels[c.id] = c
-      table.insert(message.channels, { id = c.id, kind = c.kind, side = c.side, freq = c.freq, mod = c.mod })
-    end
     for _, side in ipairs({ coalition.side.BLUE, coalition.side.RED, coalition.side.NEUTRAL }) do
       for _, dcsunit in pairs(coalition.getPlayers(side) or {}) do
+        local id = self:_ObjectID(dcsunit)
         table.insert(message.players, dcsunit:getPlayerName())
-        table.insert(message.players, self:_ObjectID(dcsunit))
+        table.insert(message.players, id)
+        -- The intercom of everyone who has the F10 menu of a CTLD or CSAR.
+        local name = dcsunit:getName()
+        if id and (self:_FindCrewFacility("CTLD", name) or self:_FindCrewFacility("CSAR", name)) then
+          table.insert(channels, { id = "CREW "..id, kind = "CREW", side = side, freq = 0, mod = VOICECONTROL.Intercom, unit = id })
+        end
       end
+    end
+    for _, c in ipairs(channels) do
+      self.channels[c.id] = c
+      table.insert(message.channels, { id = c.id, kind = c.kind, side = c.side, freq = c.freq, mod = c.mod, unit = c.unit })
     end
     self.info:sendto(net.lua2json(message), "127.0.0.1", self.infoport)
   end)
@@ -464,13 +538,27 @@ function VOICECONTROL:_FindPlayerUnit(PlayerName, ObjectID)
   end
 end
 
+--- [Internal] Find the CTLD or CSAR which has an F10 menu for a unit.
+-- @param #VOICECONTROL self
+-- @param #string Kind Type of the facility: "CTLD" or "CSAR".
+-- @param #string UnitName Name of the unit.
+-- @return #table The CTLD or CSAR object or `nil`.
+function VOICECONTROL:_FindCrewFacility(Kind, UnitName)
+  for _, facility in ipairs(self.facilities[Kind]) do
+    local units = Kind == "CTLD" and facility.CtldUnits or facility.csarUnits
+    if units and units[UnitName] then return facility end
+  end
+  return nil
+end
+
 --- [Internal] Choose the facility: same coalition, then the ATC in control of the flight, then the nearest.
 -- @param #VOICECONTROL self
--- @param #string Kind Type of the facility: "AWACS", "ATC" or "CARRIER".
+-- @param #string Kind Type of the facility: "AWACS", "ATC", "CARRIER", "CTLD" or "CSAR".
 -- @param Wrapper.Unit#UNIT Unit Unit of the player.
 -- @param Wrapper.Group#GROUP Group Group of the player.
--- @return #table The AWACS, FLIGHTCONTROL or AIRBOSS object or `nil`.
+-- @return #table The object or `nil`.
 function VOICECONTROL:_FindFacility(Kind, Unit, Group)
+  if Kind == "CTLD" or Kind == "CSAR" then return self:_FindCrewFacility(Kind, Unit:GetName()) end
   local side = Unit:GetCoalition()
   if Kind == "AWACS" then
     for _, awacs in ipairs(self.facilities.AWACS) do
@@ -491,17 +579,41 @@ function VOICECONTROL:_FindFacility(Kind, Unit, Group)
   return best
 end
 
---- [Internal] Same conditions as the AWACS F10 menu.
+--- [Internal] Same conditions as the F10 menus of AWACS, CTLD and CSAR.
 -- @param #VOICECONTROL self
--- @param #string Check Condition: "cap", "vid" or `nil`.
--- @param Ops.AWACS#AWACS Awacs The AWACS.
+-- @param #string Check Condition: "cap", "vid", "troops", "crates", "load", "build", "strobe" or `nil`.
+-- @param #table Facility The AWACS, CTLD or CSAR.
+-- @param Wrapper.Unit#UNIT Unit Unit of the player.
 -- @return #boolean If `true`, the command can be used.
-function VOICECONTROL:_IsAllowed(Check, Awacs)
-  if Check == "cap" then return Awacs.PlayerCapAssignment and true or false end
+function VOICECONTROL:_IsAllowed(Check, Facility, Unit)
+  if not Check then return true end
+  if Check == "cap" then return Facility.PlayerCapAssignment and true or false end
   if Check == "vid" then
-    return Awacs.AwacsROE == AWACS.ROE.POLICE or Awacs.AwacsROE == AWACS.ROE.VID
+    return Facility.AwacsROE == AWACS.ROE.POLICE or Facility.AwacsROE == AWACS.ROE.VID
   end
+  if Check == "strobe" then return Facility.AllowIRStrobe and true or false end
+  local capabilities = Facility:_GetUnitCapabilities(Unit)
+  if Check == "troops" then return capabilities.troops and true or false end
+  if not capabilities.crates then return false end
+  if Check == "build" then return not Facility.nobuildmenu end
+  -- The C-130J has its own way to load crates.
+  if Check == "load" then return not Facility:IsC130J(Unit) end
   return true
+end
+
+--- [Internal] Call a CTLD method. With hover auto loading, the CTLD does not tell if there are no crates to load, as it tries all the time.
+-- A player who asks has to get an answer.
+-- @param #VOICECONTROL self
+-- @param #function Method Function of the CTLD.
+-- @param Ops.CTLD#CTLD Ctld The CTLD.
+-- @param Wrapper.Group#GROUP Group Group of the player.
+-- @param Wrapper.Unit#UNIT Unit Unit of the player.
+function VOICECONTROL:_CallCtld(Method, Ctld, Group, Unit)
+  local autoload = Ctld.hoverautoloading
+  Ctld.hoverautoloading = false
+  local ok, err = pcall(Method, Ctld, Group, Unit)
+  Ctld.hoverautoloading = autoload
+  if not ok then error(err, 0) end
 end
 
 --- [Internal] Check if a FLIGHTCONTROL station can be heard on a channel.
@@ -609,6 +721,8 @@ function VOICECONTROL:_OnPacket(Data)
       return
     end
     msg.facility = (channel.kind == "MARSHAL" or channel.kind == "LSO") and "CARRIER" or channel.kind
+    -- The intercom belongs to CTLD and CSAR, the command tells which one is meant.
+    if channel.kind == "CREW" then msg.facility = VOICECONTROL.Commands.CSAR[msg.cmd] and "CSAR" or "CTLD" end
   end
 
   local commands = VOICECONTROL.Commands[msg.facility]
@@ -619,7 +733,7 @@ function VOICECONTROL:_OnPacket(Data)
   end
 
   local facility
-  if channel then
+  if channel and channel.kind ~= "CREW" then
     local side = channel.side
     facility = (side == unit:GetCoalition() or side == coalition.side.NEUTRAL) and channel.facility or nil
   else
@@ -629,17 +743,17 @@ function VOICECONTROL:_OnPacket(Data)
     MESSAGE:New("No "..msg.facility.." available.", 5, "Voice"):ToGroup(group)
     return
   end
-  if not self:_IsAllowed(command[3], facility) then
+  if not self:_IsAllowed(command[3], facility, unit) then
     MESSAGE:New(msg.cmd.." is not available.", 5, "Voice"):ToGroup(group)
     return
   end
 
   if self.verbose then
-    MESSAGE:New((channel and channel.id or msg.facility)..": "..msg.cmd, 5, "Voice"):ToGroup(group)
+    MESSAGE:New((channel and channel.kind ~= "CREW" and channel.id or msg.facility)..": "..msg.cmd, 5, "Voice"):ToGroup(group)
   end
   self:I(self.lid..msg.player.." -> "..msg.facility.." "..msg.cmd)
 
-  -- AWACS takes the GROUP, FLIGHTCONTROL the group name, AIRBOSS the unit name.
+  -- AWACS takes the GROUP, FLIGHTCONTROL the group name, AIRBOSS and CSAR the unit name, CTLD the GROUP and the UNIT or only the UNIT.
   local method = facility[command[1]]
   if not method then
     -- Older MOOSE version.
@@ -657,6 +771,12 @@ function VOICECONTROL:_OnPacket(Data)
       self:_CallOnStation(channel, method, facility, group:GetName())
     else
       self:_CallWithoutPilotVoice(method, facility, group:GetName())
+    end
+  elseif msg.facility == "CTLD" then
+    if command[2] == "UNIT" then
+      method(facility, unit)
+    else
+      self:_CallCtld(method, facility, group, unit)
     end
   else
     method(facility, unit:GetName())
